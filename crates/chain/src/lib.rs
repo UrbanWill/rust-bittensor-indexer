@@ -1,6 +1,8 @@
 //! Reads Bittensor chain data from an archive node.
 
-use bt_domain::{BlockRef, BlockState, SpecVersion, Timestamp};
+use bt_domain::{BlockNumber, BlockRef, BlockState, SpecVersion, Timestamp};
+use std::future::Future;
+use std::time::Duration;
 use subxt::ext::frame_decode::storage::encode_storage_key;
 
 mod decode;
@@ -8,26 +10,19 @@ mod error;
 mod items;
 mod runtimes;
 mod source;
-pub use error::{DecodeError, DecodeKind};
+pub use error::{ChainError, DecodeError, DecodeKind};
 pub use items::{Item, declares};
 pub use runtimes::{Decodes, Runtimes};
 pub use source::{BlockSource, RuntimeCall, StoragePage, StorageQuery, SubxtSource};
+
+/// The default bound on one node call, `chain.rpc_timeout` (D23).
+pub const DEFAULT_RPC_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Reads and decodes chain data from a `BlockSource`.
 pub struct Chain<S: BlockSource> {
     source: S,
     runtimes: Runtimes,
-}
-
-/// Errors from the node.
-#[derive(Debug, thiserror::Error)]
-pub enum ChainError {
-    /// A value did not decode with the metadata picked for it.
-    #[error(transparent)]
-    Decode(#[from] DecodeError),
-    /// Any node error. Step 6 splits it into classified variants.
-    #[error("node error")]
-    Unknown(#[source] Box<subxt::Error>),
+    rpc_timeout: Duration,
 }
 
 impl Chain<SubxtSource> {
@@ -43,12 +38,78 @@ impl<S: BlockSource> Chain<S> {
         Self {
             source,
             runtimes: Runtimes::default(),
+            rpc_timeout: DEFAULT_RPC_TIMEOUT,
+        }
+    }
+
+    /// Bounds every node call by `rpc_timeout` instead of `DEFAULT_RPC_TIMEOUT`.
+    pub fn with_rpc_timeout(self, rpc_timeout: Duration) -> Self {
+        Self {
+            rpc_timeout,
+            ..self
         }
     }
 
     /// Returns the source.
     pub fn source(&self) -> &S {
         &self.source
+    }
+
+    /// Runs one node call under `rpc_timeout`. Step 29 adds the permit, the rate token,
+    /// the retry, and the counters here. `request` builds a new future for each attempt.
+    async fn call<T, Fut>(
+        &self,
+        method: &'static str,
+        block: BlockNumber,
+        mut request: impl FnMut() -> Fut,
+    ) -> Result<T, ChainError>
+    where
+        Fut: Future<Output = Result<T, ChainError>>,
+    {
+        match tokio::time::timeout(self.rpc_timeout, request()).await {
+            Ok(result) => result,
+            Err(_elapsed) => Err(ChainError::Timeout {
+                method,
+                block,
+                after: self.rpc_timeout,
+            }),
+        }
+    }
+
+    /// Returns block `n` with both of its specs.
+    pub async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
+        self.call("chain_getBlockHash", n, || self.source.block_ref(n))
+            .await
+    }
+
+    /// Returns the finalized head with both of its specs.
+    pub async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
+        self.call("chain_getFinalizedHead", BlockNumber::new(0), || {
+            self.source.finalized_head()
+        })
+        .await
+    }
+
+    /// Reads raw storage at `at`.
+    pub async fn storage(&self, at: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
+        let method = match q {
+            StorageQuery::Keys(_) => "state_queryStorageAt",
+            StorageQuery::Prefix { .. } => "state_getKeysPaged",
+        };
+        self.call(method, at.number, || self.source.storage(at, q.clone()))
+            .await
+    }
+
+    /// Calls a runtime API at `at` and returns the raw SCALE result.
+    pub async fn runtime_api(
+        &self,
+        at: BlockRef,
+        call: RuntimeCall,
+    ) -> Result<Vec<u8>, ChainError> {
+        self.call("state_call", at.number, || {
+            self.source.runtime_api(at, call.clone())
+        })
+        .await
     }
 
     /// Reads `Timestamp.Now` at `at`, with the spec whose metadata decoded it.
@@ -64,10 +125,7 @@ impl<S: BlockSource> Chain<S> {
 
         let key = encode_storage_key("Timestamp", "Now", (), &*md, md.types())
             .map_err(|e| fail(Box::new(e)))?;
-        let page = self
-            .source
-            .storage(at, StorageQuery::Keys(vec![key]))
-            .await?;
+        let page = self.storage(at, StorageQuery::Keys(vec![key])).await?;
 
         let bytes = page.entries.first().and_then(|(_, v)| v.as_deref());
 
@@ -84,9 +142,4 @@ impl<S: BlockSource> Chain<S> {
         let (ts, _) = self.timestamp(at).await?;
         Ok(BlockState { at, ts })
     }
-}
-
-/// Wraps any node error as `ChainError::Unknown` until step 6 classifies it.
-fn unknown(e: impl Into<subxt::Error>) -> ChainError {
-    ChainError::Unknown(Box::new(e.into()))
 }

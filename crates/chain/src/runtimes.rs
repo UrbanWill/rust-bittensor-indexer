@@ -1,7 +1,7 @@
 //! Fetches and caches runtime metadata per spec.
 
 use crate::RuntimeCall;
-use crate::{BlockSource, Chain, ChainError, unknown};
+use crate::{BlockSource, Chain, ChainError, DecodeError, DecodeKind};
 use bt_domain::{BlockRef, SpecVersion};
 use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, RwLock};
@@ -57,11 +57,10 @@ impl<S: BlockSource> Chain<S> {
 
         let fetch_at = match of {
             Decodes::Storage => {
-                let parent = at
-                    .number
-                    .prev()
-                    .ok_or_else(|| unknown(subxt::Error::other_str("block 0 has no parent")))?;
-                self.source.block_ref(parent).await?
+                let parent = at.number.prev().ok_or_else(|| {
+                    ChainError::Unknown(Box::new(subxt::Error::other_str("block 0 has no parent")))
+                })?;
+                self.block_ref(parent).await?
             }
             Decodes::RuntimeApi => at,
         };
@@ -73,27 +72,37 @@ impl<S: BlockSource> Chain<S> {
 
     /// Fetches the highest stable metadata version at `at`, through `runtime_api`.
     async fn fetch_metadata(&self, at: BlockRef) -> Result<ArcMetadata, ChainError> {
+        let spec = at.spec.state;
+        let fail = |item: &'static str, e: subxt::ext::codec::Error| DecodeError {
+            kind: DecodeKind::State,
+            block: at.number,
+            spec,
+            item,
+            reason: Box::new(e),
+        };
+
         let versions = RuntimeCall {
             name: "Metadata_metadata_versions".to_owned(),
             args: vec![],
         };
-        let bytes = self.source.runtime_api(at, versions).await?;
+        let bytes = self.runtime_api(at, versions).await?;
         let version = Vec::<u32>::decode(&mut bytes.as_slice())
-            .map_err(unknown)?
+            .map_err(|e| fail("Metadata_metadata_versions", e))?
             .into_iter()
             .filter(|&v| v != u32::MAX)
             .max()
-            .ok_or_else(|| unknown(subxt::Error::other_str("no stable metadata version")))?;
+            .ok_or(ChainError::MetadataMissing(spec))?;
 
         let at_version = RuntimeCall {
             name: "Metadata_metadata_at_version".to_owned(),
             args: version.encode(),
         };
-        let bytes = self.source.runtime_api(at, at_version).await?;
+        let bytes = self.runtime_api(at, at_version).await?;
         let opaque = Option::<Vec<u8>>::decode(&mut bytes.as_slice())
-            .map_err(unknown)?
-            .ok_or_else(|| unknown(subxt::Error::other_str("metadata version not served")))?;
-        let md = Metadata::decode(&mut opaque.as_slice()).map_err(unknown)?;
+            .map_err(|e| fail("Metadata_metadata_at_version", e))?
+            .ok_or(ChainError::MetadataMissing(spec))?;
+        let md = Metadata::decode(&mut opaque.as_slice())
+            .map_err(|e| fail("Metadata_metadata_at_version", e))?;
 
         Ok(md.arc())
     }

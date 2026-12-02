@@ -1,6 +1,61 @@
-//! Errors from decoding chain data.
+//! Errors from the node and from decoding chain data.
 
-use bt_domain::{BlockNumber, SpecVersion};
+use bt_domain::{BlockNumber, Disposition, SpecVersion};
+use std::time::Duration;
+
+/// Errors from the node, classified by what the node sent (D22).
+#[derive(Debug, thiserror::Error)]
+pub enum ChainError {
+    /// The socket dropped. The client is reconnecting, and the call was not replayed.
+    #[error("node connection lost, client is reconnecting")]
+    Disconnected(#[source] Box<subxt::Error>),
+    /// The node answered JSON-RPC `-32029` or `-32004`.
+    #[error("rpc request limit reached")]
+    RateLimited(#[source] Box<subxt::Error>),
+    /// The call ran past `rpc_timeout`, or past the client's own request timeout.
+    #[error("{method} at block {block} timed out after {after:?}")]
+    Timeout {
+        /// The RPC method, such as `chain_getBlockHash`.
+        method: &'static str,
+        /// The block the call was for.
+        block: BlockNumber,
+        /// How long the call ran.
+        after: Duration,
+    },
+    /// The node has no block with this number.
+    #[error("block {0} not found on node")]
+    BlockNotFound(BlockNumber),
+    /// The node served no metadata for this spec.
+    #[error("no metadata for spec {0}")]
+    MetadataMissing(SpecVersion),
+    /// A value did not decode with the metadata picked for it.
+    #[error(transparent)]
+    Decode(#[from] DecodeError),
+    /// Any node error that `classify` does not recognize.
+    #[error("unclassified node error")]
+    Unknown(#[source] Box<subxt::Error>),
+}
+
+impl ChainError {
+    /// What the runner does after this error. No wildcard arm, so a new variant breaks the build here.
+    pub fn disposition(&self) -> Disposition {
+        match self {
+            Self::Disconnected(_)
+            | Self::RateLimited(_)
+            | Self::Timeout { .. }
+            | Self::BlockNotFound(_) => Disposition::Retry,
+            Self::Decode(DecodeError {
+                kind: DecodeKind::State,
+                ..
+            }) => Disposition::StopJob,
+            Self::Decode(DecodeError {
+                kind: DecodeKind::Event,
+                ..
+            }) => Disposition::StopProcess,
+            Self::MetadataMissing(_) | Self::Unknown(_) => Disposition::StopProcess,
+        }
+    }
+}
 
 /// A value or event that did not decode with the metadata picked for it.
 #[derive(Debug, thiserror::Error)]
