@@ -116,32 +116,30 @@ impl SubxtSource {
             )))
         })?;
 
-        let state = classified("state_getRuntimeVersion", number, None, async {
+        Ok(BlockRef {
+            number,
+            hash: BlockHash(hash.0),
+            spec: SpecAt {
+                executed_by: self.spec_version(header.parent_hash, number).await?,
+                state: self.spec_version(hash, number).await?,
+            },
+        })
+    }
+
+    /// Reads the spec in the state at `hash`. `block` names the block in an error.
+    async fn spec_version(
+        &self,
+        hash: H256,
+        block: BlockNumber,
+    ) -> Result<SpecVersion, ChainError> {
+        let version = classified("state_getRuntimeVersion", block, None, async {
             self.rpc
                 .state_get_runtime_version(Some(hash))
                 .await
                 .map_err(subxt::Error::from)
         })
-        .await?
-        .spec_version;
-
-        let executed_by = classified("state_getRuntimeVersion", number, None, async {
-            self.rpc
-                .state_get_runtime_version(Some(header.parent_hash))
-                .await
-                .map_err(subxt::Error::from)
-        })
-        .await?
-        .spec_version;
-
-        Ok(BlockRef {
-            number,
-            hash: BlockHash(hash.0),
-            spec: SpecAt {
-                executed_by: SpecVersion::new(executed_by),
-                state: SpecVersion::new(state),
-            },
-        })
+        .await?;
+        Ok(SpecVersion::new(version.spec_version))
     }
 }
 
@@ -347,7 +345,6 @@ fn is_request_timeout(err: &RpcsError) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Chain;
     use bt_domain::Disposition;
 
     const AT: BlockNumber = BlockNumber::new(4_920_350);
@@ -412,35 +409,5 @@ mod tests {
                 if after == Duration::from_secs(60)
         ));
         assert_eq!(c.disposition(), Disposition::Retry);
-    }
-
-    struct Hung;
-
-    impl BlockSource for Hung {
-        async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
-            std::future::pending().await
-        }
-
-        async fn block_ref(&self, _: BlockNumber) -> Result<BlockRef, ChainError> {
-            std::future::pending().await
-        }
-
-        async fn storage(&self, _: BlockRef, _: StorageQuery) -> Result<StoragePage, ChainError> {
-            std::future::pending().await
-        }
-
-        async fn runtime_api(&self, _: BlockRef, _: RuntimeCall) -> Result<Vec<u8>, ChainError> {
-            std::future::pending().await
-        }
-    }
-
-    #[tokio::test]
-    async fn call_times_out_when_the_source_hangs() {
-        let chain = Chain::new(Hung).with_rpc_timeout(Duration::from_millis(1));
-        let err = chain.block_ref(AT).await.unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "chain_getBlockHash at block 4920350 timed out after 1ms"
-        );
     }
 }

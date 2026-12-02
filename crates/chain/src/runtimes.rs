@@ -1,7 +1,7 @@
 //! Fetches and caches runtime metadata per spec.
 
 use crate::RuntimeCall;
-use crate::{BlockSource, Chain, ChainError, DecodeError, DecodeKind};
+use crate::{BlockSource, Chain, ChainError, DecodeError};
 use bt_domain::{BlockRef, SpecVersion};
 use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, RwLock};
@@ -32,11 +32,22 @@ impl Runtimes {
 }
 
 /// The kind of read the metadata is for, which picks the spec (D6).
+#[derive(Clone, Copy)]
 pub enum Decodes {
     /// Storage and events. Uses the spec that executed the block, fetched at block n−1.
     Storage,
     /// Runtime API calls. Uses the spec in the block's own state, fetched at block n.
     RuntimeApi,
+}
+
+impl Decodes {
+    /// Returns the spec whose metadata a read of this kind at `at` decodes with.
+    pub(crate) fn spec(self, at: BlockRef) -> SpecVersion {
+        match self {
+            Decodes::Storage => at.spec.executed_by,
+            Decodes::RuntimeApi => at.spec.state,
+        }
+    }
 }
 
 impl<S: BlockSource> Chain<S> {
@@ -46,10 +57,7 @@ impl<S: BlockSource> Chain<S> {
         at: BlockRef,
         of: Decodes,
     ) -> Result<(SpecVersion, ArcMetadata), ChainError> {
-        let spec = match of {
-            Decodes::Storage => at.spec.executed_by,
-            Decodes::RuntimeApi => at.spec.state,
-        };
+        let spec = of.spec(at);
 
         if let Some(md) = self.runtimes.get(spec) {
             return Ok((spec, md));
@@ -73,12 +81,8 @@ impl<S: BlockSource> Chain<S> {
     /// Fetches the highest stable metadata version at `at`, through `runtime_api`.
     async fn fetch_metadata(&self, at: BlockRef) -> Result<ArcMetadata, ChainError> {
         let spec = at.spec.state;
-        let fail = |item: &'static str, e: subxt::ext::codec::Error| DecodeError {
-            kind: DecodeKind::State,
-            block: at.number,
-            spec,
-            item,
-            reason: Box::new(e),
+        let fail = |item: &'static str, e: subxt::ext::codec::Error| {
+            DecodeError::state(at, Decodes::RuntimeApi, item, e)
         };
 
         let versions = RuntimeCall {

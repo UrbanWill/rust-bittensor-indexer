@@ -1,6 +1,6 @@
 //! Decodes raw storage values with a metadata the caller picks.
 
-use bt_domain::{BlockRef, SpecVersion, Timestamp};
+use bt_domain::{BlockRef, Timestamp};
 use subxt::Metadata;
 use subxt::ext::frame_decode::storage::{
     StorageTypeInfo, decode_default_storage_value_with_info, decode_storage_value_with_info,
@@ -8,7 +8,7 @@ use subxt::ext::frame_decode::storage::{
 };
 use subxt::ext::scale_decode::IntoVisitor;
 
-use crate::{DecodeError, DecodeKind, Item, declares};
+use crate::{DecodeError, Decodes, Item, declares};
 
 /// Decodes the value of `pallet.entry` at `at`.
 ///
@@ -25,61 +25,52 @@ pub(crate) fn decode_value<T: IntoVisitor>(
         return Ok(None);
     }
 
-    let fail = |reason: Box<dyn std::error::Error + Send + Sync>| {
-        state_error(at, at.spec.executed_by, entry, reason)
-    };
-
     let info = md
         .storage_info(pallet, entry)
-        .map_err(|e| fail(Box::new(e.into_owned())))?;
+        .map_err(|e| DecodeError::state(at, Decodes::Storage, entry, e.into_owned()))?;
 
     match bytes {
         Some(mut bytes) => {
             decode_storage_value_with_info(&mut bytes, &info, md.types(), T::into_visitor())
                 .map(Some)
-                .map_err(|e| fail(Box::new(e)))
+                .map_err(|e| DecodeError::state(at, Decodes::Storage, entry, e))
         }
         None => decode_default_storage_value_with_info(&info, md.types(), T::into_visitor())
-            .map_err(|e| fail(Box::new(e))),
+            .map_err(|e| DecodeError::state(at, Decodes::Storage, entry, e)),
     }
 }
 
-pub(crate) fn state_error(
-    at: BlockRef,
-    spec: SpecVersion,
-    item: &'static str,
-    reason: Box<dyn std::error::Error + Send + Sync>,
-) -> DecodeError {
-    DecodeError {
-        kind: DecodeKind::State,
-        block: at.number,
-        spec,
-        item,
-        reason,
-    }
-}
-
-pub(crate) fn timestamp_key(
+/// Decodes the value of `pallet.entry` at `at`. An entry that `md` does not declare is an error.
+pub(crate) fn decode_declared<T: IntoVisitor>(
     md: &Metadata,
     at: BlockRef,
-    spec: SpecVersion,
-) -> Result<Vec<u8>, DecodeError> {
+    pallet: &'static str,
+    entry: &'static str,
+    bytes: Option<&[u8]>,
+) -> Result<T, DecodeError> {
+    decode_value(md, at, pallet, entry, bytes)?.ok_or_else(|| {
+        DecodeError::state(
+            at,
+            Decodes::Storage,
+            entry,
+            format!("{pallet}.{entry} is not declared"),
+        )
+    })
+}
+
+pub(crate) fn timestamp_key(md: &Metadata, at: BlockRef) -> Result<Vec<u8>, DecodeError> {
     encode_storage_key("Timestamp", "Now", (), md, md.types())
-        .map_err(|e| state_error(at, spec, "Now", Box::new(e)))
+        .map_err(|e| DecodeError::state(at, Decodes::Storage, "Now", e))
 }
 
 pub(crate) fn decode_timestamp(
     md: &Metadata,
     at: BlockRef,
-    spec: SpecVersion,
     bytes: Option<&[u8]>,
 ) -> Result<Timestamp, DecodeError> {
-    let fail =
-        |reason: Box<dyn std::error::Error + Send + Sync>| state_error(at, spec, "Now", reason);
-    let ms: u64 = decode_value(md, at, "Timestamp", "Now", bytes)?
-        .ok_or_else(|| fail("Timestamp.Now is not declared".into()))?;
-    let ms = i64::try_from(ms).map_err(|e| fail(Box::new(e)))?;
-    let ts = chrono::DateTime::from_timestamp_millis(ms)
-        .ok_or_else(|| fail("Timestamp out of range".into()))?;
-    Ok(Timestamp(ts))
+    let ms: u64 = decode_declared(md, at, "Timestamp", "Now", bytes)?;
+    let ms = i64::try_from(ms).map_err(|e| DecodeError::state(at, Decodes::Storage, "Now", e))?;
+    chrono::DateTime::from_timestamp_millis(ms)
+        .map(Timestamp)
+        .ok_or_else(|| DecodeError::state(at, Decodes::Storage, "Now", "Timestamp out of range"))
 }

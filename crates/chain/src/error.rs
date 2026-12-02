@@ -1,7 +1,9 @@
 //! Errors from the node and from decoding chain data.
 
-use bt_domain::{BlockNumber, Disposition, SpecVersion};
+use bt_domain::{BlockNumber, BlockRef, Disposition, SpecVersion};
 use std::time::Duration;
+
+use crate::Decodes;
 
 /// Errors from the node, classified by what the node sent (D22).
 #[derive(Debug, thiserror::Error)]
@@ -72,6 +74,25 @@ pub struct DecodeError {
     /// The underlying decode failure.
     #[source]
     pub reason: Box<dyn std::error::Error + Send + Sync>,
+}
+
+impl DecodeError {
+    /// Builds the error for a storage value or runtime API result of `at` that did not decode.
+    /// `of` picks the spec whose metadata the decode used.
+    pub(crate) fn state(
+        at: BlockRef,
+        of: Decodes,
+        item: &'static str,
+        reason: impl Into<Box<dyn std::error::Error + Send + Sync>>,
+    ) -> Self {
+        Self {
+            kind: DecodeKind::State,
+            block: at.number,
+            spec: of.spec(at),
+            item,
+            reason: reason.into(),
+        }
+    }
 }
 
 /// The kind of data a `DecodeError` was decoding.

@@ -117,10 +117,10 @@ impl<S: BlockSource> Chain<S> {
     /// Reads `Timestamp.Now` at `at`, with the spec whose metadata decoded it.
     pub async fn timestamp(&self, at: BlockRef) -> Result<(Timestamp, SpecVersion), ChainError> {
         let (spec, md) = self.metadata(at, Decodes::Storage).await?;
-        let key = decode::timestamp_key(&md, at, spec)?;
+        let key = decode::timestamp_key(&md, at)?;
         let page = self.storage(at, StorageQuery::Keys(vec![key])).await?;
         let bytes = page.entries.first().and_then(|(_, v)| v.as_deref());
-        let ts = decode::decode_timestamp(&md, at, spec, bytes)?;
+        let ts = decode::decode_timestamp(&md, at, bytes)?;
         Ok((ts, spec))
     }
 
@@ -128,5 +128,43 @@ impl<S: BlockSource> Chain<S> {
     pub async fn block_state(&self, at: BlockRef) -> Result<BlockState, ChainError> {
         let (ts, _) = self.timestamp(at).await?;
         Ok(BlockState { at, ts })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Hung;
+
+    impl BlockSource for Hung {
+        async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
+            std::future::pending().await
+        }
+
+        async fn block_ref(&self, _: BlockNumber) -> Result<BlockRef, ChainError> {
+            std::future::pending().await
+        }
+
+        async fn storage(&self, _: BlockRef, _: StorageQuery) -> Result<StoragePage, ChainError> {
+            std::future::pending().await
+        }
+
+        async fn runtime_api(&self, _: BlockRef, _: RuntimeCall) -> Result<Vec<u8>, ChainError> {
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test]
+    async fn call_times_out_when_the_source_hangs() {
+        let chain = Chain::new(Hung).with_rpc_timeout(Duration::from_millis(1));
+        let err = chain
+            .block_ref(BlockNumber::new(4_920_350))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "chain_getBlockHash at block 4920350 timed out after 1ms"
+        );
     }
 }

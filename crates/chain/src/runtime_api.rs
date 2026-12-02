@@ -8,8 +8,7 @@ use subxt::ext::frame_decode::runtime_apis::{
 use subxt::ext::frame_decode::storage::IntoEncodableValues;
 use subxt::ext::scale_decode::IntoVisitor;
 
-use crate::decode::state_error;
-use crate::{DecodeError, RuntimeCall};
+use crate::{DecodeError, Decodes, RuntimeCall};
 
 /// Builds the `{api}_{method}` call and its SCALE arguments. `md` is the `Decodes::RuntimeApi` metadata.
 pub(crate) fn encode_call(
@@ -20,7 +19,7 @@ pub(crate) fn encode_call(
     args: impl IntoEncodableValues,
 ) -> Result<RuntimeCall, DecodeError> {
     let args = encode_runtime_api_inputs(api, method, args, md, md.types())
-        .map_err(|e| state_error(at, at.spec.state, method, Box::new(e)))?;
+        .map_err(|e| DecodeError::state(at, Decodes::RuntimeApi, method, e))?;
     Ok(RuntimeCall {
         name: encode_runtime_api_name(api, method),
         args,
@@ -35,16 +34,18 @@ pub(crate) fn decode_call<T: IntoVisitor>(
     method: &'static str,
     bytes: &[u8],
 ) -> Result<T, DecodeError> {
-    let fail = |reason: Box<dyn std::error::Error + Send + Sync>| {
-        state_error(at, at.spec.state, method, reason)
-    };
     let mut cursor = bytes;
     let value =
         decode_runtime_api_response(api, method, &mut cursor, md, md.types(), T::into_visitor())
-            .map_err(|e| fail(Box::new(e)))?;
+            .map_err(|e| DecodeError::state(at, Decodes::RuntimeApi, method, e))?;
     if cursor.is_empty() {
         Ok(value)
     } else {
-        Err(fail(format!("{} leftover bytes", cursor.len()).into()))
+        Err(DecodeError::state(
+            at,
+            Decodes::RuntimeApi,
+            method,
+            format!("{} leftover bytes", cursor.len()),
+        ))
     }
 }

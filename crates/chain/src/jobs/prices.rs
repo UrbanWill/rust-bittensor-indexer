@@ -1,7 +1,7 @@
 //! The `prices` job: every subnet's price and reserves at one block.
 
 use bt_domain::{
-    BlockRef, NetUid, PricePoint, PriceSource, Prices, Rao, SpecVersion, storage_price,
+    BlockRef, BlockState, NetUid, PricePoint, PriceSource, Prices, Rao, Timestamp, storage_price,
 };
 use std::collections::BTreeMap;
 use subxt::Metadata;
@@ -10,42 +10,27 @@ use subxt::ext::frame_decode::storage::{
 };
 use subxt::ext::scale_decode::IntoVisitor;
 
-use crate::decode::{decode_timestamp, decode_value, state_error, timestamp_key};
+use crate::decode::{decode_declared, decode_timestamp, timestamp_key};
 use crate::runtime_api::{decode_call, encode_call};
 use crate::{BlockSource, Chain, ChainError, DecodeError, Decodes, Item, StorageQuery, declares};
 
 const PALLET: &str = "SubtensorModule";
+const NETWORKS_ADDED: &str = "NetworksAdded";
+const TAO: &str = "SubnetTAO";
+const ALPHA_IN: &str = "SubnetAlphaIn";
+const ALPHA_OUT: &str = "SubnetAlphaOut";
+const VOLUME: &str = "SubnetVolume";
+const TAO_PROVIDED: &str = "SubnetTaoProvided";
+const ALPHA_IN_PROVIDED: &str = "SubnetAlphaInProvided";
+const BASE: [&str; 4] = [TAO, ALPHA_IN, ALPHA_OUT, VOLUME];
+const PROVIDED: [&str; 2] = [TAO_PROVIDED, ALPHA_IN_PROVIDED];
+
 /// The node rejects a `state_getKeysPaged` count above 1000.
-const PAGE: u32 = 1000;
+const PAGE: u16 = 1000;
+
 const SWAP_API: &str = "SwapRuntimeApi";
 const PRICE: &str = "current_alpha_price";
 const PRICE_ALL: &str = "current_alpha_price_all";
-
-#[derive(Clone, Copy)]
-enum Reserve {
-    Tao,
-    AlphaIn,
-    AlphaOut,
-    Volume,
-    TaoProvided,
-    AlphaInProvided,
-}
-
-impl Reserve {
-    const BASE: [Self; 4] = [Self::Tao, Self::AlphaIn, Self::AlphaOut, Self::Volume];
-    const PROVIDED: [Self; 2] = [Self::TaoProvided, Self::AlphaInProvided];
-
-    fn entry(self) -> &'static str {
-        match self {
-            Self::Tao => "SubnetTAO",
-            Self::AlphaIn => "SubnetAlphaIn",
-            Self::AlphaOut => "SubnetAlphaOut",
-            Self::Volume => "SubnetVolume",
-            Self::TaoProvided => "SubnetTaoProvided",
-            Self::AlphaInProvided => "SubnetAlphaInProvided",
-        }
-    }
-}
 
 /// Picks the price era from what `api_md` declares, never from a spec number.
 ///
@@ -60,6 +45,7 @@ pub fn price_source(api_md: &Metadata) -> PriceSource {
     }
 }
 
+#[derive(Debug)]
 struct Reserves {
     netuid: NetUid,
     tao: Rao,
@@ -69,6 +55,19 @@ struct Reserves {
 }
 
 impl Reserves {
+    fn add_provided(self, at: BlockRef, tao: u64, alpha_in: u64) -> Result<Self, DecodeError> {
+        let sum = |plain: u64, provided: u64, entry: &'static str| {
+            plain.checked_add(provided).ok_or_else(|| {
+                DecodeError::state(at, Decodes::Storage, entry, "reserve sum overflows u64")
+            })
+        };
+        Ok(Self {
+            tao: Rao::new(sum(self.tao.get(), tao, TAO_PROVIDED)?),
+            alpha_in: sum(self.alpha_in, alpha_in, ALPHA_IN_PROVIDED)?,
+            ..self
+        })
+    }
+
     fn point(&self, price: Rao) -> PricePoint {
         PricePoint {
             netuid: self.netuid,
@@ -81,49 +80,18 @@ impl Reserves {
     }
 }
 
+/// The reserve items of one subnet, in the order `read_reserves` decodes them.
+fn reserve_items(provided: bool) -> impl Iterator<Item = &'static str> {
+    BASE.into_iter()
+        .chain(PROVIDED.into_iter().filter(move |_| provided))
+}
+
 impl<S: BlockSource> Chain<S> {
     /// Reads every subnet's price and reserves at `at`.
     pub async fn prices(&self, at: BlockRef) -> Result<Prices, ChainError> {
         let (_, api_md) = self.metadata(at, Decodes::RuntimeApi).await?;
         let source = price_source(&api_md);
-        let (spec, md) = self.metadata(at, Decodes::Storage).await?;
-
-        let declared = |items: &[Reserve]| {
-            items
-                .iter()
-                .all(|item| declares(&md, Item::Storage(PALLET, item.entry())))
-        };
-        let reserves_declared = declared(&Reserve::BASE);
-        let mut items = Reserve::BASE.to_vec();
-        if declared(&Reserve::PROVIDED) {
-            items.extend(Reserve::PROVIDED);
-        }
-        let netuids = if reserves_declared {
-            self.netuids(at, spec, &md).await?
-        } else {
-            Vec::new()
-        };
-
-        let fail = |item: &'static str, e: Box<dyn std::error::Error + Send + Sync>| {
-            ChainError::Decode(state_error(at, spec, item, e))
-        };
-        let mut keys = vec![timestamp_key(&md, at, spec)?];
-        for netuid in &netuids {
-            for item in &items {
-                keys.push(
-                    encode_storage_key(PALLET, item.entry(), (netuid.get(),), &*md, md.types())
-                        .map_err(|e| fail(item.entry(), Box::new(e)))?,
-                );
-            }
-        }
-        let page = self.storage(at, StorageQuery::Keys(keys)).await?;
-
-        let mut values = page.entries.iter().map(|(_, v)| v.as_deref());
-        let ts = decode_timestamp(&md, at, spec, values.next().flatten())?;
-        let mut reserves = Vec::with_capacity(netuids.len());
-        for netuid in netuids {
-            reserves.push(read_reserves(&md, at, netuid, &items, &mut values)?);
-        }
+        let (ts, reserves) = self.reserves(at).await?;
 
         let points = match source {
             PriceSource::StorageMath => reserves
@@ -142,50 +110,74 @@ impl<S: BlockSource> Chain<S> {
         };
 
         Ok(Prices {
-            state: bt_domain::BlockState { at, ts },
+            state: BlockState { at, ts },
             source,
             points,
         })
     }
 
-    async fn netuids(
-        &self,
-        at: BlockRef,
-        spec: SpecVersion,
-        md: &Metadata,
-    ) -> Result<Vec<NetUid>, ChainError> {
-        let fail = |e: Box<dyn std::error::Error + Send + Sync>| {
-            ChainError::Decode(state_error(at, spec, "NetworksAdded", e))
+    /// Reads `Timestamp.Now` and every subnet's reserves in one `state_queryStorageAt`.
+    ///
+    /// An executing spec that does not declare the reserve items gives no reserves, never zeros (D6).
+    async fn reserves(&self, at: BlockRef) -> Result<(Timestamp, Vec<Reserves>), ChainError> {
+        let (_, md) = self.metadata(at, Decodes::Storage).await?;
+        let declared = |items: &[&'static str]| {
+            items
+                .iter()
+                .all(|&entry| declares(&md, Item::Storage(PALLET, entry)))
         };
-        let prefix = encode_storage_key(PALLET, "NetworksAdded", (), md, md.types())
-            .map_err(|e| fail(Box::new(e)))?;
+        let provided = declared(&PROVIDED);
+        let netuids = if declared(&BASE) {
+            self.netuids(at, &md).await?
+        } else {
+            Vec::new()
+        };
+
+        let mut keys = vec![timestamp_key(&md, at)?];
+        for netuid in &netuids {
+            for entry in reserve_items(provided) {
+                keys.push(
+                    encode_storage_key(PALLET, entry, (netuid.get(),), &*md, md.types())
+                        .map_err(|e| DecodeError::state(at, Decodes::Storage, entry, e))?,
+                );
+            }
+        }
+        let page = self.storage(at, StorageQuery::Keys(keys)).await?;
+
+        let mut values = page.entries.iter().map(|(_, v)| v.as_deref());
+        let ts = decode_timestamp(&md, at, values.next().flatten())?;
+        let reserves = netuids
+            .into_iter()
+            .map(|netuid| read_reserves(&md, at, netuid, provided, &mut values))
+            .collect::<Result<_, _>>()?;
+        Ok((ts, reserves))
+    }
+
+    /// Reads the subnets in `NetworksAdded`, without root, sorted by netuid.
+    async fn netuids(&self, at: BlockRef, md: &Metadata) -> Result<Vec<NetUid>, ChainError> {
+        let prefix = encode_storage_key(PALLET, NETWORKS_ADDED, (), md, md.types())
+            .map_err(|e| DecodeError::state(at, Decodes::Storage, NETWORKS_ADDED, e))?;
 
         let mut netuids = Vec::new();
         let mut start = None;
         loop {
-            let page = self
-                .storage(
-                    at,
-                    StorageQuery::Prefix {
-                        prefix: prefix.clone(),
-                        start: start.take(),
-                        page: PAGE,
-                    },
-                )
-                .await?;
-            let full = page.entries.len() >= usize::try_from(PAGE).unwrap_or(usize::MAX);
+            let query = StorageQuery::Prefix {
+                prefix: prefix.clone(),
+                start,
+                page: u32::from(PAGE),
+            };
+            let page = self.storage(at, query).await?;
 
             for (key, value) in &page.entries {
-                let added: bool = decode_value(md, at, PALLET, "NetworksAdded", value.as_deref())?
-                    .ok_or_else(|| fail("NetworksAdded is not declared".into()))?;
+                let added: bool =
+                    decode_declared(md, at, PALLET, NETWORKS_ADDED, value.as_deref())?;
                 if !added {
                     continue;
                 }
-                let parts =
-                    decode_storage_key(PALLET, "NetworksAdded", &mut &**key, md, md.types())
-                        .map_err(|e| fail(Box::new(e)))?;
+                let parts = decode_storage_key(PALLET, NETWORKS_ADDED, &mut &**key, md, md.types())
+                    .map_err(|e| DecodeError::state(at, Decodes::Storage, NETWORKS_ADDED, e))?;
                 let (id,) = decode_storage_key_values::<(u16,), _>(key, &parts, md.types())
-                    .map_err(|e| fail(Box::new(e)))?;
+                    .map_err(|e| DecodeError::state(at, Decodes::Storage, NETWORKS_ADDED, e))?;
                 let netuid = NetUid::new(id);
                 if netuid != NetUid::ROOT {
                     netuids.push(netuid);
@@ -193,7 +185,9 @@ impl<S: BlockSource> Chain<S> {
             }
 
             match page.entries.last() {
-                Some((last, _)) if full => start = Some(last.clone()),
+                Some((last, _)) if page.entries.len() >= usize::from(PAGE) => {
+                    start = Some(last.clone());
+                }
                 _ => break,
             }
         }
@@ -202,45 +196,27 @@ impl<S: BlockSource> Chain<S> {
     }
 }
 
+/// Decodes one subnet's reserves from `values`, in the order of `reserve_items`.
 fn read_reserves<'a>(
     md: &Metadata,
     at: BlockRef,
     netuid: NetUid,
-    items: &[Reserve],
+    provided: bool,
     values: &mut impl Iterator<Item = Option<&'a [u8]>>,
 ) -> Result<Reserves, DecodeError> {
-    let mut r = Reserves {
+    let reserves = Reserves {
         netuid,
-        tao: Rao::new(0),
-        alpha_in: 0,
-        alpha_out: 0,
-        volume: 0,
+        tao: Rao::new(reserve(md, at, TAO, values)?),
+        alpha_in: reserve(md, at, ALPHA_IN, values)?,
+        alpha_out: reserve(md, at, ALPHA_OUT, values)?,
+        volume: reserve(md, at, VOLUME, values)?,
     };
-    for item in items {
-        let entry = item.entry();
-        match item {
-            Reserve::Volume => r.volume = reserve(md, at, entry, values)?,
-            Reserve::AlphaOut => r.alpha_out = reserve(md, at, entry, values)?,
-            Reserve::Tao | Reserve::TaoProvided => {
-                let sum = r.tao.get().checked_add(reserve(md, at, entry, values)?);
-                r.tao = Rao::new(sum.ok_or_else(|| overflow(at, entry))?);
-            }
-            Reserve::AlphaIn | Reserve::AlphaInProvided => {
-                let sum = r.alpha_in.checked_add(reserve(md, at, entry, values)?);
-                r.alpha_in = sum.ok_or_else(|| overflow(at, entry))?;
-            }
-        }
+    if !provided {
+        return Ok(reserves);
     }
-    Ok(r)
-}
-
-fn overflow(at: BlockRef, entry: &'static str) -> DecodeError {
-    state_error(
-        at,
-        at.spec.executed_by,
-        entry,
-        "reserve sum overflows u64".into(),
-    )
+    let tao = reserve(md, at, TAO_PROVIDED, values)?;
+    let alpha_in = reserve(md, at, ALPHA_IN_PROVIDED, values)?;
+    reserves.add_provided(at, tao, alpha_in)
 }
 
 fn reserve<'a, T: IntoVisitor>(
@@ -249,22 +225,20 @@ fn reserve<'a, T: IntoVisitor>(
     entry: &'static str,
     values: &mut impl Iterator<Item = Option<&'a [u8]>>,
 ) -> Result<T, DecodeError> {
-    let fail = |reason: &str| state_error(at, at.spec.executed_by, entry, reason.into());
-    let bytes = values
-        .next()
-        .ok_or_else(|| fail("the node returned fewer values than keys"))?;
-    decode_value(md, at, PALLET, entry, bytes)?.ok_or_else(|| fail("item is not declared"))
+    let bytes = values.next().ok_or_else(|| {
+        DecodeError::state(
+            at,
+            Decodes::Storage,
+            entry,
+            "the node returned fewer values than keys",
+        )
+    })?;
+    decode_declared(md, at, PALLET, entry, bytes)
 }
 
 fn storage_math_point(at: BlockRef, reserves: &Reserves) -> Result<PricePoint, DecodeError> {
-    let price = storage_price(reserves.tao, reserves.alpha_in).ok_or_else(|| {
-        state_error(
-            at,
-            at.spec.executed_by,
-            "SubnetAlphaIn",
-            "price does not fit u64".into(),
-        )
-    })?;
+    let price = storage_price(reserves.tao, reserves.alpha_in)
+        .ok_or_else(|| DecodeError::state(at, Decodes::Storage, ALPHA_IN, "price overflows u64"))?;
     Ok(reserves.point(price))
 }
 
@@ -295,10 +269,12 @@ async fn all_subnet_prices<S: BlockSource>(
     Ok(all
         .into_iter()
         .map(|(netuid, price)| (NetUid::new(netuid), Rao::new(price)))
-        .filter(|&(netuid, _)| netuid != NetUid::ROOT)
         .collect())
 }
 
+/// Gives each subnet that has reserves its price from `method`.
+///
+/// A price for a netuid with no reserves, such as root, is dropped. Reserves with no price are an error.
 fn pair_prices(
     at: BlockRef,
     method: &'static str,
@@ -310,11 +286,11 @@ fn pair_prices(
         .iter()
         .map(|r| {
             let price = prices.get(&r.netuid).ok_or_else(|| {
-                state_error(
+                DecodeError::state(
                     at,
-                    at.spec.state,
+                    Decodes::RuntimeApi,
                     method,
-                    format!("no price for netuid {}", r.netuid.get()).into(),
+                    format!("no price for netuid {}", r.netuid),
                 )
             })?;
             Ok(r.point(*price))
@@ -325,7 +301,7 @@ fn pair_prices(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bt_domain::{BlockHash, BlockNumber, SpecAt};
+    use bt_domain::{BlockHash, BlockNumber, SpecAt, SpecVersion};
 
     const AT: BlockRef = BlockRef {
         number: BlockNumber::new(7_782_857),
@@ -369,6 +345,22 @@ mod tests {
         let points = pair_prices(AT, PRICE_ALL, &reserves, &prices).unwrap();
         assert_eq!(points.len(), 1);
         assert_eq!(points.first().map(|p| p.netuid.get()), Some(1));
+    }
+
+    #[test]
+    fn provided_reserves_add_to_the_plain_reserves() {
+        let r = reserves(1, 100).add_provided(AT, 5, 3).unwrap();
+        assert_eq!(
+            (r.tao.get(), r.alpha_in, r.alpha_out, r.volume),
+            (105, 10, 8, 9)
+        );
+    }
+
+    #[test]
+    fn a_provided_sum_that_overflows_fails() {
+        let err = reserves(1, u64::MAX).add_provided(AT, 1, 0).unwrap_err();
+        assert_eq!(err.item, TAO_PROVIDED);
+        assert_eq!(err.spec, AT.spec.executed_by);
     }
 
     #[test]
