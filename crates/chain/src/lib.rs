@@ -8,6 +8,7 @@ mod decode;
 mod error;
 mod items;
 mod jobs;
+mod runtime_api;
 mod runtimes;
 mod source;
 pub use error::{ChainError, DecodeError, DecodeKind};

@@ -9,6 +9,9 @@ use std::fmt;
 pub struct NetUid(u16);
 
 impl NetUid {
+    /// The root subnet. It has no pool, so it has no price.
+    pub const ROOT: Self = Self(0);
+
     /// Wraps a subnet id.
     pub const fn new(n: u16) -> Self {
         Self(n)
