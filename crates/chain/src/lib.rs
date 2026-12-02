@@ -3,15 +3,16 @@
 use bt_domain::{BlockNumber, BlockRef, BlockState, SpecVersion, Timestamp};
 use std::future::Future;
 use std::time::Duration;
-use subxt::ext::frame_decode::storage::encode_storage_key;
 
 mod decode;
 mod error;
 mod items;
+mod jobs;
 mod runtimes;
 mod source;
 pub use error::{ChainError, DecodeError, DecodeKind};
 pub use items::{Item, declares};
+pub use jobs::prices::price_source;
 pub use runtimes::{Decodes, Runtimes};
 pub use source::{BlockSource, RuntimeCall, StoragePage, StorageQuery, SubxtSource};
 
@@ -115,26 +116,11 @@ impl<S: BlockSource> Chain<S> {
     /// Reads `Timestamp.Now` at `at`, with the spec whose metadata decoded it.
     pub async fn timestamp(&self, at: BlockRef) -> Result<(Timestamp, SpecVersion), ChainError> {
         let (spec, md) = self.metadata(at, Decodes::Storage).await?;
-        let fail = |reason: Box<dyn std::error::Error + Send + Sync>| DecodeError {
-            kind: DecodeKind::State,
-            block: at.number,
-            spec,
-            item: "Now",
-            reason,
-        };
-
-        let key = encode_storage_key("Timestamp", "Now", (), &*md, md.types())
-            .map_err(|e| fail(Box::new(e)))?;
+        let key = decode::timestamp_key(&md, at, spec)?;
         let page = self.storage(at, StorageQuery::Keys(vec![key])).await?;
-
         let bytes = page.entries.first().and_then(|(_, v)| v.as_deref());
-
-        let ms: u64 = decode::decode_value(&md, at, "Timestamp", "Now", bytes)?
-            .ok_or_else(|| fail("Timestamp.Now is not declared".into()))?;
-        let ms = i64::try_from(ms).map_err(|e| fail(Box::new(e)))?;
-        let ts = chrono::DateTime::from_timestamp_millis(ms)
-            .ok_or_else(|| fail("Timestamp out of range".into()))?;
-        Ok((Timestamp(ts), spec))
+        let ts = decode::decode_timestamp(&md, at, spec, bytes)?;
+        Ok((ts, spec))
     }
 
     /// Reads the state every job records for `at`.

@@ -1,6 +1,6 @@
 //! The rows each job reads from the chain.
 
-use crate::{BlockRef, Timestamp};
+use crate::{BlockRef, PricePoint, PriceSource, Timestamp};
 
 /// The state every job records for a block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -9,4 +9,15 @@ pub struct BlockState {
     pub at: BlockRef,
     /// The block's timestamp.
     pub ts: Timestamp,
+}
+
+/// The `prices` job's rows for one block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Prices {
+    /// The block and its timestamp.
+    pub state: BlockState,
+    /// Where the prices came from.
+    pub source: PriceSource,
+    /// One point per subnet, sorted by netuid. Empty when the block's spec has no reserves.
+    pub points: Vec<PricePoint>,
 }

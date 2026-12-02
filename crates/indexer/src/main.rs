@@ -53,6 +53,15 @@ enum ChainCmd {
         #[arg(long, default_value_t = 90_000)]
         rpc_timeout_ms: u64,
     },
+    /// Print every subnet's price and reserves at a block.
+    Prices {
+        /// The archive node's WebSocket URL.
+        #[arg(long, env = "BT_CHAIN__URLS")]
+        url: String,
+        /// The block number. Omit it to use the finalized head.
+        #[arg(long)]
+        block: Option<BlockNumber>,
+    },
 }
 
 /// Reads block `block`, or the finalized head when `block` is `None`.
@@ -114,6 +123,25 @@ async fn main() -> anyhow::Result<()> {
                 "executed_by={} state={} decoded_with={spec} ts={ts}",
                 at.spec.executed_by, at.spec.state
             )
+        }
+        Cmd::Chain {
+            cmd: ChainCmd::Prices { url, block },
+        } => {
+            let chain = Chain::connect(&url).await?;
+            let at = block_at(&chain, block).await?;
+            let prices = chain.prices(at).await?;
+            println!(
+                "spec={} source={:?} subnets={}",
+                at.spec.state,
+                prices.source,
+                prices.points.len()
+            );
+            for p in &prices.points {
+                println!(
+                    "netuid={} price={} tao_reserve={} alpha_reserve={}",
+                    p.netuid, p.price, p.tao_reserve, p.alpha_reserve
+                );
+            }
         }
     }
     Ok(())
