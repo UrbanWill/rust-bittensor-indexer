@@ -1,6 +1,8 @@
 //! The PostgreSQL store: migrations, the connection pool, and the queries of each job.
 
+mod column;
 mod error;
+mod progress;
 
 pub use error::StoreError;
 

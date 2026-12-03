@@ -752,8 +752,21 @@ dependencies = [
  "anyhow",
  "bt-chain",
  "bt-domain",
+ "bt-ingest",
  "bt-store",
+ "chrono",
  "clap",
+ "tokio",
+]
+
+[[package]]
+name = "bt-ingest"
+version = "0.1.0"
+dependencies = [
+ "bt-chain",
+ "bt-domain",
+ "bt-store",
+ "thiserror 2.0.21",
  "tokio",
 ]
 
@@ -762,6 +775,7 @@ name = "bt-store"
 version = "0.1.0"
 dependencies = [
  "bt-domain",
+ "chrono",
  "sqlx",
  "testcontainers-modules",
  "thiserror 2.0.21",

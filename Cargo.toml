@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/chain", "crates/domain", "crates/indexer", "crates/store"]
+members = ["crates/chain", "crates/domain", "crates/indexer", "crates/ingest", "crates/store"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,6 +10,7 @@ publish = false
 [workspace.dependencies]
 bt-chain = { path = "crates/chain" }
 bt-domain = { path = "crates/domain" }
+bt-ingest = { path = "crates/ingest" }
 bt-store = { path = "crates/store" }
 anyhow = "1.0.104"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }

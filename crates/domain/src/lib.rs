@@ -5,6 +5,7 @@
 mod amount;
 mod block;
 mod disposition;
+mod head;
 mod netuid;
 mod price;
 mod rows;
@@ -13,6 +14,7 @@ mod time;
 pub use amount::Rao;
 pub use block::{BlockHash, BlockNumber, BlockNumberError, BlockRef, SpecAt, SpecVersion};
 pub use disposition::Disposition;
+pub use head::Head;
 pub use netuid::NetUid;
 pub use price::{PricePoint, PriceSource, storage_price};
 pub use rows::{BlockState, Prices};

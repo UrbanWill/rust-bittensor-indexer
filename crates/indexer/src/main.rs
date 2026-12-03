@@ -1,10 +1,15 @@
 //! The `bt-indexer` binary.
 
+mod status;
+
 use bt_chain::{BlockSource, Chain, Decodes, Item, declares};
 use bt_domain::{BlockNumber, BlockRef};
-use bt_store::Store;
+use bt_ingest::track_head;
+use bt_store::{PoolSettings, Store};
 use clap::{Parser, Subcommand};
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::watch;
 
 /// Indexes the Bittensor chain.
 #[derive(Parser)]
@@ -22,6 +27,21 @@ enum Cmd {
     },
     /// Apply the database migrations.
     Migrate {
+        /// The database URL.
+        #[arg(long, env = "BT_DATABASE__URL")]
+        database_url: String,
+    },
+    /// Follow the finalized head until interrupted.
+    Ingest {
+        /// The archive node's WebSocket URL.
+        #[arg(long, env = "BT_CHAIN__URLS")]
+        url: String,
+        /// The database URL.
+        #[arg(long, env = "BT_DATABASE__URL")]
+        database_url: String,
+    },
+    /// Show the finalized head the ingest process recorded.
+    Status {
         /// The database URL.
         #[arg(long, env = "BT_DATABASE__URL")]
         database_url: String,
@@ -82,6 +102,20 @@ async fn block_at<S: BlockSource>(
     };
 
     Ok(at)
+}
+
+/// Tracks the head until a node or database call fails, or the process gets Ctrl-C.
+async fn ingest(url: &str, database_url: &str) -> anyhow::Result<()> {
+    let store = Store::connect(database_url, PoolSettings::ingest()).await?;
+    store.check_version().await?;
+    let chain = Arc::new(Chain::connect(url).await?);
+    let (tx, _rx) = watch::channel(None);
+    tokio::select! {
+        tracked = track_head(chain, store, tx) => tracked?,
+        interrupted = tokio::signal::ctrl_c() => interrupted?,
+    }
+
+    Ok(())
 }
 
 #[tokio::main]
@@ -158,6 +192,12 @@ async fn main() -> anyhow::Result<()> {
             for name in &report.applied {
                 println!("applied {name}");
             }
+        }
+        Cmd::Ingest { url, database_url } => ingest(&url, &database_url).await?,
+        Cmd::Status { database_url } => {
+            let store = Store::connect(&database_url, PoolSettings::ingest()).await?;
+            let head = store.chain_head().await?;
+            println!("{}", status::format_status(head, chrono::Utc::now()));
         }
     }
     Ok(())

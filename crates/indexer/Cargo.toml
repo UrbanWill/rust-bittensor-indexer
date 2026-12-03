@@ -8,7 +8,9 @@ publish.workspace = true
 anyhow.workspace = true
 bt-chain.workspace = true
 bt-domain.workspace = true
+bt-ingest.workspace = true
 bt-store.workspace = true
+chrono.workspace = true
 clap.workspace = true
 tokio.workspace = true
 
