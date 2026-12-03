@@ -110,8 +110,6 @@ async fn block_at<S: BlockSource>(
     Ok(at)
 }
 
-/// Tracks the head and indexes prices until a node or database call fails, or the process gets
-/// Ctrl-C.
 async fn ingest(url: &str, database_url: &str) -> anyhow::Result<()> {
     let store = Store::connect(database_url, PoolSettings::ingest()).await?;
     store.check_version().await?;
@@ -126,7 +124,6 @@ async fn ingest(url: &str, database_url: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Reads the head and the checkpoints and renders the table.
 async fn status_table(store: &Store) -> anyhow::Result<String> {
     let head = store.chain_head().await?;
     let checkpoints = store.checkpoints().await?;
@@ -134,7 +131,6 @@ async fn status_table(store: &Store) -> anyhow::Result<String> {
     Ok(status::render(&checkpoints, head, chrono::Utc::now()))
 }
 
-/// Prints the table once, or with `watch` every `WATCH_EVERY` until Ctrl-C.
 async fn status(database_url: &str, watch: bool) -> anyhow::Result<()> {
     let store = Store::connect(database_url, PoolSettings::ingest()).await?;
     if !watch {

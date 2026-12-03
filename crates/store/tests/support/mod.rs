@@ -10,7 +10,6 @@ use testcontainers_modules::testcontainers::runners::AsyncRunner;
 use testcontainers_modules::testcontainers::{ContainerAsync, ImageExt};
 use tokio::sync::{Mutex, OnceCell};
 
-/// The image of `deploy/compose.yaml`, without its digest.
 pub const IMAGE: &str = "timescale/timescaledb";
 pub const TAG: &str = "2.31.0-pg17";
 
@@ -18,7 +17,6 @@ const TEMPLATE: &str = "bt_template";
 
 struct Server {
     port: u16,
-    /// Held so the container is never dropped, and so never removed when the test binary exits.
     _container: ContainerAsync<Postgres>,
 }
 
@@ -27,7 +25,6 @@ static NEXT_DATABASE: AtomicU32 = AtomicU32::new(0);
 /// Two clones of one template at once fail with SQLSTATE 55006.
 static CLONE: Mutex<()> = Mutex::const_new(());
 
-/// A migrated database for this test, and its URL.
 pub async fn migrated() -> (Store, String) {
     let url = clone_of(TEMPLATE).await;
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -35,7 +32,6 @@ pub async fn migrated() -> (Store, String) {
     (store, url)
 }
 
-/// The URL of a database with no tables and no extensions, for this test.
 pub async fn empty() -> String {
     clone_of("template0").await
 }

@@ -21,7 +21,6 @@ use tokio::time::timeout;
 
 const WORKER: &str = "test";
 
-/// Serves a block for any number, and nothing else.
 struct AnyBlock;
 
 impl BlockSource for AnyBlock {
@@ -49,7 +48,6 @@ impl BlockSource for AnyBlock {
     }
 }
 
-/// Block `n` is 12 s after block `n - 1`.
 fn block_ts(n: BlockNumber) -> Timestamp {
     Timestamp(
         Utc.timestamp_opt(1_700_000_000 + 12 * i64::from(n.get()), 0)
@@ -57,7 +55,6 @@ fn block_ts(n: BlockNumber) -> Timestamp {
     )
 }
 
-/// Records each block it reads and writes no rows. Its write fails at `fail_at`.
 struct Recorder {
     schedule: Schedule,
     fail_at: Option<BlockNumber>,
@@ -131,9 +128,6 @@ fn head(n: u32) -> Option<Head> {
     })
 }
 
-/// Runs the loop while the head moves through `heads`, sending each head once the one before it
-/// is committed. After the last head the sender is dropped, so the loop returns once it has caught
-/// up. `Err(Elapsed)` when that takes more than 10 s.
 async fn run(
     job: Recorder,
     store: &Store,
@@ -159,7 +153,6 @@ async fn run(
     Ok(ran)
 }
 
-/// Waits until the job's checkpoint reaches `n`.
 async fn committed(store: &Store, n: u32) {
     while !store
         .checkpoint(WORKER)

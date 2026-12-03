@@ -3,11 +3,10 @@
 use bt_domain::Disposition;
 use sqlx::migrate::MigrateError;
 
-/// SQLSTATEs that mean the statement may succeed if tried again.
 const RETRY_SQLSTATES: [&str; 6] = [
     "40001", // serialization failure
     "40P01", // deadlock
-    "57014", // statement timeout
+    "57014", // query canceled
     "57P01", // admin shutdown
     "57P02", // crash shutdown
     "57P03", // cannot connect now
@@ -45,7 +44,6 @@ impl From<sqlx::Error> for StoreError {
 }
 
 impl From<MigrateError> for StoreError {
-    /// A migration that failed to run is a database error. Every other failure is a version mismatch.
     fn from(err: MigrateError) -> Self {
         match err {
             MigrateError::Execute(err) | MigrateError::ExecuteMigration(err, _) => err.into(),
@@ -64,7 +62,6 @@ impl StoreError {
     }
 }
 
-/// `sqlx::Error` is `#[non_exhaustive]` and SQLSTATEs are strings, so this match needs a wildcard arm.
 fn db_disposition(err: &sqlx::Error) -> Disposition {
     match err {
         sqlx::Error::PoolTimedOut | sqlx::Error::Io(_) => Disposition::Retry,

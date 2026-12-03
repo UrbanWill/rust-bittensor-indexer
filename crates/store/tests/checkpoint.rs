@@ -49,7 +49,6 @@ fn prices(number: u32, secs: i64) -> Prices {
     }
 }
 
-/// The columns a commit writes, without `updated_at`, which the server sets.
 fn committed(cp: &Checkpoint) -> (Mode, u32, u32, Timestamp, u32, f32) {
     (
         cp.mode,

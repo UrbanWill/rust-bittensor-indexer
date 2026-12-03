@@ -39,7 +39,6 @@ pub async fn insert_prices(tx: &mut PgTransaction<'_>, batch: &[Prices]) -> Resu
     Ok(())
 }
 
-/// One array per column, in table order.
 struct PriceCols {
     ts: Vec<DateTime<Utc>>,
     block_number: Vec<i32>,
@@ -51,8 +50,7 @@ struct PriceCols {
     lifetime_volume: Vec<BigDecimal>,
 }
 
-/// The only place the arrays are built. `UNNEST` pads a short array with NULL instead of failing,
-/// so the lengths are checked here.
+/// `UNNEST` pads a short array with NULL instead of failing.
 fn columns(batch: &[Prices]) -> Result<PriceCols, StoreError> {
     let mut cols = PriceCols {
         ts: Vec::new(),

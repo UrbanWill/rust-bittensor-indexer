@@ -17,7 +17,6 @@ pub async fn run_live<J: Job, S: BlockSource>(
     store: Store,
     mut heads: watch::Receiver<Option<Head>>,
 ) -> Result<(), RunnerError> {
-    // A head published before this call counts as new.
     heads.mark_changed();
     let Some(mut head) = next_head(&mut heads).await else {
         return Ok(());
@@ -38,8 +37,6 @@ pub async fn run_live<J: Job, S: BlockSource>(
     }
 }
 
-/// Reads block `n`, then commits its rows and the checkpoint in one transaction. No node call
-/// happens while the transaction is open, and an early return rolls it back.
 async fn index_block<J: Job, S: BlockSource>(
     job: &J,
     chain: &Chain<S>,
@@ -66,7 +63,6 @@ async fn index_block<J: Job, S: BlockSource>(
     Ok(())
 }
 
-/// Waits for a head this receiver has not seen. `None` once the sender is gone.
 async fn next_head(heads: &mut watch::Receiver<Option<Head>>) -> Option<BlockNumber> {
     loop {
         heads.changed().await.ok()?;

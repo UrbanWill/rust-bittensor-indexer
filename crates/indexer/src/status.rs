@@ -18,8 +18,6 @@ const GAP: &str = "  ";
 const NO_HEAD: &str = "no chain head yet, start `bt-indexer ingest`";
 const NONE: &str = "-";
 
-/// The table of every job, or the reason there is none without a head. A job whose worker the
-/// schedule table lacks has no lag, percent done, or ETA, so those cells print `-`.
 pub fn render(checkpoints: &[Checkpoint], head: Option<Head>, now: DateTime<Utc>) -> String {
     let Some(head) = head else {
         return NO_HEAD.to_owned();
@@ -81,7 +79,6 @@ fn table(rows: &[[String; 9]]) -> String {
         .join("\n")
 }
 
-/// `9491343` as `9,491,343`.
 fn thousands(n: u32) -> String {
     let digits = n.to_string();
     let len = digits.len();
@@ -95,7 +92,6 @@ fn thousands(n: u32) -> String {
     out
 }
 
-/// A span of seconds as its two largest units: `45s`, `31m28s`, `2h05m`, `3d04h`.
 fn compact(secs: u64) -> String {
     let (minutes, s) = (secs / 60, secs % 60);
     let (hours, m) = (minutes / 60, minutes % 60);
@@ -108,8 +104,6 @@ fn compact(secs: u64) -> String {
     }
 }
 
-/// How long before `now` something happened, in its largest unit: `4s ago`, `9m ago`, `3h ago`,
-/// `2d ago`. A time ahead of `now` reads as `0s ago`.
 fn age(now: DateTime<Utc>, then: DateTime<Utc>) -> String {
     let secs = u64::try_from(now.signed_duration_since(then).num_seconds()).unwrap_or(0);
     let (value, unit) = match secs {

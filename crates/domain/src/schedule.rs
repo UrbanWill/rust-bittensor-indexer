@@ -26,8 +26,7 @@ impl Schedule {
 /// The `prices` job: every block.
 pub const PRICES: (&str, Schedule) = ("prices", Schedule::EveryBlock);
 
-/// Every job's name and schedule. A job takes its name and schedule from its constant here, so
-/// the table cannot lack one.
+/// Every job's name and schedule.
 pub fn schedules() -> Vec<(&'static str, Schedule)> {
     vec![PRICES]
 }

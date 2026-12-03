@@ -36,7 +36,6 @@ fn block(number: u32, ts: DateTime<Utc>, points: Vec<PricePoint>) -> Prices {
     }
 }
 
-/// Every field gets its own value, so a column written under another name changes a read-back.
 fn point(netuid: u16, n: u64, lifetime_volume: u128) -> PricePoint {
     PricePoint {
         netuid: NetUid::new(netuid),

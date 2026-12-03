@@ -16,7 +16,6 @@ use sqlx::{Connection, PgConnection, PgPool, PgTransaction};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-/// The migrations of `crates/store/migrations`, embedded when the crate is built.
 static MIGRATOR: Migrator = sqlx::migrate!();
 
 /// How a pool connects and how long its calls may run.
@@ -126,8 +125,6 @@ async fn applied_versions(conn: &mut PgConnection) -> Result<BTreeSet<i64>, Stor
     Ok(applied.iter().map(|a| a.version).collect())
 }
 
-/// The applied rows, or none when the database has no migrations table. `ensure_migrations_table`
-/// would create it, and a check must not write.
 async fn applied(conn: &mut PgConnection) -> Result<Vec<AppliedMigration>, StoreError> {
     let has_table: bool = sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations') IS NOT NULL")
         .fetch_one(&mut *conn)
@@ -139,7 +136,6 @@ async fn applied(conn: &mut PgConnection) -> Result<Vec<AppliedMigration>, Store
     Ok(conn.list_applied_migrations().await?)
 }
 
-/// Compares the applied rows with the embedded migrations. Names the first difference.
 fn verify(applied: &[AppliedMigration]) -> Result<(), MigrateError> {
     for row in applied {
         match MIGRATOR.iter().find(|m| m.version == row.version) {
@@ -160,7 +156,7 @@ fn verify(applied: &[AppliedMigration]) -> Result<(), MigrateError> {
     }
 }
 
-/// The file stem of a migration. sqlx stores the description with spaces, such as `pipeline state`.
+/// sqlx stores the description with spaces, such as `pipeline state`.
 fn name(m: &Migration) -> String {
     format!("{:04}_{}", m.version, m.description.replace(' ', "_"))
 }

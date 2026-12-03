@@ -116,8 +116,6 @@ struct CheckpointRow {
 impl TryFrom<CheckpointRow> for Checkpoint {
     type Error = StoreError;
 
-    /// The column's `CHECK` admits only the two modes, so an unknown one is a decode failure,
-    /// as sqlx reports for any column it cannot read.
     fn try_from(row: CheckpointRow) -> Result<Self, StoreError> {
         let mode = row
             .mode
