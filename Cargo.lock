@@ -774,6 +774,7 @@ dependencies = [
 name = "bt-store"
 version = "0.1.0"
 dependencies = [
+ "bigdecimal",
  "bt-domain",
  "chrono",
  "sqlx",

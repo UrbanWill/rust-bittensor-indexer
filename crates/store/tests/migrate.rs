@@ -6,6 +6,7 @@ use bt_domain::Disposition;
 use bt_store::{MigrateReport, PoolSettings, Store, StoreError};
 use sqlx::migrate::MigrateError;
 use sqlx::{Connection, PgConnection};
+use std::time::Duration;
 
 #[tokio::test]
 async fn migrate_applies_once_then_reports_up_to_date() {
@@ -17,7 +18,10 @@ async fn migrate_applies_once_then_reports_up_to_date() {
     assert_eq!(
         first,
         MigrateReport {
-            applied: vec!["0001_pipeline_state".to_owned()]
+            applied: vec![
+                "0001_pipeline_state".to_owned(),
+                "0002_subnet_price".to_owned()
+            ]
         }
     );
     assert_eq!(second, MigrateReport { applied: vec![] });
@@ -39,6 +43,39 @@ async fn migrate_creates_the_pipeline_tables() {
     .unwrap();
 
     assert_eq!(tables, ["chain_head", "checkpoint", "runtime_version"]);
+}
+
+#[tokio::test]
+async fn migrate_makes_subnet_price_a_hypertable() {
+    let url = support::empty().await;
+    Store::migrate(&url).await.unwrap();
+
+    let mut conn = PgConnection::connect(&url).await.unwrap();
+    let hypertables: Vec<String> =
+        sqlx::query_scalar("SELECT hypertable_name::text FROM timescaledb_information.hypertables")
+            .fetch_all(&mut conn)
+            .await
+            .unwrap();
+
+    assert_eq!(hypertables, ["subnet_price"]);
+}
+
+#[tokio::test]
+async fn connect_sets_the_statement_timeout_on_every_connection() {
+    let url = support::empty().await;
+    let settings = PoolSettings {
+        statement_timeout: Duration::from_millis(1500),
+        ..PoolSettings::ingest()
+    };
+    let store = Store::connect(&url, settings).await.unwrap();
+    let mut tx = store.begin().await.unwrap();
+
+    let timeout: String = sqlx::query_scalar("SHOW statement_timeout")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+
+    assert_eq!(timeout, "1500ms");
 }
 
 #[tokio::test]
@@ -73,7 +110,7 @@ async fn check_version_reports_a_database_ahead_of_the_binary() {
     execute(
         &url,
         "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \
-         VALUES (2, 'from the future', TRUE, '\\x00', 0)",
+         VALUES (3, 'from the future', TRUE, '\\x00', 0)",
     )
     .await
     .unwrap();
@@ -82,7 +119,7 @@ async fn check_version_reports_a_database_ahead_of_the_binary() {
 
     assert!(matches!(
         err,
-        StoreError::Version(MigrateError::VersionMissing(2))
+        StoreError::Version(MigrateError::VersionMissing(3))
     ));
 }
 

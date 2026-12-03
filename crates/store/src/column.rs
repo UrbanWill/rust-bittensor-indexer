@@ -1,4 +1,4 @@
-//! Block numbers in `INTEGER` columns.
+//! Values in `INTEGER` and `BIGINT` columns.
 
 use crate::StoreError;
 use bt_domain::BlockNumber;
@@ -22,4 +22,12 @@ pub(crate) fn block_from_column(
             column,
             value: i128::from(value),
         })
+}
+
+/// The `BIGINT` value of an amount. `column` names the column for the error.
+pub(crate) fn amount_to_column(column: &'static str, n: u64) -> Result<i64, StoreError> {
+    i64::try_from(n).map_err(|_| StoreError::Overflow {
+        column,
+        value: i128::from(n),
+    })
 }

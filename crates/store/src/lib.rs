@@ -2,13 +2,15 @@
 
 mod column;
 mod error;
+mod prices;
 mod progress;
 
 pub use error::StoreError;
+pub use prices::insert_prices;
 
 use sqlx::migrate::{AppliedMigration, Migrate, MigrateError, Migration, Migrator};
 use sqlx::postgres::PgPoolOptions;
-use sqlx::{Connection, PgConnection, PgPool};
+use sqlx::{Connection, PgConnection, PgPool, PgTransaction};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -72,6 +74,11 @@ impl Store {
             .await?;
 
         Ok(Store { pool })
+    }
+
+    /// Begins a transaction. Dropping it without `commit` rolls it back.
+    pub async fn begin(&self) -> Result<PgTransaction<'static>, StoreError> {
+        Ok(self.pool.begin().await?)
     }
 
     /// Applies the embedded migrations on one connection, not a pool.

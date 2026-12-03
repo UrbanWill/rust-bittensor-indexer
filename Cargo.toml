@@ -13,6 +13,7 @@ bt-domain = { path = "crates/domain" }
 bt-ingest = { path = "crates/ingest" }
 bt-store = { path = "crates/store" }
 anyhow = "1.0.104"
+bigdecimal = "0.4.11"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 clap = { version = "4.6.7", features = ["derive", "env"] }
 serde = { version = "1.0.229", features = ["derive"] }

@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO subnet_price (ts, block_number, netuid, price, tao_reserve, alpha_reserve, alpha_out, lifetime_volume) SELECT * FROM UNNEST( $1::timestamptz[], $2::integer[], $3::integer[], $4::bigint[], $5::bigint[], $6::bigint[], $7::bigint[], $8::numeric[]) ON CONFLICT (netuid, ts) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TimestamptzArray",
+        "Int4Array",
+        "Int4Array",
+        "Int8Array",
+        "Int8Array",
+        "Int8Array",
+        "Int8Array",
+        "NumericArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f17ce02bf59946841899bc9370683c0139db8e81f8eec2741b9bc747a68b468e"
+}
