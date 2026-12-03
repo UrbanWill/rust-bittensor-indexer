@@ -53,7 +53,11 @@ async fn clone_of(template: &str) -> String {
 }
 
 async fn start() -> Server {
-    let name = format!("bt-test-{}", env!("CARGO_CRATE_NAME"));
+    let name = format!(
+        "bt-test-{}-{}",
+        env!("CARGO_PKG_NAME"),
+        env!("CARGO_CRATE_NAME")
+    );
     Command::new("docker")
         .args(["rm", "--force", &name])
         .output()
