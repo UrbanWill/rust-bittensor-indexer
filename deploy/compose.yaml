@@ -1,0 +1,15 @@
+name: bt-indexer
+services:
+  db:
+    image: timescale/timescaledb:2.31.0-pg17@sha256:b56a3f51991df1f79d0c1a0841cad5c5fa8058fdd6a3ee6886394a6d4c174538
+    environment:
+      POSTGRES_USER: bt
+      POSTGRES_PASSWORD: bt
+      POSTGRES_DB: bt
+    ports:
+      - "127.0.0.1:55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U bt -d bt"]
+      interval: 1s
+      timeout: 2s
+      retries: 60

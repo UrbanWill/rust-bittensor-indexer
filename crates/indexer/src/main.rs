@@ -2,6 +2,7 @@
 
 use bt_chain::{BlockSource, Chain, Decodes, Item, declares};
 use bt_domain::{BlockNumber, BlockRef};
+use bt_store::Store;
 use clap::{Parser, Subcommand};
 use std::time::Duration;
 
@@ -18,6 +19,12 @@ enum Cmd {
     Chain {
         #[command(subcommand)]
         cmd: ChainCmd,
+    },
+    /// Apply the database migrations.
+    Migrate {
+        /// The database URL.
+        #[arg(long, env = "BT_DATABASE__URL")]
+        database_url: String,
     },
 }
 
@@ -141,6 +148,15 @@ async fn main() -> anyhow::Result<()> {
                     "netuid={} price={} tao_reserve={} alpha_reserve={}",
                     p.netuid, p.price, p.tao_reserve, p.alpha_reserve
                 );
+            }
+        }
+        Cmd::Migrate { database_url } => {
+            let report = Store::migrate(&database_url).await?;
+            if report.applied.is_empty() {
+                println!("database is up to date");
+            }
+            for name in &report.applied {
+                println!("applied {name}");
             }
         }
     }
