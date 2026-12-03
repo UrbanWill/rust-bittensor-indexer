@@ -31,6 +31,13 @@ pub fn schedules() -> Vec<(&'static str, Schedule)> {
     vec![PRICES]
 }
 
+/// The schedule of the job named `worker`. `None` for a name the table lacks.
+pub fn schedule_of(worker: &str) -> Option<Schedule> {
+    schedules()
+        .into_iter()
+        .find_map(|(name, schedule)| (name == worker).then_some(schedule))
+}
+
 /// The newest block at or below `head` that `schedule` selects.
 pub fn newest_scheduled(schedule: Schedule, head: BlockNumber) -> BlockNumber {
     match schedule {
@@ -92,6 +99,12 @@ mod tests {
                 assert!(schedule.selects(newest_scheduled(schedule, head)));
             }
         }
+    }
+
+    #[test]
+    fn schedule_of_finds_a_job_by_its_worker_name() {
+        assert_eq!(schedule_of("prices"), Some(Schedule::EveryBlock));
+        assert_eq!(schedule_of("newer-job"), None);
     }
 
     #[test]

@@ -7,12 +7,9 @@ use bt_domain::{BlockNumber, BlockRef};
 use bt_ingest::{PricesJob, run_live, track_head};
 use bt_store::{PoolSettings, Store};
 use clap::{Parser, Subcommand};
-use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
-
-const WATCH_EVERY: Duration = Duration::from_secs(2);
 
 /// Indexes the Bittensor chain.
 #[derive(Parser)]
@@ -124,37 +121,6 @@ async fn ingest(url: &str, database_url: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn status_table(store: &Store) -> anyhow::Result<String> {
-    let head = store.chain_head().await?;
-    let checkpoints = store.checkpoints().await?;
-
-    Ok(status::render(&checkpoints, head, chrono::Utc::now()))
-}
-
-async fn status(database_url: &str, watch: bool) -> anyhow::Result<()> {
-    let store = Store::connect(database_url, PoolSettings::ingest()).await?;
-    if !watch {
-        println!("{}", status_table(&store).await?);
-        return Ok(());
-    }
-
-    let mut ticks = tokio::time::interval(WATCH_EVERY);
-    let mut interrupted = pin!(tokio::signal::ctrl_c());
-    let mut first = true;
-    loop {
-        tokio::select! {
-            _ = ticks.tick() => {
-                if !first {
-                    println!();
-                }
-                first = false;
-                println!("{}", status_table(&store).await?);
-            }
-            result = &mut interrupted => return Ok(result?),
-        }
-    }
-}
-
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     match Cli::parse().cmd {
@@ -234,7 +200,7 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Status {
             database_url,
             watch,
-        } => status(&database_url, watch).await?,
+        } => status::run(&database_url, watch).await?,
     }
     Ok(())
 }

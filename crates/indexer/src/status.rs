@@ -1,9 +1,14 @@
-//! The `status` table.
+//! The `status` subcommand.
 
-use bt_domain::{BlockNumber, Checkpoint, Head, progress, schedules};
+use bt_domain::{BlockNumber, Checkpoint, Head, progress, schedule_of};
+use bt_store::{PoolSettings, Store};
 use chrono::{DateTime, Utc};
+use std::pin::pin;
+use std::time::Duration;
 
-const HEADER: [&str; 9] = [
+const WATCH_EVERY: Duration = Duration::from_secs(2);
+const COLUMNS: usize = 9;
+const HEADER: [&str; COLUMNS] = [
     "WORKER",
     "MODE",
     "BLOCK",
@@ -18,28 +23,62 @@ const GAP: &str = "  ";
 const NO_HEAD: &str = "no chain head yet, start `bt-indexer ingest`";
 const NONE: &str = "-";
 
-pub fn render(checkpoints: &[Checkpoint], head: Option<Head>, now: DateTime<Utc>) -> String {
+type Row = [String; COLUMNS];
+
+/// Prints the status from the database alone. With `watch`, prints it again every `WATCH_EVERY`
+/// until Ctrl-C.
+pub async fn run(database_url: &str, watch: bool) -> anyhow::Result<()> {
+    let settings = PoolSettings {
+        max_connections: 1,
+        ..PoolSettings::ingest()
+    };
+    let store = Store::connect(database_url, settings).await?;
+    store.check_version().await?;
+    let mut interrupted = pin!(tokio::signal::ctrl_c());
+    loop {
+        let head = store.chain_head().await?;
+        let checkpoints = store.checkpoints().await?;
+        println!("{}", render(&checkpoints, head, Utc::now()));
+        if !watch {
+            return Ok(());
+        }
+        tokio::select! {
+            () = tokio::time::sleep(WATCH_EVERY) => println!(),
+            interrupted = &mut interrupted => return Ok(interrupted?),
+        }
+    }
+}
+
+/// The head with its age, then one row per job. The head line shows a tracker that has stopped,
+/// which the rows alone cannot.
+fn render(checkpoints: &[Checkpoint], head: Option<Head>, now: DateTime<Utc>) -> String {
     let Some(head) = head else {
         return NO_HEAD.to_owned();
     };
-    let rows: Vec<[String; 9]> = checkpoints
+    let rows: Vec<Row> = checkpoints
         .iter()
         .map(|cp| row(cp, head.number, now))
         .collect();
 
-    table(&rows)
+    format!(
+        "HEAD {} finalized {}\n{}",
+        thousands(head.number.get()),
+        age(now, head.ts.0),
+        table(&rows)
+    )
 }
 
-fn row(cp: &Checkpoint, head: BlockNumber, now: DateTime<Utc>) -> [String; 9] {
-    let schedule = schedules()
-        .into_iter()
-        .find_map(|(name, schedule)| (name == cp.worker).then_some(schedule));
-    let measured = schedule.map(|schedule| progress(cp, schedule, head));
-    let lag = measured.map_or_else(|| NONE.to_owned(), |p| thousands(p.lag));
-    let done = measured.map_or_else(|| NONE.to_owned(), |p| format!("{:.1}%", p.percent_done));
-    let eta = measured
-        .and_then(|p| p.eta_secs())
-        .map_or_else(|| NONE.to_owned(), compact);
+/// A job whose worker the schedule table lacks has no lag, percent done, or ETA.
+fn row(cp: &Checkpoint, head: BlockNumber, now: DateTime<Utc>) -> Row {
+    let measured = schedule_of(&cp.worker).map(|schedule| progress(cp, schedule, head));
+    let [lag, done, eta] = match measured {
+        Some(p) => [
+            thousands(p.lag),
+            format!("{:.1}%", p.percent_done),
+            p.eta_secs().map_or_else(|| NONE.to_owned(), compact),
+        ],
+        None => [NONE; 3].map(str::to_owned),
+    };
 
     [
         cp.worker.clone(),
@@ -54,11 +93,11 @@ fn row(cp: &Checkpoint, head: BlockNumber, now: DateTime<Utc>) -> [String; 9] {
     ]
 }
 
-fn table(rows: &[[String; 9]]) -> String {
+fn table(rows: &[Row]) -> String {
     let header = HEADER.map(str::to_owned);
     let widths = std::iter::once(&header)
         .chain(rows)
-        .fold([0; 9], |mut widths, row| {
+        .fold([0; COLUMNS], |mut widths, row| {
             for (width, cell) in widths.iter_mut().zip(row) {
                 *width = (*width).max(cell.chars().count());
             }
@@ -130,7 +169,7 @@ mod tests {
     fn head(number: u32) -> Head {
         Head {
             number: BlockNumber::new(number),
-            ts: Timestamp(now()),
+            ts: Timestamp(now() - Duration::seconds(34)),
         }
     }
 
@@ -172,6 +211,7 @@ mod tests {
         assert_eq!(
             table,
             [
+                "HEAD 9,491,345 finalized 34s ago",
                 "WORKER     MODE      BLOCK      HEAD       LAG  DONE    RATE    ETA  COMMITTED",
                 "prices     live      9,491,343  9,491,345  2    100.0%  0.1/s   -    4s ago",
                 "newer-job  backfill  9,450,000  9,491,345  -    -       21.9/s  -    9m ago",
@@ -195,6 +235,7 @@ mod tests {
         assert_eq!(
             table,
             [
+                "HEAD 9,491,345 finalized 34s ago",
                 "WORKER  MODE      BLOCK      HEAD       LAG     DONE   RATE    ETA     COMMITTED",
                 "prices  backfill  9,450,000  9,491,345  41,345  82.1%  21.9/s  31m28s  1s ago",
             ]
@@ -203,10 +244,14 @@ mod tests {
     }
 
     #[test]
-    fn renders_only_the_header_when_no_job_has_a_checkpoint() {
+    fn renders_the_head_and_the_header_when_no_job_has_a_checkpoint() {
         assert_eq!(
             render(&[], Some(head(9_491_345)), now()),
-            "WORKER  MODE  BLOCK  HEAD  LAG  DONE  RATE  ETA  COMMITTED"
+            [
+                "HEAD 9,491,345 finalized 34s ago",
+                "WORKER  MODE  BLOCK  HEAD  LAG  DONE  RATE  ETA  COMMITTED",
+            ]
+            .join("\n")
         );
     }
 

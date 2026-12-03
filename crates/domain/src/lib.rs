@@ -21,5 +21,5 @@ pub use netuid::NetUid;
 pub use price::{PricePoint, PriceSource, storage_price};
 pub use progress::{Checkpoint, Mode, Progress, UnknownMode, progress};
 pub use rows::{BlockState, Prices};
-pub use schedule::{History, PRICES, Schedule, newest_scheduled, schedules};
+pub use schedule::{History, PRICES, Schedule, newest_scheduled, schedule_of, schedules};
 pub use time::Timestamp;
