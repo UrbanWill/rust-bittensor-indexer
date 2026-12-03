@@ -13,7 +13,7 @@ use subxt::error::{
 use subxt::rpcs::Error as RpcsError;
 use subxt::rpcs::{LegacyRpcMethods, RpcClient};
 
-use crate::{ChainError, DecodeError, DecodeKind};
+use crate::{ChainError, DecodeError, DecodeKind, Decodes};
 
 /// Serves raw block data. `Chain` decodes what it returns.
 pub trait BlockSource: Send + Sync + 'static {
@@ -62,6 +62,32 @@ pub enum StorageQuery {
 pub struct StoragePage {
     /// Each key with its value. `None` means the node holds no value for the key.
     pub entries: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+}
+
+impl StoragePage {
+    pub(crate) fn values(&self) -> Values<'_> {
+        Values(self.entries.iter())
+    }
+}
+
+pub(crate) struct Values<'a>(std::slice::Iter<'a, (Vec<u8>, Option<Vec<u8>>)>);
+
+impl<'a> Values<'a> {
+    pub(crate) fn next(
+        &mut self,
+        at: BlockRef,
+        entry: &'static str,
+    ) -> Result<Option<&'a [u8]>, DecodeError> {
+        let (_, value) = self.0.next().ok_or_else(|| {
+            DecodeError::state(
+                at,
+                Decodes::Storage,
+                entry,
+                "the node returned fewer values than keys",
+            )
+        })?;
+        Ok(value.as_deref())
+    }
 }
 
 /// A runtime API call, as subxt's `{trait}_{method}` name and SCALE-encoded arguments.
@@ -352,6 +378,26 @@ mod tests {
 
     fn rpc(e: RpcsError) -> subxt::Error {
         subxt::Error::OtherRpcClientError(e)
+    }
+
+    #[test]
+    fn a_page_with_fewer_values_than_keys_fails() {
+        let at = BlockRef {
+            number: AT,
+            hash: BlockHash([0; 32]),
+            spec: SpecAt {
+                executed_by: SPEC,
+                state: SPEC,
+            },
+        };
+        let page = StoragePage {
+            entries: vec![(vec![1], None)],
+        };
+        let mut values = page.values();
+        assert_eq!(values.next(at, "SubnetTAO").unwrap(), None);
+        let err = values.next(at, "SubnetAlphaIn").unwrap_err();
+        assert_eq!(err.item, "SubnetAlphaIn");
+        assert_eq!(err.block, AT);
     }
 
     #[test]

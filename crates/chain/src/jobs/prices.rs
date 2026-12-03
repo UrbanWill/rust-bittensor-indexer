@@ -12,6 +12,7 @@ use subxt::ext::scale_decode::IntoVisitor;
 
 use crate::decode::{decode_declared, decode_timestamp, timestamp_key};
 use crate::runtime_api::{decode_call, encode_call};
+use crate::source::Values;
 use crate::{BlockSource, Chain, ChainError, DecodeError, Decodes, Item, StorageQuery, declares};
 
 const PALLET: &str = "SubtensorModule";
@@ -23,7 +24,14 @@ const VOLUME: &str = "SubnetVolume";
 const TAO_PROVIDED: &str = "SubnetTaoProvided";
 const ALPHA_IN_PROVIDED: &str = "SubnetAlphaInProvided";
 const BASE: [&str; 4] = [TAO, ALPHA_IN, ALPHA_OUT, VOLUME];
-const PROVIDED: [&str; 2] = [TAO_PROVIDED, ALPHA_IN_PROVIDED];
+const WITH_PROVIDED: [&str; 6] = [
+    TAO,
+    ALPHA_IN,
+    ALPHA_OUT,
+    VOLUME,
+    TAO_PROVIDED,
+    ALPHA_IN_PROVIDED,
+];
 
 /// The node rejects a `state_getKeysPaged` count above 1000.
 const PAGE: u16 = 1000;
@@ -55,14 +63,14 @@ struct Reserves {
 }
 
 impl Reserves {
-    fn add_provided(self, at: BlockRef, tao: u64, alpha_in: u64) -> Result<Self, DecodeError> {
+    fn add_provided(self, at: BlockRef, tao: Rao, alpha_in: u64) -> Result<Self, DecodeError> {
         let sum = |plain: u64, provided: u64, entry: &'static str| {
             plain.checked_add(provided).ok_or_else(|| {
                 DecodeError::state(at, Decodes::Storage, entry, "reserve sum overflows u64")
             })
         };
         Ok(Self {
-            tao: Rao::new(sum(self.tao.get(), tao, TAO_PROVIDED)?),
+            tao: Rao::new(sum(self.tao.get(), tao.get(), TAO_PROVIDED)?),
             alpha_in: sum(self.alpha_in, alpha_in, ALPHA_IN_PROVIDED)?,
             ..self
         })
@@ -80,10 +88,19 @@ impl Reserves {
     }
 }
 
-/// The reserve items of one subnet, in the order `read_reserves` decodes them.
-fn reserve_items(provided: bool) -> impl Iterator<Item = &'static str> {
-    BASE.into_iter()
-        .chain(PROVIDED.into_iter().filter(move |_| provided))
+fn reserve_items(md: &Metadata) -> &'static [&'static str] {
+    let declared = |items: &[&'static str]| {
+        items
+            .iter()
+            .all(|&entry| declares(md, Item::Storage(PALLET, entry)))
+    };
+    if declared(&WITH_PROVIDED) {
+        &WITH_PROVIDED
+    } else if declared(&BASE) {
+        &BASE
+    } else {
+        &[]
+    }
 }
 
 impl<S: BlockSource> Chain<S> {
@@ -121,21 +138,16 @@ impl<S: BlockSource> Chain<S> {
     /// An executing spec that does not declare the reserve items gives no reserves, never zeros (D6).
     async fn reserves(&self, at: BlockRef) -> Result<(Timestamp, Vec<Reserves>), ChainError> {
         let (_, md) = self.metadata(at, Decodes::Storage).await?;
-        let declared = |items: &[&'static str]| {
-            items
-                .iter()
-                .all(|&entry| declares(&md, Item::Storage(PALLET, entry)))
-        };
-        let provided = declared(&PROVIDED);
-        let netuids = if declared(&BASE) {
-            self.netuids(at, &md).await?
-        } else {
+        let items = reserve_items(&md);
+        let netuids = if items.is_empty() {
             Vec::new()
+        } else {
+            self.netuids(at, &md).await?
         };
 
         let mut keys = vec![timestamp_key(&md, at)?];
         for netuid in &netuids {
-            for entry in reserve_items(provided) {
+            for &entry in items {
                 keys.push(
                     encode_storage_key(PALLET, entry, (netuid.get(),), &*md, md.types())
                         .map_err(|e| DecodeError::state(at, Decodes::Storage, entry, e))?,
@@ -144,11 +156,11 @@ impl<S: BlockSource> Chain<S> {
         }
         let page = self.storage(at, StorageQuery::Keys(keys)).await?;
 
-        let mut values = page.entries.iter().map(|(_, v)| v.as_deref());
-        let ts = decode_timestamp(&md, at, values.next().flatten())?;
+        let mut values = page.values();
+        let ts = decode_timestamp(&md, at, &mut values)?;
         let reserves = netuids
             .into_iter()
-            .map(|netuid| read_reserves(&md, at, netuid, provided, &mut values))
+            .map(|netuid| read_reserves(&md, at, netuid, items, &mut values))
             .collect::<Result<_, _>>()?;
         Ok((ts, reserves))
     }
@@ -196,44 +208,51 @@ impl<S: BlockSource> Chain<S> {
     }
 }
 
-/// Decodes one subnet's reserves from `values`, in the order of `reserve_items`.
-fn read_reserves<'a>(
+fn read_reserves(
     md: &Metadata,
     at: BlockRef,
     netuid: NetUid,
-    provided: bool,
-    values: &mut impl Iterator<Item = Option<&'a [u8]>>,
+    items: &[&'static str],
+    values: &mut Values<'_>,
 ) -> Result<Reserves, DecodeError> {
+    let read = items
+        .iter()
+        .map(|&entry| Ok((entry, values.next(at, entry)?)))
+        .collect::<Result<Vec<_>, DecodeError>>()?;
+
     let reserves = Reserves {
         netuid,
-        tao: Rao::new(reserve(md, at, TAO, values)?),
-        alpha_in: reserve(md, at, ALPHA_IN, values)?,
-        alpha_out: reserve(md, at, ALPHA_OUT, values)?,
-        volume: reserve(md, at, VOLUME, values)?,
+        tao: Rao::new(reserve(md, at, TAO, &read)?),
+        alpha_in: reserve(md, at, ALPHA_IN, &read)?,
+        alpha_out: reserve(md, at, ALPHA_OUT, &read)?,
+        volume: reserve(md, at, VOLUME, &read)?,
     };
-    if !provided {
+    if !items.contains(&TAO_PROVIDED) {
         return Ok(reserves);
     }
-    let tao = reserve(md, at, TAO_PROVIDED, values)?;
-    let alpha_in = reserve(md, at, ALPHA_IN_PROVIDED, values)?;
+    let tao = Rao::new(reserve(md, at, TAO_PROVIDED, &read)?);
+    let alpha_in = reserve(md, at, ALPHA_IN_PROVIDED, &read)?;
     reserves.add_provided(at, tao, alpha_in)
 }
 
-fn reserve<'a, T: IntoVisitor>(
+fn reserve<T: IntoVisitor>(
     md: &Metadata,
     at: BlockRef,
     entry: &'static str,
-    values: &mut impl Iterator<Item = Option<&'a [u8]>>,
+    read: &[(&'static str, Option<&[u8]>)],
 ) -> Result<T, DecodeError> {
-    let bytes = values.next().ok_or_else(|| {
-        DecodeError::state(
-            at,
-            Decodes::Storage,
-            entry,
-            "the node returned fewer values than keys",
-        )
-    })?;
-    decode_declared(md, at, PALLET, entry, bytes)
+    let (_, bytes) = read
+        .iter()
+        .find(|(item, _)| *item == entry)
+        .ok_or_else(|| {
+            DecodeError::state(
+                at,
+                Decodes::Storage,
+                entry,
+                "the read did not ask for this item",
+            )
+        })?;
+    decode_declared(md, at, PALLET, entry, *bytes)
 }
 
 fn storage_math_point(at: BlockRef, reserves: &Reserves) -> Result<PricePoint, DecodeError> {
@@ -349,7 +368,7 @@ mod tests {
 
     #[test]
     fn provided_reserves_add_to_the_plain_reserves() {
-        let r = reserves(1, 100).add_provided(AT, 5, 3).unwrap();
+        let r = reserves(1, 100).add_provided(AT, Rao::new(5), 3).unwrap();
         assert_eq!(
             (r.tao.get(), r.alpha_in, r.alpha_out, r.volume),
             (105, 10, 8, 9)
@@ -358,7 +377,9 @@ mod tests {
 
     #[test]
     fn a_provided_sum_that_overflows_fails() {
-        let err = reserves(1, u64::MAX).add_provided(AT, 1, 0).unwrap_err();
+        let err = reserves(1, u64::MAX)
+            .add_provided(AT, Rao::new(1), 0)
+            .unwrap_err();
         assert_eq!(err.item, TAO_PROVIDED);
         assert_eq!(err.spec, AT.spec.executed_by);
     }

@@ -8,6 +8,7 @@ use subxt::ext::frame_decode::storage::{
 };
 use subxt::ext::scale_decode::IntoVisitor;
 
+use crate::source::Values;
 use crate::{DecodeError, Decodes, Item, declares};
 
 /// Decodes the value of `pallet.entry` at `at`.
@@ -66,8 +67,9 @@ pub(crate) fn timestamp_key(md: &Metadata, at: BlockRef) -> Result<Vec<u8>, Deco
 pub(crate) fn decode_timestamp(
     md: &Metadata,
     at: BlockRef,
-    bytes: Option<&[u8]>,
+    values: &mut Values<'_>,
 ) -> Result<Timestamp, DecodeError> {
+    let bytes = values.next(at, "Now")?;
     let ms: u64 = decode_declared(md, at, "Timestamp", "Now", bytes)?;
     let ms = i64::try_from(ms).map_err(|e| DecodeError::state(at, Decodes::Storage, "Now", e))?;
     chrono::DateTime::from_timestamp_millis(ms)

@@ -119,8 +119,7 @@ impl<S: BlockSource> Chain<S> {
         let (spec, md) = self.metadata(at, Decodes::Storage).await?;
         let key = decode::timestamp_key(&md, at)?;
         let page = self.storage(at, StorageQuery::Keys(vec![key])).await?;
-        let bytes = page.entries.first().and_then(|(_, v)| v.as_deref());
-        let ts = decode::decode_timestamp(&md, at, bytes)?;
+        let ts = decode::decode_timestamp(&md, at, &mut page.values())?;
         Ok((ts, spec))
     }
 
