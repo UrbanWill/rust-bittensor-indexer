@@ -2,10 +2,18 @@
 
 #![deny(clippy::arithmetic_side_effects)]
 
+mod amount;
 mod block;
+mod disposition;
+mod netuid;
+mod price;
 mod rows;
 mod time;
 
+pub use amount::Rao;
 pub use block::{BlockHash, BlockNumber, BlockNumberError, BlockRef, SpecAt, SpecVersion};
-pub use rows::BlockState;
+pub use disposition::Disposition;
+pub use netuid::NetUid;
+pub use price::{PricePoint, PriceSource, storage_price};
+pub use rows::{BlockState, Prices};
 pub use time::Timestamp;

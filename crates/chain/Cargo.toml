@@ -9,6 +9,7 @@ bt-domain.workspace = true
 subxt.workspace = true
 thiserror.workspace = true
 chrono.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

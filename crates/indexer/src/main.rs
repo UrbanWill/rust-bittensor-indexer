@@ -3,6 +3,7 @@
 use bt_chain::{BlockSource, Chain, Decodes, Item, declares};
 use bt_domain::{BlockNumber, BlockRef};
 use clap::{Parser, Subcommand};
+use std::time::Duration;
 
 /// Indexes the Bittensor chain.
 #[derive(Parser)]
@@ -48,6 +49,18 @@ enum ChainCmd {
         /// The block number. Omit it to use the finalized head.
         #[arg(long)]
         block: Option<BlockNumber>,
+        /// The bound on each node call, in milliseconds.
+        #[arg(long, default_value_t = 90_000)]
+        rpc_timeout_ms: u64,
+    },
+    /// Print every subnet's price and reserves at a block.
+    Prices {
+        /// The archive node's WebSocket URL.
+        #[arg(long, env = "BT_CHAIN__URLS")]
+        url: String,
+        /// The block number. Omit it to use the finalized head.
+        #[arg(long)]
+        block: Option<BlockNumber>,
     },
 }
 
@@ -57,8 +70,8 @@ async fn block_at<S: BlockSource>(
     block: Option<BlockNumber>,
 ) -> anyhow::Result<BlockRef> {
     let at = match block {
-        Some(n) => chain.source().block_ref(n).await?,
-        None => chain.source().finalized_head().await?,
+        Some(n) => chain.block_ref(n).await?,
+        None => chain.finalized_head().await?,
     };
 
     Ok(at)
@@ -94,15 +107,41 @@ async fn main() -> anyhow::Result<()> {
             );
         }
         Cmd::Chain {
-            cmd: ChainCmd::Read { url, block },
+            cmd:
+                ChainCmd::Read {
+                    url,
+                    block,
+                    rpc_timeout_ms,
+                },
         } => {
-            let chain = Chain::connect(&url).await?;
+            let chain = Chain::connect(&url)
+                .await?
+                .with_rpc_timeout(Duration::from_millis(rpc_timeout_ms));
             let at = block_at(&chain, block).await?;
             let (ts, spec) = chain.timestamp(at).await?;
             println!(
                 "executed_by={} state={} decoded_with={spec} ts={ts}",
                 at.spec.executed_by, at.spec.state
             )
+        }
+        Cmd::Chain {
+            cmd: ChainCmd::Prices { url, block },
+        } => {
+            let chain = Chain::connect(&url).await?;
+            let at = block_at(&chain, block).await?;
+            let prices = chain.prices(at).await?;
+            println!(
+                "spec={} source={:?} subnets={}",
+                at.spec.state,
+                prices.source,
+                prices.points.len()
+            );
+            for p in &prices.points {
+                println!(
+                    "netuid={} price={} tao_reserve={} alpha_reserve={}",
+                    p.netuid, p.price, p.tao_reserve, p.alpha_reserve
+                );
+            }
         }
     }
     Ok(())

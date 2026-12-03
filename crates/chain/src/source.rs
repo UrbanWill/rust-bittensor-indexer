@@ -3,11 +3,17 @@
 use bt_domain::{BlockHash, BlockNumber, BlockRef, SpecAt, SpecVersion};
 use std::collections::HashMap;
 use std::future::Future;
+use std::time::{Duration, Instant};
 use subxt::config::substrate::H256;
 use subxt::config::{Header, RpcConfigFor, SubstrateConfig};
+use subxt::error::{
+    BackendError, BlockError, EventsError, OfflineClientAtBlockError, OnlineClientAtBlockError,
+    RpcError, RuntimeApiError, StorageError,
+};
+use subxt::rpcs::Error as RpcsError;
 use subxt::rpcs::{LegacyRpcMethods, RpcClient};
 
-use crate::{ChainError, unknown};
+use crate::{ChainError, DecodeError, DecodeKind, Decodes};
 
 /// Serves raw block data. `Chain` decodes what it returns.
 pub trait BlockSource: Send + Sync + 'static {
@@ -58,6 +64,32 @@ pub struct StoragePage {
     pub entries: Vec<(Vec<u8>, Option<Vec<u8>>)>,
 }
 
+impl StoragePage {
+    pub(crate) fn values(&self) -> Values<'_> {
+        Values(self.entries.iter())
+    }
+}
+
+pub(crate) struct Values<'a>(std::slice::Iter<'a, (Vec<u8>, Option<Vec<u8>>)>);
+
+impl<'a> Values<'a> {
+    pub(crate) fn next(
+        &mut self,
+        at: BlockRef,
+        entry: &'static str,
+    ) -> Result<Option<&'a [u8]>, DecodeError> {
+        let (_, value) = self.0.next().ok_or_else(|| {
+            DecodeError::state(
+                at,
+                Decodes::Storage,
+                entry,
+                "the node returned fewer values than keys",
+            )
+        })?;
+        Ok(value.as_deref())
+    }
+}
+
 /// A runtime API call, as subxt's `{trait}_{method}` name and SCALE-encoded arguments.
 #[derive(Clone, Debug)]
 pub struct RuntimeCall {
@@ -77,89 +109,122 @@ pub struct SubxtSource {
 impl SubxtSource {
     /// Connects to a node over a secure WebSocket.
     pub async fn connect(url: &str) -> Result<Self, ChainError> {
-        let client = RpcClient::from_url(url).await.map_err(unknown)?;
+        let client = RpcClient::from_url(url)
+            .await
+            .map_err(|e| ChainError::Unknown(Box::new(e.into())))?;
         Ok(Self {
             rpc: LegacyRpcMethods::new(client.clone()),
             client,
         })
     }
-    /// Reads the block at `hash` with both of its specs.
-    async fn block_at_hash(&self, hash: H256) -> Result<BlockRef, ChainError> {
-        let header = self
-            .rpc
-            .chain_get_header(Some(hash))
-            .await
-            .map_err(unknown)?
-            .ok_or_else(|| unknown(subxt::Error::other_str("header not found")))?;
-        let number = BlockNumber::try_from(header.number())
-            .map_err(|_| unknown(subxt::Error::other_str("block number does not fit in u32")))?;
 
-        let state = self
-            .rpc
-            .state_get_runtime_version(Some(hash))
-            .await
-            .map_err(unknown)?
-            .spec_version;
-
-        let executed_by = self
-            .rpc
-            .state_get_runtime_version(Some(header.parent_hash))
-            .await
-            .map_err(unknown)?
-            .spec_version;
+    /// Reads the block at `hash` with both of its specs. `known` is its number when the caller has one.
+    async fn block_at_hash(
+        &self,
+        hash: H256,
+        known: Option<BlockNumber>,
+    ) -> Result<BlockRef, ChainError> {
+        let at = known.unwrap_or(BlockNumber::new(0));
+        let header = classified("chain_getHeader", at, None, async {
+            self.rpc
+                .chain_get_header(Some(hash))
+                .await
+                .map_err(subxt::Error::from)
+        })
+        .await?
+        .ok_or_else(|| match known {
+            Some(n) => ChainError::BlockNotFound(n),
+            None => ChainError::Unknown(Box::new(subxt::Error::other_str("header not found"))),
+        })?;
+        let number = BlockNumber::try_from(header.number()).map_err(|_| {
+            ChainError::Unknown(Box::new(subxt::Error::other_str(
+                "block number does not fit in u32",
+            )))
+        })?;
 
         Ok(BlockRef {
             number,
             hash: BlockHash(hash.0),
             spec: SpecAt {
-                executed_by: SpecVersion::new(executed_by),
-                state: SpecVersion::new(state),
+                executed_by: self.spec_version(header.parent_hash, number).await?,
+                state: self.spec_version(hash, number).await?,
             },
         })
+    }
+
+    /// Reads the spec in the state at `hash`. `block` names the block in an error.
+    async fn spec_version(
+        &self,
+        hash: H256,
+        block: BlockNumber,
+    ) -> Result<SpecVersion, ChainError> {
+        let version = classified("state_getRuntimeVersion", block, None, async {
+            self.rpc
+                .state_get_runtime_version(Some(hash))
+                .await
+                .map_err(subxt::Error::from)
+        })
+        .await?;
+        Ok(SpecVersion::new(version.spec_version))
     }
 }
 
 impl BlockSource for SubxtSource {
     async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
-        let hash = self.rpc.chain_get_finalized_head().await.map_err(unknown)?;
+        let hash = classified("chain_getFinalizedHead", BlockNumber::new(0), None, async {
+            self.rpc
+                .chain_get_finalized_head()
+                .await
+                .map_err(subxt::Error::from)
+        })
+        .await?;
 
-        self.block_at_hash(hash).await
+        self.block_at_hash(hash, None).await
     }
 
     async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
-        let hash = self
-            .rpc
-            .chain_get_block_hash(Some(u64::from(n).into()))
-            .await
-            .map_err(unknown)?
-            .ok_or_else(|| unknown(subxt::Error::other_str("block not found")))?;
+        let hash = classified("chain_getBlockHash", n, None, async {
+            self.rpc
+                .chain_get_block_hash(Some(u64::from(n).into()))
+                .await
+                .map_err(subxt::Error::from)
+        })
+        .await?
+        .ok_or(ChainError::BlockNotFound(n))?;
 
-        self.block_at_hash(hash).await
+        self.block_at_hash(hash, Some(n)).await
     }
 
     async fn storage(&self, at: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
         let hash = H256(at.hash.0);
+        let spec = Some(at.spec.executed_by);
         let keys = match q {
             StorageQuery::Keys(keys) => keys,
             StorageQuery::Prefix {
                 prefix,
                 start,
                 page,
-            } => self
-                .rpc
-                .state_get_keys_paged(&prefix, page, start.as_deref(), Some(hash))
-                .await
-                .map_err(unknown)?,
+            } => {
+                classified("state_getKeysPaged", at.number, spec, async {
+                    self.rpc
+                        .state_get_keys_paged(&prefix, page, start.as_deref(), Some(hash))
+                        .await
+                        .map_err(subxt::Error::from)
+                })
+                .await?
+            }
         };
         if keys.is_empty() {
             return Ok(StoragePage::default());
         }
 
-        let sets = self
-            .rpc
-            .state_query_storage_at(keys.iter().map(Vec::as_slice), Some(hash))
-            .await
-            .map_err(unknown)?;
+        let sets = classified("state_queryStorageAt", at.number, spec, async {
+            self.rpc
+                .state_query_storage_at(keys.iter().map(Vec::as_slice), Some(hash))
+                .await
+                .map_err(subxt::Error::from)
+        })
+        .await?;
 
         let mut values: HashMap<Vec<u8>, Option<Vec<u8>>> = sets
             .into_iter()
@@ -178,9 +243,217 @@ impl BlockSource for SubxtSource {
     }
 
     async fn runtime_api(&self, at: BlockRef, call: RuntimeCall) -> Result<Vec<u8>, ChainError> {
-        self.rpc
-            .state_call(&call.name, Some(&call.args), Some(H256(at.hash.0)))
-            .await
-            .map_err(unknown)
+        classified("state_call", at.number, Some(at.spec.state), async {
+            self.rpc
+                .state_call(&call.name, Some(&call.args), Some(H256(at.hash.0)))
+                .await
+                .map_err(subxt::Error::from)
+        })
+        .await
+    }
+}
+
+/// Runs one raw request and classifies its error. `spec` is `None` before the block's spec is known.
+async fn classified<T>(
+    method: &'static str,
+    block: BlockNumber,
+    spec: Option<SpecVersion>,
+    request: impl Future<Output = Result<T, subxt::Error>>,
+) -> Result<T, ChainError> {
+    let started = Instant::now();
+    request
+        .await
+        .map_err(|err| classify(err, method, block, spec, started.elapsed()))
+}
+
+/// Turns a `subxt::Error` into a `ChainError` variant. The only wildcard arm in the crate is here.
+fn classify(
+    err: subxt::Error,
+    method: &'static str,
+    block: BlockNumber,
+    spec: Option<SpecVersion>,
+    elapsed: Duration,
+) -> ChainError {
+    let decode = |err: subxt::Error| match spec {
+        Some(spec) => ChainError::Decode(DecodeError {
+            kind: DecodeKind::State,
+            block,
+            spec,
+            item: method,
+            reason: Box::new(err),
+        }),
+        None => ChainError::Unknown(Box::new(err)),
+    };
+    match rpc_error(&err) {
+        Some(RpcsError::DisconnectedWillReconnect(_)) => {
+            return ChainError::Disconnected(Box::new(err));
+        }
+        Some(e) if is_request_timeout(e) => {
+            return ChainError::Timeout {
+                method,
+                block,
+                after: elapsed,
+            };
+        }
+        Some(RpcsError::User(u)) if RATE_LIMIT_CODES.contains(&u.code) => {
+            return ChainError::RateLimited(Box::new(err));
+        }
+        Some(RpcsError::Decode(_) | RpcsError::Deserialization(_)) => return decode(err),
+        _ => {}
+    }
+    if err.is_disconnected_will_reconnect() {
+        return ChainError::Disconnected(Box::new(err));
+    }
+    match err {
+        subxt::Error::OnlineClientAtBlockError(OnlineClientAtBlockError::BlockNotFound {
+            ..
+        }) => ChainError::BlockNotFound(block),
+        subxt::Error::OfflineClientAtBlockError(OfflineClientAtBlockError::MetadataNotFound {
+            spec_version,
+        }) => ChainError::MetadataMissing(SpecVersion::new(spec_version)),
+        subxt::Error::OtherCodecError(_)
+        | subxt::Error::StorageValueError(_)
+        | subxt::Error::ModuleErrorDecodeError(_)
+        | subxt::Error::RuntimeApiError(RuntimeApiError::CouldNotDecodeResponse(_))
+        | subxt::Error::StorageError(StorageError::NoValueFound) => decode(err),
+        subxt::Error::EventsError(ref e) if !matches!(e, EventsError::CannotFetchEventBytes(_)) => {
+            decode(err)
+        }
+        other => ChainError::Unknown(Box::new(other)),
+    }
+}
+
+/// JSON-RPC codes that mean "slow down". The keyed node sends `-32029`. No node has sent `-32004`,
+/// and no documentation names it, but mapping it costs nothing.
+const RATE_LIMIT_CODES: [i32; 2] = [-32029, -32004];
+
+/// The `subxt::rpcs::Error` inside a `subxt::Error`, wherever subxt nested it. The wrappers hold the
+/// `BackendError` without `#[source]`, so `Error::source()` cannot reach it and each one is named here.
+fn rpc_error(err: &subxt::Error) -> Option<&RpcsError> {
+    let backend = match err {
+        subxt::Error::OtherRpcClientError(e) => return Some(e),
+        subxt::Error::BackendError(b) => b,
+        subxt::Error::StorageError(
+            StorageError::CannotFetchValue(b)
+            | StorageError::CannotIterateValues(b)
+            | StorageError::StreamFailure(b),
+        ) => b,
+        subxt::Error::RuntimeApiError(RuntimeApiError::CannotCallApi(b)) => b,
+        subxt::Error::EventsError(EventsError::CannotFetchEventBytes(b)) => b,
+        subxt::Error::BlockError(BlockError::CouldNotDownloadBlockHeader { reason, .. }) => reason,
+        subxt::Error::OnlineClientAtBlockError(
+            OnlineClientAtBlockError::CannotGetCurrentBlock { reason }
+            | OnlineClientAtBlockError::CannotGetBlockHash { reason, .. }
+            | OnlineClientAtBlockError::CannotGetBlockHeader { reason, .. }
+            | OnlineClientAtBlockError::CannotGetSpecVersion { reason, .. },
+        ) => reason,
+        _ => return None,
+    };
+    match backend {
+        BackendError::Rpc(RpcError::ClientError(e)) => Some(e),
+        _ => None,
+    }
+}
+
+/// The client's own request timeout. The plain client boxes jsonrpsee's `RequestTimeout` bare inside
+/// `subxt::rpcs::Error::Client`.
+fn is_request_timeout(err: &RpcsError) -> bool {
+    use subxt::ext::jsonrpsee::core::client::Error as Jsonrpsee;
+    let RpcsError::Client(inner) = err else {
+        return false;
+    };
+    matches!(
+        inner.downcast_ref::<Jsonrpsee>(),
+        Some(Jsonrpsee::RequestTimeout)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bt_domain::Disposition;
+
+    const AT: BlockNumber = BlockNumber::new(4_920_350);
+    const SPEC: SpecVersion = SpecVersion::new(233);
+
+    fn rpc(e: RpcsError) -> subxt::Error {
+        subxt::Error::OtherRpcClientError(e)
+    }
+
+    #[test]
+    fn a_page_with_fewer_values_than_keys_fails() {
+        let at = BlockRef {
+            number: AT,
+            hash: BlockHash([0; 32]),
+            spec: SpecAt {
+                executed_by: SPEC,
+                state: SPEC,
+            },
+        };
+        let page = StoragePage {
+            entries: vec![(vec![1], None)],
+        };
+        let mut values = page.values();
+        assert_eq!(values.next(at, "SubnetTAO").unwrap(), None);
+        let err = values.next(at, "SubnetAlphaIn").unwrap_err();
+        assert_eq!(err.item, "SubnetAlphaIn");
+        assert_eq!(err.block, AT);
+    }
+
+    #[test]
+    fn classify_reconnect_is_disconnected() {
+        let e = rpc(RpcsError::DisconnectedWillReconnect("x".into()));
+        let c = classify(e, "m", AT, Some(SPEC), Duration::ZERO);
+        assert!(matches!(c, ChainError::Disconnected(_)));
+        assert_eq!(c.disposition(), Disposition::Retry);
+    }
+
+    #[test]
+    fn classify_rate_limit_is_rate_limited() {
+        for code in [-32029, -32004] {
+            let u = subxt::rpcs::UserError {
+                code,
+                message: "Too Many Requests".into(),
+                data: None,
+            };
+            let c = classify(rpc(RpcsError::User(u)), "m", AT, Some(SPEC), Duration::ZERO);
+            assert!(matches!(c, ChainError::RateLimited(_)), "code {code}");
+        }
+    }
+
+    #[test]
+    fn classify_codec_is_decode() {
+        let e = subxt::Error::OtherCodecError(subxt::ext::codec::Error::from("bad"));
+        let c = classify(e, "state_call", AT, Some(SPEC), Duration::ZERO);
+        assert!(matches!(
+            c,
+            ChainError::Decode(DecodeError {
+                kind: DecodeKind::State,
+                block: AT,
+                spec: SPEC,
+                item: "state_call",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn classify_codec_without_spec_is_unknown() {
+        let e = subxt::Error::OtherCodecError(subxt::ext::codec::Error::from("bad"));
+        let c = classify(e, "chain_getHeader", AT, None, Duration::ZERO);
+        assert!(matches!(c, ChainError::Unknown(_)));
+    }
+
+    #[test]
+    fn classify_client_request_timeout_is_timeout() {
+        use subxt::ext::jsonrpsee::core::client::Error as Jsonrpsee;
+        let e = rpc(RpcsError::Client(Box::new(Jsonrpsee::RequestTimeout)));
+        let c = classify(e, "state_call", AT, Some(SPEC), Duration::from_secs(60));
+        assert!(matches!(
+            c,
+            ChainError::Timeout { method: "state_call", block: AT, after, .. }
+                if after == Duration::from_secs(60)
+        ));
+        assert_eq!(c.disposition(), Disposition::Retry);
     }
 }
