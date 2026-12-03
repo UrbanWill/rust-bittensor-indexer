@@ -8,8 +8,13 @@ publish.workspace = true
 bt-chain.workspace = true
 bt-domain.workspace = true
 bt-store.workspace = true
+sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true
+testcontainers-modules.workspace = true
 
 [lints]
 workspace = true

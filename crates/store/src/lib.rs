@@ -1,10 +1,12 @@
 //! The PostgreSQL store: migrations, the connection pool, and the queries of each job.
 
+mod checkpoint;
 mod column;
 mod error;
 mod prices;
 mod progress;
 
+pub use checkpoint::{CheckpointUpdate, commit_checkpoint};
 pub use error::StoreError;
 pub use prices::insert_prices;
 

@@ -766,6 +766,9 @@ dependencies = [
  "bt-chain",
  "bt-domain",
  "bt-store",
+ "chrono",
+ "sqlx",
+ "testcontainers-modules",
  "thiserror 2.0.21",
  "tokio",
 ]

@@ -1,0 +1,38 @@
+//! The trait every job implements.
+
+use bt_chain::{BlockSource, Chain, ChainError};
+use bt_domain::{BlockRef, History, Schedule, Timestamp};
+use bt_store::StoreError;
+use sqlx::PgTransaction;
+use std::future::Future;
+
+/// One indexing job: what it reads from a block and how it writes a batch of blocks.
+pub trait Job: Send + Sync + 'static {
+    /// The worker name in `checkpoint`.
+    const NAME: &'static str;
+    /// What `read` returns for one block. `Sync`, because a writer holds `&[Rows]` across `write`.
+    type Rows: Send + Sync + 'static;
+
+    /// The blocks the job reads.
+    fn schedule(&self) -> Schedule;
+
+    /// Where the job starts on its first run.
+    fn history(&self) -> History;
+
+    /// Reads the job's rows at `at`.
+    fn read<S: BlockSource>(
+        &self,
+        chain: &Chain<S>,
+        at: BlockRef,
+    ) -> impl Future<Output = Result<Self::Rows, ChainError>> + Send;
+
+    /// The chain time of the block `rows` came from.
+    fn block_ts(rows: &Self::Rows) -> Timestamp;
+
+    /// Writes a batch of blocks' rows in the caller's transaction. The caller commits.
+    fn write(
+        &self,
+        tx: &mut PgTransaction<'_>,
+        batch: &[Self::Rows],
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+}

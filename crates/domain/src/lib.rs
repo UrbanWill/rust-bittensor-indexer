@@ -8,7 +8,9 @@ mod disposition;
 mod head;
 mod netuid;
 mod price;
+mod progress;
 mod rows;
+mod schedule;
 mod time;
 
 pub use amount::Rao;
@@ -17,5 +19,7 @@ pub use disposition::Disposition;
 pub use head::Head;
 pub use netuid::NetUid;
 pub use price::{PricePoint, PriceSource, storage_price};
+pub use progress::{Checkpoint, Mode, UnknownMode};
 pub use rows::{BlockState, Prices};
+pub use schedule::{History, Schedule};
 pub use time::Timestamp;

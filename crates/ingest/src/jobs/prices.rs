@@ -1,0 +1,43 @@
+//! The `prices` job.
+
+use crate::Job;
+use bt_chain::{BlockSource, Chain, ChainError};
+use bt_domain::{BlockRef, History, Prices, Schedule, Timestamp};
+use bt_store::{StoreError, insert_prices};
+use sqlx::PgTransaction;
+use std::time::Duration;
+
+const TWO_DAYS: Duration = Duration::from_secs(2 * 24 * 60 * 60);
+
+/// Every subnet's price and reserves at every block, kept for two days.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PricesJob;
+
+impl Job for PricesJob {
+    const NAME: &'static str = "prices";
+    type Rows = Prices;
+
+    fn schedule(&self) -> Schedule {
+        Schedule::EveryBlock
+    }
+
+    fn history(&self) -> History {
+        History::Window(TWO_DAYS)
+    }
+
+    async fn read<S: BlockSource>(
+        &self,
+        chain: &Chain<S>,
+        at: BlockRef,
+    ) -> Result<Prices, ChainError> {
+        chain.prices(at).await
+    }
+
+    fn block_ts(rows: &Prices) -> Timestamp {
+        rows.state.ts
+    }
+
+    async fn write(&self, tx: &mut PgTransaction<'_>, batch: &[Prices]) -> Result<(), StoreError> {
+        insert_prices(tx, batch).await
+    }
+}
