@@ -39,6 +39,7 @@ pub async fn insert_prices(tx: &mut PgTransaction<'_>, batch: &[Prices]) -> Resu
     Ok(())
 }
 
+#[derive(Default)]
 struct PriceCols {
     ts: Vec<DateTime<Utc>>,
     block_number: Vec<i32>,
@@ -52,16 +53,7 @@ struct PriceCols {
 
 /// `UNNEST` pads a short array with NULL instead of failing.
 fn columns(batch: &[Prices]) -> Result<PriceCols, StoreError> {
-    let mut cols = PriceCols {
-        ts: Vec::new(),
-        block_number: Vec::new(),
-        netuid: Vec::new(),
-        price: Vec::new(),
-        tao_reserve: Vec::new(),
-        alpha_reserve: Vec::new(),
-        alpha_out: Vec::new(),
-        lifetime_volume: Vec::new(),
-    };
+    let mut cols = PriceCols::default();
     for block in batch {
         let block_number = block_to_column(BLOCK_NUMBER, block.state.at.number)?;
         for point in &block.points {
