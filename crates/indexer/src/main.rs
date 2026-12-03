@@ -7,9 +7,12 @@ use bt_domain::{BlockNumber, BlockRef};
 use bt_ingest::{PricesJob, run_live, track_head};
 use bt_store::{PoolSettings, Store};
 use clap::{Parser, Subcommand};
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
+
+const WATCH_EVERY: Duration = Duration::from_secs(2);
 
 /// Indexes the Bittensor chain.
 #[derive(Parser)]
@@ -40,11 +43,14 @@ enum Cmd {
         #[arg(long, env = "BT_DATABASE__URL")]
         database_url: String,
     },
-    /// Show the finalized head and the last block of each job.
+    /// Show where each job is, from the database alone.
     Status {
         /// The database URL.
         #[arg(long, env = "BT_DATABASE__URL")]
         database_url: String,
+        /// Print the table again every 2 seconds until Ctrl-C.
+        #[arg(long)]
+        watch: bool,
     },
 }
 
@@ -118,6 +124,39 @@ async fn ingest(url: &str, database_url: &str) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// Reads the head and the checkpoints and renders the table.
+async fn status_table(store: &Store) -> anyhow::Result<String> {
+    let head = store.chain_head().await?;
+    let checkpoints = store.checkpoints().await?;
+
+    Ok(status::render(&checkpoints, head, chrono::Utc::now()))
+}
+
+/// Prints the table once, or with `watch` every `WATCH_EVERY` until Ctrl-C.
+async fn status(database_url: &str, watch: bool) -> anyhow::Result<()> {
+    let store = Store::connect(database_url, PoolSettings::ingest()).await?;
+    if !watch {
+        println!("{}", status_table(&store).await?);
+        return Ok(());
+    }
+
+    let mut ticks = tokio::time::interval(WATCH_EVERY);
+    let mut interrupted = pin!(tokio::signal::ctrl_c());
+    let mut first = true;
+    loop {
+        tokio::select! {
+            _ = ticks.tick() => {
+                if !first {
+                    println!();
+                }
+                first = false;
+                println!("{}", status_table(&store).await?);
+            }
+            result = &mut interrupted => return Ok(result?),
+        }
+    }
 }
 
 #[tokio::main]
@@ -196,14 +235,10 @@ async fn main() -> anyhow::Result<()> {
             }
         }
         Cmd::Ingest { url, database_url } => ingest(&url, &database_url).await?,
-        Cmd::Status { database_url } => {
-            let store = Store::connect(&database_url, PoolSettings::ingest()).await?;
-            let head = store.chain_head().await?;
-            println!("{}", status::format_status(head, chrono::Utc::now()));
-            for cp in store.checkpoints().await? {
-                println!("{}", status::format_checkpoint(&cp));
-            }
-        }
+        Cmd::Status {
+            database_url,
+            watch,
+        } => status(&database_url, watch).await?,
     }
     Ok(())
 }

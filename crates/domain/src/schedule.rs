@@ -23,6 +23,23 @@ impl Schedule {
     }
 }
 
+/// The `prices` job: every block.
+pub const PRICES: (&str, Schedule) = ("prices", Schedule::EveryBlock);
+
+/// Every job's name and schedule. A job takes its name and schedule from its constant here, so
+/// the table cannot lack one.
+pub fn schedules() -> Vec<(&'static str, Schedule)> {
+    vec![PRICES]
+}
+
+/// The newest block at or below `head` that `schedule` selects.
+pub fn newest_scheduled(schedule: Schedule, head: BlockNumber) -> BlockNumber {
+    match schedule {
+        Schedule::EveryBlock => head,
+        Schedule::Every(k) => BlockNumber::new(head.get().saturating_sub(head.get() % k)),
+    }
+}
+
 /// Where a job starts on its first run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum History {
@@ -47,6 +64,42 @@ mod tests {
         for n in [0, 1, 4_920_350, u32::MAX] {
             assert!(Schedule::EveryBlock.selects(BlockNumber::new(n)), "{n}");
         }
+    }
+
+    #[test]
+    fn newest_scheduled_is_the_head_for_an_every_block_job() {
+        let head = BlockNumber::new(9_491_345);
+
+        assert_eq!(newest_scheduled(Schedule::EveryBlock, head), head);
+    }
+
+    #[test]
+    fn newest_scheduled_rounds_down_to_a_multiple_of_k() {
+        let at = |k, head| newest_scheduled(every(k), BlockNumber::new(head)).get();
+
+        assert_eq!(at(100, 9_491_345), 9_491_300);
+        assert_eq!(at(100, 9_491_400), 9_491_400);
+        assert_eq!(at(500, 9_491_345), 9_491_000);
+        assert_eq!(at(100, 99), 0);
+        assert_eq!(at(1, 9_491_345), 9_491_345);
+        assert_eq!(at(100, u32::MAX), 4_294_967_200);
+    }
+
+    #[test]
+    fn newest_scheduled_is_always_selected() {
+        for head in [0, 1, 99, 100, 9_491_345, u32::MAX] {
+            let head = BlockNumber::new(head);
+            for schedule in [Schedule::EveryBlock, every(100), every(500)] {
+                assert!(schedule.selects(newest_scheduled(schedule, head)));
+            }
+        }
+    }
+
+    #[test]
+    fn schedules_name_each_job_once() {
+        let names: Vec<&str> = schedules().into_iter().map(|(name, _)| name).collect();
+
+        assert_eq!(names, ["prices"]);
     }
 
     #[test]

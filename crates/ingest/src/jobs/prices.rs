@@ -2,7 +2,7 @@
 
 use crate::Job;
 use bt_chain::{BlockSource, Chain, ChainError};
-use bt_domain::{BlockRef, History, Prices, Schedule, Timestamp};
+use bt_domain::{BlockRef, History, PRICES, Prices, Schedule, Timestamp};
 use bt_store::{StoreError, insert_prices};
 use sqlx::PgTransaction;
 use std::time::Duration;
@@ -14,11 +14,11 @@ const TWO_DAYS: Duration = Duration::from_secs(2 * 24 * 60 * 60);
 pub struct PricesJob;
 
 impl Job for PricesJob {
-    const NAME: &'static str = "prices";
+    const NAME: &'static str = PRICES.0;
     type Rows = Prices;
 
     fn schedule(&self) -> Schedule {
-        Schedule::EveryBlock
+        PRICES.1
     }
 
     fn history(&self) -> History {
@@ -39,5 +39,16 @@ impl Job for PricesJob {
 
     async fn write(&self, tx: &mut PgTransaction<'_>, batch: &[Prices]) -> Result<(), StoreError> {
         insert_prices(tx, batch).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bt_domain::schedules;
+
+    #[test]
+    fn the_schedule_table_lists_the_job() {
+        assert!(schedules().contains(&(PricesJob::NAME, PricesJob.schedule())));
     }
 }
