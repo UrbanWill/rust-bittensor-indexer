@@ -17,8 +17,7 @@ pub async fn run_live<J: Job, S: BlockSource>(
     store: Store,
     mut heads: watch::Receiver<Option<Head>>,
 ) -> Result<(), RunnerError> {
-    heads.mark_changed();
-    let Some(mut head) = next_head(&mut heads).await else {
+    let Some(mut head) = head_above(&mut heads, None).await else {
         return Ok(());
     };
     store.create_checkpoint(J::NAME, Mode::Live, head).await?;
@@ -26,27 +25,28 @@ pub async fn run_live<J: Job, S: BlockSource>(
     loop {
         while let Some(n) = last.next().filter(|&n| n <= head) {
             if job.schedule().selects(n) {
-                index_block(&job, &chain, &store, &heads, n).await?;
+                index_block(&job, &chain, &store, n, head).await?;
             }
             last = n;
         }
-        let Some(newer) = next_head(&mut heads).await else {
+        let Some(newer) = head_above(&mut heads, Some(head)).await else {
             return Ok(());
         };
         head = newer;
     }
 }
 
+/// Reads block `n` from the node, then commits its rows and the checkpoint in one transaction.
+/// `head` is the head the loop is working toward.
 async fn index_block<J: Job, S: BlockSource>(
     job: &J,
     chain: &Chain<S>,
     store: &Store,
-    heads: &watch::Receiver<Option<Head>>,
     n: BlockNumber,
+    head: BlockNumber,
 ) -> Result<(), RunnerError> {
     let at = chain.block_ref(n).await?;
     let rows = job.read(chain, at).await?;
-    let target_block = heads.borrow().map_or(n, |head| head.number);
 
     let mut tx = store.begin().await?;
     job.write(&mut tx, slice::from_ref(&rows)).await?;
@@ -54,7 +54,7 @@ async fn index_block<J: Job, S: BlockSource>(
         worker: J::NAME,
         last_block: n,
         last_block_ts: J::block_ts(&rows),
-        target_block,
+        target_block: head,
         blocks_per_sec: 0.0,
     };
     commit_checkpoint(&mut tx, cp).await?;
@@ -63,11 +63,16 @@ async fn index_block<J: Job, S: BlockSource>(
     Ok(())
 }
 
-async fn next_head(heads: &mut watch::Receiver<Option<Head>>) -> Option<BlockNumber> {
-    loop {
-        heads.changed().await.ok()?;
-        if let Some(head) = *heads.borrow_and_update() {
-            return Some(head.number);
-        }
-    }
+/// Waits until `heads` holds a head above `seen`, or any head when `seen` is `None`. `None` once
+/// the sender is gone and the channel holds no such head.
+async fn head_above(
+    heads: &mut watch::Receiver<Option<Head>>,
+    seen: Option<BlockNumber>,
+) -> Option<BlockNumber> {
+    let head = heads
+        .wait_for(|head| head.is_some_and(|head| seen.is_none_or(|seen| head.number > seen)))
+        .await
+        .ok()?;
+
+    head.map(|head| head.number)
 }
