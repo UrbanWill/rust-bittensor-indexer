@@ -4,7 +4,7 @@ use bt_chain::{
     Chain, DecodeError, DecodeKind, Decodes, FixtureError, FixtureSource, StakeAdded, Subtensor,
     VersionTable, stake_added_at,
 };
-use bt_domain::{BlockNumber, PriceSource, Prices, SpecAt, SpecVersion};
+use bt_domain::{BlockNumber, Epochs, PriceSource, Prices, SpecAt, SpecVersion};
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -39,6 +39,13 @@ async fn prices_in(dir: &Path, case: &str, block: u32) -> Result<Prices, Box<dyn
 /// Runs `Chain::prices` at `block` over the repository's fixture `case`.
 async fn prices(case: &str, block: u32) -> Result<Prices, Box<dyn Error>> {
     prices_in(&fixtures(), case, block).await
+}
+
+/// Runs `Chain::epochs` at `block` over the repository's fixture `case`.
+async fn epochs(case: &str, block: u32) -> Result<Epochs, Box<dyn Error>> {
+    let chain = chain(&[case])?;
+    let at = chain.block_ref(BlockNumber::new(block)).await?;
+    Ok(chain.epochs(at).await?)
 }
 
 #[tokio::test]
@@ -206,5 +213,25 @@ async fn own_metadata_rejects_upgrade_block() -> TestResult {
         .await?
         .expect_err("spec 257's metadata decoded the events of block 5,228,683");
     assert_eq!(err.kind, DecodeKind::Event);
+    Ok(())
+}
+
+#[tokio::test]
+async fn epochs_pre_261() -> TestResult {
+    let epochs = epochs("epochs_pre_261", 4_999_997).await?;
+    assert!(!epochs.dividends.is_empty());
+    assert!(epochs.dividends.iter().all(|d| d.dividend != 0));
+    assert!(epochs.dividends.iter().all(|d| d.stake_at_epoch.is_none()));
+    insta::assert_debug_snapshot!(epochs);
+    Ok(())
+}
+
+#[tokio::test]
+async fn epochs_post_261() -> TestResult {
+    let epochs = epochs("epochs_post_261", 9_260_479).await?;
+    assert!(!epochs.dividends.is_empty());
+    assert!(epochs.dividends.iter().all(|d| d.dividend != 0));
+    assert!(epochs.dividends.iter().all(|d| d.stake_at_epoch.is_some()));
+    insta::assert_debug_snapshot!(epochs);
     Ok(())
 }

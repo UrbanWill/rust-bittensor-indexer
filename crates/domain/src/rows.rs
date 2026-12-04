@@ -1,6 +1,6 @@
 //! The rows each job reads from the chain.
 
-use crate::{BlockRef, PricePoint, PriceSource, Timestamp};
+use crate::{BlockRef, EpochDividend, PricePoint, PriceSource, Timestamp};
 
 /// The state every job records for a block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,4 +20,14 @@ pub struct Prices {
     pub source: PriceSource,
     /// One point per subnet, sorted by netuid. Empty when the block's spec has no reserves.
     pub points: Vec<PricePoint>,
+}
+
+/// The `epochs` job's rows for one block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Epochs {
+    /// The block and its timestamp.
+    pub state: BlockState,
+    /// The nonzero dividends of every subnet that ran an epoch at the block, sorted by netuid and
+    /// then hotkey. Empty when no subnet ran one.
+    pub dividends: Vec<EpochDividend>,
 }

@@ -16,6 +16,8 @@ pub enum Read {
     Prices,
     /// `Chain::raw_events`.
     Events,
+    /// `Chain::epochs`.
+    Epochs,
 }
 
 /// Records `read` at `block` into `fixtures/state/<case>.json`, and the metadata of both of the
@@ -30,6 +32,7 @@ pub async fn record(url: &str, block: BlockNumber, case: &str, read: Read) -> an
         Read::BlockState => drop(chain.block_state(at).await?),
         Read::Prices => drop(chain.prices(at).await?),
         Read::Events => drop(chain.raw_events(at).await?),
+        Read::Epochs => drop(chain.epochs(at).await?),
     }
 
     let dir = Path::new("fixtures");
