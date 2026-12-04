@@ -1,7 +1,7 @@
-//! The trait every job implements.
+//! The trait every job implements, and the message its read stage sends its writer.
 
 use bt_chain::{BlockSource, Chain, ChainError};
-use bt_domain::{BlockRef, History, Schedule, Timestamp};
+use bt_domain::{BlockNumber, BlockRef, History, Schedule, Timestamp};
 use bt_store::StoreError;
 use sqlx::PgTransaction;
 use std::future::Future;
@@ -35,4 +35,12 @@ pub trait Job: Send + Sync + 'static {
         tx: &mut PgTransaction<'_>,
         batch: &[Self::Rows],
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
+}
+
+/// What a job's read stage sends its writer.
+pub enum ToWriter<R> {
+    /// One block's number and rows. Blocks arrive in order.
+    Rows(BlockNumber, R),
+    /// Every block of the range was sent. A channel that closes without it stopped early.
+    End,
 }

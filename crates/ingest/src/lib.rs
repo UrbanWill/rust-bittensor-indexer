@@ -9,7 +9,7 @@ mod runner;
 
 pub use error::RunnerError;
 pub use head::{learn_specs, load_specs, track_head};
-pub use job::Job;
+pub use job::{Job, ToWriter};
 pub use jobs::PricesJob;
 pub use live::run_live;
 pub use runner::run_range;
