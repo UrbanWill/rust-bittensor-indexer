@@ -1,0 +1,24 @@
+[package]
+name = "bt-api"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+bt-domain.workspace = true
+bt-store.workspace = true
+chrono.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+testcontainers-modules.workspace = true
+tokio.workspace = true
+tower.workspace = true
+
+[lints]
+workspace = true

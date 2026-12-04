@@ -7,6 +7,8 @@ mod specs;
 mod status;
 mod validators;
 
+use anyhow::Context;
+use bt_api::{ApiConfig, AppState};
 use bt_chain::{BlockSource, Chain, Decodes, Item, RpcLimits, declares};
 use bt_domain::{BlockNumber, BlockRef, Mode};
 use bt_ingest::{
@@ -16,13 +18,19 @@ use bt_ingest::{
 use bt_store::{PoolSettings, Store};
 use bt_telemetry::TelemetryConfig;
 use clap::{Parser, Subcommand};
+use std::future::IntoFuture;
 use std::io;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::process::ExitCode;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
+use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
+
+/// Where `serve` exports its metrics, beside `ingest` on the default port.
+const SERVE_METRICS_ADDR: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 9101);
 
 /// Indexes the Bittensor chain.
 #[derive(Parser)]
@@ -62,6 +70,15 @@ enum Cmd {
         /// The database URL.
         #[arg(long, env = "BT_DATABASE__URL")]
         database_url: String,
+    },
+    /// Serve the HTTP API until interrupted.
+    Serve {
+        /// The database URL.
+        #[arg(long, env = "BT_DATABASE__URL")]
+        database_url: String,
+        /// The address the API listens on.
+        #[arg(long, env = "BT_API__LISTEN_ADDR", default_value_t = ApiConfig::default().listen_addr)]
+        listen_addr: SocketAddr,
     },
     /// Show where each job is, from the database alone.
     Status {
@@ -238,6 +255,43 @@ async fn ingest(url: &str, database_url: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+async fn serve(database_url: &str, listen_addr: SocketAddr) -> anyhow::Result<()> {
+    let config = ApiConfig {
+        listen_addr,
+        ..ApiConfig::default()
+    };
+    let listener = TcpListener::bind(config.listen_addr)
+        .await
+        .with_context(|| format!("cannot listen on {}", config.listen_addr))?;
+    let telemetry = TelemetryConfig {
+        metrics_addr: SERVE_METRICS_ADDR,
+        ..TelemetryConfig::default()
+    };
+    let _telemetry = bt_telemetry::init(&telemetry)?;
+    let store = Store::connect(database_url, PoolSettings::api(config.db_max_connections)).await?;
+    store.check_version().await?;
+
+    let token = CancellationToken::new();
+    let app = bt_api::router(AppState::new(store, Arc::new(config)));
+    let server = axum::serve(listener, app)
+        .with_graceful_shutdown(token.clone().cancelled_owned())
+        .into_future();
+    tracing::info!(addr = %listen_addr, "serving the API");
+    tokio::pin!(server);
+    tokio::select! {
+        served = &mut server => served?,
+        signalled = shutdown_signal() => {
+            tracing::info!("stopping on a signal");
+            token.cancel();
+            server.await?;
+            signalled?;
+            tracing::info!("stopped");
+        }
+    }
+
+    Ok(())
+}
+
 /// Waits for SIGTERM or SIGINT.
 async fn shutdown_signal() -> io::Result<()> {
     let mut terminated = signal(SignalKind::terminate())?;
@@ -355,6 +409,10 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
             }
         }
         Cmd::Ingest { url, database_url } => ingest(&url, &database_url).await?,
+        Cmd::Serve {
+            database_url,
+            listen_addr,
+        } => serve(&database_url, listen_addr).await?,
         Cmd::Status {
             database_url,
             watch,

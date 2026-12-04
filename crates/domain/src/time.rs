@@ -13,3 +13,10 @@ impl fmt::Display for Timestamp {
         write!(f, "{}", self.0.format("%Y-%m-%dT%H:%M:%SZ"))
     }
 }
+
+impl serde::Serialize for Timestamp {
+    /// Writes the text of `Display`, such as `"2025-02-13T21:40:36Z"`.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}

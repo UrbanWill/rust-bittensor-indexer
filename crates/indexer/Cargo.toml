@@ -6,6 +6,8 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+axum.workspace = true
+bt-api.workspace = true
 bt-chain.workspace = true
 bt-domain.workspace = true
 bt-ingest.workspace = true

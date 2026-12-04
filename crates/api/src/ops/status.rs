@@ -1,0 +1,103 @@
+//! `GET /status`: where each job is, from the `checkpoint` and `chain_head` tables.
+
+use crate::{ApiError, AppState};
+use axum::Json;
+use axum::extract::State;
+use bt_domain::{BlockNumber, Checkpoint, Head, Mode, Timestamp, progress_of};
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+
+/// The body of `GET /status`. Every key is always present. A value that cannot be measured is
+/// `null`.
+#[derive(Debug, Serialize)]
+pub struct StatusDto {
+    /// The head the tracker last wrote. `null` before its first write.
+    pub chain: Option<ChainDto>,
+    /// One entry per `checkpoint` row, ordered by worker.
+    pub workers: Vec<WorkerDto>,
+}
+
+/// The `chain_head` row.
+#[derive(Debug, Serialize)]
+pub struct ChainDto {
+    /// The newest finalized block.
+    pub finalized_block: BlockNumber,
+    /// Its chain time, such as `"2026-11-12T16:10:12Z"`.
+    pub finalized_time: Timestamp,
+}
+
+/// One job's `checkpoint` row, with its progress measured against its schedule.
+#[derive(Debug, Serialize)]
+pub struct WorkerDto {
+    /// The job's name, such as `"prices"`.
+    pub worker: String,
+    /// `"backfill"` or `"live"`.
+    pub mode: Mode,
+    /// Where the job's history starts.
+    pub start_block: BlockNumber,
+    /// The last block committed.
+    pub last_block: BlockNumber,
+    /// The chain time of `last_block`.
+    pub last_block_time: Timestamp,
+    /// The finalized head when `last_block` was committed.
+    pub target_block: BlockNumber,
+    /// Blocks from `last_block` to the newest block the schedule selects at or below the head.
+    /// `null` without a head, or for a worker the schedule table lacks.
+    pub lag_blocks: Option<u32>,
+    /// The share of the job's range committed, to one decimal. `null` when `lag_blocks` is.
+    pub percent_done: Option<f64>,
+    /// Blocks of chain covered per second.
+    pub blocks_per_sec: f32,
+    /// Seconds the backfill needs at its current rate. `null` in live mode, at rate 0, and when
+    /// `lag_blocks` is `null`.
+    pub eta_seconds: Option<u64>,
+    /// When the last commit happened.
+    pub last_commit_time: Timestamp,
+    /// Whole seconds since the last commit, 0 for a commit ahead of this server's clock.
+    pub last_commit_age_seconds: u64,
+}
+
+/// Reads both tables on every request.
+pub(super) async fn status(State(s): State<AppState>) -> Result<Json<StatusDto>, ApiError> {
+    let head = s.db.chain_head().await?;
+    let checkpoints = s.db.checkpoints().await?;
+
+    Ok(Json(StatusDto::new(head, &checkpoints, Utc::now())))
+}
+
+impl StatusDto {
+    fn new(head: Option<Head>, checkpoints: &[Checkpoint], now: DateTime<Utc>) -> StatusDto {
+        StatusDto {
+            chain: head.map(|head| ChainDto {
+                finalized_block: head.number,
+                finalized_time: head.ts,
+            }),
+            workers: checkpoints
+                .iter()
+                .map(|cp| WorkerDto::new(cp, head, now))
+                .collect(),
+        }
+    }
+}
+
+impl WorkerDto {
+    fn new(cp: &Checkpoint, head: Option<Head>, now: DateTime<Utc>) -> WorkerDto {
+        let progress = head.and_then(|head| progress_of(cp, head.number));
+        let age = now.signed_duration_since(cp.updated_at.0).num_seconds();
+
+        WorkerDto {
+            worker: cp.worker.clone(),
+            mode: cp.mode,
+            start_block: cp.start_block,
+            last_block: cp.last_block,
+            last_block_time: cp.last_block_ts,
+            target_block: cp.target_block,
+            lag_blocks: progress.map(|p| p.lag),
+            percent_done: progress.map(|p| (p.percent_done * 10.0).round() / 10.0),
+            blocks_per_sec: cp.blocks_per_sec,
+            eta_seconds: progress.and_then(|p| p.eta_secs()),
+            last_commit_time: cp.updated_at,
+            last_commit_age_seconds: u64::try_from(age).unwrap_or(0),
+        }
+    }
+}

@@ -30,7 +30,7 @@ pub use head::Head;
 pub use identity::SubnetIdentity;
 pub use netuid::NetUid;
 pub use price::{PricePoint, PriceSource, storage_price};
-pub use progress::{Checkpoint, Mode, Progress, UnknownMode, progress};
+pub use progress::{Checkpoint, Mode, Progress, UnknownMode, progress, progress_of};
 pub use rows::{Baskets, BlockState, Epochs, Identities, Prices};
 pub use runtime::NewRuntime;
 pub use schedule::{History, PRICES, Schedule, newest_scheduled, schedule_of, schedules};
