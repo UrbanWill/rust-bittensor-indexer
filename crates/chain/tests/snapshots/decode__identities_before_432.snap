@@ -1,0 +1,3108 @@
+---
+source: crates/chain/tests/decode.rs
+expression: identities
+---
+Identities {
+    state: BlockState {
+        at: BlockRef {
+            number: BlockNumber(
+                8636190,
+            ),
+            hash: 0x9a2350d84bfd7119032eba7af354a89fcfed92ced0e2ecabd551c5eb10730d2d,
+            spec: SpecAt {
+                executed_by: SpecVersion(
+                    424,
+                ),
+                state: SpecVersion(
+                    432,
+                ),
+            },
+        },
+        ts: Timestamp(
+            2026-07-16T19:30:12Z,
+        ),
+    },
+    identities: [
+        SubnetIdentity {
+            netuid: NetUid(
+                1,
+            ),
+            name: Some(
+                "Apex",
+            ),
+            github_repo: Some(
+                "https://github.com/macrocosm-os/apex",
+            ),
+            contact: Some(
+                "support@macrocosmos.ai",
+            ),
+            url: Some(
+                "https://apex.macrocosmos.ai",
+            ),
+            discord: Some(
+                "macrocrux",
+            ),
+            description: Some(
+                "Open competitions for algorithmic and agentic optimization",
+            ),
+            logo_url: Some(
+                "https://www.macrocosmos.ai/images/mc_logo_black.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                2,
+            ),
+            name: Some(
+                "DSperse",
+            ),
+            github_repo: Some(
+                "https://github.com/inference-labs-inc/subnet-2",
+            ),
+            contact: None,
+            url: Some(
+                "https://subnet2.inferencelabs.com",
+            ),
+            discord: None,
+            description: Some(
+                "Verifiable and distributed inference on Bittensor",
+            ),
+            logo_url: Some(
+                "https://dsperse.inferencelabs.com/logo-512.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                3,
+            ),
+            name: Some(
+                "deprecated",
+            ),
+            github_repo: Some(
+                "https://github.com/username/repo",
+            ),
+            contact: Some(
+                "deprecated@gmail.com",
+            ),
+            url: Some(
+                "www.deprecated.com",
+            ),
+            discord: Some(
+                "deprecated",
+            ),
+            description: Some(
+                "deprecated",
+            ),
+            logo_url: Some(
+                "https://deprecated.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                4,
+            ),
+            name: Some(
+                "Targon",
+            ),
+            github_repo: Some(
+                "https://github.com/manifold-inc/targon",
+            ),
+            contact: Some(
+                "devs@manifold.inc",
+            ),
+            url: Some(
+                "https://targon.com",
+            ),
+            discord: None,
+            description: Some(
+                "Incentivized Compute Marketplace powered by the Targon Virtual Machine (TVM).",
+            ),
+            logo_url: Some(
+                "https://www.manifold.inc/favicon.svg",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                5,
+            ),
+            name: Some(
+                "Hone",
+            ),
+            github_repo: Some(
+                "https://github.com/manifold-inc/hone",
+            ),
+            contact: Some(
+                "devs@manifold.inc",
+            ),
+            url: Some(
+                "https://www.hone.training/",
+            ),
+            discord: None,
+            description: Some(
+                "Hone training",
+            ),
+            logo_url: Some(
+                "https://www.hone.training/logo.svg",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                6,
+            ),
+            name: Some(
+                "Numinous",
+            ),
+            github_repo: Some(
+                "https://github.com/numinouslabs/numinous",
+            ),
+            contact: Some(
+                "marc@infinitemech.io",
+            ),
+            url: Some(
+                "https://numinouslabs.io/",
+            ),
+            discord: Some(
+                "amedeo_ma",
+            ),
+            description: Some(
+                "Numinous is a forecasting protocol whose goal is to aggregate agents into superhuman LLM forecasters.",
+            ),
+            logo_url: Some(
+                "https://numinouslabs.io/numinous-logo.svg",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                7,
+            ),
+            name: Some(
+                "Allways",
+            ),
+            github_repo: Some(
+                "https://github.com/entrius/allways",
+            ),
+            contact: None,
+            url: Some(
+                "https://all-ways.io/",
+            ),
+            discord: None,
+            description: Some(
+                "universal transaction layer",
+            ),
+            logo_url: Some(
+                "https://allways-905418005698-us-east-2-an.s3.us-east-2.amazonaws.com/sn7-light.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                8,
+            ),
+            name: Some(
+                "Vanta",
+            ),
+            github_repo: Some(
+                "https://github.com/taoshidev/vanta-network",
+            ),
+            contact: None,
+            url: Some(
+                "https://www.vantanetwork.io/",
+            ),
+            discord: Some(
+                "tl_arrash",
+            ),
+            description: Some(
+                "The first decentralized & trustless liquidity and execution engine for prop firms and traders",
+            ),
+            logo_url: Some(
+                "https://website-git-ken-vanta-taoshi.vercel.app/black-white.png",
+            ),
+            additional: Some(
+                "Vanta Network is the first decentralized, trustless liquidity and execution engine for prop firms and traders. It live-trades top-performing miners who deposit alpha for funding, rewards them based on verifiable performance, and uses profits to buy back alpha, creating a transparent, risk-adjusted, and incentive-aligned trading ecosystem.",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                9,
+            ),
+            name: Some(
+                "iota",
+            ),
+            github_repo: Some(
+                "https://github.com/macrocosm-os/iota",
+            ),
+            contact: Some(
+                "support@macrocosmos.ai",
+            ),
+            url: Some(
+                "https://iota.macrocosmos.ai/",
+            ),
+            discord: Some(
+                "macrocrux",
+            ),
+            description: Some(
+                "The world's first permissionless pipeline parallel training architecture",
+            ),
+            logo_url: Some(
+                "https://www.macrocosmos.ai/images/mc_logo_black.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                10,
+            ),
+            name: Some(
+                "Swap",
+            ),
+            github_repo: Some(
+                "https://github.com/Swap-Subnet/swap-subnet",
+            ),
+            contact: None,
+            url: Some(
+                "https://www.taofi.com/pool",
+            ),
+            discord: None,
+            description: Some(
+                "Swap is onboarding users to Bittensor.",
+            ),
+            logo_url: Some(
+                "https://www.taofi.com/images/SN10-Swap-Dark.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                11,
+            ),
+            name: Some(
+                "TrajectoryRL",
+            ),
+            github_repo: Some(
+                "https://github.com/trajectoryRL/trajectoryRL",
+            ),
+            contact: Some(
+                "trajectoryrl@gmail.com",
+            ),
+            url: Some(
+                "https://trajrl.com",
+            ),
+            discord: None,
+            description: Some(
+                "Agentic RL as a Service, Optimize agent trajectories to make agents cheaper, safer, and more reliable.",
+            ),
+            logo_url: Some(
+                "https://pbs.twimg.com/profile_images/2018928039716089856/2PZ-Bhm2_400x400.jpg",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                12,
+            ),
+            name: Some(
+                "Compute Horde",
+            ),
+            github_repo: Some(
+                "https://github.com/backend-developers-ltd/ComputeHorde/",
+            ),
+            contact: None,
+            url: None,
+            discord: None,
+            description: None,
+            logo_url: None,
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                13,
+            ),
+            name: Some(
+                "Data Universe",
+            ),
+            github_repo: Some(
+                "https://github.com/macrocosm-os/data-universe",
+            ),
+            contact: Some(
+                "support@macrocosmos.ai",
+            ),
+            url: Some(
+                "https://www.macrocosmos.ai/gravity",
+            ),
+            discord: Some(
+                "macrocrux",
+            ),
+            description: Some(
+                "Scraping the world's social media data",
+            ),
+            logo_url: Some(
+                "https://www.macrocosmos.ai/images/mc_logo_black.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                14,
+            ),
+            name: Some(
+                "Cacheon",
+            ),
+            github_repo: Some(
+                "https://github.com/latent-to/cacheon",
+            ),
+            contact: Some(
+                "hello@cacheon.ai",
+            ),
+            url: Some(
+                "https://cacheon.ai",
+            ),
+            discord: Some(
+                "https://discord.com/invite/bittensor",
+            ),
+            description: Some(
+                "A competition where miners submit containerized inference servers to compete on speed and correctness when serving an open-source model",
+            ),
+            logo_url: Some(
+                "https://cacheon.ai/icon-192.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                15,
+            ),
+            name: Some(
+                "ORO",
+            ),
+            github_repo: Some(
+                "https://github.com/ORO-AI/oro",
+            ),
+            contact: Some(
+                "team@oroagents.com",
+            ),
+            url: Some(
+                "https://oroagents.com",
+            ),
+            discord: Some(
+                "https://discord.gg/MHqAVWTdka",
+            ),
+            description: Some(
+                "AI commerce agents",
+            ),
+            logo_url: Some(
+                "https://raw.githubusercontent.com/ORO-AI/oro/main/brand/profile-snowcap.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                16,
+            ),
+            name: Some(
+                "Fast Thinker",
+            ),
+            github_repo: Some(
+                "https://github.com/fast-thinker/fast-thinker",
+            ),
+            contact: None,
+            url: Some(
+                "https://fast-thinker-dashboard.hf.space",
+            ),
+            discord: None,
+            description: Some(
+                "Making reasoning models faster, leaner, and more efficient without sacrificing performance",
+            ),
+            logo_url: Some(
+                "https://raw.githubusercontent.com/fast-thinker/fast-thinker/refs/heads/main/docs/thinker.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                17,
+            ),
+            name: Some(
+                "404—GEN",
+            ),
+            github_repo: Some(
+                "https://github.com/404-Repo/404-gen-subnet",
+            ),
+            contact: Some(
+                "404@404.xyz",
+            ),
+            url: Some(
+                "https://www.404.xyz",
+            ),
+            discord: None,
+            description: Some(
+                "a decentralized 3D content generation competition",
+            ),
+            logo_url: Some(
+                "https://avatars.githubusercontent.com/u/154099142?s=200&v=4",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                18,
+            ),
+            name: Some(
+                "Zeus",
+            ),
+            github_repo: Some(
+                "https://github.com/Orpheus-AI/Zeus",
+            ),
+            contact: None,
+            url: Some(
+                "https://www.zeussubnet.com/",
+            ),
+            discord: Some(
+                "wouter_orpheusai",
+            ),
+            description: Some(
+                "Pushing weather forecasts beyond state-of-the-art",
+            ),
+            logo_url: Some(
+                "https://raw.githubusercontent.com/Orpheus-AI/Zeus/refs/heads/main/static/zeus-icon.png",
+            ),
+            additional: Some(
+                "Powered by Ørpheus AI",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                19,
+            ),
+            name: Some(
+                "blockmachine",
+            ),
+            github_repo: Some(
+                "https://github.com/taostat/blockmachine/",
+            ),
+            contact: Some(
+                "team@blockmachine.io",
+            ),
+            url: Some(
+                "blockmachine.io",
+            ),
+            discord: None,
+            description: Some(
+                "Harnessing Bittensor's incentive layer to forge self-optimizing infrastructure.",
+            ),
+            logo_url: Some(
+                "https://blockmachine.io/logo.svg",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                20,
+            ),
+            name: Some(
+                "GroundLayer",
+            ),
+            github_repo: Some(
+                "https://github.com/RogueTensor/comingsoon",
+            ),
+            contact: Some(
+                "groundlayer@rizzo.network",
+            ),
+            url: Some(
+                "https://groundlayer.xyz",
+            ),
+            discord: None,
+            description: Some(
+                "Structured OTC deals for subnet tokens.",
+            ),
+            logo_url: Some(
+                "https://www.groundlayer.xyz/icon.png",
+            ),
+            additional: Some(
+                "The Capital Layer for Bittensor",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                21,
+            ),
+            name: Some(
+                "AdTAO",
+            ),
+            github_repo: Some(
+                "https://github.com/ippcteam/SN21-adtao",
+            ),
+            contact: Some(
+                "sn21@adtao.io",
+            ),
+            url: Some(
+                "https://adtao.io",
+            ),
+            discord: None,
+            description: Some(
+                "Counterfactual impact prediction for advertising interventions",
+            ),
+            logo_url: Some(
+                "https://www.ppcrebel.com/i/adtao.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                22,
+            ),
+            name: Some(
+                "Desearch",
+            ),
+            github_repo: Some(
+                "https://github.com/datura-ai/desearch",
+            ),
+            contact: Some(
+                "giga@desearch.ai",
+            ),
+            url: Some(
+                "https://desearch.ai",
+            ),
+            discord: Some(
+                "https://discord.gg/P44zrJmdFy",
+            ),
+            description: Some(
+                "Decentralized search engine",
+            ),
+            logo_url: Some(
+                "https://desearch.ai/assets/logo-icon-C18R0lAC.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                23,
+            ),
+            name: Some(
+                "Trishool",
+            ),
+            github_repo: Some(
+                "https://github.com/TrishoolAI/trishool-phase2",
+            ),
+            contact: Some(
+                "nav@astroware.ai",
+            ),
+            url: Some(
+                "https://trishool.ai",
+            ),
+            discord: Some(
+                "https://discord.com/channels/799672011265015819/1437447445176127618",
+            ),
+            description: Some(
+                "Trishool is the AI alignment protocol built on Bittensor",
+            ),
+            logo_url: Some(
+                "https://trishool.ai/_next/image?url=%2Ftrishool-logo-small.png&w=96&q=75",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                24,
+            ),
+            name: Some(
+                "Quasar",
+            ),
+            github_repo: Some(
+                "https://github.com/SILX-LABS/QUASAR-SUBNET/",
+            ),
+            contact: Some(
+                "-",
+            ),
+            url: Some(
+                "https://silxinc.com/",
+            ),
+            discord: Some(
+                "https://discordapp.com/channels/799672011265015819/1214246819886931988",
+            ),
+            description: Some(
+                "Bittensor subnet built to crush the long-context barrier.",
+            ),
+            logo_url: Some(
+                "https://silxinc.com/_next/image?url=%2Flogo-white.png&w=640&q=75",
+            ),
+            additional: Some(
+                "-",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                25,
+            ),
+            name: Some(
+                "Mainframe",
+            ),
+            github_repo: Some(
+                "https://github.com/macrocosm-os/mainframe",
+            ),
+            contact: Some(
+                "brian@macrocosmos.ai",
+            ),
+            url: Some(
+                "https://macrocosmos.ai/sn25",
+            ),
+            discord: Some(
+                "mccrinbc",
+            ),
+            description: Some(
+                "Powering decentralized science on Bittensor",
+            ),
+            logo_url: Some(
+                "https://www.macrocosmos.ai/images/mc_logo_black.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                26,
+            ),
+            name: Some(
+                "Perturb",
+            ),
+            github_repo: Some(
+                "https://github.com/0xsigurd/Perturb",
+            ),
+            contact: Some(
+                "hello@perturbai.io",
+            ),
+            url: Some(
+                "https://www.perturbai.io/",
+            ),
+            discord: None,
+            description: Some(
+                "Decentralized adversarial robustness network",
+            ),
+            logo_url: Some(
+                "https://www.perturbai.io/logo/Perturb_Logo_Light.svg",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                27,
+            ),
+            name: Some(
+                "Orion",
+            ),
+            github_repo: Some(
+                "https://github.com/SILX-LABS/Orion",
+            ),
+            contact: None,
+            url: None,
+            discord: None,
+            description: Some(
+                "A decentralized data subnet that discovers, generates, and curates high-quality training data for LLMs",
+            ),
+            logo_url: Some(
+                "https://raw.githubusercontent.com/troy12x/silx-web/refs/heads/master/public/orion.png?token=GHSAT0AAAAAADVEQHZM7ZD3DY27YIJFUYQK2STZJ6Q",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                28,
+            ),
+            name: Some(
+                "gm",
+            ),
+            github_repo: Some(
+                "https://github.com/taostat/gm-miner",
+            ),
+            contact: Some(
+                "hi@saygm.com",
+            ),
+            url: Some(
+                "https://saygm.com/",
+            ),
+            discord: None,
+            description: Some(
+                "Drop-in access to Claude, GPT, and Gemini.",
+            ),
+            logo_url: Some(
+                "https://saygm.com/apple-touch-icon.png",
+            ),
+            additional: Some(
+                "Your prompts routed through a verifiable TEE.",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                29,
+            ),
+            name: Some(
+                "hoτfloaτ",
+            ),
+            github_repo: Some(
+                "https://github.com/coldint/hotfloat",
+            ),
+            contact: None,
+            url: Some(
+                "http://hotfloat.io",
+            ),
+            discord: None,
+            description: Some(
+                "Inference optimization",
+            ),
+            logo_url: None,
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                30,
+            ),
+            name: Some(
+                "Endure Network",
+            ),
+            github_repo: None,
+            contact: None,
+            url: Some(
+                "https://endure.network",
+            ),
+            discord: None,
+            description: Some(
+                "The risk intelligence network",
+            ),
+            logo_url: Some(
+                "https://docs.endure.network/img/favicon.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                31,
+            ),
+            name: Some(
+                "rec4ll",
+            ),
+            github_repo: None,
+            contact: None,
+            url: None,
+            discord: None,
+            description: Some(
+                "Recall provides decentralized retrieval-augmented generation to Bittensor. Miners serve embedding models, vector search, and LLM inference. Validators independently evaluate retrieval accuracy and answer quality. The subnet discovers the best RAG pipeline through open competition and routes user queries to the top performers. Think of it as an always-improving, community-owned search engine with citations.",
+            ),
+            logo_url: None,
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                32,
+            ),
+            name: Some(
+                "ItsAI",
+            ),
+            github_repo: Some(
+                "https://github.com/It-s-AI/llm-detection",
+            ),
+            contact: Some(
+                "support@its-ai.org",
+            ),
+            url: Some(
+                "https://its-ai.org/en",
+            ),
+            discord: Some(
+                "https://discord.com/channels/799672011265015819/1215319932062011464",
+            ),
+            description: Some(
+                "ItsAI is a bittensor subnet focused on high-quality AI detection for texts. Recognised as the most accurate AI detector by MGTD benchmark.",
+            ),
+            logo_url: Some(
+                "https://github.com/It-s-AI/llm-detection/blob/main/full_logo.png",
+            ),
+            additional: Some(
+                "ItsAI is a bittensor subnet focused on high-quality AI detection for texts. Recognised as the most accurate AI detector by MGTD benchmark.",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                33,
+            ),
+            name: Some(
+                "ReadyAI",
+            ),
+            github_repo: Some(
+                "https://github.com/afterpartyai/bittensor-conversation-genome-project",
+            ),
+            contact: Some(
+                "david@readyai.ai",
+            ),
+            url: None,
+            discord: None,
+            description: None,
+            logo_url: None,
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                34,
+            ),
+            name: Some(
+                "BitMind",
+            ),
+            github_repo: Some(
+                "https://github.com/BitMind-AI/bitmind-subnet",
+            ),
+            contact: Some(
+                "intern@bitmind.ai",
+            ),
+            url: None,
+            discord: None,
+            description: None,
+            logo_url: None,
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                35,
+            ),
+            name: Some(
+                "OxMarkets",
+            ),
+            github_repo: Some(
+                "https://github.com/General-Tao-Ventures/cartha-validator",
+            ),
+            contact: Some(
+                "contact@0xmarkets.io",
+            ),
+            url: Some(
+                "https://www.0xmarkets.io/",
+            ),
+            discord: Some(
+                "https://0xmarkets.io/discord",
+            ),
+            description: Some(
+                "Liquidity-as-a-Service subnet powering 0xMarkets - a permissionless perp DEX for FX, crypto, and commodities. Deposit USDC. Earn Spread + Fees + Alpha.",
+            ),
+            logo_url: Some(
+                "https://storage.googleapis.com/cartha-assets/cartha_logo.png",
+            ),
+            additional: Some(
+                "https://x.com/0x_Markets",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                36,
+            ),
+            name: Some(
+                "Eirel",
+            ),
+            github_repo: Some(
+                "https://github.com/RendixNetwork/eirel-ai",
+            ),
+            contact: None,
+            url: Some(
+                "https://eirel.ai/",
+            ),
+            discord: None,
+            description: Some(
+                "The execution layer for multimodal AI workflows",
+            ),
+            logo_url: Some(
+                "https://eirel.ai/logo.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                37,
+            ),
+            name: Some(
+                "Aurelius",
+            ),
+            github_repo: Some(
+                "https://github.com/Aurelius-Protocol/Aurelius-Protocol",
+            ),
+            contact: Some(
+                "aurelius.subnet@gmail.com",
+            ),
+            url: Some(
+                "https://aureliusaligned.ai",
+            ),
+            discord: None,
+            description: Some(
+                "Decentralized Alignment of Artificial Intelligence",
+            ),
+            logo_url: Some(
+                "https://raw.githubusercontent.com/Aurelius-Protocol/aurelius-whitepaper/main/aurelius_logo.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                38,
+            ),
+            name: Some(
+                "ChronoLLM",
+            ),
+            github_repo: Some(
+                "https://github.com/chronollm/sn38",
+            ),
+            contact: Some(
+                "crew@crunchdao.com",
+            ),
+            url: Some(
+                "https://chronollm.crunchdao.com/",
+            ),
+            discord: Some(
+                "https://discord.com/channels/799672011265015819/1485634202895519844",
+            ),
+            description: Some(
+                "Competitive training of chronologically consistent Large Language Models",
+            ),
+            logo_url: Some(
+                "https://assets.crunchdao.com/chronollm/logo-round.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                39,
+            ),
+            name: Some(
+                "deprecated",
+            ),
+            github_repo: Some(
+                "https://github.com/deprecated/deprecated",
+            ),
+            contact: Some(
+                "deprecated@gmail.com",
+            ),
+            url: None,
+            discord: Some(
+                "deprecated",
+            ),
+            description: Some(
+                "deprecated",
+            ),
+            logo_url: Some(
+                "https://deprecated.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                40,
+            ),
+            name: Some(
+                "Ralph",
+            ),
+            github_repo: Some(
+                "https://github.com/RalphLabsAI/ralph",
+            ),
+            contact: None,
+            url: Some(
+                "https://ralphlabs.ai",
+            ),
+            discord: None,
+            description: Some(
+                "An open training recipe that gets better, forever.",
+            ),
+            logo_url: Some(
+                "https://www.ralphlabs.ai/brand/ralph-logo.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                41,
+            ),
+            name: Some(
+                "Almanac",
+            ),
+            github_repo: Some(
+                "https://github.com/sportstensor/sn41",
+            ),
+            contact: None,
+            url: Some(
+                "https://almanac.market",
+            ),
+            discord: None,
+            description: Some(
+                "Incentivized market intelligence.",
+            ),
+            logo_url: Some(
+                "https://beta.almanac.market/assets/favicons/favicon-32x32.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                42,
+            ),
+            name: Some(
+                "Unknown",
+            ),
+            github_repo: None,
+            contact: None,
+            url: None,
+            discord: None,
+            description: None,
+            logo_url: None,
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                43,
+            ),
+            name: Some(
+                "Graphite",
+            ),
+            github_repo: Some(
+                "https://github.com/GraphiteAI/Graphite-Subnet",
+            ),
+            contact: Some(
+                "team@graphite-ai.net",
+            ),
+            url: None,
+            discord: None,
+            description: None,
+            logo_url: None,
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                44,
+            ),
+            name: Some(
+                "Score",
+            ),
+            github_repo: Some(
+                "https://github.com/score-technologies/turbovision",
+            ),
+            contact: Some(
+                "hello@wearescore.com",
+            ),
+            url: Some(
+                "https://www.wearescore.com/",
+            ),
+            discord: None,
+            description: Some(
+                "Making every camera intelligent",
+            ),
+            logo_url: Some(
+                "https://www.wearescore.com/android-chrome-512x512.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                45,
+            ),
+            name: Some(
+                "AlphaRidge.ai",
+            ),
+            github_repo: Some(
+                "https://github.com/Team-Rizzo/alpharidge-ai",
+            ),
+            contact: Some(
+                "sn45@alpharidge.ai",
+            ),
+            url: Some(
+                "https://alpharidge.ai",
+            ),
+            discord: Some(
+                "canti_dev",
+            ),
+            description: Some(
+                "Real-time market intelligence across equities, FX, crypto, commodities and indices. AlphaRidge reads the conversations of 1,000+ news sources, X posts, Telegram feeds, scoring every post into structured signals: sentiment, impact, market outlook and more. See the why behind every move, screen any market, and get alerted the moment sentiment turns.",
+            ),
+            logo_url: Some(
+                "https://alpharidge.ai/alpha_ridge_logo.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                46,
+            ),
+            name: Some(
+                "Zipcode",
+            ),
+            github_repo: Some(
+                "https://github.com/resi-labs-ai/RESI-models",
+            ),
+            contact: Some(
+                "support@resilabs.ai",
+            ),
+            url: Some(
+                "https://zipcode.ai",
+            ),
+            discord: Some(
+                "https://discord.gg/9Hxmh7H6Pt",
+            ),
+            description: Some(
+                "The Real Estate Intelligence Network",
+            ),
+            logo_url: Some(
+                "https://zipcode-public.nyc3.cdn.digitaloceanspaces.com/logo_icon.png",
+            ),
+            additional: Some(
+                "P2P Real Estate Services and Settlement powered by zipcode ai.",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                47,
+            ),
+            name: Some(
+                "EvolAI",
+            ),
+            github_repo: Some(
+                "https://github.com/openevolai/evolai.git",
+            ),
+            contact: None,
+            url: None,
+            discord: None,
+            description: Some(
+                "A subnet focused on the research, development, and evaluation of evolving AI systems",
+            ),
+            logo_url: None,
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                48,
+            ),
+            name: Some(
+                "Quantum Compute",
+            ),
+            github_repo: Some(
+                "https://github.com/qbittensor-labs/quantum-compute",
+            ),
+            contact: Some(
+                "qbittensorlabs@gmail.com",
+            ),
+            url: Some(
+                "https://www.qbittensorlabs.com/",
+            ),
+            discord: Some(
+                "qbittensorlabs",
+            ),
+            description: Some(
+                "Quantum Computing",
+            ),
+            logo_url: Some(
+                "https://qbittensorlabs.com/48.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                49,
+            ),
+            name: Some(
+                "Nepher Robotics",
+            ),
+            github_repo: Some(
+                "https://github.com/nepher-ai/nepher-subnet",
+            ),
+            contact: Some(
+                "contact@nepher.ai",
+            ),
+            url: Some(
+                "https://www.nepher.ai/",
+            ),
+            discord: Some(
+                "https://discord.gg/nepher",
+            ),
+            description: Some(
+                "Pioneering Simulation-First Robotics Development",
+            ),
+            logo_url: Some(
+                "https://tournaments.nepher.ai/logo.png",
+            ),
+            additional: Some(
+                "https://x.com/nepher_robotics",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                50,
+            ),
+            name: Some(
+                "Synth",
+            ),
+            github_repo: Some(
+                "https://github.com/mode-network/synth-subnet",
+            ),
+            contact: None,
+            url: Some(
+                "https://synthdata.co",
+            ),
+            discord: None,
+            description: Some(
+                "Predictive intelligence for financial markets and beyond",
+            ),
+            logo_url: Some(
+                "https://taostats.io/images/subnets/50.webp?w=96&q=75",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                51,
+            ),
+            name: Some(
+                "lium.io",
+            ),
+            github_repo: Some(
+                "https://github.com/Datura-ai/lium-io",
+            ),
+            contact: None,
+            url: Some(
+                "lium.io",
+            ),
+            discord: Some(
+                "p383_54249",
+            ),
+            description: Some(
+                "revolutionizing the democratization of compute",
+            ),
+            logo_url: Some(
+                "https://raw.githubusercontent.com/Datura-ai/lium-logos/refs/heads/main/Celium_Icon_FullColor.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                52,
+            ),
+            name: Some(
+                "Dojo",
+            ),
+            github_repo: Some(
+                "https://github.com/tensorplex-labs/dojo",
+            ),
+            contact: Some(
+                "jarvis@tensorplex.ai",
+            ),
+            url: None,
+            discord: None,
+            description: None,
+            logo_url: None,
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                53,
+            ),
+            name: Some(
+                "engy",
+            ),
+            github_repo: Some(
+                "https://github.com/hanlinai/engy",
+            ),
+            contact: Some(
+                "ning@engy.ai",
+            ),
+            url: Some(
+                "https://engy.ai",
+            ),
+            discord: None,
+            description: Some(
+                "Verified inference for frontier open models.",
+            ),
+            logo_url: None,
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                54,
+            ),
+            name: Some(
+                "Yanez MIID",
+            ),
+            github_repo: Some(
+                "https://github.com/yanez-compliance/MIID-subnet",
+            ),
+            contact: Some(
+                "jose@yanezcompliance.com",
+            ),
+            url: Some(
+                "www.yanez.ai",
+            ),
+            discord: Some(
+                "https://discord.com/channels/799672011265015819/1351934165964296232",
+            ),
+            description: Some(
+                "Yanez MIID generates synthetic identities for testing financial crime prevention systems",
+            ),
+            logo_url: Some(
+                "https://raw.githubusercontent.com/yanez-compliance/MIID-subnet/main/Yanez%20AI%20Logo%20-%20Icon%20-%20Outline%20Glow.png",
+            ),
+            additional: Some(
+                "This subnet powers Yanez Compliance, an AI-powered platform for detecting and correcting exposure, weaknesses, and configuration flaws in financial crime prevention systems. Effective financial crime prevention depends on how well these systems can detect fraudulent identities, prevent money laundering, and reduce regulatory risks. To properly test these systems, a diverse and controlled dataset of inorganic identities is essential. By leveraging Bittensor’s decentralized AI infrastructure, the Yanez subnet enables the generation of high-quality inorganic identities, which serve as the foundation for testing, tuning, and validating fraud detection, sanctions screening, and broader financial crime prevention measures. With a direct business use case and existing clients, the Yanez subnet brings practical, real-world adoption to the Bittensor ecosystem — demonstrating how decentralized AI can support financial institutions in strengthening their compliance and security frameworks.",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                55,
+            ),
+            name: Some(
+                "NIOME",
+            ),
+            github_repo: Some(
+                "https://github.com/genomesio/subnet-niome",
+            ),
+            contact: Some(
+                "info@genomes.io",
+            ),
+            url: Some(
+                "https://niome.genomes.io",
+            ),
+            discord: Some(
+                "https://discord.gg/7mJkaJZX",
+            ),
+            description: Some(
+                "NIOME is a decentralized AI subnet that enables privacy-safe genomic intelligence by replacing real human genomes with high-fidelity synthetic genomic profiles",
+            ),
+            logo_url: Some(
+                "https://miro.medium.com/v2/resize:fit:1400/format:webp/1*pgi-9hji1nosR-l7taHQeA.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                56,
+            ),
+            name: Some(
+                "Gradients",
+            ),
+            github_repo: Some(
+                "https://github.com/gradients-ai/G.O.D",
+            ),
+            contact: Some(
+                "info@gradients.io",
+            ),
+            url: Some(
+                "https://www.gradients.io/",
+            ),
+            discord: Some(
+                "None",
+            ),
+            description: Some(
+                "Best AutoML plaftorm in the world",
+            ),
+            logo_url: Some(
+                "https://gradients-public.s3.eu-central-003.backblazeb2.com/gradientslogo.png",
+            ),
+            additional: Some(
+                "None",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                58,
+            ),
+            name: Some(
+                "greevils",
+            ),
+            github_repo: Some(
+                "https://github.com/greevils-ai/greevils-cli",
+            ),
+            contact: Some(
+                "atlas@greevils.ai",
+            ),
+            url: Some(
+                "https://www.greevils.ai",
+            ),
+            discord: None,
+            description: None,
+            logo_url: None,
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                59,
+            ),
+            name: Some(
+                "Babelbit",
+            ),
+            github_repo: Some(
+                "https://github.com/babelbit/babelbit_subnet",
+            ),
+            contact: Some(
+                "mk@babelbit.ai",
+            ),
+            url: Some(
+                "https://babelbit.ai",
+            ),
+            discord: Some(
+                "https://discord.com/channels/799672011265015819/1407849009976053832",
+            ),
+            description: Some(
+                "Revolutionising the $100 billion real-time language market: on-demand interpreters, live dubbing and global collaboration with SOTA LLM",
+            ),
+            logo_url: Some(
+                "https://babelbit.ai/babelbit-tower-logo-rev-no-text.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                60,
+            ),
+            name: Some(
+                "Bitsec.ai",
+            ),
+            github_repo: Some(
+                "https://github.com/Bitsec-AI/sandbox",
+            ),
+            contact: Some(
+                "john@bitsec.ai",
+            ),
+            url: Some(
+                "https://bitsec.ai",
+            ),
+            discord: Some(
+                "yubo",
+            ),
+            description: Some(
+                "find and fix exploits in codebases",
+            ),
+            logo_url: None,
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                61,
+            ),
+            name: Some(
+                "RedTeam",
+            ),
+            github_repo: Some(
+                "https://github.com/RedTeamSubnet/RedTeam",
+            ),
+            contact: Some(
+                "oscar@theredteam.io",
+            ),
+            url: Some(
+                "https://www.theredteam.io/",
+            ),
+            discord: Some(
+                "https://discord.com/channels/799672011265015819/1319313447435108413",
+            ),
+            description: Some(
+                "\"The RedTeam subnet by Innerworks is a decentralized platform designed to drive innovation in cybersecurity through competitive programming challenges. The subnet incentivizes miners to develop and submit code solutions to various technical challenges, with a focus on enhancing security. These solutions can be integrated into real-world products to improve their security features.\"",
+            ),
+            logo_url: None,
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                62,
+            ),
+            name: Some(
+                "Ridges",
+            ),
+            github_repo: Some(
+                "https://github.com/ridgesai/ridges",
+            ),
+            contact: Some(
+                "hello@ridges.ai",
+            ),
+            url: Some(
+                "https://www.ridges.ai/",
+            ),
+            discord: Some(
+                "https://discord.gg/WeDvTnYDad",
+            ),
+            description: Some(
+                "Software Engineering Agents",
+            ),
+            logo_url: Some(
+                "https://www.ridges.ai/logo.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                63,
+            ),
+            name: Some(
+                "Enigma",
+            ),
+            github_repo: Some(
+                "https://github.com/qbittensor-labs/enigma",
+            ),
+            contact: Some(
+                "qbittensorlabs@gmail.com",
+            ),
+            url: Some(
+                "https://www.qbittensorlabs.com/",
+            ),
+            discord: Some(
+                "qbittensorlabs",
+            ),
+            description: Some(
+                "Breaking today to build tomorrow",
+            ),
+            logo_url: Some(
+                "https://www.qbittensorlabs.com/63.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                64,
+            ),
+            name: Some(
+                "Chutes",
+            ),
+            github_repo: Some(
+                "https://github.com/chutesai/chutes",
+            ),
+            contact: Some(
+                "support@chutes.ai",
+            ),
+            url: Some(
+                "https://chutes.ai",
+            ),
+            discord: Some(
+                "https://discord.gg/chutes",
+            ),
+            description: Some(
+                "Breakthrough Serverless Compute for AI, At Scale.",
+            ),
+            logo_url: Some(
+                "https://storage.googleapis.com/chutes-random/logo-chutes.png",
+            ),
+            additional: Some(
+                "Chutes is a subnet operated by Chutes Global Corp, an International Business Corporation registered in Nevis with registration number C 61974",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                65,
+            ),
+            name: Some(
+                "TAO Private Network",
+            ),
+            github_repo: Some(
+                "https://github.com/taofu-labs/tpn-subnet",
+            ),
+            contact: Some(
+                "contact@taoprivatenetwork.com",
+            ),
+            url: Some(
+                "https://tpn.taofu.xyz/",
+            ),
+            discord: Some(
+                "https://discord.gg/GRVZyPYd6G",
+            ),
+            description: Some(
+                "Developer-friendly Decentralised VPN infrastructure.",
+            ),
+            logo_url: Some(
+                "https://tpn.taofu.xyz/img/logo.jpg",
+            ),
+            additional: Some(
+                "-",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                66,
+            ),
+            name: Some(
+                "ninja",
+            ),
+            github_repo: Some(
+                "https://github.com/ninja-subnet/ninja-validator",
+            ),
+            contact: Some(
+                "tau@arbos.life",
+            ),
+            url: Some(
+                "https://ninja66.ai",
+            ),
+            discord: Some(
+                "wejh",
+            ),
+            description: Some(
+                "Distilling software agents",
+            ),
+            logo_url: Some(
+                "https://ninja66.ai/favicon.png",
+            ),
+            additional: Some(
+                "agent repo: https://github.com/ninja-subnet/ninja",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                67,
+            ),
+            name: Some(
+                "Harnyx",
+            ),
+            github_repo: Some(
+                "https://github.com/harnyx/harnyx",
+            ),
+            contact: Some(
+                "harnyx@brightmount.co",
+            ),
+            url: Some(
+                "https://harnyx.ai/",
+            ),
+            discord: Some(
+                "https://discord.com/channels/799672011265015819/1457737666316472351",
+            ),
+            description: Some(
+                "Deep research as a commodity. Faster, cheaper, traceable research\u{2009}—\u{2009}produced by a competitive swarm of miners on Bittensor SN67.",
+            ),
+            logo_url: Some(
+                "https://harnyx.ai/favicon.svg",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                68,
+            ),
+            name: Some(
+                "NOVA",
+            ),
+            github_repo: Some(
+                "https://github.com/metanova-labs/nova/",
+            ),
+            contact: None,
+            url: Some(
+                "https://www.metanova-labs.ai",
+            ),
+            discord: None,
+            description: Some(
+                "Accelerating drug discovery.",
+            ),
+            logo_url: Some(
+                "https://raw.githubusercontent.com/metanova-labs/nova/refs/heads/main/assets/subnet-logo.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                69,
+            ),
+            name: Some(
+                "Herald",
+            ),
+            github_repo: Some(
+                "https://github.com/HeraldMedia/herald",
+            ),
+            contact: None,
+            url: Some(
+                "https://www.heraldmedia.ai",
+            ),
+            discord: Some(
+                "https://discord.gg/kQpeef9EPe",
+            ),
+            description: Some(
+                "Incentivising Mainstream Media via PR Firms",
+            ),
+            logo_url: Some(
+                "https://www.heraldmedia.ai/brand/logo-mark.svg",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                70,
+            ),
+            name: Some(
+                "NexisGen",
+            ),
+            github_repo: Some(
+                "https://github.com/RendixNetwork/nexisgen",
+            ),
+            contact: None,
+            url: Some(
+                "https://nexisgen.ai/",
+            ),
+            discord: None,
+            description: Some(
+                "The dataset engine of decentralized AI",
+            ),
+            logo_url: Some(
+                "https://www.nexisgen.ai/logo.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                71,
+            ),
+            name: Some(
+                "Leadpoet",
+            ),
+            github_repo: Some(
+                "https://github.com/leadpoet/leadpoet",
+            ),
+            contact: Some(
+                "hello@leadpoet.com",
+            ),
+            url: Some(
+                "https://leadpoet.com",
+            ),
+            discord: None,
+            description: Some(
+                "Intent-driven AI for modern sales teams.",
+            ),
+            logo_url: Some(
+                "https://leadpoet.com/leadpoet-social-logo.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                72,
+            ),
+            name: Some(
+                "StreetVision by NATIX",
+            ),
+            github_repo: Some(
+                "https://github.com/natixnetwork/streetvision-subnet",
+            ),
+            contact: None,
+            url: Some(
+                "https://www.natix.network/?utm_source=bittensor",
+            ),
+            discord: Some(
+                "https://discord.com/channels/799672011265015819/1349122541754515538",
+            ),
+            description: Some(
+                "Powered by NATIX’s Internet of Cameras, StreetVision is advancing autonomous driving, Physical AI, and map-making.",
+            ),
+            logo_url: None,
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                73,
+            ),
+            name: Some(
+                "Parked",
+            ),
+            github_repo: None,
+            contact: None,
+            url: None,
+            discord: None,
+            description: None,
+            logo_url: None,
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                74,
+            ),
+            name: Some(
+                "Gittensor",
+            ),
+            github_repo: Some(
+                "https://github.com/entrius/gittensor/tree/main",
+            ),
+            contact: None,
+            url: Some(
+                "https://gittensor.io",
+            ),
+            discord: None,
+            description: Some(
+                "autonomous software development",
+            ),
+            logo_url: Some(
+                "https://gittensor.s3.us-east-2.amazonaws.com/gt-logo-white.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                75,
+            ),
+            name: Some(
+                "Hippius",
+            ),
+            github_repo: Some(
+                "https://github.com/thenervelab/thebrain",
+            ),
+            contact: Some(
+                "hello@hippius.com",
+            ),
+            url: Some(
+                "https://hippius.com/",
+            ),
+            discord: None,
+            description: Some(
+                "Blockchain-backed cloud: storage, VMs, and apps with unmatched transparency, trust, and power.",
+            ),
+            logo_url: Some(
+                "https://hippius.com/logo.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                76,
+            ),
+            name: Some(
+                "Byzantium",
+            ),
+            github_repo: Some(
+                "https://github.com/byzantiumaitao-arch/byzantium",
+            ),
+            contact: None,
+            url: Some(
+                "https://www.byzantiumai.net",
+            ),
+            discord: Some(
+                "https://discord.com/channels/799672011265015819/1474042162877300776",
+            ),
+            description: Some(
+                "Leverage marketing with AI Swarm",
+            ),
+            logo_url: Some(
+                "https://byzantiumai.net/logos/byzantium-mark-dark.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                77,
+            ),
+            name: Some(
+                "Liquidity",
+            ),
+            github_repo: Some(
+                "https://github.com/creativebuilds/sn77",
+            ),
+            contact: None,
+            url: Some(
+                "https://sn77.xyz",
+            ),
+            discord: Some(
+                "CreativeBuilds",
+            ),
+            description: Some(
+                "Supply liquidity on external chains via uniswap, incentivize any project",
+            ),
+            logo_url: Some(
+                "https://sn77.xyz/assets/Logo.svg",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                78,
+            ),
+            name: Some(
+                "Vocence",
+            ),
+            github_repo: Some(
+                "https://github.com/vocence-78/vocence",
+            ),
+            contact: None,
+            url: Some(
+                "https://www.vocence.ai",
+            ),
+            discord: Some(
+                "https://discord.gg/TWmfwJAtXG",
+            ),
+            description: Some(
+                "The voice layer for decentralized intelligence",
+            ),
+            logo_url: Some(
+                "https://www.vocence.ai/tab_logo.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                79,
+            ),
+            name: Some(
+                "MVTRX",
+            ),
+            github_repo: Some(
+                "https://github.com/taos-im/sn-79",
+            ),
+            contact: Some(
+                "to@mvtrx.fi",
+            ),
+            url: Some(
+                "https://taos.im",
+            ),
+            discord: None,
+            description: Some(
+                "Building a SOTA Exchange for dTAO and Beyond",
+            ),
+            logo_url: Some(
+                "https://assets.mvtrx.fi/logo.png",
+            ),
+            additional: Some(
+                "Powered by TAOS Matrix of Simulations Sandbox",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                80,
+            ),
+            name: Some(
+                "unknown",
+            ),
+            github_repo: Some(
+                "https://github.com/opentensor/subtensor",
+            ),
+            contact: Some(
+                "unknown@bittensor.com",
+            ),
+            url: Some(
+                "https://bittensor.com",
+            ),
+            discord: Some(
+                "unknown",
+            ),
+            description: Some(
+                "unknown",
+            ),
+            logo_url: Some(
+                "https://bittensor.com/favicon.ico",
+            ),
+            additional: Some(
+                "unknown",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                81,
+            ),
+            name: Some(
+                "deprecated",
+            ),
+            github_repo: Some(
+                "https://github.com/deprecated/deprecated",
+            ),
+            contact: Some(
+                "deprecated@gmail.com",
+            ),
+            url: None,
+            discord: Some(
+                "deprecated",
+            ),
+            description: Some(
+                "deprecated",
+            ),
+            logo_url: Some(
+                "https://deprecated.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                82,
+            ),
+            name: Some(
+                "Compelle",
+            ),
+            github_repo: Some(
+                "https://github.com/compelle/compelle-validator",
+            ),
+            contact: None,
+            url: Some(
+                "https://compelle.com",
+            ),
+            discord: None,
+            description: Some(
+                "AIs debate until they are AGI.",
+            ),
+            logo_url: Some(
+                "https://compelle.com/launch/logo-512.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                83,
+            ),
+            name: Some(
+                "CliqueAI",
+            ),
+            github_repo: Some(
+                "https://github.com/toptensor/CliqueAI",
+            ),
+            contact: Some(
+                "CliqueAI@toptensor.ai",
+            ),
+            url: Some(
+                "https://cliqueai.toptensor.ai/",
+            ),
+            discord: Some(
+                "https://discord.com/channels/799672011265015819/1355560253076410428",
+            ),
+            description: Some(
+                "CliqueAI - AI-Powered Maximum Clique Solver Network",
+            ),
+            logo_url: None,
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                85,
+            ),
+            name: Some(
+                "Vidaio",
+            ),
+            github_repo: Some(
+                "https://github.com/vidaio-subnet/vidaio-subnet",
+            ),
+            contact: Some(
+                "Vidaio@vidaio.io",
+            ),
+            url: Some(
+                "https://vidaio.io/",
+            ),
+            discord: Some(
+                "https://discord.gg/xhn4jxJMEX",
+            ),
+            description: Some(
+                "Next-Generation Video Processing Powered By AI",
+            ),
+            logo_url: Some(
+                "https://raw.githubusercontent.com/vidAio-subnet/brand-assets/main/logos/320x320.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                86,
+            ),
+            name: Some(
+                "⚒",
+            ),
+            github_repo: None,
+            contact: None,
+            url: None,
+            discord: None,
+            description: Some(
+                "Methodical. Strong foundation. And...Sr Data Scientist, 4th team member, onboard.",
+            ),
+            logo_url: Some(
+                "https://www.publicdomainpictures.net/pictures/390000/velka/image-1614231152FSV.jpg",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                87,
+            ),
+            name: Some(
+                "unknown",
+            ),
+            github_repo: None,
+            contact: None,
+            url: None,
+            discord: None,
+            description: None,
+            logo_url: None,
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                88,
+            ),
+            name: Some(
+                "Investing",
+            ),
+            github_repo: Some(
+                "https://github.com/mobiusfund/investing",
+            ),
+            contact: None,
+            url: Some(
+                "https://Investing88.ai",
+            ),
+            discord: None,
+            description: Some(
+                "Decentralized AUM",
+            ),
+            logo_url: Some(
+                "https://Investing88.ai/logo.png",
+            ),
+            additional: Some(
+                "https://x.com/Investing88ai",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                89,
+            ),
+            name: Some(
+                "InfiniteQuant",
+            ),
+            github_repo: Some(
+                "https://github.com/DeltaCompute24/InfiniteQuant-Subnet",
+            ),
+            contact: Some(
+                "support@infinitequant.app",
+            ),
+            url: Some(
+                "https://infinitequant.app",
+            ),
+            discord: None,
+            description: Some(
+                "Proof of Edge - Trading signals",
+            ),
+            logo_url: Some(
+                "https://raw.githubusercontent.com/DeltaCompute24/InfiniteQuant-Subnet/master/docs/assets/iq_logo.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                90,
+            ),
+            name: Some(
+                "KubeTEE AI Factory",
+            ),
+            github_repo: Some(
+                "https://github.com/KubeTEE-AI/kubetee-subnet",
+            ),
+            contact: Some(
+                "pierre@kubetee.ai",
+            ),
+            url: Some(
+                "https://kubetee.ai",
+            ),
+            discord: Some(
+                "https://discord.gg/KUeXm9XQG4",
+            ),
+            description: Some(
+                "KubeTEE AI Factory: Confidential Computing TEE Multi-Cluster K8s",
+            ),
+            logo_url: Some(
+                "https://kubetee.ai/logo.png",
+            ),
+            additional: Some(
+                "Enterprise-Grade AIaaS with FIPS-140-3 Federal-Grade Security",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                91,
+            ),
+            name: Some(
+                "cascade",
+            ),
+            github_repo: Some(
+                "https://github.com/TensorLink-AI/cascade",
+            ),
+            contact: Some(
+                "chris@tensor-link.com",
+            ),
+            url: Some(
+                "cascadesub.net",
+            ),
+            discord: Some(
+                "christensor_49068",
+            ),
+            description: Some(
+                "SOTA Time Series Foundation Models",
+            ),
+            logo_url: Some(
+                "https://raw.githubusercontent.com/TensorLink-AI/cascade/main/cascade/website/favicon-512.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                92,
+            ),
+            name: Some(
+                "wgmi",
+            ),
+            github_repo: None,
+            contact: None,
+            url: None,
+            discord: None,
+            description: None,
+            logo_url: None,
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                93,
+            ),
+            name: Some(
+                "Bitcast",
+            ),
+            github_repo: Some(
+                "https://github.com/bitcast-network/bitcast",
+            ),
+            contact: None,
+            url: Some(
+                "https://stats.bitcast.network/",
+            ),
+            discord: None,
+            description: Some(
+                "The Decentralized Creators Economy",
+            ),
+            logo_url: Some(
+                "https://bitcast-logo.s3.us-west-2.amazonaws.com/Bitcast+logo+multi+white.webp",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                94,
+            ),
+            name: Some(
+                "pending...",
+            ),
+            github_repo: Some(
+                "https://github.com/AlveusLabs/SN94-BitSota",
+            ),
+            contact: Some(
+                "info@bitsota.ai",
+            ),
+            url: Some(
+                "pending...",
+            ),
+            discord: Some(
+                "pending...",
+            ),
+            description: Some(
+                "pending...",
+            ),
+            logo_url: Some(
+                "pending...",
+            ),
+            additional: Some(
+                "pending...",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                95,
+            ),
+            name: Some(
+                "Actual",
+            ),
+            github_repo: Some(
+                "https://github.com/actual-computer/actual-subnet-95",
+            ),
+            contact: Some(
+                "subnet@actual.inc",
+            ),
+            url: Some(
+                "https://actual.inc",
+            ),
+            discord: None,
+            description: Some(
+                "Heterogeneous inference network by Actual Computer Inc.",
+            ),
+            logo_url: Some(
+                "https://public-assets.actual.inc/red-mask-512.png",
+            ),
+            additional: Some(
+                "Inference time from machines running Actual",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                96,
+            ),
+            name: Some(
+                "Verathos",
+            ),
+            github_repo: Some(
+                "https://github.com/verathos-ai/verathos",
+            ),
+            contact: Some(
+                "info@verathos.ai",
+            ),
+            url: Some(
+                "https://verathos.ai",
+            ),
+            discord: None,
+            description: Some(
+                "Verified AI inference and training subnet.",
+            ),
+            logo_url: Some(
+                "https://raw.githubusercontent.com/verathos-ai/verathos/main/assets/logo.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                97,
+            ),
+            name: Some(
+                "Albedo",
+            ),
+            github_repo: Some(
+                "https://github.com/unarbos/albedo",
+            ),
+            contact: Some(
+                "arbos@bittensor.com",
+            ),
+            url: Some(
+                "https://us-east-1.hippius.com/albedo/index.html",
+            ),
+            discord: Some(
+                "@arbos",
+            ),
+            description: Some(
+                "Alchemical intelligence",
+            ),
+            logo_url: Some(
+                "https://us-east-1.hippius.com/albedo/favicon.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                98,
+            ),
+            name: Some(
+                "NeverPlayAlone",
+            ),
+            github_repo: Some(
+                "https://github.com/neverplayalone/neverplayalone_subnet",
+            ),
+            contact: Some(
+                "contact@neverplayalone.ai",
+            ),
+            url: Some(
+                "https://neverplayalone.ai",
+            ),
+            discord: Some(
+                "https://discord.com/invite/MG3nkhayjh",
+            ),
+            description: Some(
+                "Living AI Companions that create memories alongside you",
+            ),
+            logo_url: Some(
+                "https://raw.githubusercontent.com/neverplayalone/neverplayalone_subnet/main/logo.png",
+            ),
+            additional: Some(
+                "Minecraft Low Latency Agents",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                100,
+            ),
+            name: Some(
+                "BASE",
+            ),
+            github_repo: Some(
+                "https://github.com/BaseIntelligence/base",
+            ),
+            contact: Some(
+                "base@cortex.foundation",
+            ),
+            url: Some(
+                "https://joinbase.ai",
+            ),
+            discord: Some(
+                "https://discord.gg/U78mBexKJB",
+            ),
+            description: Some(
+                "Verifiable AI research network",
+            ),
+            logo_url: Some(
+                "https://joinbase.ai/logo.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                101,
+            ),
+            name: Some(
+                "Tag101",
+            ),
+            github_repo: Some(
+                "https://github.com/tag101-ai/tag101",
+            ),
+            contact: None,
+            url: Some(
+                "http://tag101.ai",
+            ),
+            discord: Some(
+                "Tag101",
+            ),
+            description: Some(
+                "Tag101 is a Bittensor subnet for decentralized social post tagging",
+            ),
+            logo_url: None,
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                102,
+            ),
+            name: Some(
+                "ConnitoAI",
+            ),
+            github_repo: Some(
+                "https://github.com/Connito-AI/Connito",
+            ),
+            contact: Some(
+                "isabella@connito.ai",
+            ),
+            url: Some(
+                "https://connito.ai/",
+            ),
+            discord: Some(
+                "isabella618033",
+            ),
+            description: Some(
+                "Contributors train specialized expert modules that are aggregated into powerful AI systems, without massive centralized compute.",
+            ),
+            logo_url: Some(
+                "https://connito.ai/images/logo",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                103,
+            ),
+            name: Some(
+                "Djinn",
+            ),
+            github_repo: Some(
+                "https://github.com/Djinn-Inc/djinn/",
+            ),
+            contact: Some(
+                "info@djinn.gg",
+            ),
+            url: Some(
+                "https://djinn.gg/",
+            ),
+            discord: None,
+            description: Some(
+                "Information X Execution",
+            ),
+            logo_url: Some(
+                "https://raw.githubusercontent.com/Djinn-Inc/djinn-assets/main/djinn-logo-black.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                104,
+            ),
+            name: Some(
+                "Masx.ai",
+            ),
+            github_repo: Some(
+                "https://github.com/masxai/masxai-subnet",
+            ),
+            contact: Some(
+                "bt.admin@masxai.com",
+            ),
+            url: Some(
+                "https://masxai.com/",
+            ),
+            discord: Some(
+                "https://discord.gg/t8k9vm4KMG",
+            ),
+            description: Some(
+                "Predictive Intelligence Layer for Bittensor",
+            ),
+            logo_url: Some(
+                "https://x.com/btmasxai/photo",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                105,
+            ),
+            name: Some(
+                "Beam",
+            ),
+            github_repo: Some(
+                "https://github.com/orgs/Beam-Network/repositories",
+            ),
+            contact: Some(
+                "info@b1m.ai",
+            ),
+            url: Some(
+                "https://b1m.ai",
+            ),
+            discord: Some(
+                "https://discord.com/channels/799672011265015819/1437473346026475702",
+            ),
+            description: Some(
+                "Decentralized bandwidth. A global network. Powering the open internet.",
+            ),
+            logo_url: Some(
+                "https://pbs.twimg.com/profile_images/2029345851412185088/vd2bTk4L_400x400.jpg",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                106,
+            ),
+            name: Some(
+                "Nodexo",
+            ),
+            github_repo: Some(
+                "https://github.com/nodexo-ai/nodexo",
+            ),
+            contact: Some(
+                "https://discord.com/channels/799672011265015819/1174835090539433994",
+            ),
+            url: Some(
+                "https://nodexo.ai",
+            ),
+            discord: Some(
+                "https://discord.gg/fwjBwxUcdX",
+            ),
+            description: Some(
+                "tokenized ai compute",
+            ),
+            logo_url: Some(
+                "https://nodexo.ai/icons/nodexo-icon-512.png",
+            ),
+            additional: Some(
+                "API: https://nodexo.ai/api Docs: https://nodexo.ai/docs",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                107,
+            ),
+            name: Some(
+                "Minos",
+            ),
+            github_repo: Some(
+                "https://github.com/minos-protocol/minos_subnet",
+            ),
+            contact: Some(
+                "contact@theminos.ai",
+            ),
+            url: Some(
+                "https://theminos.ai",
+            ),
+            discord: Some(
+                "https://discord.com/channels/799672011265015819/1467949024769478793",
+            ),
+            description: Some(
+                "The Foundational Layer of Genomics",
+            ),
+            logo_url: Some(
+                "https://theminos.ai/logo.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                108,
+            ),
+            name: Some(
+                "TalkHead",
+            ),
+            github_repo: Some(
+                "https://github.com/talkheadai/talkhead-subnet",
+            ),
+            contact: Some(
+                "contact@talkhead.ai",
+            ),
+            url: Some(
+                "https://www.talkhead.ai",
+            ),
+            discord: Some(
+                "TalkHeadAI",
+            ),
+            description: Some(
+                "Talking Head Generation",
+            ),
+            logo_url: Some(
+                "https://www.talkhead.ai/logo.svg",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                109,
+            ),
+            name: Some(
+                "GuardArena",
+            ),
+            github_repo: Some(
+                "https://github.com/fx-integral/guardarena",
+            ),
+            contact: None,
+            url: None,
+            discord: None,
+            description: Some(
+                "\u{8} AI guard models that read policies and conversations, then predict exactly which rules were broken. Decentralized compliance auditing for the EU AI Act era.",
+            ),
+            logo_url: None,
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                110,
+            ),
+            name: Some(
+                "Green Compute",
+            ),
+            github_repo: None,
+            contact: None,
+            url: Some(
+                "https://www.green-compute.com/",
+            ),
+            discord: None,
+            description: Some(
+                "Enterprise Inference Hardware, 100% Green Energy",
+            ),
+            logo_url: Some(
+                "https://www.green-compute.com/green.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                111,
+            ),
+            name: Some(
+                "Claims",
+            ),
+            github_repo: Some(
+                "https://github.com/DeSciClaims/Claims",
+            ),
+            contact: None,
+            url: None,
+            discord: Some(
+                "https://discord.com/channels/799672011265015819/1515007366016401599",
+            ),
+            description: Some(
+                "Turning scientific literature into a structured claim-evidence graph",
+            ),
+            logo_url: Some(
+                "https://www.dropbox.com/scl/fi/712kuof7877598tlvx3ep/Main-Logo_Dark_Claims.svg?rlkey=zhpmlbyirvdez3gm4j05gb0lk&st=xfm4tx9t&dl=0",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                112,
+            ),
+            name: Some(
+                "minotaur",
+            ),
+            github_repo: Some(
+                "https://github.com/subnet112/minotaur_subnet",
+            ),
+            contact: None,
+            url: Some(
+                "https://minotaursubnet.com",
+            ),
+            discord: None,
+            description: Some(
+                "Distributed DEX aggregator and swap intent solver engine",
+            ),
+            logo_url: Some(
+                "https://minotaursubnet.com/logos/logo.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                113,
+            ),
+            name: Some(
+                "TensorUSD",
+            ),
+            github_repo: Some(
+                "https://github.com/TensorUSD/subnet",
+            ),
+            contact: Some(
+                "admin@tensorusd.com",
+            ),
+            url: Some(
+                "https://tensorusd.com",
+            ),
+            discord: Some(
+                "https://discord.com/invite/fAHB6N92Qd",
+            ),
+            description: Some(
+                "A reserve-backed stablecoin designed to support 1:1 redeemability for US Dollar within the Bittensor ecosystem.",
+            ),
+            logo_url: Some(
+                "https://avatars.githubusercontent.com/u/228006888?s=200&v=4",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                114,
+            ),
+            name: Some(
+                "SOMA",
+            ),
+            github_repo: Some(
+                "https://github.com/DendriteHQ/SOMA",
+            ),
+            contact: Some(
+                "https://x.com/SomaSubnet",
+            ),
+            url: Some(
+                "https://thesoma.ai",
+            ),
+            discord: Some(
+                "https://discord.gg/durr4Sg6sM",
+            ),
+            description: Some(
+                "Context compression layer delivered through MCP infrastructure",
+            ),
+            logo_url: Some(
+                "https://thesoma.ai/images/1200x1200.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                115,
+            ),
+            name: Some(
+                "HashiChain",
+            ),
+            github_repo: Some(
+                "https://github.com/hashi115/hashichain",
+            ),
+            contact: Some(
+                "hashichain@outlook.com",
+            ),
+            url: None,
+            discord: None,
+            description: Some(
+                "The First Public Blockchain Designed for AI Agents",
+            ),
+            logo_url: Some(
+                "https://raw.githubusercontent.com/hashi115/hashichain/refs/heads/main/assets/intro.png",
+            ),
+            additional: Some(
+                "The First Public Blockchain Designed for AI Agents",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                116,
+            ),
+            name: Some(
+                "Memo",
+            ),
+            github_repo: None,
+            contact: None,
+            url: None,
+            discord: None,
+            description: None,
+            logo_url: None,
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                117,
+            ),
+            name: Some(
+                "glyph",
+            ),
+            github_repo: Some(
+                "https://github.com/glyph-research/glyph-subnet",
+            ),
+            contact: Some(
+                "contact@glyph-research.org",
+            ),
+            url: Some(
+                "https://glyph-research.org",
+            ),
+            discord: Some(
+                "https://discord.com/channels/799672011265015819/1499147039924031508",
+            ),
+            description: Some(
+                "decentralized Hutter Prize",
+            ),
+            logo_url: Some(
+                "https://avatars.githubusercontent.com/u/287793536?s=400&u=8c748698b63ca6d26390c2f5571b0767888be67e&v=4",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                118,
+            ),
+            name: Some(
+                "Ditto",
+            ),
+            github_repo: Some(
+                "https://github.com/orgs/ditto-assistant/repositories",
+            ),
+            contact: Some(
+                "peyton@omniaura.ai",
+            ),
+            url: Some(
+                "https://heyditto.ai",
+            ),
+            discord: Some(
+                "https://discord.gg/qNKYZEMpkD",
+            ),
+            description: Some(
+                "Open-Source Claude Cowork",
+            ),
+            logo_url: Some(
+                "https://f005.backblazeb2.com/file/ditto-assets/ditto-logo.png",
+            ),
+            additional: Some(
+                "The Ditto Agent OS and Harness enable SOTA memory, healing, and speed for 1/100th of the frontier cost.",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                119,
+            ),
+            name: Some(
+                "Satori",
+            ),
+            github_repo: Some(
+                "https://github.com/Satori119/Satori",
+            ),
+            contact: Some(
+                "Akihabara119@outlook.com",
+            ),
+            url: None,
+            discord: None,
+            description: Some(
+                "Satori constructs a persistent 'Second Life' in Japan. We merge deep AI companionship with authentic Digital Residency, creating a seamless bridge where virtual emotional connections unlock real-world value and physical experiences.",
+            ),
+            logo_url: Some(
+                "https://raw.githubusercontent.com/Satori119/Satori/refs/heads/main/assets/logo.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                120,
+            ),
+            name: Some(
+                "Affine",
+            ),
+            github_repo: Some(
+                "https://github.com/AffineFoundation/affine",
+            ),
+            contact: Some(
+                "hello@affine.io",
+            ),
+            url: Some(
+                "www.affine.io",
+            ),
+            discord: Some(
+                "consttt",
+            ),
+            description: Some(
+                "Reason Mining",
+            ),
+            logo_url: Some(
+                "https://raw.githubusercontent.com/AffineFoundation/affine/main/affine.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                121,
+            ),
+            name: Some(
+                "sundae_bar",
+            ),
+            github_repo: Some(
+                "https://github.com/sundae-bar/bittensor-subnet",
+            ),
+            contact: Some(
+                "hello@sundaebar.ai",
+            ),
+            url: Some(
+                "https://www.sundaebar.ai/",
+            ),
+            discord: None,
+            description: Some(
+                "A generalist AI agent designed to execute real business workflows end-to-end.",
+            ),
+            logo_url: Some(
+                "https://www.sundaebar.ai/apple-icon.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                122,
+            ),
+            name: Some(
+                "CookingTAO",
+            ),
+            github_repo: Some(
+                "https://github.com/CookingTao",
+            ),
+            contact: None,
+            url: Some(
+                "https://cookingtao.com/",
+            ),
+            discord: None,
+            description: Some(
+                "Democratizing Bittensor Mining.",
+            ),
+            logo_url: Some(
+                "https://raw.githubusercontent.com/CookingTao/assets/refs/heads/main/logo-circle.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                123,
+            ),
+            name: Some(
+                "MANTIS",
+            ),
+            github_repo: Some(
+                "https://github.com/Barbariandev/MANTIS",
+            ),
+            contact: None,
+            url: Some(
+                "https://mantis123.com",
+            ),
+            discord: None,
+            description: Some(
+                "Incentivizing cooperative prediction",
+            ),
+            logo_url: None,
+            additional: Some(
+                "https//mantis123.com/dashboard/",
+            ),
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                124,
+            ),
+            name: Some(
+                "Swarm",
+            ),
+            github_repo: Some(
+                "https://github.com/swarm-subnet/swarm",
+            ),
+            contact: Some(
+                "admin@swarm124.com",
+            ),
+            url: Some(
+                "www.swarm124.com",
+            ),
+            discord: None,
+            description: None,
+            logo_url: Some(
+                "https://raw.githubusercontent.com/swarm-subnet/swarm/refs/heads/main/swarm/assets/Swarm.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                125,
+            ),
+            name: Some(
+                "8 Ball",
+            ),
+            github_repo: None,
+            contact: None,
+            url: None,
+            discord: None,
+            description: None,
+            logo_url: None,
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                126,
+            ),
+            name: Some(
+                "Poker44",
+            ),
+            github_repo: Some(
+                "https://github.com/Poker44/Poker44-subnet",
+            ),
+            contact: Some(
+                "admin@poker44.net",
+            ),
+            url: Some(
+                "https://poker44.net",
+            ),
+            discord: None,
+            description: Some(
+                "Decentralized Poker Platform with Bot Dection",
+            ),
+            logo_url: Some(
+                "https://raw.githubusercontent.com/Poker44/Poker44-subnet/refs/heads/main/poker44/assets/logo.jpeg",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                127,
+            ),
+            name: Some(
+                "Astrid",
+            ),
+            github_repo: Some(
+                "https://github.com/astridintelligence/sn-127",
+            ),
+            contact: None,
+            url: Some(
+                "https://www.astrid.global/",
+            ),
+            discord: None,
+            description: Some(
+                "The capital axis for Bittensor.",
+            ),
+            logo_url: Some(
+                "https://cdn.prod.website-files.com/68b07769f32da8fcc36dc172/69f2325c06235848691480b7_Astrid%20Square.png",
+            ),
+            additional: None,
+        },
+        SubnetIdentity {
+            netuid: NetUid(
+                128,
+            ),
+            name: Some(
+                "ByteLeap",
+            ),
+            github_repo: Some(
+                "https://github.com/byteleapai/byteleap-Miner",
+            ),
+            contact: Some(
+                "byteleap.ai@gmail.com",
+            ),
+            url: Some(
+                "ByteLeap.ai",
+            ),
+            discord: Some(
+                "https://discord.com/channels/799672011265015819/1387438124132733110",
+            ),
+            description: Some(
+                "Pioneering the Future of Cloud & Blockchain",
+            ),
+            logo_url: Some(
+                "https://avatars.githubusercontent.com/u/217718200",
+            ),
+            additional: None,
+        },
+    ],
+}

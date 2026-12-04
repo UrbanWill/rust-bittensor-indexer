@@ -1,0 +1,26 @@
+---
+source: crates/chain/tests/decode.rs
+expression: epochs
+---
+Epochs {
+    state: BlockState {
+        at: BlockRef {
+            number: BlockNumber(
+                4920350,
+            ),
+            hash: 0x9352d23c47b3f6dc7de623942a9ae0ba14bebb4bb45313a54a8c41c6da16861f,
+            spec: SpecAt {
+                executed_by: SpecVersion(
+                    219,
+                ),
+                state: SpecVersion(
+                    233,
+                ),
+            },
+        },
+        ts: Timestamp(
+            2025-02-13T21:40:36Z,
+        ),
+    },
+    dividends: [],
+}

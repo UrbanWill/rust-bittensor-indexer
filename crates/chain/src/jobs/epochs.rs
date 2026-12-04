@@ -20,11 +20,19 @@ impl<S: BlockSource> Chain<S> {
     /// Reads the nonzero dividends of every subnet that ran an epoch at `at`.
     ///
     /// A subnet ran an epoch when its `LastMechansimStepBlock` equals the block number. An
-    /// executing spec that does not declare `TotalHotkeyAlphaLastEpoch` gives `None` for
-    /// `stake_at_epoch`, never 0 (D6).
+    /// executing spec that does not declare `LastMechansimStepBlock` or `AlphaDividendsPerSubnet`
+    /// gives no dividends, never an error. One that does not declare `TotalHotkeyAlphaLastEpoch`
+    /// gives `None` for `stake_at_epoch`, never 0 (D6).
     pub async fn epochs(&self, at: BlockRef) -> Result<Epochs, ChainError> {
         let (_, md) = self.metadata(at, Decodes::Storage).await?;
-        let netuids = self.netuids(at, &md).await?;
+        let declared = [LAST_STEP, DIVIDENDS]
+            .iter()
+            .all(|&entry| declares(&md, Item::Storage(PALLET, entry)));
+        let netuids = if declared {
+            self.netuids(at, &md).await?
+        } else {
+            Vec::new()
+        };
 
         let mut keys = vec![timestamp_key(&md, at)?];
         for netuid in &netuids {

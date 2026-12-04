@@ -6,6 +6,7 @@ use bt_chain::{
 };
 use bt_domain::{
     Baskets, BlockNumber, Epochs, Hotkey, Identities, PriceSource, Prices, SpecAt, SpecVersion,
+    ValidatorInputs,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -147,38 +148,71 @@ impl Drop for TempDir {
     }
 }
 
-#[tokio::test]
-async fn upgrade_block_storage_metadata_9478217() -> TestResult {
-    const CASE: &str = "prices_upgrade_block_9478217";
+/// Removes the `SubtensorModule` storage entry `entry` from V15 or V16 metadata.
+fn drop_storage_entry(md: &mut RuntimeMetadata, entry: &str) -> Result<(), Box<dyn Error>> {
+    const PALLET: &str = "SubtensorModule";
+    let removed = match md {
+        RuntimeMetadata::V15(v15) => {
+            let storage = v15
+                .pallets
+                .iter_mut()
+                .find(|p| p.name == PALLET)
+                .and_then(|p| p.storage.as_mut())
+                .ok_or("no SubtensorModule storage")?;
+            let before = storage.entries.len();
+            storage.entries.retain(|e| e.name != entry);
+            before - storage.entries.len()
+        }
+        RuntimeMetadata::V16(v16) => {
+            let storage = v16
+                .pallets
+                .iter_mut()
+                .find(|p| p.name == PALLET)
+                .and_then(|p| p.storage.as_mut())
+                .ok_or("no SubtensorModule storage")?;
+            let before = storage.entries.len();
+            storage.entries.retain(|e| e.name != entry);
+            before - storage.entries.len()
+        }
+        _ => return Err("the metadata is neither V15 nor V16".into()),
+    };
+    assert_eq!(removed, 1, "{entry} is declared once");
+    Ok(())
+}
+
+/// A copy of the fixture `case` and the metadata of `specs`, where the metadata of `trimmed` does
+/// not declare the storage entry `entry`.
+fn fixtures_without(
+    case: &str,
+    specs: &[u32],
+    trimmed: u32,
+    entry: &str,
+) -> Result<TempDir, Box<dyn Error>> {
     let dir = TempDir(std::env::temp_dir().join(format!(
-        "bt-chain-upgrade-block-storage-metadata-{}",
+        "bt-chain-{case}-without-{entry}-{}",
         std::process::id()
     )));
     fs::create_dir_all(dir.0.join("state"))?;
     fs::create_dir_all(dir.0.join("metadata"))?;
-    let case = format!("state/{CASE}.json");
-    fs::copy(fixtures().join(&case), dir.0.join(&case))?;
-    fs::copy(
-        fixtures().join("metadata/488.scale"),
-        dir.0.join("metadata/488.scale"),
-    )?;
+    let state = format!("state/{case}.json");
+    fs::copy(fixtures().join(&state), dir.0.join(&state))?;
+    for spec in specs {
+        let md = format!("metadata/{spec}.scale");
+        fs::copy(fixtures().join(&md), dir.0.join(&md))?;
+    }
 
-    let bytes = fs::read(fixtures().join("metadata/490.scale"))?;
-    let mut md = RuntimeMetadataPrefixed::decode(&mut bytes.as_slice())?;
-    let RuntimeMetadata::V16(v16) = &mut md.1 else {
-        return Err("the metadata of spec 490 is not V16".into());
-    };
-    let storage = v16
-        .pallets
-        .iter_mut()
-        .find(|p| p.name == "SubtensorModule")
-        .and_then(|p| p.storage.as_mut())
-        .ok_or("spec 490 declares no SubtensorModule storage")?;
-    let before = storage.entries.len();
-    storage.entries.retain(|e| e.name != "SubnetTAO");
-    assert_eq!(storage.entries.len(), before - 1);
-    fs::write(dir.0.join("metadata/490.scale"), md.encode())?;
+    let md = format!("metadata/{trimmed}.scale");
+    let bytes = fs::read(fixtures().join(&md))?;
+    let mut prefixed = RuntimeMetadataPrefixed::decode(&mut bytes.as_slice())?;
+    drop_storage_entry(&mut prefixed.1, entry)?;
+    fs::write(dir.0.join(&md), prefixed.encode())?;
+    Ok(dir)
+}
 
+#[tokio::test]
+async fn upgrade_block_storage_metadata_9478217() -> TestResult {
+    const CASE: &str = "prices_upgrade_block_9478217";
+    let dir = fixtures_without(CASE, &[488], 490, "SubnetTAO")?;
     let prices = prices_in(&dir.0, CASE, UPGRADE_490).await?;
     assert_eq!(prices.points.len(), 128);
     Ok(())
@@ -228,6 +262,35 @@ async fn epochs_pre_261() -> TestResult {
     assert!(!epochs.dividends.is_empty());
     assert!(epochs.dividends.iter().all(|d| d.dividend != 0));
     assert!(epochs.dividends.iter().all(|d| d.stake_at_epoch.is_none()));
+    insta::assert_debug_snapshot!(epochs);
+    Ok(())
+}
+
+#[tokio::test]
+async fn epochs_without_alpha_dividends_declared() -> TestResult {
+    const CASE: &str = "epochs_pre_261";
+    let dir = fixtures_without(CASE, &[], 244, "AlphaDividendsPerSubnet")?;
+    let chain = Chain::new(FixtureSource::load(&dir.0, &[CASE])?);
+    let at = chain.block_ref(BlockNumber::new(4_999_997)).await?;
+    let epochs = chain.epochs(at).await?;
+    assert_eq!(epochs.dividends, []);
+    Ok(())
+}
+
+#[tokio::test]
+async fn epochs_upgrade_block_4920350() -> TestResult {
+    let epochs = epochs("epochs_upgrade_block_4920350", 4_920_350).await?;
+    assert_eq!(epochs.dividends, []);
+    insta::assert_debug_snapshot!(epochs);
+    Ok(())
+}
+
+#[tokio::test]
+async fn epochs_before_432() -> TestResult {
+    let epochs = epochs("epochs_before_432", 8_636_145).await?;
+    assert!(!epochs.dividends.is_empty());
+    assert!(epochs.dividends.iter().all(|d| d.dividend != 0));
+    assert!(epochs.dividends.iter().all(|d| d.stake_at_epoch.is_some()));
     insta::assert_debug_snapshot!(epochs);
     Ok(())
 }
@@ -326,11 +389,32 @@ async fn baskets_head() -> TestResult {
 }
 
 #[tokio::test]
-async fn identities_head() -> TestResult {
-    let chain = chain(&["identities_head"])?;
-    let at = chain.block_ref(BlockNumber::new(9_490_000)).await?;
-    let identities: Identities = chain.identities(at).await?;
-    assert_eq!(identities.identities.len(), 121);
+async fn baskets_before_441() -> TestResult {
+    let baskets = baskets("baskets_before_441", 8_636_191).await?;
+    assert_eq!(baskets.baskets, []);
+    insta::assert_debug_snapshot!(baskets);
+    Ok(())
+}
+
+/// Runs `Chain::identities` at `block` over the repository's fixture `case`.
+async fn identities(case: &str, block: u32) -> Result<Identities, Box<dyn Error>> {
+    let chain = chain(&[case])?;
+    let at = chain.block_ref(BlockNumber::new(block)).await?;
+    Ok(chain.identities(at).await?)
+}
+
+#[tokio::test]
+async fn identities_before_290() -> TestResult {
+    let identities = identities("identities_before_290", 5_947_547).await?;
+    assert_eq!(identities.identities, []);
+    insta::assert_debug_snapshot!(identities);
+    Ok(())
+}
+
+#[tokio::test]
+async fn identities_before_432() -> TestResult {
+    let identities = identities("identities_before_432", 8_636_190).await?;
+    assert_eq!(identities.identities.len(), 125);
     assert!(
         identities
             .identities
@@ -342,10 +426,25 @@ async fn identities_head() -> TestResult {
 }
 
 #[tokio::test]
-async fn validators_head() -> TestResult {
+async fn identities_head() -> TestResult {
+    let identities = identities("identities_head", 9_490_000).await?;
+    assert_eq!(identities.identities.len(), 121);
+    assert!(
+        identities
+            .identities
+            .windows(2)
+            .all(|w| w[0].netuid < w[1].netuid)
+    );
+    insta::assert_debug_snapshot!(identities);
+    Ok(())
+}
+
+/// Runs `Chain::validator_inputs` at `block` over the repository's fixture `case`, 3 keys to a
+/// page, and checks the order and the joins that every snapshot keeps.
+async fn validator_inputs(case: &str, block: u32) -> Result<ValidatorInputs, Box<dyn Error>> {
     let page = NonZeroU32::new(3).ok_or("a page of 0")?;
-    let chain = chain(&["validators_head"])?.with_page_size(page);
-    let at = chain.block_ref(BlockNumber::new(9_490_000)).await?;
+    let chain = chain(&[case])?.with_page_size(page);
+    let at = chain.block_ref(BlockNumber::new(block)).await?;
     let inputs = chain.validator_inputs(at).await?;
 
     assert!(inputs.delegates.is_sorted_by(|a, b| a.0 < b.0));
@@ -363,7 +462,18 @@ async fn validators_head() -> TestResult {
     let owners: BTreeSet<_> = inputs.owners.iter().map(|o| o.1).collect();
     let named: BTreeSet<_> = inputs.names.iter().map(|n| n.0).collect();
     assert_eq!(named, owners);
-    insta::assert_debug_snapshot!(inputs);
+    Ok(inputs)
+}
+
+#[tokio::test]
+async fn validators_before_432() -> TestResult {
+    insta::assert_debug_snapshot!(validator_inputs("validators_before_432", 8_636_190).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn validators_head() -> TestResult {
+    insta::assert_debug_snapshot!(validator_inputs("validators_head", 9_490_000).await?);
     Ok(())
 }
 

@@ -76,3 +76,49 @@ pub(crate) fn decode_timestamp(
         .map(Timestamp)
         .ok_or_else(|| DecodeError::state(at, Decodes::Storage, "Now", "Timestamp out of range"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::decode_metadata;
+    use bt_domain::{BlockHash, BlockNumber, SpecAt, SpecVersion};
+    use std::fs;
+    use std::path::Path;
+
+    /// Block 8,636,190, the upgrade block of spec 432, which spec 424 executed.
+    const AT: BlockRef = BlockRef {
+        number: BlockNumber::new(8_636_190),
+        hash: BlockHash([0; 32]),
+        spec: SpecAt {
+            executed_by: SpecVersion::new(424),
+            state: SpecVersion::new(432),
+        },
+    };
+
+    fn metadata_424() -> Metadata {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/metadata/424.scale");
+        decode_metadata(&fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_declared_item_with_no_value_reads_its_metadata_default() {
+        let md = metadata_424();
+        let take: Option<u16> =
+            decode_value(&md, AT, "SubtensorModule", "Delegates", None).unwrap();
+        assert_eq!(take, Some(11_796));
+        let weight: Option<u64> =
+            decode_value(&md, AT, "SubtensorModule", "TaoWeight", None).unwrap();
+        assert_eq!(weight, Some(971_718_665_099_567_868));
+    }
+
+    #[test]
+    fn an_undeclared_item_is_absent_even_with_bytes() {
+        let md = metadata_424();
+        let rate: Option<i128> =
+            decode_value(&md, AT, "SubtensorModule", "BasketRate", Some(&[0; 16])).unwrap();
+        assert_eq!(rate, None);
+        let err =
+            decode_declared::<i128>(&md, AT, "SubtensorModule", "BasketRate", None).unwrap_err();
+        assert_eq!(err.item, "BasketRate");
+    }
+}

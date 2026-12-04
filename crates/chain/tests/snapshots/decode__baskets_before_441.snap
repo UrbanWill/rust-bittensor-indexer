@@ -1,0 +1,26 @@
+---
+source: crates/chain/tests/decode.rs
+expression: baskets
+---
+Baskets {
+    state: BlockState {
+        at: BlockRef {
+            number: BlockNumber(
+                8636191,
+            ),
+            hash: 0x277b302e1ca47fc4c7d021d158ab4bc297ac74c2855cdbdf40ca0087c2417891,
+            spec: SpecAt {
+                executed_by: SpecVersion(
+                    432,
+                ),
+                state: SpecVersion(
+                    432,
+                ),
+            },
+        },
+        ts: Timestamp(
+            2026-07-16T19:30:24Z,
+        ),
+    },
+    baskets: [],
+}

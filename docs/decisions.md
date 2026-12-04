@@ -562,3 +562,52 @@ tao-data-api is one client behind one address, and it has its own per-client lim
 - *Commit every recorded fixture.* 365 MB in the repository.
 - *Record one storage item or runtime API at a time.* It cannot give a runtime API its arguments, and it records different requests from the ones the test makes.
 - *Fetch only the metadata a read asks for.* An upgrade block then lacks the second spec's file.
+
+## D35. Check D6 to D8 with offline fixture tests
+
+**Decision.** M0 closes on the offline suite, `unshare -rn cargo test -p bt-chain --offline`. D6, D7, and D8 stay as written. Each of their claims maps to a test below, or to the research evidence that its decision cites. Where the product measured a different number, this entry gives it. Unit tests live beside their code in `crates/chain/src/`, and the fixture tests live in `crates/chain/tests/decode.rs`.
+
+The tests behind D6:
+- Storage at block n decodes with the metadata of the spec that executed n. `prices_upgrade_block_9478217` asserts that storage got the metadata of spec 488, fetched at 9,478,216. `upgrade_block_storage_metadata_9478217` removes `SubnetTAO` from the metadata of spec 490 and still gets 128 points. `delegates_u16_at_424` decodes the upgrade block of spec 432 with the metadata of spec 424.
+- Events decode with the same metadata. `parent_metadata_decodes_upgrade_block` finds 4 `StakeAdded` at 5,228,683 with spec 252's metadata, and `own_metadata_rejects_upgrade_block` fails with spec 257's.
+- Runtime API calls use the block's own state spec. `prices_upgrade_block_9478217` asserts that the price call got the metadata of spec 490.
+- `SpecAt` keeps both specs. `version_table_gives_both_specs_at_the_dtao_upgrade` gives 219 and 233 at 4,920,350, and `delegates_u16_at_424` asserts 424 and 432 at 8,636,190.
+- An item that the metadata in use does not declare is absent, and nothing substitutes a default. `an_undeclared_item_is_absent_even_with_bytes` checks the decoder. At the job level, `prices_upgrade_block_4920350` gets no points, `identities_before_290` no identities, `baskets_before_441` no baskets, and `epochs_upgrade_block_4920350` and `epochs_without_alpha_dividends_declared` no dividends.
+- A row that requires an absent item is not written. The reads above return no rows. No M0 test checks the write itself.
+- The provided reserves are optional. `prices_from_290` and `prices_before_423` read them, `prices_before_290` and `prices_from_423` read without them, and `provided_reserves_add_to_the_plain_reserves` checks the sum.
+- `SubnetEmaTaoFlow` is optional. No job reads it yet, so no test covers it.
+- `TotalHotkeyAlphaLastEpoch` is optional. `epochs_pre_261` asserts `None` for every dividend, and `epochs_post_261` and `epochs_before_432` assert a stake for every dividend.
+- A declared item with no stored key reads its metadata default, which is not always zero. `a_declared_item_with_no_value_reads_its_metadata_default` decodes `Delegates` to 11,796 and `TaoWeight` to 971,718,665,099,567,868 from the metadata of spec 424.
+- No item that release 1 reads changes shape across specs 475 to 490. `docs/shape-changes.md` has no row after spec 464, and the `diff.rs` tests check the comparison, for example `same_metadata_has_no_changes` and `delegates_becomes_per_u16_at_432`.
+- The key counts at upgrade blocks, the scan of 106 upgrade blocks, the value comparison at 17 upgrade blocks, and the claim that one subxt hook cannot serve two specs rest on the research evidence that D6 cites. The fixtures check one upgrade block of each kind: 4,920,350 for absent storage, 9,478,217 for a release 1 upgrade, and 5,228,683 for events.
+
+The tests behind D7:
+- Metadata comes from `Metadata_metadata_at_version`, decoded as `Option<Vec<u8>>`. Every fixture test fetches its metadata through `Chain::metadata_bytes`, which `FixtureSource` answers, and `metadata_is_served_by_spec_and_noted` checks that answer.
+- The version is the highest after dropping `4294967295`. `metadata_bytes_asks_for_the_highest_version_without_unstable` asks for 15 from `[14, 15, 4294967295]` and 16 from `[14, 15, 16]`. The fixtures do not check this rule, because `FixtureSource` lists only the version its file holds.
+- The metadata for events comes from the parent hash. `prices_upgrade_block_9478217` asserts the fetch at 9,478,216, and `parent_metadata_decodes_upgrade_block` decodes with it.
+- The committed metadata files agree with the versions by era. Specs 219 to 290 are V15, and specs 385 to 490 are V16. The full list per spec, the API counts of V15, and the equality of V15 and V16 rest on the research evidence that D7 cites.
+
+The tests behind D8:
+- `first_block` is the upgrade block, and the spec executes from the next block. `version_table_gives_both_specs_at_the_dtao_upgrade` and `version_table_gives_specs_between_upgrades` check both.
+- Bisection over `:code` finds the true upgrade block. `sparse_reader_gets_true_first_block` finds it for a reader that starts late, and `finds_upgrades_two_blocks_apart_one_at_a_time` finds two upgrades 2 blocks apart.
+- The table holds every row of `fixtures/specs.csv`, from the base row of spec 219 at 4,920,349. `version_table_seed_holds_every_spec_since_dtao` checks it.
+- The rows up to spec 490 equal `spikes/data/specs.csv`. No test checks this. The command `diff <(tail -n +3 fixtures/specs.csv) <(tail -n +2 ../rust-bittensor-indexer-rnd/spikes/data/specs.csv | cut -d, -f1,4)` prints only the 7 rows after 490.
+- Baskets drop `weights` at spec 464. `baskets_with_weights`, `baskets_head`, and `basket_summary_loses_weights_after_459` check it.
+- `Delegates` becomes `PerU16` at spec 432, and the `NetUid` newtype starts there. `delegates_u16_at_424`, `delegates_at_432_first`, and `delegates_becomes_per_u16_at_432` check the first. `identities_before_432` and `validators_before_432`, against `identities_head` and `validators_head`, check the keys.
+- The `:code` check per range end and per new head, `NewRuntime`, and the persisted table belong to M1, which has no test yet.
+
+Every storage and runtime API row of `docs/shape-changes.md` has a fixture test on each side that a job reaches, with these exceptions:
+- `current_alpha_price` takes a `NetUid` from spec 432. `prices` calls it only where `current_alpha_price_all` is not declared, which is specs 290 to 385, so no job reaches its side from 432.
+- `SubnetMovingPrice`, `TaoWeight`, `TotalHotkeyAlpha`, and `IdentitiesV2` appear at spec 233. `validator_inputs` fails by design when an item is undeclared, and the `validators` job keeps the latest snapshot only, so it never reads a block before 233.
+- The event rows belong to release 2. Only `StakeAdded` has a decoder. Its change at 257 has `parent_metadata_decodes_upgrade_block`, `own_metadata_rejects_upgrade_block`, and `stake_added_gains_the_fee_at_257`, and its shape from 233 decodes at 5,228,683. No fixture holds a `StakeAdded` before 233 or from 432. The other 106 event rows are fixture tasks of release 2's `events` job. The listed events move in the event enum at 12 specs (233, 252, 273, 290, 320, 334, 365, 372, 385, 411, 423, and 441), change fields at 233, 257, 385, 432, and 441, appear at 233, 257, 276, 290, 334, 432, and 441, and leave at 423.
+
+Release 1 reads specs 475 to 490, so it exercises the fixtures `prices_head`, `baskets_head`, `identities_head`, `validators_head`, `epochs_post_261`, and `prices_upgrade_block_9478217`, which `upgrade_block_storage_metadata_9478217` also reads. Every other fixture serves release 2.
+
+The results differ from D6 to D8 in these places:
+- `fixtures/specs.csv` holds the base row and 113 upgrades, 233 to 498, so it has 114 rows and not 107. The chain upgraded 7 times after the research table of 2026-11-12, from 491 at 9,520,960 to 498 at 9,638,795. The file has no row for spec 496, because no block's state reports it.
+- The bisection ran sequentially in 843 s, against about 1 minute of bisection and 11 minutes of version checks in D8.
+- The events that we list move in the event enum, or gain a field, at the same 13 upgrade blocks where D6's scan found that a block's own metadata fails: the 12 specs above, and 257, where `StakeAdded` and `StakeRemoved` gain the fee.
+- One validator snapshot at 9,490,000 took 276 node requests, 131 key pages and 145 queries, for 8,127 delegates. The research probe counted 286, because it scanned `Delegates` twice and counted the block hash lookup. A whole snapshot recorded 43.5 MB at 9,490,000 and 94.8 MB at 8,636,190, against the 56 to 117 MB of D34.
+- Subnet 1 held 1,052 dividend keys at 4,999,997, more than one page of 1,000, so `epochs` needs paged reads as well as `validators`.
+
+**Reason.** A rule with no test can break without notice. M0 asks for each claim of D6 to D8 to rest on a test that runs with no network, or on cited evidence when no offline test can check it.

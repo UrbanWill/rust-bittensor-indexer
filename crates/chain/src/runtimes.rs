@@ -123,3 +123,81 @@ impl<S: BlockSource> Chain<S> {
         Ok(opaque)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{StoragePage, StorageQuery};
+    use bt_domain::{BlockHash, BlockNumber, SpecAt};
+    use std::sync::Mutex;
+
+    /// Lists `versions` and notes the argument of each `Metadata_metadata_at_version` call.
+    struct Versions {
+        versions: Vec<u32>,
+        asked: Mutex<Vec<Vec<u8>>>,
+    }
+
+    impl BlockSource for Versions {
+        async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
+            unimplemented!()
+        }
+
+        async fn block_ref(&self, _: BlockNumber) -> Result<BlockRef, ChainError> {
+            unimplemented!()
+        }
+
+        async fn storage(&self, _: BlockRef, _: StorageQuery) -> Result<StoragePage, ChainError> {
+            unimplemented!()
+        }
+
+        async fn runtime_api(&self, _: BlockRef, call: RuntimeCall) -> Result<Vec<u8>, ChainError> {
+            match call.name.as_str() {
+                METADATA_VERSIONS => Ok(self.versions.encode()),
+                METADATA_AT_VERSION => {
+                    self.asked.lock().unwrap().push(call.args);
+                    Ok(Some(vec![1_u8]).encode())
+                }
+                _ => unimplemented!(),
+            }
+        }
+
+        async fn code_hash(&self, _: BlockNumber) -> Result<[u8; 32], ChainError> {
+            unimplemented!()
+        }
+
+        async fn spec(&self, _: BlockNumber) -> Result<SpecVersion, ChainError> {
+            unimplemented!()
+        }
+    }
+
+    async fn asked_version(versions: &[u32]) -> Vec<u8> {
+        let chain = Chain::new(Versions {
+            versions: versions.to_vec(),
+            asked: Mutex::default(),
+        });
+        let spec = SpecVersion::new(290);
+        let at = BlockRef {
+            number: BlockNumber::new(5_947_549),
+            hash: BlockHash([0; 32]),
+            spec: SpecAt {
+                executed_by: spec,
+                state: spec,
+            },
+        };
+        chain.metadata_bytes(at).await.unwrap();
+        let asked = chain.source().asked.lock().unwrap().clone();
+        assert_eq!(asked.len(), 1);
+        asked.into_iter().next().unwrap()
+    }
+
+    #[tokio::test]
+    async fn metadata_bytes_asks_for_the_highest_version_without_unstable() {
+        assert_eq!(asked_version(&[14, 15]).await, 15_u32.encode());
+        assert_eq!(
+            asked_version(&[14, 15, u32::MAX]).await,
+            15_u32.encode(),
+            "specs 290 to 323 list 4294967295, the unstable version"
+        );
+        assert_eq!(asked_version(&[14, 15, 16]).await, 16_u32.encode());
+    }
+}
