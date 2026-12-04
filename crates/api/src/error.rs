@@ -27,11 +27,18 @@ impl From<StoreError> for ApiError {
 }
 
 impl IntoResponse for ApiError {
-    /// 503 for `Unavailable` and 500 for `Internal`, with the message as plain text.
+    /// 503 for `Unavailable` and 500 for `Internal`, with the message as plain text. The source
+    /// goes to the log, where the operator finds why the request failed.
     fn into_response(self) -> Response {
-        let status = match self {
-            Self::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
-            Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        let status = match &self {
+            Self::Unavailable(source) => {
+                tracing::warn!(error = ?source, "a request failed: {self}");
+                StatusCode::SERVICE_UNAVAILABLE
+            }
+            Self::Internal(source) => {
+                tracing::error!(error = ?source, "a request failed: {self}");
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
         };
 
         (status, self.to_string()).into_response()
