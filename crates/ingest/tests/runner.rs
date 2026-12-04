@@ -4,7 +4,9 @@ mod support;
 
 use bt_chain::{Chain, ChainError, FixtureSource};
 use bt_domain::{BlockNumber, Mode, Schedule};
-use bt_ingest::{ReadPlan, RunnerError, ToWriter, next_block, run_job, run_range, write_stage};
+use bt_ingest::{
+    BatchSettings, ReadPlan, RunnerError, ToWriter, next_block, run_job, run_range, write_stage,
+};
 use bt_store::StoreError;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::ops::RangeInclusive;
@@ -34,7 +36,15 @@ async fn the_first_run_starts_at_the_head_and_follows_it() {
         concurrency: CONCURRENCY,
     };
     let chain = Arc::new(chain(100..=103));
-    let run = tokio::spawn(run_job(job, chain, store.clone(), head, plan, CAPACITY));
+    let run = tokio::spawn(run_job(
+        job,
+        chain,
+        store.clone(),
+        head,
+        plan,
+        BatchSettings::LIVE,
+        CAPACITY,
+    ));
 
     let at_the_first_head = reads
         .wait_for(|reads| !reads.is_empty())
@@ -115,7 +125,7 @@ async fn a_failed_write_stops_the_run_and_leaves_the_checkpoint() {
     );
     assert_eq!(
         store.checkpoint(WORKER).await.unwrap().last_block,
-        BlockNumber::new(101)
+        BlockNumber::new(99)
     );
 }
 
@@ -164,6 +174,7 @@ async fn a_head_the_receiver_has_already_seen_still_starts_the_job() {
         store.clone(),
         head,
         plan,
+        BatchSettings::LIVE,
         CAPACITY,
     )
     .await
@@ -196,6 +207,7 @@ async fn a_run_with_no_end_fails_once_the_head_sender_is_gone() {
         store.clone(),
         head,
         plan,
+        BatchSettings::LIVE,
         CAPACITY,
     )
     .await
@@ -222,7 +234,9 @@ async fn the_writer_takes_the_block_from_the_message_and_its_time_from_the_rows(
         .unwrap();
     tx.send(ToWriter::End).await.unwrap();
 
-    write_stage(job, store.clone(), rx).await.unwrap();
+    write_stage(job, store.clone(), rx, BatchSettings::LIVE)
+        .await
+        .unwrap();
 
     let cp = store.checkpoint(WORKER).await.unwrap();
     assert_eq!(cp.last_block, BlockNumber::new(5));
@@ -242,7 +256,9 @@ async fn a_channel_that_closes_before_end_is_an_error_after_its_rows_are_committ
     }
     drop(tx);
 
-    let err = write_stage(job, store.clone(), rx).await.unwrap_err();
+    let err = write_stage(job, store.clone(), rx, BatchSettings::BACKFILL)
+        .await
+        .unwrap_err();
 
     assert!(matches!(err, RunnerError::UpstreamClosed), "{err:?}");
     assert_eq!(

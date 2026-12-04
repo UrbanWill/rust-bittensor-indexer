@@ -9,8 +9,8 @@ mod validators;
 use bt_chain::{BlockSource, Chain, Decodes, Item, SubxtSource, declares};
 use bt_domain::{BlockNumber, BlockRef, Mode};
 use bt_ingest::{
-    DEFAULT_CHANNEL_CAPACITY, DEFAULT_CONCURRENCY, PricesJob, ReadPlan, learn_specs, load_specs,
-    next_block, run_job, track_head,
+    BatchSettings, DEFAULT_CHANNEL_CAPACITY, DEFAULT_CONCURRENCY, PricesJob, ReadPlan, learn_specs,
+    load_specs, next_block, run_job, track_head,
 };
 use bt_store::{PoolSettings, Store};
 use clap::{Parser, Subcommand};
@@ -193,9 +193,19 @@ async fn ingest(url: &str, database_url: &str) -> anyhow::Result<()> {
     };
 
     let (tx, rx) = watch::channel(None);
+    let tracking = track_head(Arc::clone(&chain), store.clone(), table, tx);
+    let indexing = run_job(
+        PricesJob,
+        chain,
+        store,
+        rx,
+        plan,
+        BatchSettings::LIVE,
+        DEFAULT_CHANNEL_CAPACITY,
+    );
     tokio::select! {
-        tracked = track_head(Arc::clone(&chain), store.clone(), table, tx) => tracked?,
-        indexed = run_job(PricesJob, chain, store, rx, plan, DEFAULT_CHANNEL_CAPACITY) => indexed?,
+        tracked = tracking => tracked?,
+        indexed = indexing => indexed?,
         interrupted = tokio::signal::ctrl_c() => interrupted?,
     }
 

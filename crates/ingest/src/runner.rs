@@ -1,6 +1,6 @@
 //! Running one job: where its reads start, and its two stages side by side.
 
-use crate::{Job, ReadPlan, RunnerError, read_stage, write_stage};
+use crate::{BatchSettings, Job, ReadPlan, RunnerError, read_stage, write_stage};
 use bt_chain::{BlockSource, Chain};
 use bt_domain::{BlockNumber, Head, Mode, Timestamp};
 use bt_store::{Store, StoreError};
@@ -33,22 +33,23 @@ pub async fn next_block<J: Job>(
     Ok(last.next().unwrap_or(last))
 }
 
-/// Runs `job`'s read stage and its writer, with `channel_capacity` blocks between them, and
-/// returns once the writer has committed the last block of `plan` or a stage has failed. A plan
-/// with no `until` runs until the caller drops the future.
+/// Runs `job`'s read stage and its writer, with `channel_capacity` blocks between them and the
+/// writer's commits bounded by `batch`, and returns once the writer has committed the last block
+/// of `plan` or a stage has failed. A plan with no `until` runs until the caller drops the future.
 pub async fn run_job<J: Job, S: BlockSource>(
     job: J,
     chain: Arc<Chain<S>>,
     store: Store,
     head: watch::Receiver<Option<Head>>,
     plan: ReadPlan,
+    batch: BatchSettings,
     channel_capacity: NonZeroUsize,
 ) -> Result<(), RunnerError> {
     let job = Arc::new(job);
     let (tx, rx) = mpsc::channel(channel_capacity.get());
     let token = CancellationToken::new();
     let reading = read_stage(Arc::clone(&job), chain, head, plan, tx, token);
-    let writing = write_stage(job, store, rx);
+    let writing = write_stage(job, store, rx, batch);
     tokio::pin!(writing);
 
     let read = tokio::select! {
@@ -64,8 +65,8 @@ pub async fn run_job<J: Job, S: BlockSource>(
 }
 
 /// Indexes `job` at each block its schedule selects in `range`, in order, and returns once the
-/// last block is committed. On its first run the job starts at the range's first block. A later
-/// run continues from the job's checkpoint.
+/// last block is committed, in batches of the backfill settings. On its first run the job starts
+/// at the range's first block. A later run continues from the job's checkpoint.
 pub async fn run_range<J: Job, S: BlockSource>(
     job: J,
     chain: Chain<S>,
@@ -92,6 +93,7 @@ pub async fn run_range<J: Job, S: BlockSource>(
         store.clone(),
         head,
         plan,
+        BatchSettings::BACKFILL,
         DEFAULT_CHANNEL_CAPACITY,
     )
     .await

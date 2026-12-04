@@ -14,4 +14,4 @@ pub use job::{Job, ToWriter};
 pub use jobs::PricesJob;
 pub use read::{ReadPlan, read_stage, spawn_read};
 pub use runner::{DEFAULT_CHANNEL_CAPACITY, DEFAULT_CONCURRENCY, next_block, run_job, run_range};
-pub use writer::write_stage;
+pub use writer::{BatchSettings, write_stage};

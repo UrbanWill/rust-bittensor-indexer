@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 const LATENCY: RangeInclusive<Duration> = Duration::from_millis(20)..=Duration::from_millis(117);
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn read_keeps_block_order() {
     let source = FixtureSource::synthetic(blocks(1..=200)).with_latency(LATENCY);
     let chain = Arc::new(Chain::new(source));

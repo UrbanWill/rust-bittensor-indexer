@@ -1,13 +1,124 @@
-//! The write stage: the one task that commits a job's rows and its checkpoint.
+//! The write stage: the one task that commits a job's rows and its checkpoint, a batch of blocks
+//! at a time.
 
 use crate::{Job, RunnerError, ToWriter};
 use bt_domain::BlockNumber;
 use bt_store::{CheckpointUpdate, Store, StoreError, commit_checkpoint};
-use std::slice;
+use std::mem;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::mpsc;
+use tokio::time::{self, Instant};
 
-/// Commits each block that arrives on `rx`, in the order it arrives, until `ToWriter::End`.
+/// When the writer commits: once a batch holds `blocks` blocks, or `max_wait` after its first
+/// block arrived, whichever comes first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BatchSettings {
+    /// The most blocks one transaction commits.
+    pub blocks: NonZeroUsize,
+    /// The longest a block waits in the batch before it commits.
+    pub max_wait: Duration,
+}
+
+impl BatchSettings {
+    /// The defaults of `ingest.backfill.batch_blocks` and `ingest.backfill.batch_max_wait`.
+    pub const BACKFILL: BatchSettings = BatchSettings {
+        blocks: NonZeroUsize::new(500).unwrap(),
+        max_wait: Duration::from_secs(5),
+    };
+
+    /// The default of `ingest.live.batch_blocks`, with the live wait of 0, which is a constant
+    /// and not a key. Each block commits as soon as it arrives.
+    pub const LIVE: BatchSettings = BatchSettings {
+        blocks: NonZeroUsize::MIN,
+        max_wait: Duration::ZERO,
+    };
+}
+
+/// The blocks the writer holds and has not committed.
+struct Batch<R> {
+    first: Option<BlockNumber>,
+    last: Option<BlockNumber>,
+    rows: Vec<R>,
+    /// When the batch commits however few blocks it holds. Set by the first block of an empty
+    /// batch, and `None` while the batch is empty.
+    deadline: Option<Instant>,
+}
+
+impl<R> Default for Batch<R> {
+    fn default() -> Self {
+        Batch {
+            first: None,
+            last: None,
+            rows: Vec::new(),
+            deadline: None,
+        }
+    }
+}
+
+impl<R> Batch<R> {
+    /// Adds block `n`'s rows and returns true once the batch holds `s.blocks` blocks.
+    fn push(&mut self, n: BlockNumber, rows: R, s: &BatchSettings) -> bool {
+        if self.first.is_none() {
+            self.first = Some(n);
+            self.deadline = Some(Instant::now() + s.max_wait);
+        }
+        self.last = Some(n);
+        self.rows.push(rows);
+
+        self.rows.len() >= s.blocks.get()
+    }
+
+    /// Empties the batch and returns its first block, its last block, and its rows in block
+    /// order. `None` when the batch holds no block.
+    fn take(&mut self) -> Option<(BlockNumber, BlockNumber, Vec<R>)> {
+        self.deadline = None;
+        let (Some(first), Some(last)) = (self.first.take(), self.last.take()) else {
+            return None;
+        };
+
+        Some((first, last, mem::take(&mut self.rows)))
+    }
+}
+
+/// What the writer waits for.
+enum Event<R> {
+    /// The batch's deadline passed.
+    Deadline,
+    /// A block's rows arrived.
+    Rows(BlockNumber, R),
+    /// The read stage sent every block of its range.
+    End,
+    /// The channel closed with no `End`.
+    Closed,
+}
+
+/// Waits for the next message on `rx` or for `deadline`, whichever comes first. With no
+/// deadline it waits for a message only.
+async fn next_event<R>(
+    rx: &mut mpsc::Receiver<ToWriter<R>>,
+    deadline: Option<Instant>,
+) -> Event<R> {
+    tokio::select! {
+        // The deadline goes first, so a channel that always holds a message cannot hold off a
+        // commit.
+        biased;
+        // `select!` evaluates a disabled branch's expression too, so it must not unwrap.
+        () = time::sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
+            Event::Deadline
+        }
+        message = rx.recv() => match message {
+            Some(ToWriter::Rows(n, rows)) => Event::Rows(n, rows),
+            Some(ToWriter::End) => Event::End,
+            None => Event::Closed,
+        },
+    }
+}
+
+/// Commits the blocks that arrive on `rx` in batches that `settings` bounds, in the order they
+/// arrive, until `ToWriter::End`. Each batch commits its rows and the job's checkpoint in one
+/// transaction.
 ///
 /// A channel that closes before `End` is `RunnerError::UpstreamClosed`, after every block that
 /// arrived is committed, so a run never ends as a success with part of its range missing.
@@ -15,14 +126,26 @@ pub async fn write_stage<J: Job>(
     job: Arc<J>,
     store: Store,
     mut rx: mpsc::Receiver<ToWriter<J::Rows>>,
+    settings: BatchSettings,
 ) -> Result<(), RunnerError> {
+    let mut batch = Batch::default();
     loop {
-        match rx.recv().await {
-            Some(ToWriter::Rows(n, rows)) => {
-                commit_batch(&*job, &store, n, slice::from_ref(&rows)).await?;
+        let ended = match next_event(&mut rx, batch.deadline).await {
+            Event::Rows(n, rows) => {
+                if !batch.push(n, rows, &settings) {
+                    continue;
+                }
+                None
             }
-            Some(ToWriter::End) => return Ok(()),
-            None => return Err(RunnerError::UpstreamClosed),
+            Event::Deadline => None,
+            Event::End => Some(Ok(())),
+            Event::Closed => Some(Err(RunnerError::UpstreamClosed)),
+        };
+        if let Some((_first, last, rows)) = batch.take() {
+            commit_batch(&*job, &store, last, &rows).await?;
+        }
+        if let Some(ended) = ended {
+            return ended;
         }
     }
 }
@@ -54,4 +177,97 @@ async fn commit_batch<J: Job>(
     tx.commit().await.map_err(StoreError::from)?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn block(n: u32) -> BlockNumber {
+        BlockNumber::new(n)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn batch_flushes_at_count() {
+        let s = BatchSettings {
+            blocks: NonZeroUsize::new(3).unwrap(),
+            max_wait: Duration::from_secs(3600),
+        };
+        let mut batch = Batch::default();
+
+        let full: Vec<bool> = (1..=3).map(|n| batch.push(block(n), n, &s)).collect();
+        assert_eq!(full, [false, false, true]);
+        assert_eq!(batch.take(), Some((block(1), block(3), vec![1, 2, 3])));
+
+        assert!(!batch.push(block(4), 4, &s));
+        assert_eq!(batch.take(), Some((block(4), block(4), vec![4])));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn batch_flushes_at_deadline() {
+        let s = BatchSettings::BACKFILL;
+        let (tx, mut rx) = mpsc::channel(4);
+        let mut batch = Batch::default();
+        let start = Instant::now();
+
+        tx.send(ToWriter::Rows(block(1), 1)).await.unwrap();
+        let Event::Rows(n, rows) = next_event(&mut rx, batch.deadline).await else {
+            panic!("block 1 did not arrive");
+        };
+        assert!(!batch.push(n, rows, &s));
+        time::sleep(Duration::from_secs(3)).await;
+        tx.send(ToWriter::Rows(block(2), 2)).await.unwrap();
+        let Event::Rows(n, rows) = next_event(&mut rx, batch.deadline).await else {
+            panic!("block 2 did not arrive");
+        };
+        assert!(!batch.push(n, rows, &s));
+
+        assert!(matches!(
+            next_event(&mut rx, batch.deadline).await,
+            Event::Deadline
+        ));
+        assert_eq!(start.elapsed(), Duration::from_secs(5));
+        assert_eq!(batch.take(), Some((block(1), block(2), vec![1, 2])));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn batch_deadline_beats_a_busy_channel() {
+        let s = BatchSettings::BACKFILL;
+        let (tx, mut rx) = mpsc::channel(100);
+        for n in 1..=100 {
+            tx.try_send(ToWriter::Rows(block(n), n)).unwrap();
+        }
+        let mut batch = Batch::default();
+
+        for n in 1..=100 {
+            let Event::Rows(at, rows) = next_event(&mut rx, batch.deadline).await else {
+                panic!("block {n} did not arrive");
+            };
+            assert!(!batch.push(at, rows, &s));
+            time::advance(s.max_wait).await;
+            assert!(
+                matches!(next_event(&mut rx, batch.deadline).await, Event::Deadline),
+                "block {n} waited past its deadline while the channel held more blocks"
+            );
+            assert_eq!(batch.take(), Some((block(n), block(n), vec![n])));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn batch_never_commits_empty() {
+        let (tx, mut rx) = mpsc::channel::<ToWriter<u32>>(4);
+        let mut batch = Batch::default();
+
+        assert_eq!(batch.take(), None);
+        assert!(!batch.push(block(1), 1, &BatchSettings::BACKFILL));
+        assert_eq!(batch.take(), Some((block(1), block(1), vec![1])));
+        assert_eq!(batch.take(), None);
+
+        let idle = time::timeout(
+            Duration::from_secs(3600),
+            next_event(&mut rx, batch.deadline),
+        );
+        assert!(idle.await.is_err(), "an empty batch has a deadline");
+        drop(tx);
+    }
 }
