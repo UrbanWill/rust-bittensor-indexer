@@ -14,7 +14,6 @@ const PALLET: &str = "SubtensorModule";
 const NETWORKS_ADDED: &str = "NetworksAdded";
 
 impl<S: BlockSource> Chain<S> {
-    /// Reads the subnets in `NetworksAdded`, without root, sorted by netuid.
     pub(super) async fn netuids(
         &self,
         at: BlockRef,

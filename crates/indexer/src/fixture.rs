@@ -33,7 +33,6 @@ pub enum Read {
 pub async fn record(url: &str, block: BlockNumber, case: &str, read: Read) -> anyhow::Result<()> {
     let chain = Chain::new(Recorder::new(SubxtSource::connect(url).await?, block));
     let at = chain.block_ref(block).await?;
-    // Both, even when the read needs one, so that an upgrade block records both specs' metadata.
     chain.metadata(at, Decodes::Storage).await?;
     chain.metadata(at, Decodes::RuntimeApi).await?;
     match read {

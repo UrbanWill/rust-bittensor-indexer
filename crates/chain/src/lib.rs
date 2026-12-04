@@ -40,8 +40,7 @@ pub struct Chain<S: BlockSource> {
     source: S,
     runtimes: Runtimes,
     rpc_timeout: Duration,
-    /// Keys per request, as `with_page_size` describes. Never 0.
-    page: u32,
+    page: NonZeroU32,
 }
 
 impl Chain<SubxtSource> {
@@ -74,10 +73,7 @@ impl<S: BlockSource> Chain<S> {
     /// of `validator_inputs`. The node rejects a page above 1,000, so this is for tests that need
     /// a read to cross several pages of a small fixture.
     pub fn with_page_size(self, page: NonZeroU32) -> Self {
-        Self {
-            page: page.get(),
-            ..self
-        }
+        Self { page, ..self }
     }
 
     /// Returns the source.
@@ -120,7 +116,6 @@ impl<S: BlockSource> Chain<S> {
         .await
     }
 
-    /// Returns the hash of the runtime code in the state of block `n`.
     async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
         self.call("state_getStorageHash", n, || self.source.code_hash(n))
             .await

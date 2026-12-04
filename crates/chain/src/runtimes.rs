@@ -9,7 +9,6 @@ use subxt::ArcMetadata;
 use subxt::Metadata;
 use subxt::ext::codec::{Decode, Encode};
 
-/// The runtime API call that lists the metadata versions a runtime serves.
 pub(crate) const METADATA_VERSIONS: &str = "Metadata_metadata_versions";
 /// The runtime API call that returns one metadata version as `Option<RuntimeMetadataPrefixed bytes>`.
 pub(crate) const METADATA_AT_VERSION: &str = "Metadata_metadata_at_version";
@@ -131,7 +130,6 @@ mod tests {
     use bt_domain::{BlockHash, BlockNumber, SpecAt};
     use std::sync::Mutex;
 
-    /// Lists `versions` and notes the argument of each `Metadata_metadata_at_version` call.
     struct Versions {
         versions: Vec<u32>,
         asked: Mutex<Vec<Vec<u8>>>,

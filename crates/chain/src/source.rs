@@ -15,6 +15,9 @@ use subxt::rpcs::{LegacyRpcMethods, RpcClient, rpc_params};
 
 use crate::{ChainError, DecodeError, DecodeKind, Decodes};
 
+/// The storage key of the runtime code, `:code` in hex.
+const CODE_KEY: &str = "0x3a636f6465";
+
 /// Serves raw block data. `Chain` decodes what it returns.
 pub trait BlockSource: Send + Sync + 'static {
     /// Returns the finalized head with both of its specs.
@@ -126,7 +129,6 @@ impl SubxtSource {
         })
     }
 
-    /// Returns the hash of block `n`.
     async fn hash(&self, n: BlockNumber) -> Result<H256, ChainError> {
         classified("chain_getBlockHash", n, None, async {
             self.rpc
@@ -266,10 +268,10 @@ impl BlockSource for SubxtSource {
 
     async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
         let hash = self.hash(n).await?;
-        // `LegacyRpcMethods` has no `state_getStorageHash`. The key is `:code` in hex.
+        // `LegacyRpcMethods` has no `state_getStorageHash`.
         let code = classified("state_getStorageHash", n, None, async {
             self.client
-                .request::<Option<H256>>("state_getStorageHash", rpc_params!["0x3a636f6465", hash])
+                .request::<Option<H256>>("state_getStorageHash", rpc_params![CODE_KEY, hash])
                 .await
                 .map_err(subxt::Error::from)
         })

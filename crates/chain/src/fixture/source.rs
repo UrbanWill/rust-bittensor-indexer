@@ -79,7 +79,6 @@ impl FixtureSource {
             .ok_or(ChainError::BlockNotFound(at.number))
     }
 
-    /// Returns the metadata file of `spec` and the metadata version it holds.
     fn metadata(&self, spec: SpecVersion) -> Result<(u32, &[u8]), ChainError> {
         let bytes = self
             .metadata
@@ -281,7 +280,6 @@ mod tests {
         }
     }
 
-    /// A metadata file of `version` whose last byte tells the specs apart.
     fn metadata_file(version: u8, spec: u8) -> Vec<u8> {
         [b"meta".as_slice(), &[version, spec]].concat()
     }
@@ -294,7 +292,6 @@ mod tests {
         FixtureSource::new(blocks.iter().map(|&n| upgrade_block(n)).collect(), metadata).unwrap()
     }
 
-    /// The message of an `Unknown` error.
     fn unknown(err: ChainError) -> String {
         match err {
             ChainError::Unknown(e) => e.to_string(),

@@ -8,7 +8,6 @@ use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use tokio::sync::OnceCell;
 
-/// Where each spec's metadata is kept between runs, relative to the current directory.
 const CACHE: &str = ".cache/metadata";
 
 /// Prints, as a Markdown table, each item of `READS` and `EVENTS` whose shape differs between
@@ -47,8 +46,6 @@ pub async fn diff(url: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Returns the metadata bytes of `spec` from the cache, or fetches them at its upgrade block
-/// `first_block`, whose state reports it, and caches them.
 async fn metadata_bytes(
     chain: &OnceCell<Chain<SubxtSource>>,
     url: Option<&str>,
@@ -78,7 +75,7 @@ async fn metadata_bytes(
                 );
             }
             let bytes = chain.metadata_bytes(at).await?;
-            write_cache(&path, &bytes)?;
+            write_atomically(&path, &bytes)?;
             eprintln!("fetched the metadata of spec {spec} at block {first_block}");
             Ok(bytes)
         }
@@ -86,8 +83,7 @@ async fn metadata_bytes(
     }
 }
 
-/// Writes `bytes` to `path` through a temporary file, so an interrupted run leaves no partial file.
-fn write_cache(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+fn write_atomically(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let tmp = PathBuf::from(format!("{}.tmp", path.display()));
     let dir = Path::new(CACHE);
     fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;

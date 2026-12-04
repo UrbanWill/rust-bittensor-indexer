@@ -106,7 +106,6 @@ impl fmt::Debug for BlockHash {
     }
 }
 
-/// Writes `bytes` as `0x` and two lowercase hex digits per byte.
 pub(crate) fn write_hex(f: &mut fmt::Formatter<'_>, bytes: &[u8]) -> fmt::Result {
     f.write_str("0x")?;
     for b in bytes {

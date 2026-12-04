@@ -31,24 +31,20 @@ fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
 }
 
-/// A `Chain` over the repository's `fixtures/`, holding only `cases`.
 fn chain(cases: &[&str]) -> Result<Chain<FixtureSource>, FixtureError> {
     Ok(Chain::new(FixtureSource::load(&fixtures(), cases)?))
 }
 
-/// Runs `Chain::prices` at `block` over the fixtures in `dir`, holding only `case`.
 async fn prices_in(dir: &Path, case: &str, block: u32) -> Result<Prices, Box<dyn Error>> {
     let chain = Chain::new(FixtureSource::load(dir, &[case])?);
     let at = chain.block_ref(BlockNumber::new(block)).await?;
     Ok(chain.prices(at).await?)
 }
 
-/// Runs `Chain::prices` at `block` over the repository's fixture `case`.
 async fn prices(case: &str, block: u32) -> Result<Prices, Box<dyn Error>> {
     prices_in(&fixtures(), case, block).await
 }
 
-/// Runs `Chain::epochs` at `block` over the repository's fixture `case`.
 async fn epochs(case: &str, block: u32) -> Result<Epochs, Box<dyn Error>> {
     let chain = chain(&[case])?;
     let at = chain.block_ref(BlockNumber::new(block)).await?;
@@ -139,7 +135,6 @@ async fn prices_head() -> TestResult {
     Ok(())
 }
 
-/// A directory under the system temp dir, removed on drop.
 struct TempDir(PathBuf);
 
 impl Drop for TempDir {
@@ -148,7 +143,6 @@ impl Drop for TempDir {
     }
 }
 
-/// Removes the `SubtensorModule` storage entry `entry` from V15 or V16 metadata.
 fn drop_storage_entry(md: &mut RuntimeMetadata, entry: &str) -> Result<(), Box<dyn Error>> {
     const PALLET: &str = "SubtensorModule";
     let removed = match md {
@@ -180,8 +174,6 @@ fn drop_storage_entry(md: &mut RuntimeMetadata, entry: &str) -> Result<(), Box<d
     Ok(())
 }
 
-/// A copy of the fixture `case` and the metadata of `specs`, where the metadata of `trimmed` does
-/// not declare the storage entry `entry`.
 fn fixtures_without(
     case: &str,
     specs: &[u32],
@@ -218,8 +210,6 @@ async fn upgrade_block_storage_metadata_9478217() -> TestResult {
     Ok(())
 }
 
-/// Decodes the `StakeAdded` of block 5,228,683 with the metadata a read of kind `of` uses,
-/// registered under spec 252, the spec that executed the block.
 async fn stake_added_upgrade_257(
     of: Decodes,
 ) -> Result<Result<Vec<StakeAdded>, DecodeError>, Box<dyn Error>> {
@@ -305,7 +295,6 @@ async fn epochs_post_261() -> TestResult {
     Ok(())
 }
 
-/// Runs `Chain::baskets` at `block` over the repository's fixture `case`.
 async fn baskets(case: &str, block: u32) -> Result<Baskets, Box<dyn Error>> {
     let chain = chain(&[case])?;
     let at = chain.block_ref(BlockNumber::new(block)).await?;
@@ -322,7 +311,6 @@ struct BasketWithWeights {
     weights: Vec<(u16, u16)>,
 }
 
-/// Decodes the recorded `get_all_validator_baskets` result of `block` with the weights field.
 async fn recorded_baskets_with_weights(
     case: &str,
     block: u32,
@@ -396,7 +384,6 @@ async fn baskets_before_441() -> TestResult {
     Ok(())
 }
 
-/// Runs `Chain::identities` at `block` over the repository's fixture `case`.
 async fn identities(case: &str, block: u32) -> Result<Identities, Box<dyn Error>> {
     let chain = chain(&[case])?;
     let at = chain.block_ref(BlockNumber::new(block)).await?;
@@ -439,9 +426,10 @@ async fn identities_head() -> TestResult {
     Ok(())
 }
 
-/// Runs `Chain::validator_inputs` at `block` over the repository's fixture `case`, 3 keys to a
-/// page, and checks the order and the joins that every snapshot keeps.
-async fn validator_inputs(case: &str, block: u32) -> Result<ValidatorInputs, Box<dyn Error>> {
+async fn checked_validator_inputs(
+    case: &str,
+    block: u32,
+) -> Result<ValidatorInputs, Box<dyn Error>> {
     let page = NonZeroU32::new(3).ok_or("a page of 0")?;
     let chain = chain(&[case])?.with_page_size(page);
     let at = chain.block_ref(BlockNumber::new(block)).await?;
@@ -467,18 +455,18 @@ async fn validator_inputs(case: &str, block: u32) -> Result<ValidatorInputs, Box
 
 #[tokio::test]
 async fn validators_before_432() -> TestResult {
-    insta::assert_debug_snapshot!(validator_inputs("validators_before_432", 8_636_190).await?);
+    insta::assert_debug_snapshot!(
+        checked_validator_inputs("validators_before_432", 8_636_190).await?
+    );
     Ok(())
 }
 
 #[tokio::test]
 async fn validators_head() -> TestResult {
-    insta::assert_debug_snapshot!(validator_inputs("validators_head", 9_490_000).await?);
+    insta::assert_debug_snapshot!(checked_validator_inputs("validators_head", 9_490_000).await?);
     Ok(())
 }
 
-/// Reads `Delegates` at `block` from the repository's fixture `case`, with the specs of the block
-/// and the metadata the read was served.
 async fn read_delegates(
     case: &str,
     block: u32,
@@ -489,7 +477,6 @@ async fn read_delegates(
     Ok((at.spec, delegates, chain.source().served()))
 }
 
-/// How many delegates have each take.
 fn take_counts(delegates: &[(Hotkey, u16)]) -> BTreeMap<u16, usize> {
     let mut counts = BTreeMap::new();
     for &(_, take) in delegates {

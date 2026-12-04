@@ -66,7 +66,6 @@ impl<S: BlockSource> Chain<S> {
         })
     }
 
-    /// Reads the nonzero dividends of one subnet, with no stake yet.
     async fn dividends(
         &self,
         at: BlockRef,
@@ -97,7 +96,6 @@ impl<S: BlockSource> Chain<S> {
         Ok(rows)
     }
 
-    /// Fills `stake_at_epoch` where `md` declares `TotalHotkeyAlphaLastEpoch`.
     async fn add_stake_at_epoch(
         &self,
         at: BlockRef,

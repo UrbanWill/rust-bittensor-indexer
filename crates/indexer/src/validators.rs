@@ -34,10 +34,6 @@ pub async fn run(url: &str, block: BlockNumber) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Counts the node requests that storage reads send, the way `SubxtSource` sends them.
-///
-/// A `Prefix` read sends one key page, then one value query when the page holds any key. A
-/// `Keys` read sends one value query when it holds any key. The other methods are not counted.
 struct Counted<S: BlockSource> {
     inner: S,
     pages: AtomicU64,

@@ -11,7 +11,6 @@ const JS_WHITESPACE: [char; 25] = [
     '\u{FEFF}',
 ];
 
-/// Trims the ends of `s` like JavaScript's `trim()`.
 fn trim_js(s: &str) -> &str {
     s.trim_matches(|c| JS_WHITESPACE.contains(&c))
 }

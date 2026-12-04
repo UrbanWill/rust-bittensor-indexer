@@ -1,30 +1,28 @@
 //! Reads many storage entries in requests of at most one page each.
 
 use bt_domain::BlockRef;
+use std::num::NonZeroU32;
 
 use crate::{BlockSource, Chain, ChainError, StoragePage, StorageQuery};
 
 /// The default page size. The node rejects a `state_getKeysPaged` count above 1000.
-pub(crate) const PAGE: u32 = 1000;
+pub(crate) const PAGE: NonZeroU32 = NonZeroU32::new(1000).unwrap();
 
 /// Reads every key under `prefix` with its value, in the node's key order.
-///
-/// The pages run one after another, because each page starts after the previous page's last key.
-/// The loop ends only on a short page, and an error on any page fails the read.
 pub(crate) async fn read_all_pages<S: BlockSource>(
     chain: &Chain<S>,
     at: BlockRef,
     prefix: Vec<u8>,
-    page: u32,
+    page: NonZeroU32,
 ) -> Result<Vec<(Vec<u8>, Vec<u8>)>, ChainError> {
-    let size = usize::try_from(page).unwrap_or(usize::MAX);
+    let size = usize::try_from(page.get()).unwrap_or(usize::MAX);
     let mut entries = Vec::new();
     let mut start = None;
     loop {
         let query = StorageQuery::Prefix {
             prefix: prefix.clone(),
             start,
-            page,
+            page: page.get(),
         };
         let read = chain.storage(at, query).await?;
         let full = read.entries.len() >= size;
@@ -43,16 +41,13 @@ pub(crate) async fn read_all_pages<S: BlockSource>(
     }
 }
 
-/// Reads `keys` in order, `page` keys per request, so that no request carries thousands of keys.
-///
-/// The requests run one after another, and an error on any of them fails the read.
 pub(crate) async fn read_keys<S: BlockSource>(
     chain: &Chain<S>,
     at: BlockRef,
     keys: Vec<Vec<u8>>,
-    page: u32,
+    page: NonZeroU32,
 ) -> Result<StoragePage, ChainError> {
-    let size = usize::try_from(page).unwrap_or(usize::MAX).max(1);
+    let size = usize::try_from(page.get()).unwrap_or(usize::MAX);
     let mut entries = Vec::with_capacity(keys.len());
     for chunk in keys.chunks(size) {
         let read = chain
@@ -72,8 +67,6 @@ mod tests {
 
     const PREFIX: &[u8] = &[9];
 
-    /// Serves `len` keys under `PREFIX`, notes the start of each page it is asked for, and fails
-    /// the page that starts after key `fail_after`.
     struct Map {
         len: u8,
         fail_after: Option<u8>,
@@ -150,7 +143,7 @@ mod tests {
 
     async fn read(map: Map) -> (Result<usize, ChainError>, Vec<Option<Vec<u8>>>) {
         let chain = Chain::new(map);
-        let read = read_all_pages(&chain, at(), PREFIX.to_vec(), 3).await;
+        let read = read_all_pages(&chain, at(), PREFIX.to_vec(), NonZeroU32::new(3).unwrap()).await;
         let starts = chain.source().starts.lock().unwrap().clone();
         (read.map(|entries| entries.len()), starts)
     }

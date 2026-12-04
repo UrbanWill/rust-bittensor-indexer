@@ -63,7 +63,6 @@ impl From<StakeAddedV257> for StakeAdded {
     }
 }
 
-/// Decodes one `StakeAdded` of block `n` in the shape of the spec that executed it.
 fn stake_added(
     event: &Event<'_, Subtensor>,
     n: BlockNumber,

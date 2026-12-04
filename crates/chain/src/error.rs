@@ -94,7 +94,6 @@ impl DecodeError {
         }
     }
 
-    /// Builds the error for an event of block `block` that did not decode with `spec`'s metadata.
     pub(crate) fn event(
         block: BlockNumber,
         spec: SpecVersion,

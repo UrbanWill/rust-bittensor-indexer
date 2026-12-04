@@ -25,16 +25,8 @@ impl<S: BlockSource> Chain<S> {
             if start == end {
                 return Ok(None);
             }
-            // Invariant: the code at `lo` is `start` and the code at `hi` is not.
-            let mut hi = hi.get();
-            while hi - lo > 1 {
-                let mid = lo + (hi - lo) / 2;
-                if self.code_hash(BlockNumber::new(mid)).await? == start {
-                    lo = mid;
-                } else {
-                    hi = mid;
-                }
-            }
+            let hi = self.code_change(start, lo, hi.get()).await?;
+            lo = hi - 1;
 
             let before = self.spec(BlockNumber::new(lo)).await?;
             let after = self.spec(BlockNumber::new(hi)).await?;
@@ -49,6 +41,25 @@ impl<S: BlockSource> Chain<S> {
             }
         }
     }
+
+    /// Returns the first block in `(lo, hi]` whose code is not `start`. The code at `lo` must be
+    /// `start` and the code at `hi` must differ.
+    async fn code_change(
+        &self,
+        start: [u8; 32],
+        mut lo: u32,
+        mut hi: u32,
+    ) -> Result<u32, ChainError> {
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if self.code_hash(BlockNumber::new(mid)).await? == start {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        Ok(hi)
+    }
 }
 
 #[cfg(test)]
@@ -57,7 +68,6 @@ mod tests {
     use crate::{RuntimeCall, StoragePage, StorageQuery};
     use bt_domain::BlockRef;
 
-    /// A chain whose state reports `specs[i].1` from block `specs[i].0`. Each spec has its own code.
     struct Specs(Vec<(u32, u32)>);
 
     impl Specs {

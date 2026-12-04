@@ -51,23 +51,17 @@ pub fn changes(old: &Metadata, new: &Metadata, items: &[Item]) -> Vec<(Item, Cha
     found
 }
 
-/// A type as its structure: what a decoder depends on, with no type ids.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Shape {
     Primitive(&'static str),
-    /// A struct, with the last segment of its type path.
     Composite(String, Fields),
-    /// An enum, with the last segment of its type path and each variant's name and fields.
     Variant(String, Vec<(String, Fields)>),
     Sequence(Box<Shape>),
     Array(Box<Shape>, u32),
     Tuple(Vec<Shape>),
     Compact(Box<Shape>),
     BitSequence,
-    /// A type shown by name only: the runtime's outer event enum, whose events are items of
-    /// their own, or a type inside itself.
     Unexpanded(String),
-    /// A type id the registry does not hold.
     Unresolved,
 }
 
@@ -77,20 +71,14 @@ enum Fields {
     Unnamed(Vec<Shape>),
 }
 
-/// One part of an item: the shape of a key, value, input, output, or field, or where an event
-/// sits in the runtime's event enum.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Part {
     Type(Shape),
-    /// The pallet's event index and the event's variant index, which a raw event starts with.
     Index(u8, u8),
 }
 
-/// The parts of an item, each with a label: a storage entry's keys, with their hashers, and
-/// its value, a runtime API method's inputs and output, or an event's index and fields.
 type Parts = Vec<(String, Part)>;
 
-/// Returns the parts of `item` in `md`, or `None` when `md` does not declare it.
 fn parts(md: &Metadata, item: Item) -> Option<Parts> {
     let mut resolver = Resolver::new(md);
     match item {
@@ -130,7 +118,6 @@ fn parts(md: &Metadata, item: Item) -> Option<Parts> {
     }
 }
 
-/// Describes each part that differs between `old` and `new`, or `None` when they are equal.
 fn differing(old: &Parts, new: &Parts) -> Option<String> {
     if old == new {
         return None;
@@ -162,11 +149,9 @@ fn differing(old: &Parts, new: &Parts) -> Option<String> {
     Some(out.join("; "))
 }
 
-/// Resolves type ids of one metadata into shapes.
 struct Resolver<'a> {
     types: &'a PortableRegistry,
     outer_event: u32,
-    /// The ids being resolved, outermost first, so that a type inside itself stops.
     within: Vec<u32>,
 }
 
@@ -248,7 +233,6 @@ fn primitive(p: &TypeDefPrimitive) -> &'static str {
     }
 }
 
-/// Writes `items` separated by `sep`.
 fn join<T: fmt::Display>(f: &mut fmt::Formatter<'_>, items: &[T], sep: &str) -> fmt::Result {
     for (i, item) in items.iter().enumerate() {
         if i > 0 {

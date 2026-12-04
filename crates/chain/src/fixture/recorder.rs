@@ -29,7 +29,6 @@ type Page = Vec<(Vec<u8>, Option<Vec<u8>>)>;
 struct Kept {
     at: Option<BlockRef>,
     storage: BTreeMap<Vec<u8>, Option<Vec<u8>>>,
-    /// Pages by prefix, then by start key. `None` is the first page and sorts first.
     prefixes: BTreeMap<Vec<u8>, BTreeMap<Option<Vec<u8>>, Page>>,
     calls: BTreeMap<(String, Vec<u8>), Vec<u8>>,
     metadata: BTreeMap<SpecVersion, Vec<u8>>,
@@ -49,7 +48,6 @@ impl<S: BlockSource> Recorder<S> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Fails a request that a fixture of `self.block` could not answer.
     fn check_block(&self, at: BlockRef) -> Result<(), ChainError> {
         if at.number == self.block {
             return Ok(());
@@ -158,7 +156,6 @@ impl<S: BlockSource> BlockSource for Recorder<S> {
         }
         let result = self.inner.runtime_api(at, call.clone()).await?;
         if call.name == METADATA_AT_VERSION {
-            // `Chain::metadata` fails on a result that does not decode, so there is nothing to keep.
             if let Ok(Some(prefixed)) = Option::<Vec<u8>>::decode(&mut result.as_slice()) {
                 self.kept().metadata.insert(at.spec.state, prefixed);
             }
@@ -198,7 +195,6 @@ mod tests {
         }
     }
 
-    /// Answers every key with the key itself as its value, except key `[0]`, which has none.
     struct Echo;
 
     impl BlockSource for Echo {

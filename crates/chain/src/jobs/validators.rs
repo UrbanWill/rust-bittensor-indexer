@@ -99,7 +99,6 @@ impl<S: BlockSource> Chain<S> {
         })
     }
 
-    /// Reads every entry of the map `entry`, page by page, in the node's key order.
     async fn read_map<K: IntoDecodableValues, V: IntoVisitor>(
         &self,
         at: BlockRef,
@@ -123,7 +122,6 @@ impl<S: BlockSource> Chain<S> {
         Ok(map)
     }
 
-    /// Reads the `Owner` of each delegate, in the order of `delegates`.
     async fn owners(
         &self,
         at: BlockRef,
@@ -150,7 +148,6 @@ impl<S: BlockSource> Chain<S> {
         Ok(owners)
     }
 
-    /// Reads the `IdentitiesV2` name of each distinct owner, sorted by coldkey.
     async fn names(
         &self,
         at: BlockRef,
@@ -185,7 +182,6 @@ impl<S: BlockSource> Chain<S> {
         Ok(names)
     }
 
-    /// Reads `SubnetMovingPrice` for each subnet in `NetworksAdded`, and `TaoWeight`.
     async fn moving_prices(
         &self,
         at: BlockRef,

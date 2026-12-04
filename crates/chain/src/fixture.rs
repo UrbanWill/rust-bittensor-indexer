@@ -143,7 +143,6 @@ impl Fixture {
         Ok(path)
     }
 
-    /// The block this fixture recorded.
     fn at(&self) -> BlockRef {
         BlockRef {
             number: BlockNumber::new(self.block),
@@ -164,7 +163,6 @@ fn metadata_path(dir: &Path, spec: SpecVersion) -> PathBuf {
     dir.join("metadata").join(format!("{spec}.scale"))
 }
 
-/// A request that recorded bytes cannot answer.
 fn not_recorded(what: String) -> ChainError {
     ChainError::Unknown(Box::new(subxt::Error::other_str(what)))
 }

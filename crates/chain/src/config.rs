@@ -13,9 +13,7 @@ use crate::VersionTable;
 /// the spec in the block's own state. Clones share both maps.
 #[derive(Clone, Debug, Default)]
 pub struct Subtensor {
-    /// Upgrade block to the spec its state first reports.
     versions: Arc<RwLock<BTreeMap<u64, u32>>>,
-    /// Each spec's metadata, registered through `set_metadata_for_spec_version`.
     metadata: Arc<RwLock<HashMap<u32, ArcMetadata>>>,
 }
 
@@ -42,8 +40,8 @@ impl Config for Subtensor {
     type TransactionExtensions = SubstrateExtrinsicParams<Self>;
     type AssetId = <SubstrateConfig as Config>::AssetId;
 
-    /// Returns the spec that executed block `n`, the last one upgraded before `n`. The
-    /// transaction version is never read offline, so it is always 1.
+    /// subxt reads the transaction version only to build transactions, which this config never
+    /// does, so it is always 1.
     fn spec_and_transaction_version_for_block_number(&self, n: u64) -> Option<(u32, u32)> {
         let versions = self.versions.read().unwrap_or_else(PoisonError::into_inner);
         versions.range(..n).next_back().map(|(_, &spec)| (spec, 1))
