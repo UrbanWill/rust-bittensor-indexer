@@ -15,6 +15,7 @@ use subxt::error::{
 use subxt::rpcs::Error as RpcsError;
 use subxt::rpcs::client::ReconnectingRpcClient;
 use subxt::rpcs::client::reconnecting_rpc_client::Error as ReconnectingError;
+use subxt::rpcs::utils::url_is_secure;
 use subxt::rpcs::{LegacyRpcMethods, RpcClient, rpc_params};
 use tokio::time;
 
@@ -143,6 +144,8 @@ pub enum ConnectError {
 
 const CLIENT_TIMEOUT_MARGIN: Duration = Duration::from_secs(30);
 
+const INSECURE_URL: &str = "the URL is neither wss nor https, and its host is not this machine";
+
 const PLAIN_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 const REDACTED: &str = "<redacted>";
@@ -161,6 +164,13 @@ pub async fn connect(
     let url = urls
         .get(index)
         .ok_or_else(|| failed(format!("chain.urls holds {} URLs", urls.len())))?;
+    // The reconnecting client connects to any URL. The URL carries the node's key, so it must
+    // not travel in the clear.
+    match url_is_secure(url) {
+        Ok(true) => {}
+        Ok(false) => return Err(failed(INSECURE_URL.to_owned())),
+        Err(err) => return Err(failed(redact(&err.to_string(), url))),
+    }
 
     let builder =
         ReconnectingRpcClient::builder().request_timeout(rpc_timeout + CLIENT_TIMEOUT_MARGIN);
@@ -644,6 +654,21 @@ mod tests {
         for part in ["127.0.0.1", &port.to_string(), "s3cr3t"] {
             assert!(!debug.contains(part), "{debug}");
         }
+    }
+
+    #[tokio::test]
+    async fn connect_refuses_a_url_that_sends_the_key_in_the_clear() {
+        let urls = ["ws://node.example/v2?apikey=s3cr3t".to_owned()];
+
+        let err = connect(&urls, 0, Duration::from_secs(90))
+            .await
+            .err()
+            .unwrap();
+
+        assert_eq!(
+            err.to_string(),
+            format!("cannot connect to chain.urls[0]: {INSECURE_URL}")
+        );
     }
 
     #[tokio::test]
