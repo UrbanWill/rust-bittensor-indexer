@@ -1,0 +1,23 @@
+---
+source: crates/chain/tests/decode.rs
+expression: chain.block_state(at).await?
+---
+BlockState {
+    at: BlockRef {
+        number: BlockNumber(
+            4920351,
+        ),
+        hash: 0x31a7917b1773378fa5706dc24e244efe4212be186441497c8a3f031f374a9efd,
+        spec: SpecAt {
+            executed_by: SpecVersion(
+                233,
+            ),
+            state: SpecVersion(
+                233,
+            ),
+        },
+    },
+    ts: Timestamp(
+        2025-02-13T21:41:24Z,
+    ),
+}

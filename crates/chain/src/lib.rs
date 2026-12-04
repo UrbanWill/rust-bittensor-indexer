@@ -15,7 +15,9 @@ mod source;
 mod upgrades;
 mod versions;
 pub use error::{ChainError, DecodeError, DecodeKind};
-pub use fixture::{Call, Entry, Fixture, FixtureError, Hex, Prefix, Recorder, Specs};
+pub use fixture::{
+    Call, Entry, Fixture, FixtureError, FixtureSource, Hex, Prefix, Recorder, Specs,
+};
 pub use items::{Item, declares};
 pub use jobs::prices::price_source;
 pub use runtimes::{Decodes, Runtimes};
