@@ -23,9 +23,7 @@ pub use config::Subtensor;
 pub use diff::{Change, changes};
 pub use error::{ChainError, DecodeError, DecodeKind};
 pub use events::{StakeAdded, stake_added_at};
-pub use fixture::{
-    Call, Entry, Fixture, FixtureError, FixtureSource, Hex, Prefix, Recorder, Specs,
-};
+pub use fixture::{Fixture, FixtureError, FixtureSource, Recorder};
 pub use items::{EVENTS, Item, READS, declares};
 pub use jobs::prices::price_source;
 pub use runtimes::{Decodes, Runtimes, decode_metadata};

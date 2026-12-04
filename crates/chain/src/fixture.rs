@@ -9,8 +9,6 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::ChainError;
-
 mod recorder;
 mod source;
 pub use recorder::Recorder;
@@ -21,65 +19,65 @@ pub use source::FixtureSource;
 #[serde(deny_unknown_fields)]
 pub struct Fixture {
     /// The block number.
-    pub block: u32,
+    block: u32,
     /// The block hash.
-    pub hash: Hex<[u8; 32]>,
+    hash: Hex<[u8; 32]>,
     /// The block's two specs.
-    pub spec: Specs,
+    spec: Specs,
     /// Every key read by `StorageQuery::Keys`, sorted by key.
-    pub storage: Vec<Entry>,
+    storage: Vec<Entry>,
     /// Every prefix read by `StorageQuery::Prefix`, sorted by prefix.
-    pub prefixes: Vec<Prefix>,
+    prefixes: Vec<Prefix>,
     /// Every runtime API call except the metadata calls, sorted by name, then arguments.
-    pub calls: Vec<Call>,
+    calls: Vec<Call>,
 }
 
 /// The two specs of a recorded block, as `SpecAt` holds them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Specs {
+struct Specs {
     /// The spec that executed the block.
-    pub executed_by: u32,
+    executed_by: u32,
     /// The spec the block's own state reports.
-    pub state: u32,
+    state: u32,
 }
 
 /// A storage key with its raw value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Entry {
+struct Entry {
     /// The full storage key.
-    pub key: Hex<Vec<u8>>,
+    key: Hex<Vec<u8>>,
     /// The SCALE value, or `None` when the node holds no value for the key.
-    pub value: Option<Hex<Vec<u8>>>,
+    value: Option<Hex<Vec<u8>>>,
 }
 
 /// The pages a paged read fetched under one prefix.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Prefix {
+struct Prefix {
     /// The key prefix.
-    pub prefix: Hex<Vec<u8>>,
+    prefix: Hex<Vec<u8>>,
     /// Each page as the node returned it, in key order. Joined, they are every key under
     /// `prefix` up to where the read stopped, so a reader can cut them again at any page size.
-    pub pages: Vec<Vec<Entry>>,
+    pages: Vec<Vec<Entry>>,
 }
 
 /// A runtime API call with its raw result.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Call {
+struct Call {
     /// The `{api}_{method}` name.
-    pub name: String,
+    name: String,
     /// The SCALE-encoded arguments.
-    pub args: Hex<Vec<u8>>,
+    args: Hex<Vec<u8>>,
     /// The SCALE-encoded result.
-    pub result: Hex<Vec<u8>>,
+    result: Hex<Vec<u8>>,
 }
 
 /// Bytes that read and write as a `0x`-prefixed hex string.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Hex<B>(pub B);
+struct Hex<B>(B);
 
 impl<B: AsRef<[u8]>> Serialize for Hex<B> {
     fn serialize<Z: Serializer>(&self, s: Z) -> Result<Z::Ok, Z::Error> {
@@ -135,11 +133,7 @@ impl Fixture {
             source,
         })?;
         json.push('\n');
-        create_parent(&path)?;
-        fs::write(&path, json).map_err(|source| FixtureError::Io {
-            path: path.clone(),
-            source,
-        })?;
+        write_atomically(&path, json.as_bytes())?;
         Ok(path)
     }
 
@@ -163,8 +157,17 @@ fn metadata_path(dir: &Path, spec: SpecVersion) -> PathBuf {
     dir.join("metadata").join(format!("{spec}.scale"))
 }
 
-fn not_recorded(what: String) -> ChainError {
-    ChainError::Unknown(Box::new(subxt::Error::other_str(what)))
+/// Writes `bytes` to `path` through a temporary file beside it, so a run that stops halfway
+/// leaves the old file or none.
+fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), FixtureError> {
+    create_parent(path)?;
+    let tmp = PathBuf::from(format!("{}.tmp", path.display()));
+    let io = |file: &Path| {
+        let path = file.to_owned();
+        move |source| FixtureError::Io { path, source }
+    };
+    fs::write(&tmp, bytes).map_err(io(&tmp))?;
+    fs::rename(&tmp, path).map_err(io(path))
 }
 
 fn create_parent(path: &Path) -> Result<(), FixtureError> {

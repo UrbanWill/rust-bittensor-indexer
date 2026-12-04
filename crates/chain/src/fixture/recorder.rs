@@ -2,14 +2,12 @@
 
 use bt_domain::{BlockNumber, BlockRef, SpecVersion};
 use std::collections::BTreeMap;
-use std::fs::OpenOptions;
-use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use subxt::ext::codec::Decode;
 
 use super::{Call, Entry, Fixture, FixtureError, Hex, Prefix, Specs};
-use super::{create_parent, metadata_path, not_recorded};
+use super::{metadata_path, write_atomically};
 use crate::runtimes::{METADATA_AT_VERSION, METADATA_VERSIONS};
 use crate::{BlockSource, ChainError, RuntimeCall, StoragePage, StorageQuery};
 
@@ -52,7 +50,7 @@ impl<S: BlockSource> Recorder<S> {
         if at.number == self.block {
             return Ok(());
         }
-        Err(not_recorded(format!(
+        Err(ChainError::other(format!(
             "the recorder keeps block {}, and the read asked for block {}",
             self.block, at.number
         )))
@@ -104,16 +102,10 @@ impl<S: BlockSource> Recorder<S> {
         let mut written = Vec::new();
         for (spec, bytes) in metadata {
             let path = metadata_path(dir, spec);
-            create_parent(&path)?;
-            let io = |source| FixtureError::Io {
-                path: path.clone(),
-                source,
-            };
-            match OpenOptions::new().write(true).create_new(true).open(&path) {
-                Ok(mut file) => file.write_all(&bytes).map_err(io)?,
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(io(e)),
+            if path.exists() {
+                continue;
             }
+            write_atomically(&path, &bytes)?;
             written.push(path);
         }
         Ok(written)
@@ -150,21 +142,26 @@ impl<S: BlockSource> BlockSource for Recorder<S> {
     }
 
     async fn runtime_api(&self, at: BlockRef, call: RuntimeCall) -> Result<Vec<u8>, ChainError> {
-        let is_metadata = call.name == METADATA_VERSIONS || call.name == METADATA_AT_VERSION;
-        if !is_metadata {
-            self.check_block(at)?;
-        }
-        let result = self.inner.runtime_api(at, call.clone()).await?;
-        if call.name == METADATA_AT_VERSION {
-            if let Ok(Some(prefixed)) = Option::<Vec<u8>>::decode(&mut result.as_slice()) {
-                self.kept().metadata.insert(at.spec.state, prefixed);
+        match call.name.as_str() {
+            METADATA_VERSIONS => self.inner.runtime_api(at, call).await,
+            METADATA_AT_VERSION => {
+                let result = self.inner.runtime_api(at, call).await?;
+                let prefixed = Option::<Vec<u8>>::decode(&mut result.as_slice())
+                    .map_err(|e| ChainError::other(format!("the metadata result: {e}")))?;
+                if let Some(prefixed) = prefixed {
+                    self.kept().metadata.insert(at.spec.state, prefixed);
+                }
+                Ok(result)
             }
-        } else if !is_metadata {
-            self.kept()
-                .calls
-                .insert((call.name, call.args), result.clone());
+            _ => {
+                self.check_block(at)?;
+                let result = self.inner.runtime_api(at, call.clone()).await?;
+                self.kept()
+                    .calls
+                    .insert((call.name, call.args), result.clone());
+                Ok(result)
+            }
         }
-        Ok(result)
     }
 
     async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
