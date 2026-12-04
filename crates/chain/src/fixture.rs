@@ -9,6 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod calls;
 mod recorder;
 mod source;
 pub use recorder::Recorder;

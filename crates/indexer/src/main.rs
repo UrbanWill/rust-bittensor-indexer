@@ -7,9 +7,12 @@ mod status;
 mod validators;
 
 use bt_chain::{BlockSource, Chain, Decodes, Item, SubxtSource, declares};
-use bt_domain::{BlockNumber, BlockRef};
-use bt_ingest::{Job, PricesJob, learn_specs, load_specs, run_live, track_head};
-use bt_store::{PoolSettings, Store, StoreError};
+use bt_domain::{BlockNumber, BlockRef, Mode};
+use bt_ingest::{
+    DEFAULT_CHANNEL_CAPACITY, DEFAULT_CONCURRENCY, PricesJob, ReadPlan, learn_specs, load_specs,
+    next_block, run_job, track_head,
+};
+use bt_store::{PoolSettings, Store};
 use clap::{Parser, Subcommand};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -181,17 +184,18 @@ async fn ingest(url: &str, database_url: &str) -> anyhow::Result<()> {
     let chain = Arc::new(Chain::new(source).with_runtimes(runtimes));
 
     let head = chain.finalized_head().await?.number;
-    let next = match store.checkpoint(PricesJob::NAME).await {
-        Ok(cp) => cp.last_block.next(),
-        Err(StoreError::NotFound) => None,
-        Err(e) => return Err(e.into()),
+    let next = next_block::<PricesJob>(&store, Mode::Live, head).await?;
+    learn_specs(&chain, &store, &table, next..=head).await?;
+    let plan = ReadPlan {
+        next,
+        until: None,
+        concurrency: DEFAULT_CONCURRENCY,
     };
-    learn_specs(&chain, &store, &table, next.unwrap_or(head)..=head).await?;
 
     let (tx, rx) = watch::channel(None);
     tokio::select! {
         tracked = track_head(Arc::clone(&chain), store.clone(), table, tx) => tracked?,
-        indexed = run_live(PricesJob, chain, store, rx) => indexed?,
+        indexed = run_job(PricesJob, chain, store, rx, plan, DEFAULT_CHANNEL_CAPACITY) => indexed?,
         interrupted = tokio::signal::ctrl_c() => interrupted?,
     }
 

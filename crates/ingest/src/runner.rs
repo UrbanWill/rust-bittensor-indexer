@@ -1,11 +1,67 @@
-//! Indexing a fixed range of blocks, and the per-block work every runner shares.
+//! Running one job: where its reads start, and its two stages side by side.
 
-use crate::{Job, RunnerError};
+use crate::{Job, ReadPlan, RunnerError, read_stage, write_stage};
 use bt_chain::{BlockSource, Chain};
-use bt_domain::{BlockNumber, Mode};
-use bt_store::{CheckpointUpdate, Store, StoreError, commit_checkpoint};
+use bt_domain::{BlockNumber, Head, Mode, Timestamp};
+use bt_store::{Store, StoreError};
+use std::num::NonZeroUsize;
 use std::ops::RangeInclusive;
-use std::slice;
+use std::sync::Arc;
+use tokio::sync::{mpsc, watch};
+use tokio_util::sync::CancellationToken;
+
+/// The default number of blocks a job reads at once, `ingest.backfill.concurrency`. Step 33 adds
+/// the live setting, and until then a job reads at this one in both modes.
+pub const DEFAULT_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(8).unwrap();
+
+/// The default number of blocks in the channel from a job's reads to its writer,
+/// `ingest.channel_capacity`.
+pub const DEFAULT_CHANNEL_CAPACITY: NonZeroUsize = NonZeroUsize::new(256).unwrap();
+
+/// Returns the block `J` reads next, the one after its checkpoint. On the job's first run it
+/// creates the checkpoint, so that `start` is that block. A later run keeps the stored row and
+/// ignores `mode` and `start`.
+pub async fn next_block<J: Job>(
+    store: &Store,
+    mode: Mode,
+    start: BlockNumber,
+) -> Result<BlockNumber, StoreError> {
+    store.create_checkpoint(J::NAME, mode, start).await?;
+    let last = store.checkpoint(J::NAME).await?.last_block;
+
+    // The highest block number has no next block. Reading it again writes nothing new.
+    Ok(last.next().unwrap_or(last))
+}
+
+/// Runs `job`'s read stage and its writer, with `channel_capacity` blocks between them, and
+/// returns once the writer has committed the last block of `plan` or a stage has failed. A plan
+/// with no `until` runs until the caller drops the future.
+pub async fn run_job<J: Job, S: BlockSource>(
+    job: J,
+    chain: Arc<Chain<S>>,
+    store: Store,
+    head: watch::Receiver<Option<Head>>,
+    plan: ReadPlan,
+    channel_capacity: NonZeroUsize,
+) -> Result<(), RunnerError> {
+    let job = Arc::new(job);
+    let (tx, rx) = mpsc::channel(channel_capacity.get());
+    let token = CancellationToken::new();
+    let reading = read_stage(Arc::clone(&job), chain, head, plan, tx, token);
+    let writing = write_stage(job, store, rx);
+    tokio::pin!(writing);
+
+    let read = tokio::select! {
+        read = reading => read,
+        // The writer ends first only when it fails. Returning drops the read stage, which
+        // aborts its reads.
+        wrote = &mut writing => return wrote,
+    };
+    // A read stage that failed dropped the channel with no `End`, so the writer commits what it
+    // was sent and returns `UpstreamClosed`. The read's error is the cause, and it is returned.
+    let wrote = writing.await;
+    read.and(wrote)
+}
 
 /// Indexes `job` at each block its schedule selects in `range`, in order, and returns once the
 /// last block is committed. On its first run the job starts at the range's first block. A later
@@ -17,58 +73,26 @@ pub async fn run_range<J: Job, S: BlockSource>(
     range: RangeInclusive<BlockNumber>,
 ) -> Result<(), RunnerError> {
     let (first, last) = range.into_inner();
-    store
-        .create_checkpoint(J::NAME, Mode::Backfill, first)
-        .await?;
-    let from = store.checkpoint(J::NAME).await?.last_block;
-    index_through(&job, &chain, store, from, last).await?;
-
-    Ok(())
-}
-
-/// Indexes each block that `job` schedules after `from` up to `target`, in order, and returns the
-/// later of `from` and `target`, the last block covered.
-pub(crate) async fn index_through<J: Job, S: BlockSource>(
-    job: &J,
-    chain: &Chain<S>,
-    store: &Store,
-    from: BlockNumber,
-    target: BlockNumber,
-) -> Result<BlockNumber, RunnerError> {
-    let mut last = from;
-    while let Some(n) = last.next().filter(|&n| n <= target) {
-        if job.schedule().selects(n) {
-            index_block(job, chain, store, n, target).await?;
-        }
-        last = n;
-    }
-
-    Ok(last)
-}
-
-/// Reads block `n` from the node, then commits its rows and the checkpoint in one transaction.
-/// `target` is the block the run is working toward.
-async fn index_block<J: Job, S: BlockSource>(
-    job: &J,
-    chain: &Chain<S>,
-    store: &Store,
-    n: BlockNumber,
-    target: BlockNumber,
-) -> Result<(), RunnerError> {
-    let at = chain.block_ref(n).await?;
-    let rows = job.read(chain, at).await?;
-
-    let mut tx = store.begin().await?;
-    job.write(&mut tx, slice::from_ref(&rows)).await?;
-    let cp = CheckpointUpdate {
-        worker: J::NAME,
-        last_block: n,
-        last_block_ts: J::block_ts(&rows),
-        target_block: target,
-        blocks_per_sec: 0.0,
+    let plan = ReadPlan {
+        next: next_block::<J>(store, Mode::Backfill, first).await?,
+        until: Some(last),
+        concurrency: DEFAULT_CONCURRENCY,
     };
-    commit_checkpoint(&mut tx, cp).await?;
-    tx.commit().await.map_err(StoreError::from)?;
+    // The range is finalized already, so its last block stands in for the head. The stages read
+    // only the head's number, and the block's time is not known here.
+    let head = Head {
+        number: last,
+        ts: Timestamp(Default::default()),
+    };
+    let (_, head) = watch::channel(Some(head));
 
-    Ok(())
+    run_job(
+        job,
+        Arc::new(chain),
+        store.clone(),
+        head,
+        plan,
+        DEFAULT_CHANNEL_CAPACITY,
+    )
+    .await
 }

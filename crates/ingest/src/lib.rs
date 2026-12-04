@@ -1,15 +1,17 @@
-//! Runs the indexing jobs: the head tracker, the sequential live loop, and a run over a range.
+//! Runs the indexing jobs: the head tracker, and each job's read stage and writer.
 
 mod error;
 mod head;
 mod job;
 mod jobs;
-mod live;
+mod read;
 mod runner;
+mod writer;
 
 pub use error::RunnerError;
 pub use head::{learn_specs, load_specs, track_head};
 pub use job::{Job, ToWriter};
 pub use jobs::PricesJob;
-pub use live::run_live;
-pub use runner::run_range;
+pub use read::{ReadPlan, read_stage, spawn_read};
+pub use runner::{DEFAULT_CHANNEL_CAPACITY, DEFAULT_CONCURRENCY, next_block, run_job, run_range};
+pub use writer::write_stage;

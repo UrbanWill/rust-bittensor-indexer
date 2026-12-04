@@ -774,10 +774,12 @@ dependencies = [
  "bt-domain",
  "bt-store",
  "chrono",
+ "futures",
  "sqlx",
  "testcontainers-modules",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]
@@ -4853,6 +4855,7 @@ dependencies = [
  "futures-core",
  "futures-io",
  "futures-sink",
+ "futures-util",
  "libc",
  "pin-project-lite",
  "tokio",

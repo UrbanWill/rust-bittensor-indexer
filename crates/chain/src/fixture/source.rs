@@ -3,11 +3,14 @@
 use bt_domain::{BlockHash, BlockNumber, BlockRef, SpecAt, SpecVersion};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
+use std::ops::RangeInclusive;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 use subxt::ext::codec::Encode;
 
-use super::{Entry, Fixture, FixtureError, metadata_path, state_path};
+use super::calls::Calls;
+use super::{Entry, Fixture, FixtureError, Hex, Specs, metadata_path, state_path};
 use crate::runtimes::{METADATA_AT_VERSION, METADATA_VERSIONS};
 use crate::{BlockSource, ChainError, RuntimeCall, StoragePage, StorageQuery, VersionTable};
 
@@ -20,14 +23,22 @@ use crate::{BlockSource, ChainError, RuntimeCall, StoragePage, StorageQuery, Ver
 ///
 /// With a spec table from `with_specs`, it also answers every block the table covers, and the
 /// runtime code hash of each.
+///
+/// For tests of the code that drives reads, `synthetic` makes blocks with no files behind them,
+/// `with_latency` and `panic_at` make calls slow or fatal, and `calls`, `in_flight`, and
+/// `max_in_flight` count the calls. A call is one `BlockSource` method call about a block.
 pub struct FixtureSource {
     blocks: BTreeMap<BlockNumber, Fixture>,
     metadata: HashMap<SpecVersion, Vec<u8>>,
     specs: Option<VersionTable>,
     served: Mutex<Vec<(BlockNumber, SpecVersion)>>,
+    calls: Calls,
 }
 
 impl FixtureSource {
+    /// The one storage key of a `synthetic` block.
+    pub const SYNTHETIC_KEY: &'static [u8] = b"synthetic";
+
     /// Loads `<dir>/state/<case>.json` for each of `cases`, and `<dir>/metadata/<spec>.scale` for
     /// each spec they name. Two cases that record the same block are a `Collision`.
     pub fn load(dir: &Path, cases: &[&str]) -> Result<FixtureSource, FixtureError> {
@@ -67,7 +78,41 @@ impl FixtureSource {
             metadata,
             specs: None,
             served: Mutex::default(),
+            calls: Calls::default(),
         })
+    }
+
+    /// Makes up one block for each number in `blocks`, for a test that needs many blocks and
+    /// decodes none. Each block has a zero hash, runs under spec 0, for which no metadata is
+    /// loaded, and holds one storage key, `SYNTHETIC_KEY`, whose value is the block's number as
+    /// a SCALE `u32`.
+    pub fn synthetic(blocks: RangeInclusive<BlockNumber>) -> FixtureSource {
+        let blocks = (blocks.start().get()..=blocks.end().get())
+            .map(|n| {
+                let fixture = Fixture {
+                    block: n,
+                    hash: Hex([0; 32]),
+                    spec: Specs {
+                        executed_by: 0,
+                        state: 0,
+                    },
+                    storage: vec![Entry {
+                        key: Hex(Self::SYNTHETIC_KEY.to_vec()),
+                        value: Some(Hex(n.encode())),
+                    }],
+                    prefixes: vec![],
+                    calls: vec![],
+                };
+                (BlockNumber::new(n), fixture)
+            })
+            .collect();
+        FixtureSource {
+            blocks,
+            metadata: HashMap::new(),
+            specs: None,
+            served: Mutex::default(),
+            calls: Calls::default(),
+        }
     }
 
     /// Serves the chain's specs from `table`: a block that no fixture records gets a zero hash and
@@ -80,12 +125,77 @@ impl FixtureSource {
         }
     }
 
+    /// Answers each call after a wait in `latency`. The wait is fixed for a block and differs
+    /// between blocks, so a later block often answers before an earlier one.
+    pub fn with_latency(mut self, latency: RangeInclusive<Duration>) -> FixtureSource {
+        self.calls.latency = Some(latency);
+        self
+    }
+
+    /// Panics in each call about `block`, after the call's wait, as a bug in a read would.
+    pub fn panic_at(mut self, block: BlockNumber) -> FixtureSource {
+        self.calls.panic_at = Some(block);
+        self
+    }
+
+    /// Returns how many calls the source has received.
+    pub fn calls(&self) -> u64 {
+        self.calls.received()
+    }
+
+    /// Returns how many calls wait for their answer now. A call whose caller was dropped or
+    /// aborted no longer counts.
+    pub fn in_flight(&self) -> usize {
+        self.calls.in_flight()
+    }
+
+    /// Returns the most calls that waited for their answer at one time.
+    pub fn max_in_flight(&self) -> usize {
+        self.calls.max_in_flight()
+    }
+
     /// Returns the block and spec of each metadata it served, in order.
     pub fn served(&self) -> Vec<(BlockNumber, SpecVersion)> {
         self.served
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    fn block_at(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
+        if let Some(fixture) = self.blocks.get(&n) {
+            return Ok(fixture.at());
+        }
+        if let Some(spec) = self.specs.as_ref().and_then(|table| table.spec_at(n)) {
+            return Ok(BlockRef {
+                number: n,
+                hash: BlockHash([0; 32]),
+                spec,
+            });
+        }
+        let child = n
+            .next()
+            .and_then(|child| self.blocks.get(&child))
+            .ok_or(ChainError::BlockNotFound(n))?;
+        let e = SpecVersion::new(child.spec.executed_by);
+        Ok(BlockRef {
+            number: n,
+            hash: BlockHash([0; 32]),
+            spec: SpecAt {
+                executed_by: e,
+                state: e,
+            },
+        })
+    }
+
+    fn state_spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
+        if let Some(fixture) = self.blocks.get(&n) {
+            return Ok(SpecVersion::new(fixture.spec.state));
+        }
+        match self.specs.as_ref().and_then(|table| table.state(n)) {
+            Some(spec) => Ok(spec),
+            None => self.block_at(n).map(|at| at.spec.state),
+        }
     }
 
     fn fixture(&self, at: BlockRef) -> Result<&Fixture, ChainError> {
@@ -123,40 +233,23 @@ fn read_fixture(path: &Path) -> Result<Fixture, FixtureError> {
 
 impl BlockSource for FixtureSource {
     async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
-        self.blocks
+        let head = self
+            .blocks
             .values()
             .next_back()
             .map(Fixture::at)
-            .ok_or_else(|| ChainError::other("no fixture is loaded"))
+            .ok_or_else(|| ChainError::other("no fixture is loaded"))?;
+        let _call = self.calls.begin(head.number).await;
+        Ok(head)
     }
 
     async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
-        if let Some(fixture) = self.blocks.get(&n) {
-            return Ok(fixture.at());
-        }
-        if let Some(spec) = self.specs.as_ref().and_then(|table| table.spec_at(n)) {
-            return Ok(BlockRef {
-                number: n,
-                hash: BlockHash([0; 32]),
-                spec,
-            });
-        }
-        let child = n
-            .next()
-            .and_then(|child| self.blocks.get(&child))
-            .ok_or(ChainError::BlockNotFound(n))?;
-        let e = SpecVersion::new(child.spec.executed_by);
-        Ok(BlockRef {
-            number: n,
-            hash: BlockHash([0; 32]),
-            spec: SpecAt {
-                executed_by: e,
-                state: e,
-            },
-        })
+        let _call = self.calls.begin(n).await;
+        self.block_at(n)
     }
 
     async fn storage(&self, at: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
+        let _call = self.calls.begin(at.number).await;
         let fixture = self.fixture(at)?;
         let pair = |e: &Entry| (e.key.0.clone(), e.value.as_ref().map(|v| v.0.clone()));
         let entries = match q {
@@ -207,6 +300,7 @@ impl BlockSource for FixtureSource {
     }
 
     async fn runtime_api(&self, at: BlockRef, call: RuntimeCall) -> Result<Vec<u8>, ChainError> {
+        let _call = self.calls.begin(at.number).await;
         let spec = at.spec.state;
         match call.name.as_str() {
             METADATA_VERSIONS => {
@@ -244,24 +338,20 @@ impl BlockSource for FixtureSource {
     }
 
     async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
+        let _call = self.calls.begin(n).await;
         if self.specs.is_none() {
             return Err(ChainError::other(format!(
                 "fixtures record no runtime code hash, and block {n} asked for one"
             )));
         }
         let mut code = [0; 32];
-        code[..4].copy_from_slice(&self.spec(n).await?.get().to_le_bytes());
+        code[..4].copy_from_slice(&self.state_spec(n)?.get().to_le_bytes());
         Ok(code)
     }
 
     async fn spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
-        if let Some(fixture) = self.blocks.get(&n) {
-            return Ok(SpecVersion::new(fixture.spec.state));
-        }
-        match self.specs.as_ref().and_then(|table| table.state(n)) {
-            Some(spec) => Ok(spec),
-            None => self.block_ref(n).await.map(|at| at.spec.state),
-        }
+        let _call = self.calls.begin(n).await;
+        self.state_spec(n)
     }
 }
 
@@ -458,6 +548,31 @@ mod tests {
                 (U, SpecVersion::new(490))
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_synthetic_block_holds_its_number_and_each_call_is_counted() {
+        let last = BlockNumber::new(6);
+        let s = FixtureSource::synthetic(BlockNumber::new(5)..=last);
+        let key = FixtureSource::SYNTHETIC_KEY.to_vec();
+
+        let at = s.block_ref(last).await.unwrap();
+        let page = s.storage(at, StorageQuery::Keys(vec![key.clone()])).await;
+
+        assert_eq!(page.unwrap().entries, [(key, Some(6u32.encode()))]);
+        assert_eq!(s.finalized_head().await.unwrap(), at);
+        assert_eq!((s.calls(), s.max_in_flight(), s.in_flight()), (3, 1, 0));
+    }
+
+    #[tokio::test]
+    async fn a_dropped_call_is_no_longer_in_flight() {
+        let hour = Duration::from_secs(3600);
+        let s = FixtureSource::synthetic(U..=U).with_latency(hour..=hour);
+
+        let cut = tokio::time::timeout(Duration::from_millis(1), s.block_ref(U)).await;
+
+        assert!(cut.is_err());
+        assert_eq!((s.calls(), s.max_in_flight(), s.in_flight()), (1, 1, 0));
     }
 
     #[test]

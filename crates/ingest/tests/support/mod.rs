@@ -1,15 +1,21 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
-//! A migrated database of its own for each test, and helpers that read and move a job's tables.
+//! A migrated database of its own for each test, helpers that read and move a job's tables, and
+//! a job over synthetic blocks.
 
 // The container, the template, and the clone lock are the store's, so both crates' tests run
 // against one definition of them.
 #[path = "../../../store/tests/support/mod.rs"]
 mod db;
 
-use bt_domain::BlockNumber;
-use bt_store::Store;
-use sqlx::Row;
+use bt_chain::{BlockSource, Chain, ChainError, FixtureSource, StorageQuery};
+use bt_domain::{BlockNumber, BlockRef, Head, History, Schedule, Timestamp};
+use bt_ingest::Job;
+use bt_store::{Store, StoreError};
+use chrono::{TimeZone, Utc};
+use sqlx::{PgTransaction, Row};
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
+use tokio::sync::watch;
 
 /// The columns a correct rerun changes, left out of `dump_tables`.
 const VOLATILE: [(&str, &str); 3] = [
@@ -78,4 +84,92 @@ pub async fn rewind(store: &Store, worker: &str, to: BlockNumber) {
         .unwrap();
     assert_eq!(moved.rows_affected(), 1, "{worker} has no checkpoint");
     tx.commit().await.unwrap();
+}
+
+/// The worker name of `Recorder`.
+pub const WORKER: &str = "test";
+
+/// The time `Recorder` gives block `n`.
+pub fn block_ts(n: BlockNumber) -> Timestamp {
+    Timestamp(
+        Utc.timestamp_opt(1_700_000_000 + 12 * i64::from(n.get()), 0)
+            .unwrap(),
+    )
+}
+
+pub fn blocks(numbers: RangeInclusive<u32>) -> RangeInclusive<BlockNumber> {
+    BlockNumber::new(*numbers.start())..=BlockNumber::new(*numbers.end())
+}
+
+/// Block `n` as the head a `watch` holds.
+pub fn head(n: u32) -> Option<Head> {
+    let number = BlockNumber::new(n);
+    Some(Head {
+        number,
+        ts: block_ts(number),
+    })
+}
+
+/// A job over `FixtureSource::synthetic` blocks. Its rows are the block number that the block's
+/// one key holds, and it writes no table.
+pub struct Recorder {
+    pub schedule: Schedule,
+    /// The block whose write fails.
+    pub fail_at: Option<BlockNumber>,
+    /// The blocks read so far, in the order their reads ended.
+    pub reads: watch::Sender<Vec<u32>>,
+}
+
+impl Recorder {
+    pub fn new(schedule: Schedule) -> Self {
+        Self {
+            schedule,
+            fail_at: None,
+            reads: watch::Sender::new(Vec::new()),
+        }
+    }
+}
+
+impl Job for Recorder {
+    const NAME: &'static str = WORKER;
+    type Rows = BlockNumber;
+
+    fn schedule(&self) -> Schedule {
+        self.schedule
+    }
+
+    fn history(&self) -> History {
+        History::Latest
+    }
+
+    async fn read<S: BlockSource>(
+        &self,
+        chain: &Chain<S>,
+        at: BlockRef,
+    ) -> Result<BlockNumber, ChainError> {
+        let key = FixtureSource::SYNTHETIC_KEY.to_vec();
+        let page = chain.storage(at, StorageQuery::Keys(vec![key])).await?;
+        let (_, value) = page.entries.first().unwrap();
+        let stored = u32::from_le_bytes(value.as_deref().unwrap().try_into().unwrap());
+        self.reads.send_modify(|reads| reads.push(stored));
+        Ok(BlockNumber::new(stored))
+    }
+
+    fn block_ts(rows: &BlockNumber) -> Timestamp {
+        block_ts(*rows)
+    }
+
+    async fn write(
+        &self,
+        _: &mut PgTransaction<'_>,
+        batch: &[BlockNumber],
+    ) -> Result<(), StoreError> {
+        match batch.iter().find(|&&n| Some(n) == self.fail_at) {
+            Some(n) => Err(StoreError::Overflow {
+                column: "test",
+                value: i128::from(n.get()),
+            }),
+            None => Ok(()),
+        }
+    }
 }
