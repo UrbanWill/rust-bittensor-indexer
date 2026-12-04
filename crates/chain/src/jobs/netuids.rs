@@ -7,7 +7,7 @@ use subxt::ext::frame_decode::storage::{
 };
 
 use crate::decode::decode_declared;
-use crate::paging::{PAGE, read_all_pages};
+use crate::paging::read_all_pages;
 use crate::{BlockSource, Chain, ChainError, DecodeError, Decodes};
 
 const PALLET: &str = "SubtensorModule";
@@ -24,7 +24,7 @@ impl<S: BlockSource> Chain<S> {
             .map_err(|e| DecodeError::state(at, Decodes::Storage, NETWORKS_ADDED, e))?;
 
         let mut netuids = Vec::new();
-        for (key, value) in read_all_pages(self, at, prefix, PAGE).await? {
+        for (key, value) in read_all_pages(self, at, prefix, self.page).await? {
             let added: bool = decode_declared(md, at, PALLET, NETWORKS_ADDED, Some(&value))?;
             if !added {
                 continue;

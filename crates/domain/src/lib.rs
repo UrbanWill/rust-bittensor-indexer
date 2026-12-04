@@ -17,6 +17,7 @@ mod rows;
 mod schedule;
 mod text;
 mod time;
+mod validators;
 
 pub use account::{Coldkey, Hotkey};
 pub use amount::Rao;
@@ -33,3 +34,4 @@ pub use rows::{Baskets, BlockState, Epochs, Identities, Prices};
 pub use schedule::{History, PRICES, Schedule, newest_scheduled, schedule_of, schedules};
 pub use text::chain_text;
 pub use time::Timestamp;
+pub use validators::ValidatorInputs;

@@ -3,6 +3,7 @@
 mod fixture;
 mod specs;
 mod status;
+mod validators;
 
 use bt_chain::{BlockSource, Chain, Decodes, Item, declares};
 use bt_domain::{BlockNumber, BlockRef};
@@ -107,6 +108,16 @@ enum ChainCmd {
         /// The block to start from. It gives the first row.
         #[arg(long)]
         from: BlockNumber,
+    },
+    /// Read every input of the validator snapshot at a block, and print its delegates, key pages,
+    /// node requests, and seconds.
+    Validators {
+        /// The archive node's WebSocket URL.
+        #[arg(long, env = "BT_CHAIN__URLS")]
+        url: String,
+        /// The block number.
+        #[arg(long)]
+        block: BlockNumber,
     },
 }
 
@@ -225,6 +236,9 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Chain {
             cmd: ChainCmd::Specs { url, from },
         } => specs::run(&Chain::connect(&url).await?, from).await?,
+        Cmd::Chain {
+            cmd: ChainCmd::Validators { url, block },
+        } => validators::run(&url, block).await?,
         Cmd::Fixture {
             cmd:
                 FixtureCmd::Record {

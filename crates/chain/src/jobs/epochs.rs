@@ -7,7 +7,7 @@ use subxt::ext::frame_decode::storage::{
 };
 
 use crate::decode::{decode_declared, decode_timestamp, timestamp_key};
-use crate::paging::{PAGE, read_all_pages};
+use crate::paging::read_all_pages;
 use crate::{BlockSource, Chain, ChainError, DecodeError, Decodes, Item, StorageQuery, declares};
 
 const PALLET: &str = "SubtensorModule";
@@ -69,7 +69,7 @@ impl<S: BlockSource> Chain<S> {
             .map_err(|e| DecodeError::state(at, Decodes::Storage, DIVIDENDS, e))?;
 
         let mut rows = Vec::new();
-        for (key, value) in read_all_pages(self, at, prefix, PAGE).await? {
+        for (key, value) in read_all_pages(self, at, prefix, self.page).await? {
             let dividend: u64 = decode_declared(md, at, PALLET, DIVIDENDS, Some(&value))?;
             if dividend == 0 {
                 continue;

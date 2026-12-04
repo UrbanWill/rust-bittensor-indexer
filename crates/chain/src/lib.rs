@@ -2,6 +2,7 @@
 
 use bt_domain::{BlockNumber, BlockRef, BlockState, SpecVersion, Timestamp};
 use std::future::Future;
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 mod config;
@@ -37,6 +38,8 @@ pub struct Chain<S: BlockSource> {
     source: S,
     runtimes: Runtimes,
     rpc_timeout: Duration,
+    /// Keys per request, as `with_page_size` describes. Never 0.
+    page: u32,
 }
 
 impl Chain<SubxtSource> {
@@ -53,6 +56,7 @@ impl<S: BlockSource> Chain<S> {
             source,
             runtimes: Runtimes::default(),
             rpc_timeout: DEFAULT_RPC_TIMEOUT,
+            page: paging::PAGE,
         }
     }
 
@@ -60,6 +64,16 @@ impl<S: BlockSource> Chain<S> {
     pub fn with_rpc_timeout(self, rpc_timeout: Duration) -> Self {
         Self {
             rpc_timeout,
+            ..self
+        }
+    }
+
+    /// Reads `page` keys per request instead of 1,000, in every paged read and in each keyed read
+    /// of `validator_inputs`. The node rejects a page above 1,000, so this is for tests that need
+    /// a read to cross several pages of a small fixture.
+    pub fn with_page_size(self, page: NonZeroU32) -> Self {
+        Self {
+            page: page.get(),
             ..self
         }
     }
