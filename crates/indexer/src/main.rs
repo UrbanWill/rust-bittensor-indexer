@@ -18,8 +18,6 @@ use bt_ingest::{
 use bt_store::{PoolSettings, Store};
 use bt_telemetry::TelemetryConfig;
 use clap::{Parser, Subcommand};
-use std::future::IntoFuture;
-use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::process::ExitCode;
 use std::sync::{Arc, RwLock};
@@ -196,14 +194,32 @@ async fn block_at<S: BlockSource>(
 }
 
 async fn ingest(url: &str, database_url: &str) -> anyhow::Result<()> {
+    let token = CancellationToken::new();
+    until_signalled(token.clone(), run_ingest(url, database_url, token)).await
+}
+
+async fn run_ingest(url: &str, database_url: &str, token: CancellationToken) -> anyhow::Result<()> {
     let _telemetry = bt_telemetry::init(&TelemetryConfig::default())?;
+    let Some(started) = unless_cancelled(&token, start_ingest(url, database_url, &token)).await
+    else {
+        return Ok(());
+    };
+    started?.run(DEFAULT_SHUTDOWN_TIMEOUT).await?;
+
+    Ok(())
+}
+
+async fn start_ingest(
+    url: &str,
+    database_url: &str,
+    token: &CancellationToken,
+) -> anyhow::Result<Supervisor> {
     let store = Store::connect(database_url, PoolSettings::ingest()).await?;
     store.check_version().await?;
     let (table, runtimes) = load_specs(&store).await?;
     let table = Arc::new(RwLock::new(table));
     let limits = RpcLimits::default();
     let retry = limits.retry.clone();
-    let token = CancellationToken::new();
     let source = node::source(url, limits.timeout)
         .await?
         .with_specs(Arc::clone(&table));
@@ -237,23 +253,19 @@ async fn ingest(url: &str, database_url: &str) -> anyhow::Result<()> {
         retry,
     );
 
-    let running = supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT);
-    tokio::pin!(running);
-    tokio::select! {
-        ended = &mut running => ended?,
-        signalled = shutdown_signal() => {
-            tracing::info!("stopping on a signal");
-            token.cancel();
-            running.await?;
-            signalled?;
-            tracing::info!("stopped");
-        }
-    }
-
-    Ok(())
+    Ok(supervisor)
 }
 
 async fn serve(database_url: &str, listen_addr: SocketAddr) -> anyhow::Result<()> {
+    let token = CancellationToken::new();
+    until_signalled(token.clone(), run_serve(database_url, listen_addr, token)).await
+}
+
+async fn run_serve(
+    database_url: &str,
+    listen_addr: SocketAddr,
+    token: CancellationToken,
+) -> anyhow::Result<()> {
     let config = ApiConfig {
         listen_addr,
         ..ApiConfig::default()
@@ -266,35 +278,60 @@ async fn serve(database_url: &str, listen_addr: SocketAddr) -> anyhow::Result<()
         ..TelemetryConfig::default()
     };
     let _telemetry = bt_telemetry::init(&telemetry)?;
-    let store = Store::connect(database_url, PoolSettings::api(config.db_max_connections)).await?;
-    store.check_version().await?;
+    let connecting = async {
+        let pool = PoolSettings::api(config.db_max_connections);
+        let store = Store::connect(database_url, pool).await?;
+        store.check_version().await?;
+        anyhow::Ok(store)
+    };
+    let Some(store) = unless_cancelled(&token, connecting).await else {
+        return Ok(());
+    };
 
-    let token = CancellationToken::new();
-    let app = bt_api::router(AppState::new(store));
-    let server = axum::serve(listener, app)
-        .with_graceful_shutdown(token.clone().cancelled_owned())
-        .into_future();
+    let app = bt_api::router(AppState::new(store?));
     tracing::info!(addr = %listen_addr, "serving the API");
-    tokio::pin!(server);
-    tokio::select! {
-        served = &mut server => served?,
-        signalled = shutdown_signal() => {
-            tracing::info!("stopping on a signal");
-            token.cancel();
-            server.await?;
-            signalled?;
-            tracing::info!("stopped");
-        }
-    }
+    axum::serve(listener, app)
+        .with_graceful_shutdown(token.cancelled_owned())
+        .await?;
 
     Ok(())
 }
 
-async fn shutdown_signal() -> io::Result<()> {
+/// Runs `running` to its end, or until SIGTERM or SIGINT. On a signal it cancels `token` and
+/// waits for `running`, which must stop on that cancel.
+///
+/// The handlers are installed before `running` is first polled, so a signal during its start
+/// stops it too.
+async fn until_signalled(
+    token: CancellationToken,
+    running: impl Future<Output = anyhow::Result<()>>,
+) -> anyhow::Result<()> {
     let mut terminated = signal(SignalKind::terminate())?;
+    let mut interrupted = signal(SignalKind::interrupt())?;
+    tokio::pin!(running);
     tokio::select! {
-        _ = terminated.recv() => Ok(()),
-        interrupted = tokio::signal::ctrl_c() => interrupted,
+        ended = &mut running => return ended,
+        _ = terminated.recv() => {}
+        _ = interrupted.recv() => {}
+    }
+    tracing::info!("stopping on a signal");
+    token.cancel();
+    running.await?;
+    tracing::info!("stopped");
+
+    Ok(())
+}
+
+/// Runs a step of a start, and returns `None` when `token` is cancelled first. The cancel wins
+/// over a step that ends in the same poll, so an error that the cancel caused is not reported.
+async fn unless_cancelled<T>(
+    token: &CancellationToken,
+    step: impl Future<Output = T>,
+) -> Option<T> {
+    tokio::select! {
+        biased;
+        () = token.cancelled() => None,
+        done = step => Some(done),
     }
 }
 
