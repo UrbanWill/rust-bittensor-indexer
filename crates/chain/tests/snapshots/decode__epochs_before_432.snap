@@ -1,0 +1,607 @@
+---
+source: crates/chain/tests/decode.rs
+expression: epochs
+---
+Epochs {
+    state: BlockState {
+        at: BlockRef {
+            number: BlockNumber(
+                8636145,
+            ),
+            hash: 0x9dd503c62e1c4462dec00aac3540ae58c774e376ad1fe59abc0e5386c572dba0,
+            spec: SpecAt {
+                executed_by: SpecVersion(
+                    424,
+                ),
+                state: SpecVersion(
+                    424,
+                ),
+            },
+        },
+        ts: Timestamp(
+            2026-07-16T19:21:12Z,
+        ),
+    },
+    dividends: [
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x006f3c1780ddab1f40ec4eee926e70d3f2eece6db208b7177a8ad5918dd88e47,
+            dividend: 757514,
+            stake_at_epoch: Some(
+                15745071672,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x0409ba0ffd67af15a7193edd6dec709dfbd5c6c75937350f759e30348632dc79,
+            dividend: 161528360,
+            stake_at_epoch: Some(
+                3689300565042,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x08946cc8187fb4b5d83efa0e4f59dbd0602cf71f37b74f090ed3cc2f9583d872,
+            dividend: 34685575100,
+            stake_at_epoch: Some(
+                993868297458084,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x12a2a8299cf267b22cfbf824fba31fa4047ff74f46602973e07791c66627ed64,
+            dividend: 551,
+            stake_at_epoch: Some(
+                22385029,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x1806e98c2abcb0e954ee90780e3c724710cccf637f78c77a80fcb99f8afc9d19,
+            dividend: 29158,
+            stake_at_epoch: Some(
+                739211168,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x1e6a13fdfb36d77467c3f7fe1d7eeedee18b9f2a82d8d9bc7e595721efd9c97f,
+            dividend: 5870511,
+            stake_at_epoch: Some(
+                260715831224,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x20b0f8ac1d5416d32f5a552f98b570f06e8392ccb803029e04f63fbe0553c954,
+            dividend: 178668487,
+            stake_at_epoch: Some(
+                4528657331695,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x221a8357a8280453bd142870c5a55780759bcdefb5f4f9e026fa3f0e32123f33,
+            dividend: 187831842,
+            stake_at_epoch: Some(
+                4290071746630,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x2402d2dd859f24ff5305ce12d54e02f3c2cafe6788af4b405bbe0d407695af37,
+            dividend: 439380592,
+            stake_at_epoch: Some(
+                10035433514370,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x2410116f3b1163d8b934f70648d20ea7722cdb2bc70abcd2a1be80fa441e865b,
+            dividend: 443677944,
+            stake_at_epoch: Some(
+                9810180788624,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x28d741c370363079b256aee3809e6ac4806f3dd22b496c8a436e5018c9c25731,
+            dividend: 3852,
+            stake_at_epoch: Some(
+                171537464,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x2c36c8b88903c8507aa3a9a6dcfc016caf5cfd3d8bf755b97e63f8f8b7c56836,
+            dividend: 9450673,
+            stake_at_epoch: Some(
+                206762645826,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x38bebacdaaf2648eb65bc692d7ed483a54208c6d4c5ff32ecf713d133baa8011,
+            dividend: 178779232,
+            stake_at_epoch: Some(
+                4034533785146,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x40c47b6a294686fe9612b5d78dd369f4c77fa3bbf96a4286ede97410ba2e3209,
+            dividend: 3893736345,
+            stake_at_epoch: Some(
+                88932762564031,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x44f7a87e1b1de487eaf9e10413f485855444a46148bfe32cf6b225fdc610a03b,
+            dividend: 2034690853,
+            stake_at_epoch: Some(
+                42289851956065,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x463c6131db33685e022246b775f8d338dad3d8ac8c672d87ed3cf4b9eeb8c51c,
+            dividend: 74065421,
+            stake_at_epoch: Some(
+                1877314184219,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x5200a98464dcefa3304153aef5195ee6be96ae336dc547f9d1bbaa8799d28d40,
+            dividend: 122376611,
+            stake_at_epoch: Some(
+                3101843712777,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x522f432f51287df57711a3a00f6c7a334b0c813ff178c22649f01566ef4a5d48,
+            dividend: 255328,
+            stake_at_epoch: Some(
+                5831893023,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x56a9aee6291bd03ab6d36d4d13e2bebae7cd403518066c72fba1b417d6ddd748,
+            dividend: 24571236958,
+            stake_at_epoch: Some(
+                510698691993085,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x58763203153d0830a28f0b75ca997490280611ab2fcac63d30ca8555b151e403,
+            dividend: 255138159,
+            stake_at_epoch: Some(
+                5827344235196,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x58aef7b1efb44806fe14c6c58d0c1eb634a59fd2513f0ced6f2d10e0569af40d,
+            dividend: 344715985,
+            stake_at_epoch: Some(
+                7873298341659,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x6040859945d9d842c3fcaf822a9ae5cce6322effc1c005d9116e4060bb0f4e7f,
+            dividend: 124975955,
+            stake_at_epoch: Some(
+                5550136924926,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x647471cfcbece5b4bc955b4ef88052d2556a0ac830df321ac4fab68250cb4719,
+            dividend: 5155497,
+            stake_at_epoch: Some(
+                107154255477,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x7ce76d0477c45a6d22ba6b82d72882700d6af2206bbda5de672efe97ae907179,
+            dividend: 329923763,
+            stake_at_epoch: Some(
+                7619126038496,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x82b9ad19799ddb1bf0c237ee5f0c4726d5c2ad27d71d2c276ee20d31b5391c37,
+            dividend: 2497243,
+            stake_at_epoch: Some(
+                121879084387,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x82ec08360739d46b83227ec9891ac7c85ed57e1e9f6d1c36a3837c495fe90867,
+            dividend: 93654113,
+            stake_at_epoch: Some(
+                2139056166176,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x88e3e66d2eb141d04a8ddbc34b389156a55a9df445bbde03c6d27d6d1b79434c,
+            dividend: 972676803,
+            stake_at_epoch: Some(
+                28887821783733,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x8a261ac8e03188e91c378ddfbc24f3a428970e1e274988b0c4a31fa9f8e8fd25,
+            dividend: 633,
+            stake_at_epoch: Some(
+                14772192,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x8cd280d43e4cf6501ae3b425583975ff63ce4d7470cf518074b5903ff375600e,
+            dividend: 1077823,
+            stake_at_epoch: Some(
+                27319318813,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x8ce3a57a4092955b903289e59515c3fe795319676c434e53375c35207fc8c151,
+            dividend: 496075955,
+            stake_at_epoch: Some(
+                10801131521965,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0x9e59078f38458a82998a7a1487c14e600a3a4008942af71f4c5feb6739bc5265,
+            dividend: 783,
+            stake_at_epoch: Some(
+                18522546,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xa46744bcb265665d326da016bee88d65f678d4bcdb5cbd9c9d3314646dc91c6e,
+            dividend: 1830628590,
+            stake_at_epoch: Some(
+                38048537440145,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xa8d6ee3f729b74dbc20d277150bd2a80e54ef4b70b2f211dd8716aee04df9b7b,
+            dividend: 23026387,
+            stake_at_epoch: Some(
+                1022627328957,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xa8eb4153119d95c0fc6c143573d82fa07d68748261d64a42a70f896a286e9810,
+            dividend: 174997415,
+            stake_at_epoch: Some(
+                7003526429529,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xac9f1bbd2e45cdb5788d6c094284c22e96cbecf1643216f9c51e4cd81e0e9938,
+            dividend: 144162863,
+            stake_at_epoch: Some(
+                3292674061274,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xae66d26fed539fc501b4340faaef65e20feb0dbf388658997c034babad06bf43,
+            dividend: 55286447,
+            stake_at_epoch: Some(
+                1401329211492,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xb05b1de3868a6b49f218680ef3978d2ade38e04700a4006bd22ec529a7517045,
+            dividend: 262973200,
+            stake_at_epoch: Some(
+                11679281477820,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xb4c087119097fbe3985298eef52f35ef6271c48322a8c2d430902a9cc38d9473,
+            dividend: 1331893458,
+            stake_at_epoch: Some(
+                27682621821027,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xb4ccc02bfc47047e3129e976ad201aa4f53a55f54d9337fffad02d4765e82e05,
+            dividend: 527864,
+            stake_at_epoch: Some(
+                13379793164,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xbae956aa0819c3552a5630394d37f62f9fe04ebc30b2fcc9d0427957c35d3a2a,
+            dividend: 23,
+            stake_at_epoch: Some(
+                4639509,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xbc0e6b701243978c1fe73d721c7b157943a713fca9f3c88cad7a9f7799bc6b26,
+            dividend: 12002380326,
+            stake_at_epoch: Some(
+                274133824658284,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xbefb4b2b719c0dc08273b9293fa8166180fe3c0e6e0fc9f4cb224f429dc8163c,
+            dividend: 2848773357,
+            stake_at_epoch: Some(
+                59268862146167,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xc256da3199a6bad8b3e7ddecbfaca7215cdc28c99ac70c2bc13fea751ed0924e,
+            dividend: 10045022651,
+            stake_at_epoch: Some(
+                208779881983784,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xc4d6e09c69faeb81c4cb6ced24fe66d1ab50852ac07f56153bbb8a06ada7f743,
+            dividend: 1237837734,
+            stake_at_epoch: Some(
+                47808811723503,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xc8ef68d174659bc68bf2af5986f1df36a601b5a52dd1a57fe7820e33625ae057,
+            dividend: 4291075,
+            stake_at_epoch: Some(
+                89187673983,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xcc4e45cdde2c1f2c4762333b3754faf7407e973e731884584fdbb7b16e25354c,
+            dividend: 112759508,
+            stake_at_epoch: Some(
+                5007924866921,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xd0622986d748433d484b9b351b9a38737ee869ef2a50b75e5f890bee2c3afb18,
+            dividend: 28531,
+            stake_at_epoch: Some(
+                1142781241,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xde3bf6047f6ee3cf426eded6fc9defe563c4d3429b5fdb6cda4127d24cf7742c,
+            dividend: 95,
+            stake_at_epoch: Some(
+                5389618,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xdee84a858ce9d0761dcde249d30aadee33b94021e41e2eb4dbb75fc82fd3445b,
+            dividend: 18312,
+            stake_at_epoch: Some(
+                464279056,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xe25b770b15456d20aaf844044ff418ab7c47e616b4965448461d70fc9827fa7d,
+            dividend: 119319,
+            stake_at_epoch: Some(
+                5408200958,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xe2eb11cc7391d64e3358d8c9f5c998bb246e972d6122a21ea2c75b2d512c3e1a,
+            dividend: 369,
+            stake_at_epoch: Some(
+                9018952,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xe824c935940357af73c961bdd7387e1ab821ec2939ecd19daafe6081ae9ae674,
+            dividend: 13221457180,
+            stake_at_epoch: Some(
+                301977484935027,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xf2d93ef774832af5aec0b812a7156e83ae9cf871ecebbc9f878a76ff85318476,
+            dividend: 11533,
+            stake_at_epoch: Some(
+                263790258,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xf49e736c28d28ffd1a72809332be7e46b9b02c50b4c55ffd06b0a62c2902c643,
+            dividend: 22615282,
+            stake_at_epoch: Some(
+                516532317849,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xfc7a9c8151fe6ca626afe6e5d0a8008ced9a02d6a559d647357882c640ada754,
+            dividend: 89093905,
+            stake_at_epoch: Some(
+                3565525871729,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xfe06ce409a6e4ca2916ea342f2da468123e4d8af499965271082ab365c6ad51b,
+            dividend: 76614427,
+            stake_at_epoch: Some(
+                1668137242686,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xfe32e033f4c4b81bf0f1d2a35f3d2818a7e3fcb4464d54e6819b4d9ef9117a6a,
+            dividend: 4019,
+            stake_at_epoch: Some(
+                179089236,
+            ),
+        },
+        EpochDividend {
+            netuid: NetUid(
+                2,
+            ),
+            hotkey: 0xfec97e312fc7e288d3426020eb86fa3fdb0f800326c1566960cafd6e20db4957,
+            dividend: 5142,
+            stake_at_epoch: Some(
+                119050246,
+            ),
+        },
+    ],
+}

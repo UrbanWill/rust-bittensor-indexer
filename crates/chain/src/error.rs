@@ -39,6 +39,11 @@ pub enum ChainError {
 }
 
 impl ChainError {
+    /// Builds an `Unknown` error that says `what` went wrong.
+    pub(crate) fn other(what: impl Into<String>) -> Self {
+        Self::Unknown(Box::new(subxt::Error::other_str(what.into())))
+    }
+
     /// What the runner does after this error. No wildcard arm, so a new variant breaks the build here.
     pub fn disposition(&self) -> Disposition {
         match self {
@@ -69,7 +74,7 @@ pub struct DecodeError {
     pub block: BlockNumber,
     /// The spec whose metadata the decode used.
     pub spec: SpecVersion,
-    /// The storage entry or runtime API method.
+    /// The storage entry, runtime API method, or event.
     pub item: &'static str,
     /// The underlying decode failure.
     #[source]
@@ -93,6 +98,21 @@ impl DecodeError {
             reason: reason.into(),
         }
     }
+
+    pub(crate) fn event(
+        block: BlockNumber,
+        spec: SpecVersion,
+        item: &'static str,
+        reason: impl Into<Box<dyn std::error::Error + Send + Sync>>,
+    ) -> Self {
+        Self {
+            kind: DecodeKind::Event,
+            block,
+            spec,
+            item,
+            reason: reason.into(),
+        }
+    }
 }
 
 /// The kind of data a `DecodeError` was decoding.
@@ -100,6 +120,6 @@ impl DecodeError {
 pub enum DecodeKind {
     /// A storage value or runtime API result.
     State,
-    /// An event. Unused until release 2.
+    /// An event.
     Event,
 }

@@ -1,0 +1,213 @@
+//! Reads many storage entries in requests of at most one page each.
+
+use bt_domain::BlockRef;
+use std::num::NonZeroU32;
+use subxt::Metadata;
+use subxt::ext::frame_decode::storage::{
+    IntoDecodableValues, IntoEncodableValues, decode_storage_key, decode_storage_key_values,
+};
+use subxt::ext::scale_decode::IntoVisitor;
+
+use crate::decode::{decode_declared, storage_key};
+use crate::items::SUBTENSOR;
+use crate::{BlockSource, Chain, ChainError, DecodeError, Decodes, StoragePage, StorageQuery};
+
+/// The default page size. The node rejects a `state_getKeysPaged` count above 1000.
+pub(crate) const PAGE: NonZeroU32 = NonZeroU32::new(1000).unwrap();
+
+/// Reads every key under `prefix` with its value, in the node's key order.
+pub(crate) async fn read_all_pages<S: BlockSource>(
+    chain: &Chain<S>,
+    at: BlockRef,
+    prefix: Vec<u8>,
+    page: NonZeroU32,
+) -> Result<Vec<(Vec<u8>, Vec<u8>)>, ChainError> {
+    let size = usize::try_from(page.get()).unwrap_or(usize::MAX);
+    let mut entries = Vec::new();
+    let mut start = None;
+    loop {
+        let query = StorageQuery::Prefix {
+            prefix: prefix.clone(),
+            start,
+            page: page.get(),
+        };
+        let read = chain.storage(at, query).await?;
+        let full = read.entries.len() >= size;
+        start = read.entries.last().map(|(key, _)| key.clone());
+        for (key, value) in read.entries {
+            let value = value.ok_or_else(|| {
+                ChainError::other(format!(
+                    "block {} lists key 0x{} with no value",
+                    at.number,
+                    hex::encode(&key)
+                ))
+            })?;
+            entries.push((key, value));
+        }
+        if !full {
+            return Ok(entries);
+        }
+    }
+}
+
+/// Reads every entry of the map `SubtensorModule.entry` under the keys `under`, `()` for the
+/// whole map, in the node's key order. Each entry is its decoded keys and its decoded value.
+pub(crate) async fn read_map<S, P, K, V>(
+    chain: &Chain<S>,
+    at: BlockRef,
+    md: &Metadata,
+    entry: &'static str,
+    under: P,
+) -> Result<Vec<(K, V)>, ChainError>
+where
+    S: BlockSource,
+    P: IntoEncodableValues,
+    K: IntoDecodableValues,
+    V: IntoVisitor,
+{
+    let prefix = storage_key(md, at, entry, under)?;
+    let entries = read_all_pages(chain, at, prefix, chain.page).await?;
+    let map = entries
+        .into_iter()
+        .map(|(key, value)| {
+            let parts = decode_storage_key(SUBTENSOR, entry, &mut &*key, md, md.types())
+                .map_err(|e| DecodeError::state(at, Decodes::Storage, entry, e))?;
+            let key = decode_storage_key_values::<K, _>(&key, &parts, md.types())
+                .map_err(|e| DecodeError::state(at, Decodes::Storage, entry, e))?;
+            let value = decode_declared(md, at, SUBTENSOR, entry, Some(&value))?;
+            Ok((key, value))
+        })
+        .collect::<Result<_, DecodeError>>()?;
+    Ok(map)
+}
+
+pub(crate) async fn read_keys<S: BlockSource>(
+    chain: &Chain<S>,
+    at: BlockRef,
+    keys: Vec<Vec<u8>>,
+    page: NonZeroU32,
+) -> Result<StoragePage, ChainError> {
+    let size = usize::try_from(page.get()).unwrap_or(usize::MAX);
+    let mut entries = Vec::with_capacity(keys.len());
+    for chunk in keys.chunks(size) {
+        let read = chain
+            .storage(at, StorageQuery::Keys(chunk.to_vec()))
+            .await?;
+        entries.extend(read.entries);
+    }
+    Ok(StoragePage { entries })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{RuntimeCall, SpecVersion};
+    use bt_domain::{BlockHash, BlockNumber, SpecAt};
+    use std::sync::Mutex;
+
+    const PREFIX: &[u8] = &[9];
+
+    struct Map {
+        len: u8,
+        fail_after: Option<u8>,
+        starts: Mutex<Vec<Option<Vec<u8>>>>,
+    }
+
+    impl Map {
+        fn new(len: u8, fail_after: Option<u8>) -> Self {
+            Self {
+                len,
+                fail_after,
+                starts: Mutex::default(),
+            }
+        }
+
+        fn key(i: u8) -> Vec<u8> {
+            [PREFIX, &[i]].concat()
+        }
+    }
+
+    impl BlockSource for Map {
+        async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
+            unimplemented!()
+        }
+
+        async fn block_ref(&self, _: BlockNumber) -> Result<BlockRef, ChainError> {
+            unimplemented!()
+        }
+
+        async fn storage(&self, _: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
+            let StorageQuery::Prefix { start, page, .. } = q else {
+                unimplemented!()
+            };
+            self.starts.lock().unwrap().push(start.clone());
+            if let (Some(fail), Some(start)) = (self.fail_after, &start)
+                && *start == Self::key(fail)
+            {
+                return Err(ChainError::other("page failed"));
+            }
+            let entries = (0..self.len)
+                .map(Self::key)
+                .filter(|key| start.as_ref().is_none_or(|start| key > start))
+                .take(page as usize)
+                .map(|key| (key, Some(vec![1])))
+                .collect();
+            Ok(StoragePage { entries })
+        }
+
+        async fn runtime_api(&self, _: BlockRef, _: RuntimeCall) -> Result<Vec<u8>, ChainError> {
+            unimplemented!()
+        }
+
+        async fn code_hash(&self, _: BlockNumber) -> Result<[u8; 32], ChainError> {
+            unimplemented!()
+        }
+
+        async fn spec(&self, _: BlockNumber) -> Result<SpecVersion, ChainError> {
+            unimplemented!()
+        }
+    }
+
+    fn at() -> BlockRef {
+        BlockRef {
+            number: BlockNumber::new(9_490_000),
+            hash: BlockHash([0; 32]),
+            spec: SpecAt {
+                executed_by: SpecVersion::new(490),
+                state: SpecVersion::new(490),
+            },
+        }
+    }
+
+    async fn read(map: Map) -> (Result<usize, ChainError>, Vec<Option<Vec<u8>>>) {
+        let chain = Chain::new(map);
+        let read = read_all_pages(&chain, at(), PREFIX.to_vec(), NonZeroU32::new(3).unwrap()).await;
+        let starts = chain.source().starts.lock().unwrap().clone();
+        (read.map(|entries| entries.len()), starts)
+    }
+
+    #[tokio::test]
+    async fn read_all_pages_ends_on_a_short_page() {
+        let (read, starts) = read(Map::new(7, None)).await;
+        assert_eq!(read.unwrap(), 7);
+        assert_eq!(
+            starts,
+            [None, Some(Map::key(2)), Some(Map::key(5))],
+            "three pages: 3, 3, then 1"
+        );
+    }
+
+    #[tokio::test]
+    async fn read_all_pages_reads_an_empty_page_after_an_exact_multiple() {
+        let (read, starts) = read(Map::new(6, None)).await;
+        assert_eq!(read.unwrap(), 6);
+        assert_eq!(starts, [None, Some(Map::key(2)), Some(Map::key(5))]);
+    }
+
+    #[tokio::test]
+    async fn read_all_pages_fails_when_any_page_fails() {
+        let (read, starts) = read(Map::new(7, Some(2))).await;
+        assert!(read.is_err());
+        assert_eq!(starts.len(), 2, "no page is read after the failed one");
+    }
+}

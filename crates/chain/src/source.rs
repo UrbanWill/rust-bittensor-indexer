@@ -11,9 +11,12 @@ use subxt::error::{
     RpcError, RuntimeApiError, StorageError,
 };
 use subxt::rpcs::Error as RpcsError;
-use subxt::rpcs::{LegacyRpcMethods, RpcClient};
+use subxt::rpcs::{LegacyRpcMethods, RpcClient, rpc_params};
 
 use crate::{ChainError, DecodeError, DecodeKind, Decodes};
+
+/// The storage key of the runtime code, `:code` in hex.
+const CODE_KEY: &str = "0x3a636f6465";
 
 /// Serves raw block data. `Chain` decodes what it returns.
 pub trait BlockSource: Send + Sync + 'static {
@@ -39,6 +42,15 @@ pub trait BlockSource: Send + Sync + 'static {
         at: BlockRef,
         call: RuntimeCall,
     ) -> impl Future<Output = Result<Vec<u8>, ChainError>> + Send;
+
+    /// Returns the hash of the runtime code (`:code`) in the state of block `n`.
+    fn code_hash(
+        &self,
+        n: BlockNumber,
+    ) -> impl Future<Output = Result<[u8; 32], ChainError>> + Send;
+
+    /// Returns the spec that the state of block `n` reports.
+    fn spec(&self, n: BlockNumber) -> impl Future<Output = Result<SpecVersion, ChainError>> + Send;
 }
 
 /// The storage keys to read.
@@ -101,7 +113,6 @@ pub struct RuntimeCall {
 
 /// A `BlockSource` backed by one archive node.
 pub struct SubxtSource {
-    #[allow(dead_code)] // step 13 sends a raw request through it
     client: RpcClient,
     rpc: LegacyRpcMethods<RpcConfigFor<SubstrateConfig>>,
 }
@@ -116,6 +127,17 @@ impl SubxtSource {
             rpc: LegacyRpcMethods::new(client.clone()),
             client,
         })
+    }
+
+    async fn hash(&self, n: BlockNumber) -> Result<H256, ChainError> {
+        classified("chain_getBlockHash", n, None, async {
+            self.rpc
+                .chain_get_block_hash(Some(u64::from(n).into()))
+                .await
+                .map_err(subxt::Error::from)
+        })
+        .await?
+        .ok_or(ChainError::BlockNotFound(n))
     }
 
     /// Reads the block at `hash` with both of its specs. `known` is its number when the caller has one.
@@ -134,13 +156,10 @@ impl SubxtSource {
         .await?
         .ok_or_else(|| match known {
             Some(n) => ChainError::BlockNotFound(n),
-            None => ChainError::Unknown(Box::new(subxt::Error::other_str("header not found"))),
+            None => ChainError::other("header not found"),
         })?;
-        let number = BlockNumber::try_from(header.number()).map_err(|_| {
-            ChainError::Unknown(Box::new(subxt::Error::other_str(
-                "block number does not fit in u32",
-            )))
-        })?;
+        let number = BlockNumber::try_from(header.number())
+            .map_err(|_| ChainError::other("block number does not fit in u32"))?;
 
         Ok(BlockRef {
             number,
@@ -183,15 +202,7 @@ impl BlockSource for SubxtSource {
     }
 
     async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
-        let hash = classified("chain_getBlockHash", n, None, async {
-            self.rpc
-                .chain_get_block_hash(Some(u64::from(n).into()))
-                .await
-                .map_err(subxt::Error::from)
-        })
-        .await?
-        .ok_or(ChainError::BlockNotFound(n))?;
-
+        let hash = self.hash(n).await?;
         self.block_at_hash(hash, Some(n)).await
     }
 
@@ -250,6 +261,25 @@ impl BlockSource for SubxtSource {
                 .map_err(subxt::Error::from)
         })
         .await
+    }
+
+    async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
+        let hash = self.hash(n).await?;
+        // `LegacyRpcMethods` has no `state_getStorageHash`.
+        let code = classified("state_getStorageHash", n, None, async {
+            self.client
+                .request::<Option<H256>>("state_getStorageHash", rpc_params![CODE_KEY, hash])
+                .await
+                .map_err(subxt::Error::from)
+        })
+        .await?
+        .ok_or_else(|| ChainError::other(format!("block {n} has no runtime code")))?;
+        Ok(code.0)
+    }
+
+    async fn spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
+        let hash = self.hash(n).await?;
+        self.spec_version(hash, n).await
     }
 }
 

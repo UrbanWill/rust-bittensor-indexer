@@ -1,0 +1,448 @@
+//! The `FixtureSource`, which serves recorded blocks to `Chain` with no node.
+
+use bt_domain::{BlockHash, BlockNumber, BlockRef, SpecAt, SpecVersion};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
+use std::path::Path;
+use std::sync::{Mutex, PoisonError};
+use subxt::ext::codec::Encode;
+
+use super::{Entry, Fixture, FixtureError, metadata_path, state_path};
+use crate::runtimes::{METADATA_AT_VERSION, METADATA_VERSIONS};
+use crate::{BlockSource, ChainError, RuntimeCall, StoragePage, StorageQuery};
+
+/// A `BlockSource` that answers from recorded fixtures, with no node.
+///
+/// It answers only what the fixtures recorded, and anything else is an error, never an absent
+/// value. It serves metadata by spec from the metadata files. The parent of a recorded block is a
+/// block with a zero hash whose two specs are the recorded block's `executed_by`, which is all
+/// `Chain::metadata` needs to fetch the storage metadata.
+pub struct FixtureSource {
+    blocks: BTreeMap<BlockNumber, Fixture>,
+    metadata: HashMap<SpecVersion, Vec<u8>>,
+    served: Mutex<Vec<(BlockNumber, SpecVersion)>>,
+}
+
+impl FixtureSource {
+    /// Loads `<dir>/state/<case>.json` for each of `cases`, and `<dir>/metadata/<spec>.scale` for
+    /// each spec they name. Two cases that record the same block are a `Collision`.
+    pub fn load(dir: &Path, cases: &[&str]) -> Result<FixtureSource, FixtureError> {
+        let fixtures = cases
+            .iter()
+            .map(|case| read_fixture(&state_path(dir, case)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let specs: BTreeSet<SpecVersion> = fixtures
+            .iter()
+            .flat_map(|f| [f.spec.executed_by, f.spec.state])
+            .map(SpecVersion::new)
+            .collect();
+        let metadata = specs
+            .into_iter()
+            .map(|spec| {
+                let path = metadata_path(dir, spec);
+                let bytes = fs::read(&path).map_err(|source| FixtureError::Io { path, source })?;
+                Ok((spec, bytes))
+            })
+            .collect::<Result<_, _>>()?;
+        Self::new(fixtures, metadata)
+    }
+
+    fn new(
+        fixtures: Vec<Fixture>,
+        metadata: HashMap<SpecVersion, Vec<u8>>,
+    ) -> Result<FixtureSource, FixtureError> {
+        let mut blocks = BTreeMap::new();
+        for fixture in fixtures {
+            let block = fixture.block;
+            if blocks.insert(BlockNumber::new(block), fixture).is_some() {
+                return Err(FixtureError::Collision(block));
+            }
+        }
+        Ok(FixtureSource {
+            blocks,
+            metadata,
+            served: Mutex::default(),
+        })
+    }
+
+    /// Returns the block and spec of each metadata it served, in order.
+    pub fn served(&self) -> Vec<(BlockNumber, SpecVersion)> {
+        self.served
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn fixture(&self, at: BlockRef) -> Result<&Fixture, ChainError> {
+        self.blocks
+            .get(&at.number)
+            .ok_or(ChainError::BlockNotFound(at.number))
+    }
+
+    fn metadata(&self, spec: SpecVersion) -> Result<(u32, &[u8]), ChainError> {
+        let bytes = self
+            .metadata
+            .get(&spec)
+            .ok_or_else(|| ChainError::other(format!("no metadata is loaded for spec {spec}")))?;
+        // `RuntimeMetadataPrefixed` is the magic `meta`, then the version byte.
+        let version = bytes
+            .strip_prefix(b"meta")
+            .and_then(|rest| rest.first())
+            .ok_or_else(|| {
+                ChainError::other(format!("the metadata of spec {spec} has no `meta` prefix"))
+            })?;
+        Ok((u32::from(*version), bytes))
+    }
+}
+
+fn read_fixture(path: &Path) -> Result<Fixture, FixtureError> {
+    let text = fs::read_to_string(path).map_err(|source| FixtureError::Io {
+        path: path.to_owned(),
+        source,
+    })?;
+    serde_json::from_str(&text).map_err(|source| FixtureError::Json {
+        path: path.to_owned(),
+        source,
+    })
+}
+
+impl BlockSource for FixtureSource {
+    async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
+        self.blocks
+            .values()
+            .next_back()
+            .map(Fixture::at)
+            .ok_or_else(|| ChainError::other("no fixture is loaded"))
+    }
+
+    async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
+        if let Some(fixture) = self.blocks.get(&n) {
+            return Ok(fixture.at());
+        }
+        let child = n
+            .next()
+            .and_then(|child| self.blocks.get(&child))
+            .ok_or(ChainError::BlockNotFound(n))?;
+        let e = SpecVersion::new(child.spec.executed_by);
+        Ok(BlockRef {
+            number: n,
+            hash: BlockHash([0; 32]),
+            spec: SpecAt {
+                executed_by: e,
+                state: e,
+            },
+        })
+    }
+
+    async fn storage(&self, at: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
+        let fixture = self.fixture(at)?;
+        let pair = |e: &Entry| (e.key.0.clone(), e.value.as_ref().map(|v| v.0.clone()));
+        let entries = match q {
+            StorageQuery::Keys(keys) => keys
+                .iter()
+                .map(|key| {
+                    fixture
+                        .storage
+                        .iter()
+                        .find(|e| e.key.0 == *key)
+                        .map(pair)
+                        .ok_or_else(|| {
+                            ChainError::other(format!(
+                                "block {} has no recorded key 0x{}",
+                                at.number,
+                                hex::encode(key)
+                            ))
+                        })
+                })
+                .collect::<Result<_, _>>()?,
+            StorageQuery::Prefix {
+                prefix,
+                start,
+                page,
+            } => {
+                let recorded = fixture
+                    .prefixes
+                    .iter()
+                    .find(|p| p.prefix.0 == prefix)
+                    .ok_or_else(|| {
+                        ChainError::other(format!(
+                            "block {} has no recorded prefix 0x{}",
+                            at.number,
+                            hex::encode(&prefix)
+                        ))
+                    })?;
+                recorded
+                    .pages
+                    .iter()
+                    .flatten()
+                    .filter(|e| start.as_ref().is_none_or(|start| e.key.0 > *start))
+                    .take(usize::try_from(page).unwrap_or(usize::MAX))
+                    .map(pair)
+                    .collect()
+            }
+        };
+        Ok(StoragePage { entries })
+    }
+
+    async fn runtime_api(&self, at: BlockRef, call: RuntimeCall) -> Result<Vec<u8>, ChainError> {
+        let spec = at.spec.state;
+        match call.name.as_str() {
+            METADATA_VERSIONS => {
+                let (version, _) = self.metadata(spec)?;
+                Ok(vec![version].encode())
+            }
+            METADATA_AT_VERSION => {
+                let (version, bytes) = self.metadata(spec)?;
+                if call.args != version.encode() {
+                    return Err(ChainError::other(format!(
+                        "the metadata of spec {spec} is version {version}, and the call asked for 0x{}",
+                        hex::encode(&call.args)
+                    )));
+                }
+                self.served
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((at.number, spec));
+                Ok(Some(bytes).encode())
+            }
+            name => self
+                .fixture(at)?
+                .calls
+                .iter()
+                .find(|c| c.name == name && c.args.0 == call.args)
+                .map(|c| c.result.0.clone())
+                .ok_or_else(|| {
+                    ChainError::other(format!(
+                        "block {} has no recorded call {name}(0x{})",
+                        at.number,
+                        hex::encode(&call.args)
+                    ))
+                }),
+        }
+    }
+
+    async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
+        Err(ChainError::other(format!(
+            "fixtures record no runtime code hash, and block {n} asked for one"
+        )))
+    }
+
+    async fn spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
+        self.block_ref(n).await.map(|at| at.spec.state)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixture::{Call, Hex, Prefix, Specs, create_parent};
+
+    /// The upgrade block of spec 490, which spec 488 executed.
+    const U: BlockNumber = BlockNumber::new(9_478_217);
+    const PRICE: &str = "SwapRuntimeApi_current_alpha_price";
+
+    fn call(name: &str, args: &[u8]) -> RuntimeCall {
+        RuntimeCall {
+            name: name.to_owned(),
+            args: args.to_vec(),
+        }
+    }
+
+    fn entry(key: &[u8], value: Option<&[u8]>) -> Entry {
+        Entry {
+            key: Hex(key.to_vec()),
+            value: value.map(|v| Hex(v.to_vec())),
+        }
+    }
+
+    fn page(keys: &[u8]) -> Vec<Entry> {
+        keys.iter().map(|&k| entry(&[9, k], Some(&[k]))).collect()
+    }
+
+    fn upgrade_block(block: BlockNumber) -> Fixture {
+        Fixture {
+            block: block.get(),
+            hash: Hex([7; 32]),
+            spec: Specs {
+                executed_by: 488,
+                state: 490,
+            },
+            storage: vec![entry(&[1], Some(&[10])), entry(&[2], None)],
+            prefixes: vec![Prefix {
+                prefix: Hex(vec![9]),
+                pages: vec![page(&[1, 2]), page(&[3, 4]), page(&[5])],
+            }],
+            calls: vec![Call {
+                name: PRICE.to_owned(),
+                args: Hex(vec![1]),
+                result: Hex(vec![42]),
+            }],
+        }
+    }
+
+    fn metadata_file(version: u8, spec: u8) -> Vec<u8> {
+        [b"meta".as_slice(), &[version, spec]].concat()
+    }
+
+    fn source(blocks: &[BlockNumber]) -> FixtureSource {
+        let metadata = HashMap::from([
+            (SpecVersion::new(488), metadata_file(15, 88)),
+            (SpecVersion::new(490), metadata_file(16, 90)),
+        ]);
+        FixtureSource::new(blocks.iter().map(|&n| upgrade_block(n)).collect(), metadata).unwrap()
+    }
+
+    fn unknown(err: ChainError) -> String {
+        match err {
+            ChainError::Unknown(e) => e.to_string(),
+            other => panic!("expected Unknown, got {other:?}"),
+        }
+    }
+
+    fn keys(page: StoragePage) -> Vec<Vec<u8>> {
+        page.entries.into_iter().map(|(k, _)| k).collect()
+    }
+
+    #[tokio::test]
+    async fn a_recorded_key_keeps_its_absent_value() {
+        let s = source(&[U]);
+        let at = s.block_ref(U).await.unwrap();
+        let page = s
+            .storage(at, StorageQuery::Keys(vec![vec![2], vec![1]]))
+            .await
+            .unwrap();
+        assert_eq!(page.entries, [(vec![2], None), (vec![1], Some(vec![10]))]);
+    }
+
+    #[tokio::test]
+    async fn what_the_fixture_lacks_is_an_error() {
+        let s = source(&[U]);
+        let at = s.block_ref(U).await.unwrap();
+        let key = s.storage(at, StorageQuery::Keys(vec![vec![1], vec![3]]));
+        assert!(unknown(key.await.unwrap_err()).contains("no recorded key 0x03"));
+        let prefix = StorageQuery::Prefix {
+            prefix: vec![8],
+            start: None,
+            page: 2,
+        };
+        let prefix = s.storage(at, prefix).await.unwrap_err();
+        assert!(unknown(prefix).contains("no recorded prefix 0x08"));
+        let missing = s.runtime_api(at, call(PRICE, &[2])).await.unwrap_err();
+        assert!(unknown(missing).contains("no recorded call"));
+        assert_eq!(s.runtime_api(at, call(PRICE, &[1])).await.unwrap(), [42]);
+        assert!(unknown(s.code_hash(U).await.unwrap_err()).contains("no runtime code hash"));
+    }
+
+    #[tokio::test]
+    async fn a_block_not_recorded_is_not_found() {
+        let s = source(&[U]);
+        let other = BlockNumber::new(U.get() + 1);
+        let err = s.block_ref(other).await.unwrap_err();
+        assert!(matches!(err, ChainError::BlockNotFound(n) if n == other));
+        let at = BlockRef {
+            number: other,
+            ..s.block_ref(U).await.unwrap()
+        };
+        let err = s.storage(at, StorageQuery::Keys(vec![vec![1]])).await;
+        assert!(matches!(err, Err(ChainError::BlockNotFound(n)) if n == other));
+    }
+
+    #[tokio::test]
+    async fn the_parent_of_a_recorded_block_runs_its_executing_spec() {
+        let s = source(&[U]);
+        let parent = U.prev().unwrap();
+        let e = SpecVersion::new(488);
+        assert_eq!(
+            s.block_ref(parent).await.unwrap(),
+            BlockRef {
+                number: parent,
+                hash: BlockHash([0; 32]),
+                spec: SpecAt {
+                    executed_by: e,
+                    state: e
+                },
+            }
+        );
+        assert_eq!(s.spec(parent).await.unwrap(), e);
+        assert_eq!(s.spec(U).await.unwrap(), SpecVersion::new(490));
+    }
+
+    #[tokio::test]
+    async fn finalized_head_is_the_highest_block() {
+        let later = BlockNumber::new(U.get() + 10);
+        let s = source(&[later, U]);
+        assert_eq!(s.finalized_head().await.unwrap().number, later);
+    }
+
+    #[tokio::test]
+    async fn a_prefix_read_cuts_the_pages_again() {
+        let s = source(&[U]);
+        let at = s.block_ref(U).await.unwrap();
+        let read = |start: Option<&[u8]>| {
+            s.storage(
+                at,
+                StorageQuery::Prefix {
+                    prefix: vec![9],
+                    start: start.map(<[u8]>::to_vec),
+                    page: 3,
+                },
+            )
+        };
+        let first = read(None).await.unwrap();
+        assert_eq!(keys(first), [[9, 1], [9, 2], [9, 3]]);
+        let middle = read(Some(&[9, 2])).await.unwrap();
+        assert_eq!(keys(middle), [[9, 3], [9, 4], [9, 5]]);
+        let short = read(Some(&[9, 3])).await.unwrap();
+        assert_eq!(
+            short.entries,
+            [(vec![9, 4], Some(vec![4])), (vec![9, 5], Some(vec![5]))]
+        );
+        assert!(read(Some(&[9, 5])).await.unwrap().entries.is_empty());
+    }
+
+    #[tokio::test]
+    async fn metadata_is_served_by_spec_and_noted() {
+        let s = source(&[U]);
+        let parent = s.block_ref(U.prev().unwrap()).await.unwrap();
+        let at = s.block_ref(U).await.unwrap();
+
+        let versions = s.runtime_api(parent, call(METADATA_VERSIONS, &[])).await;
+        assert_eq!(versions.unwrap(), vec![15u32].encode());
+        let md = s.runtime_api(parent, call(METADATA_AT_VERSION, &15u32.encode()));
+        assert_eq!(md.await.unwrap(), Some(metadata_file(15, 88)).encode());
+
+        let versions = s.runtime_api(at, call(METADATA_VERSIONS, &[])).await;
+        assert_eq!(versions.unwrap(), vec![16u32].encode());
+        let md = s.runtime_api(at, call(METADATA_AT_VERSION, &16u32.encode()));
+        assert_eq!(md.await.unwrap(), Some(metadata_file(16, 90)).encode());
+        let other = s.runtime_api(at, call(METADATA_AT_VERSION, &15u32.encode()));
+        assert!(unknown(other.await.unwrap_err()).contains("is version 16"));
+
+        assert_eq!(
+            s.served(),
+            [
+                (parent.number, SpecVersion::new(488)),
+                (U, SpecVersion::new(490))
+            ]
+        );
+    }
+
+    #[test]
+    fn load_reads_only_the_named_cases() {
+        let dir = std::env::temp_dir().join(format!("bt-chain-fixture-{}", std::process::id()));
+        upgrade_block(U).save(&dir, "a").unwrap();
+        upgrade_block(U).save(&dir, "b").unwrap();
+        for (spec, file) in [(488, metadata_file(15, 88)), (490, metadata_file(16, 90))] {
+            let path = metadata_path(&dir, SpecVersion::new(spec));
+            create_parent(&path).unwrap();
+            fs::write(path, file).unwrap();
+        }
+
+        let one = FixtureSource::load(&dir, &["a"]).map(|_| ());
+        let both = FixtureSource::load(&dir, &["a", "b"]).map(|_| ());
+        fs::remove_dir_all(&dir).unwrap();
+
+        one.unwrap();
+        assert!(matches!(both, Err(FixtureError::Collision(n)) if n == U.get()));
+    }
+}

@@ -1,0 +1,177 @@
+//! The `validators` job's read: every chain value the validator snapshot is computed from.
+
+use bt_domain::{BlockRef, Coldkey, Hotkey, NetUid, ValidatorInputs, chain_text};
+use scale_decode::DecodeAsType;
+use std::collections::BTreeSet;
+use subxt::Metadata;
+
+use crate::decode::{decode_declared, storage_key};
+use crate::items::SUBTENSOR;
+use crate::paging::{read_keys, read_map};
+use crate::{BlockSource, Chain, ChainError, DecodeError, Decodes};
+
+const DELEGATES: &str = "Delegates";
+const ALPHA: &str = "TotalHotkeyAlpha";
+const STAKING: &str = "StakingHotkeys";
+const DIVIDENDS: &str = "AlphaDividendsPerSubnet";
+const OWNER: &str = "Owner";
+const IDENTITIES: &str = "IdentitiesV2";
+const MOVING_PRICE: &str = "SubnetMovingPrice";
+const TAO_WEIGHT: &str = "TaoWeight";
+
+/// `ChainIdentityOfV2`. Its other six fields are skipped by name.
+#[derive(DecodeAsType)]
+struct ChainIdentity {
+    name: Vec<u8>,
+}
+
+impl<S: BlockSource> Chain<S> {
+    /// Reads every `Delegates` entry at `at`: each delegate with its take, sorted by hotkey.
+    ///
+    /// The take decodes as `u16` in every era. Specs through 424 store a `u16`, and from 432 a
+    /// `PerU16`, which wraps the same two bytes.
+    pub async fn delegates(&self, at: BlockRef) -> Result<Vec<(Hotkey, u16)>, ChainError> {
+        let (_, md) = self.metadata(at, Decodes::Storage).await?;
+        let mut delegates: Vec<_> = read_map::<_, _, (Hotkey,), u16>(self, at, &md, DELEGATES, ())
+            .await?
+            .into_iter()
+            .map(|((hotkey,), take)| (hotkey, take))
+            .collect();
+        delegates.sort_unstable();
+        Ok(delegates)
+    }
+
+    /// Reads every input of the validator snapshot at `at`, with the executing spec's metadata.
+    ///
+    /// `Delegates`, `TotalHotkeyAlpha`, `StakingHotkeys`, `AlphaDividendsPerSubnet`, and
+    /// `NetworksAdded` are read whole, page by page. `Owner` is read by key for each delegate,
+    /// `IdentitiesV2` for each distinct owner, and `SubnetMovingPrice` for each subnet in
+    /// `NetworksAdded`. Each keyed read goes out in requests of one page of keys. An item the
+    /// executing spec does not declare fails the read, because the snapshot needs every one (D6).
+    /// Every item is declared from spec 233.
+    pub async fn validator_inputs(&self, at: BlockRef) -> Result<ValidatorInputs, ChainError> {
+        let (_, md) = self.metadata(at, Decodes::Storage).await?;
+
+        let delegates = self.delegates(at).await?;
+        let owners = self.owners(at, &md, &delegates).await?;
+        let names = self.names(at, &md, &owners).await?;
+
+        let mut alpha: Vec<_> = read_map::<_, _, (Hotkey, u16), u64>(self, at, &md, ALPHA, ())
+            .await?
+            .into_iter()
+            .map(|((hotkey, netuid), alpha)| (hotkey, NetUid::new(netuid), alpha))
+            .collect();
+        alpha.sort_unstable();
+
+        let mut staking: Vec<_> =
+            read_map::<_, _, (Coldkey,), Vec<Hotkey>>(self, at, &md, STAKING, ())
+                .await?
+                .into_iter()
+                .map(|((coldkey,), hotkeys)| (coldkey, hotkeys))
+                .collect();
+        staking.sort_unstable_by_key(|&(coldkey, _)| coldkey);
+
+        let mut dividends: Vec<_> =
+            read_map::<_, _, (u16, Hotkey), u64>(self, at, &md, DIVIDENDS, ())
+                .await?
+                .into_iter()
+                .map(|((netuid, hotkey), dividend)| (NetUid::new(netuid), hotkey, dividend))
+                .collect();
+        dividends.sort_unstable();
+
+        let (moving_price_bits, tao_weight) = self.moving_prices(at, &md).await?;
+
+        Ok(ValidatorInputs {
+            delegates,
+            alpha,
+            staking,
+            owners,
+            names,
+            moving_price_bits,
+            tao_weight,
+            dividends,
+        })
+    }
+
+    async fn owners(
+        &self,
+        at: BlockRef,
+        md: &Metadata,
+        delegates: &[(Hotkey, u16)],
+    ) -> Result<Vec<(Hotkey, Coldkey)>, ChainError> {
+        let keys = delegates
+            .iter()
+            .map(|(hotkey, _)| storage_key(md, at, OWNER, (*hotkey.bytes(),)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let page = read_keys(self, at, keys, self.page).await?;
+
+        let mut values = page.values();
+        let owners = delegates
+            .iter()
+            .map(|&(hotkey, _)| {
+                let owner = decode_declared(md, at, SUBTENSOR, OWNER, values.next(at, OWNER)?)?;
+                Ok((hotkey, owner))
+            })
+            .collect::<Result<_, DecodeError>>()?;
+        Ok(owners)
+    }
+
+    async fn names(
+        &self,
+        at: BlockRef,
+        md: &Metadata,
+        owners: &[(Hotkey, Coldkey)],
+    ) -> Result<Vec<(Coldkey, Option<String>)>, ChainError> {
+        let coldkeys: BTreeSet<Coldkey> = owners.iter().map(|&(_, coldkey)| coldkey).collect();
+        let keys = coldkeys
+            .iter()
+            .map(|coldkey| storage_key(md, at, IDENTITIES, (*coldkey.bytes(),)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let page = read_keys(self, at, keys, self.page).await?;
+
+        let mut values = page.values();
+        let names = coldkeys
+            .into_iter()
+            .map(|coldkey| {
+                let name = match values.next(at, IDENTITIES)? {
+                    Some(bytes) => {
+                        let identity: ChainIdentity =
+                            decode_declared(md, at, SUBTENSOR, IDENTITIES, Some(bytes))?;
+                        chain_text(&identity.name)
+                    }
+                    None => None,
+                };
+                Ok((coldkey, name))
+            })
+            .collect::<Result<_, DecodeError>>()?;
+        Ok(names)
+    }
+
+    async fn moving_prices(
+        &self,
+        at: BlockRef,
+        md: &Metadata,
+    ) -> Result<(Vec<(NetUid, i128)>, u64), ChainError> {
+        let netuids = self.netuids(at, md).await?;
+        let mut keys = vec![storage_key(md, at, TAO_WEIGHT, ())?];
+        for netuid in &netuids {
+            keys.push(storage_key(md, at, MOVING_PRICE, (netuid.get(),))?);
+        }
+        let page = read_keys(self, at, keys, self.page).await?;
+
+        let mut values = page.values();
+        let tao_weight =
+            decode_declared(md, at, SUBTENSOR, TAO_WEIGHT, values.next(at, TAO_WEIGHT)?)?;
+        let bits = netuids
+            .into_iter()
+            .map(|netuid| {
+                let bytes = values.next(at, MOVING_PRICE)?;
+                Ok((
+                    netuid,
+                    decode_declared(md, at, SUBTENSOR, MOVING_PRICE, bytes)?,
+                ))
+            })
+            .collect::<Result<_, DecodeError>>()?;
+        Ok((bits, tao_weight))
+    }
+}

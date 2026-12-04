@@ -2,20 +2,33 @@
 
 use bt_domain::{BlockNumber, BlockRef, BlockState, SpecVersion, Timestamp};
 use std::future::Future;
+use std::num::NonZeroU32;
 use std::time::Duration;
 
+mod config;
 mod decode;
+mod diff;
 mod error;
+mod events;
+mod fixture;
 mod items;
 mod jobs;
+mod paging;
 mod runtime_api;
 mod runtimes;
 mod source;
+mod upgrades;
+mod versions;
+pub use config::Subtensor;
+pub use diff::{Change, changes};
 pub use error::{ChainError, DecodeError, DecodeKind};
-pub use items::{Item, declares};
+pub use events::{StakeAdded, stake_added_at};
+pub use fixture::{Fixture, FixtureError, FixtureSource, Recorder};
+pub use items::{EVENTS, Item, READS, declares};
 pub use jobs::prices::price_source;
-pub use runtimes::{Decodes, Runtimes};
+pub use runtimes::{Decodes, Runtimes, decode_metadata};
 pub use source::{BlockSource, RuntimeCall, StoragePage, StorageQuery, SubxtSource};
+pub use versions::{SpecsError, VersionTable};
 
 /// The default bound on one node call, `chain.rpc_timeout` (D23).
 pub const DEFAULT_RPC_TIMEOUT: Duration = Duration::from_secs(90);
@@ -25,6 +38,7 @@ pub struct Chain<S: BlockSource> {
     source: S,
     runtimes: Runtimes,
     rpc_timeout: Duration,
+    page: NonZeroU32,
 }
 
 impl Chain<SubxtSource> {
@@ -41,6 +55,7 @@ impl<S: BlockSource> Chain<S> {
             source,
             runtimes: Runtimes::default(),
             rpc_timeout: DEFAULT_RPC_TIMEOUT,
+            page: paging::PAGE,
         }
     }
 
@@ -50,6 +65,13 @@ impl<S: BlockSource> Chain<S> {
             rpc_timeout,
             ..self
         }
+    }
+
+    /// Reads `page` keys per request instead of 1,000, in every paged read and in each keyed read
+    /// of `validator_inputs`. The node rejects a page above 1,000, so this is for tests that need
+    /// a read to cross several pages of a small fixture.
+    pub fn with_page_size(self, page: NonZeroU32) -> Self {
+        Self { page, ..self }
     }
 
     /// Returns the source.
@@ -90,6 +112,17 @@ impl<S: BlockSource> Chain<S> {
             self.source.finalized_head()
         })
         .await
+    }
+
+    async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
+        self.call("state_getStorageHash", n, || self.source.code_hash(n))
+            .await
+    }
+
+    /// Returns the spec that the state of block `n` reports.
+    pub async fn spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
+        self.call("state_getRuntimeVersion", n, || self.source.spec(n))
+            .await
     }
 
     /// Reads raw storage at `at`.
@@ -150,6 +183,14 @@ mod tests {
         }
 
         async fn runtime_api(&self, _: BlockRef, _: RuntimeCall) -> Result<Vec<u8>, ChainError> {
+            std::future::pending().await
+        }
+
+        async fn code_hash(&self, _: BlockNumber) -> Result<[u8; 32], ChainError> {
+            std::future::pending().await
+        }
+
+        async fn spec(&self, _: BlockNumber) -> Result<SpecVersion, ChainError> {
             std::future::pending().await
         }
     }

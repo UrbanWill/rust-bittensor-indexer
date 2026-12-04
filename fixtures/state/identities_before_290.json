@@ -1,0 +1,16 @@
+{
+  "block": 5947547,
+  "hash": "0xaa826a4e34bdf23ddc67ab6c7b40d3855b2f8bceb77d1c7eed9f3c4bf6cc0a31",
+  "spec": {
+    "executed_by": 277,
+    "state": 277
+  },
+  "storage": [
+    {
+      "key": "0xf0c365c3cf59d671eb72da0e7a4113c49f1f0515f462cdcf84e0f1d6045dfcbb",
+      "value": "0x8032dce697010000"
+    }
+  ],
+  "prefixes": [],
+  "calls": []
+}

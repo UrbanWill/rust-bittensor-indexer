@@ -1,0 +1,1820 @@
+---
+source: crates/chain/tests/decode.rs
+expression: "prices(\"prices_before_290\", 5_947_547).await?"
+---
+Prices {
+    state: BlockState {
+        at: BlockRef {
+            number: BlockNumber(
+                5947547,
+            ),
+            hash: 0xaa826a4e34bdf23ddc67ab6c7b40d3855b2f8bceb77d1c7eed9f3c4bf6cc0a31,
+            spec: SpecAt {
+                executed_by: SpecVersion(
+                    277,
+                ),
+                state: SpecVersion(
+                    277,
+                ),
+            },
+        },
+        ts: Timestamp(
+            2025-07-07T21:48:00Z,
+        ),
+    },
+    source: StorageMath,
+    points: [
+        PricePoint {
+            netuid: NetUid(
+                1,
+            ),
+            price: Rao(
+                24313311,
+            ),
+            tao_reserve: Rao(
+                19971049653462,
+            ),
+            alpha_reserve: 821403930631455,
+            alpha_out: 755563202222289,
+            lifetime_volume: 567762450499606,
+        },
+        PricePoint {
+            netuid: NetUid(
+                2,
+            ),
+            price: Rao(
+                6027213,
+            ),
+            tao_reserve: Rao(
+                4106222225022,
+            ),
+            alpha_reserve: 681280395735290,
+            alpha_out: 1006438555914049,
+            lifetime_volume: 167294794530803,
+        },
+        PricePoint {
+            netuid: NetUid(
+                3,
+            ),
+            price: Rao(
+                58339674,
+            ),
+            tao_reserve: Rao(
+                40677468834564,
+            ),
+            alpha_reserve: 697252245192834,
+            alpha_out: 986318871631768,
+            lifetime_volume: 1285882970048096,
+        },
+        PricePoint {
+            netuid: NetUid(
+                4,
+            ),
+            price: Rao(
+                65075278,
+            ),
+            tao_reserve: Rao(
+                61206119877928,
+            ),
+            alpha_reserve: 940543344311614,
+            alpha_out: 743849127510394,
+            lifetime_volume: 1039312982975110,
+        },
+        PricePoint {
+            netuid: NetUid(
+                5,
+            ),
+            price: Rao(
+                35027196,
+            ),
+            tao_reserve: Rao(
+                21388074177524,
+            ),
+            alpha_reserve: 610613357897158,
+            alpha_out: 1078927469127019,
+            lifetime_volume: 624130970370484,
+        },
+        PricePoint {
+            netuid: NetUid(
+                6,
+            ),
+            price: Rao(
+                5903688,
+            ),
+            tao_reserve: Rao(
+                4764804253575,
+            ),
+            alpha_reserve: 807089441745628,
+            alpha_out: 776525018899411,
+            lifetime_volume: 198426118154809,
+        },
+        PricePoint {
+            netuid: NetUid(
+                7,
+            ),
+            price: Rao(
+                2602856,
+            ),
+            tao_reserve: Rao(
+                1749870814702,
+            ),
+            alpha_reserve: 672288590023120,
+            alpha_out: 994516691419564,
+            lifetime_volume: 65724898063327,
+        },
+        PricePoint {
+            netuid: NetUid(
+                8,
+            ),
+            price: Rao(
+                46728207,
+            ),
+            tao_reserve: Rao(
+                44751917042192,
+            ),
+            alpha_reserve: 957706688411789,
+            alpha_out: 718050597866048,
+            lifetime_volume: 933382569569474,
+        },
+        PricePoint {
+            netuid: NetUid(
+                9,
+            ),
+            price: Rao(
+                32865930,
+            ),
+            tao_reserve: Rao(
+                19296489415560,
+            ),
+            alpha_reserve: 587127428684871,
+            alpha_out: 1072989248638790,
+            lifetime_volume: 387120981079074,
+        },
+        PricePoint {
+            netuid: NetUid(
+                10,
+            ),
+            price: Rao(
+                12669585,
+            ),
+            tao_reserve: Rao(
+                10902691384790,
+            ),
+            alpha_reserve: 860540475921763,
+            alpha_out: 809657149378811,
+            lifetime_volume: 616608029810041,
+        },
+        PricePoint {
+            netuid: NetUid(
+                11,
+            ),
+            price: Rao(
+                12094663,
+            ),
+            tao_reserve: Rao(
+                8181913797093,
+            ),
+            alpha_reserve: 676489564208306,
+            alpha_out: 1011997831156983,
+            lifetime_volume: 188584641934849,
+        },
+        PricePoint {
+            netuid: NetUid(
+                12,
+            ),
+            price: Rao(
+                15091847,
+            ),
+            tao_reserve: Rao(
+                7791709054908,
+            ),
+            alpha_reserve: 516285978153948,
+            alpha_out: 1175685248253031,
+            lifetime_volume: 342573169459943,
+        },
+        PricePoint {
+            netuid: NetUid(
+                13,
+            ),
+            price: Rao(
+                22327888,
+            ),
+            tao_reserve: Rao(
+                18514517569115,
+            ),
+            alpha_reserve: 829210417378197,
+            alpha_out: 847360914725699,
+            lifetime_volume: 785140657577272,
+        },
+        PricePoint {
+            netuid: NetUid(
+                14,
+            ),
+            price: Rao(
+                28544550,
+            ),
+            tao_reserve: Rao(
+                18298955936553,
+            ),
+            alpha_reserve: 641066540211278,
+            alpha_out: 1036435978634469,
+            lifetime_volume: 2362013139815220,
+        },
+        PricePoint {
+            netuid: NetUid(
+                15,
+            ),
+            price: Rao(
+                3939926,
+            ),
+            tao_reserve: Rao(
+                2491519381241,
+            ),
+            alpha_reserve: 632377192498820,
+            alpha_out: 1061593337683970,
+            lifetime_volume: 165287620157401,
+        },
+        PricePoint {
+            netuid: NetUid(
+                16,
+            ),
+            price: Rao(
+                3934154,
+            ),
+            tao_reserve: Rao(
+                3069501959134,
+            ),
+            alpha_reserve: 780218875945132,
+            alpha_out: 908109060359824,
+            lifetime_volume: 155536022158527,
+        },
+        PricePoint {
+            netuid: NetUid(
+                17,
+            ),
+            price: Rao(
+                28319996,
+            ),
+            tao_reserve: Rao(
+                16851554943657,
+            ),
+            alpha_reserve: 595040857332908,
+            alpha_out: 1072423819288299,
+            lifetime_volume: 385676984324472,
+        },
+        PricePoint {
+            netuid: NetUid(
+                18,
+            ),
+            price: Rao(
+                3993752,
+            ),
+            tao_reserve: Rao(
+                3170084051703,
+            ),
+            alpha_reserve: 793760675052457,
+            alpha_out: 761155441775572,
+            lifetime_volume: 136273686631059,
+        },
+        PricePoint {
+            netuid: NetUid(
+                19,
+            ),
+            price: Rao(
+                24146442,
+            ),
+            tao_reserve: Rao(
+                23184300060119,
+            ),
+            alpha_reserve: 960153851405671,
+            alpha_out: 646098766388936,
+            lifetime_volume: 1232813215283524,
+        },
+        PricePoint {
+            netuid: NetUid(
+                20,
+            ),
+            price: Rao(
+                4554058,
+            ),
+            tao_reserve: Rao(
+                3786738512316,
+            ),
+            alpha_reserve: 831508477606303,
+            alpha_out: 797142787189986,
+            lifetime_volume: 48617883975700,
+        },
+        PricePoint {
+            netuid: NetUid(
+                21,
+            ),
+            price: Rao(
+                3396770,
+            ),
+            tao_reserve: Rao(
+                2691237651750,
+            ),
+            alpha_reserve: 792292988774836,
+            alpha_out: 881394750802218,
+            lifetime_volume: 147585666338183,
+        },
+        PricePoint {
+            netuid: NetUid(
+                22,
+            ),
+            price: Rao(
+                4346470,
+            ),
+            tao_reserve: Rao(
+                3261045043296,
+            ),
+            alpha_reserve: 750274324265936,
+            alpha_out: 930434631999173,
+            lifetime_volume: 58759078845622,
+        },
+        PricePoint {
+            netuid: NetUid(
+                23,
+            ),
+            price: Rao(
+                2762587,
+            ),
+            tao_reserve: Rao(
+                2096601002568,
+            ),
+            alpha_reserve: 758926426073258,
+            alpha_out: 899994470686875,
+            lifetime_volume: 75005378029501,
+        },
+        PricePoint {
+            netuid: NetUid(
+                24,
+            ),
+            price: Rao(
+                2839888,
+            ),
+            tao_reserve: Rao(
+                2252471648761,
+            ),
+            alpha_reserve: 793154939684070,
+            alpha_out: 893882979666495,
+            lifetime_volume: 61262102465709,
+        },
+        PricePoint {
+            netuid: NetUid(
+                25,
+            ),
+            price: Rao(
+                8151727,
+            ),
+            tao_reserve: Rao(
+                7147544024446,
+            ),
+            alpha_reserve: 876813379205169,
+            alpha_out: 811416644537474,
+            lifetime_volume: 258607836941122,
+        },
+        PricePoint {
+            netuid: NetUid(
+                26,
+            ),
+            price: Rao(
+                3278563,
+            ),
+            tao_reserve: Rao(
+                2361928373023,
+            ),
+            alpha_reserve: 720415529473252,
+            alpha_out: 924041574899917,
+            lifetime_volume: 95264669872897,
+        },
+        PricePoint {
+            netuid: NetUid(
+                27,
+            ),
+            price: Rao(
+                3815033,
+            ),
+            tao_reserve: Rao(
+                2987194320496,
+            ),
+            alpha_reserve: 783006053259573,
+            alpha_out: 908957139819657,
+            lifetime_volume: 176798739576867,
+        },
+        PricePoint {
+            netuid: NetUid(
+                28,
+            ),
+            price: Rao(
+                3606092,
+            ),
+            tao_reserve: Rao(
+                2240536933107,
+            ),
+            alpha_reserve: 621319870149116,
+            alpha_out: 1066544409981759,
+            lifetime_volume: 5562639160782373,
+        },
+        PricePoint {
+            netuid: NetUid(
+                29,
+            ),
+            price: Rao(
+                4725287,
+            ),
+            tao_reserve: Rao(
+                3466738257969,
+            ),
+            alpha_reserve: 733656596912731,
+            alpha_out: 973178193756020,
+            lifetime_volume: 72203054687079,
+        },
+        PricePoint {
+            netuid: NetUid(
+                30,
+            ),
+            price: Rao(
+                3890941,
+            ),
+            tao_reserve: Rao(
+                3741519469354,
+            ),
+            alpha_reserve: 961597394999667,
+            alpha_out: 735674284342293,
+            lifetime_volume: 103903146627848,
+        },
+        PricePoint {
+            netuid: NetUid(
+                31,
+            ),
+            price: Rao(
+                3840130,
+            ),
+            tao_reserve: Rao(
+                2185247620162,
+            ),
+            alpha_reserve: 569055496567580,
+            alpha_out: 1119486228314145,
+            lifetime_volume: 75805954753336,
+        },
+        PricePoint {
+            netuid: NetUid(
+                32,
+            ),
+            price: Rao(
+                3370012,
+            ),
+            tao_reserve: Rao(
+                2959335461810,
+            ),
+            alpha_reserve: 878137948933973,
+            alpha_out: 800945766399986,
+            lifetime_volume: 123387181407400,
+        },
+        PricePoint {
+            netuid: NetUid(
+                33,
+            ),
+            price: Rao(
+                30776979,
+            ),
+            tao_reserve: Rao(
+                13999510533298,
+            ),
+            alpha_reserve: 454869536843544,
+            alpha_out: 1189713413751390,
+            lifetime_volume: 370260893271858,
+        },
+        PricePoint {
+            netuid: NetUid(
+                34,
+            ),
+            price: Rao(
+                25552039,
+            ),
+            tao_reserve: Rao(
+                23825477404520,
+            ),
+            alpha_reserve: 932429575279173,
+            alpha_out: 687982580166976,
+            lifetime_volume: 469201871671168,
+        },
+        PricePoint {
+            netuid: NetUid(
+                35,
+            ),
+            price: Rao(
+                2233558,
+            ),
+            tao_reserve: Rao(
+                1694522545172,
+            ),
+            alpha_reserve: 758665080183147,
+            alpha_out: 911351931469988,
+            lifetime_volume: 45791196840687,
+        },
+        PricePoint {
+            netuid: NetUid(
+                36,
+            ),
+            price: Rao(
+                4377655,
+            ),
+            tao_reserve: Rao(
+                2450909760893,
+            ),
+            alpha_reserve: 559868135709392,
+            alpha_out: 1050732997706424,
+            lifetime_volume: 89598725421539,
+        },
+        PricePoint {
+            netuid: NetUid(
+                37,
+            ),
+            price: Rao(
+                8693708,
+            ),
+            tao_reserve: Rao(
+                4894976706893,
+            ),
+            alpha_reserve: 563048174954407,
+            alpha_out: 1118921087273844,
+            lifetime_volume: 144546496973752,
+        },
+        PricePoint {
+            netuid: NetUid(
+                38,
+            ),
+            price: Rao(
+                3283795,
+            ),
+            tao_reserve: Rao(
+                2258226487162,
+            ),
+            alpha_reserve: 687687927648534,
+            alpha_out: 992274663211172,
+            lifetime_volume: 137644871389289,
+        },
+        PricePoint {
+            netuid: NetUid(
+                39,
+            ),
+            price: Rao(
+                26725573,
+            ),
+            tao_reserve: Rao(
+                6116674921773,
+            ),
+            alpha_reserve: 228869738076574,
+            alpha_out: 1447679733876396,
+            lifetime_volume: 278096951869874,
+        },
+        PricePoint {
+            netuid: NetUid(
+                40,
+            ),
+            price: Rao(
+                3656565,
+            ),
+            tao_reserve: Rao(
+                2861643098463,
+            ),
+            alpha_reserve: 782604087367798,
+            alpha_out: 902248311359332,
+            lifetime_volume: 84968765796739,
+        },
+        PricePoint {
+            netuid: NetUid(
+                41,
+            ),
+            price: Rao(
+                7570421,
+            ),
+            tao_reserve: Rao(
+                6119525587767,
+            ),
+            alpha_reserve: 808346763973009,
+            alpha_out: 852966360742581,
+            lifetime_volume: 187989573073784,
+        },
+        PricePoint {
+            netuid: NetUid(
+                42,
+            ),
+            price: Rao(
+                5208874,
+            ),
+            tao_reserve: Rao(
+                5365936562746,
+            ),
+            alpha_reserve: 1030152780112034,
+            alpha_out: 614246206039675,
+            lifetime_volume: 196428128123452,
+        },
+        PricePoint {
+            netuid: NetUid(
+                43,
+            ),
+            price: Rao(
+                11708844,
+            ),
+            tao_reserve: Rao(
+                8721697752089,
+            ),
+            alpha_reserve: 744881149247735,
+            alpha_out: 945401948380309,
+            lifetime_volume: 99560504368198,
+        },
+        PricePoint {
+            netuid: NetUid(
+                44,
+            ),
+            price: Rao(
+                37369681,
+            ),
+            tao_reserve: Rao(
+                18679991403618,
+            ),
+            alpha_reserve: 499870237270122,
+            alpha_out: 1157916769335748,
+            lifetime_volume: 579460624852275,
+        },
+        PricePoint {
+            netuid: NetUid(
+                45,
+            ),
+            price: Rao(
+                6228727,
+            ),
+            tao_reserve: Rao(
+                5076631607299,
+            ),
+            alpha_reserve: 815035055001357,
+            alpha_out: 864855411515042,
+            lifetime_volume: 175234913998671,
+        },
+        PricePoint {
+            netuid: NetUid(
+                46,
+            ),
+            price: Rao(
+                2464912,
+            ),
+            tao_reserve: Rao(
+                2486548847328,
+            ),
+            alpha_reserve: 1008777679890756,
+            alpha_out: 674756689896499,
+            lifetime_volume: 88225976633750,
+        },
+        PricePoint {
+            netuid: NetUid(
+                47,
+            ),
+            price: Rao(
+                1830500,
+            ),
+            tao_reserve: Rao(
+                1646704930575,
+            ),
+            alpha_reserve: 899592951958016,
+            alpha_out: 772530559241688,
+            lifetime_volume: 85093849173274,
+        },
+        PricePoint {
+            netuid: NetUid(
+                48,
+            ),
+            price: Rao(
+                3216099,
+            ),
+            tao_reserve: Rao(
+                3136413446956,
+            ),
+            alpha_reserve: 975222909891433,
+            alpha_out: 680017911024134,
+            lifetime_volume: 79526599795100,
+        },
+        PricePoint {
+            netuid: NetUid(
+                49,
+            ),
+            price: Rao(
+                2176993,
+            ),
+            tao_reserve: Rao(
+                1385463509702,
+            ),
+            alpha_reserve: 636411461058496,
+            alpha_out: 1054867020049084,
+            lifetime_volume: 59961991710145,
+        },
+        PricePoint {
+            netuid: NetUid(
+                50,
+            ),
+            price: Rao(
+                9788951,
+            ),
+            tao_reserve: Rao(
+                5507104569542,
+            ),
+            alpha_reserve: 562583683227524,
+            alpha_out: 1105657906381925,
+            lifetime_volume: 134336587234187,
+        },
+        PricePoint {
+            netuid: NetUid(
+                51,
+            ),
+            price: Rao(
+                86778695,
+            ),
+            tao_reserve: Rao(
+                57656611345389,
+            ),
+            alpha_reserve: 664409749097963,
+            alpha_out: 1027941584568252,
+            lifetime_volume: 964816415481327,
+        },
+        PricePoint {
+            netuid: NetUid(
+                52,
+            ),
+            price: Rao(
+                13904772,
+            ),
+            tao_reserve: Rao(
+                12321812082712,
+            ),
+            alpha_reserve: 886157017128401,
+            alpha_out: 724071883612583,
+            lifetime_volume: 664347774895028,
+        },
+        PricePoint {
+            netuid: NetUid(
+                53,
+            ),
+            price: Rao(
+                12068403,
+            ),
+            tao_reserve: Rao(
+                9745134971253,
+            ),
+            alpha_reserve: 807491666886839,
+            alpha_out: 889233190071011,
+            lifetime_volume: 390666237392905,
+        },
+        PricePoint {
+            netuid: NetUid(
+                54,
+            ),
+            price: Rao(
+                2863270,
+            ),
+            tao_reserve: Rao(
+                1746697496541,
+            ),
+            alpha_reserve: 610035728165239,
+            alpha_out: 1039407312660955,
+            lifetime_volume: 142287265791448,
+        },
+        PricePoint {
+            netuid: NetUid(
+                55,
+            ),
+            price: Rao(
+                4001231,
+            ),
+            tao_reserve: Rao(
+                2944538891534,
+            ),
+            alpha_reserve: 735908216660735,
+            alpha_out: 811431697055537,
+            lifetime_volume: 133858640350027,
+        },
+        PricePoint {
+            netuid: NetUid(
+                56,
+            ),
+            price: Rao(
+                47506660,
+            ),
+            tao_reserve: Rao(
+                37275110221064,
+            ),
+            alpha_reserve: 784629146005823,
+            alpha_out: 894703628336931,
+            lifetime_volume: 2207258947366395,
+        },
+        PricePoint {
+            netuid: NetUid(
+                57,
+            ),
+            price: Rao(
+                5993011,
+            ),
+            tao_reserve: Rao(
+                3926836464006,
+            ),
+            alpha_reserve: 655235981543387,
+            alpha_out: 1014907037782115,
+            lifetime_volume: 122000142404166,
+        },
+        PricePoint {
+            netuid: NetUid(
+                58,
+            ),
+            price: Rao(
+                3101590,
+            ),
+            tao_reserve: Rao(
+                2354584002286,
+            ),
+            alpha_reserve: 759153710364134,
+            alpha_out: 933470517825757,
+            lifetime_volume: 75349488063719,
+        },
+        PricePoint {
+            netuid: NetUid(
+                59,
+            ),
+            price: Rao(
+                2175400,
+            ),
+            tao_reserve: Rao(
+                1749173430063,
+            ),
+            alpha_reserve: 804069759015353,
+            alpha_out: 871369005979136,
+            lifetime_volume: 51631688195578,
+        },
+        PricePoint {
+            netuid: NetUid(
+                60,
+            ),
+            price: Rao(
+                2601158,
+            ),
+            tao_reserve: Rao(
+                2047445025850,
+            ),
+            alpha_reserve: 787128237409225,
+            alpha_out: 851937342079607,
+            lifetime_volume: 58865742683282,
+        },
+        PricePoint {
+            netuid: NetUid(
+                61,
+            ),
+            price: Rao(
+                3431920,
+            ),
+            tao_reserve: Rao(
+                2743324615817,
+            ),
+            alpha_reserve: 799355578297696,
+            alpha_out: 860410324186871,
+            lifetime_volume: 92894091782117,
+        },
+        PricePoint {
+            netuid: NetUid(
+                62,
+            ),
+            price: Rao(
+                11697244,
+            ),
+            tao_reserve: Rao(
+                4541157044597,
+            ),
+            alpha_reserve: 388224505950239,
+            alpha_out: 1280285210797985,
+            lifetime_volume: 286484617287589,
+        },
+        PricePoint {
+            netuid: NetUid(
+                63,
+            ),
+            price: Rao(
+                22900378,
+            ),
+            tao_reserve: Rao(
+                5762529955295,
+            ),
+            alpha_reserve: 251634703000777,
+            alpha_out: 1426076545781102,
+            lifetime_volume: 327956500387216,
+        },
+        PricePoint {
+            netuid: NetUid(
+                64,
+            ),
+            price: Rao(
+                143388793,
+            ),
+            tao_reserve: Rao(
+                117188976739926,
+            ),
+            alpha_reserve: 817281283098855,
+            alpha_out: 873052747031981,
+            lifetime_volume: 2871214129015752,
+        },
+        PricePoint {
+            netuid: NetUid(
+                65,
+            ),
+            price: Rao(
+                2807418,
+            ),
+            tao_reserve: Rao(
+                2125914002662,
+            ),
+            alpha_reserve: 757248618805500,
+            alpha_out: 758037675612523,
+            lifetime_volume: 47548540864244,
+        },
+        PricePoint {
+            netuid: NetUid(
+                66,
+            ),
+            price: Rao(
+                4197404,
+            ),
+            tao_reserve: Rao(
+                2071990545567,
+            ),
+            alpha_reserve: 493636126181406,
+            alpha_out: 1086927438297116,
+            lifetime_volume: 67293893719206,
+        },
+        PricePoint {
+            netuid: NetUid(
+                67,
+            ),
+            price: Rao(
+                909591,
+            ),
+            tao_reserve: Rao(
+                489644562265,
+            ),
+            alpha_reserve: 538312701719621,
+            alpha_out: 1070830044978569,
+            lifetime_volume: 34682530248514,
+        },
+        PricePoint {
+            netuid: NetUid(
+                68,
+            ),
+            price: Rao(
+                20455872,
+            ),
+            tao_reserve: Rao(
+                15881926210319,
+            ),
+            alpha_reserve: 776399361340232,
+            alpha_out: 791019674228212,
+            lifetime_volume: 923374531144168,
+        },
+        PricePoint {
+            netuid: NetUid(
+                69,
+            ),
+            price: Rao(
+                3329120,
+            ),
+            tao_reserve: Rao(
+                2069914810112,
+            ),
+            alpha_reserve: 621760165714045,
+            alpha_out: 961670569957849,
+            lifetime_volume: 105293170444519,
+        },
+        PricePoint {
+            netuid: NetUid(
+                70,
+            ),
+            price: Rao(
+                2237667,
+            ),
+            tao_reserve: Rao(
+                1862765769698,
+            ),
+            alpha_reserve: 832458862337635,
+            alpha_out: 653985189696993,
+            lifetime_volume: 63939853035237,
+        },
+        PricePoint {
+            netuid: NetUid(
+                71,
+            ),
+            price: Rao(
+                917895,
+            ),
+            tao_reserve: Rao(
+                293167322324,
+            ),
+            alpha_reserve: 319390687239027,
+            alpha_out: 1180787976345131,
+            lifetime_volume: 19519850058152,
+        },
+        PricePoint {
+            netuid: NetUid(
+                72,
+            ),
+            price: Rao(
+                4540979,
+            ),
+            tao_reserve: Rao(
+                3922441884088,
+            ),
+            alpha_reserve: 863787647238874,
+            alpha_out: 551002479993082,
+            lifetime_volume: 115834530007697,
+        },
+        PricePoint {
+            netuid: NetUid(
+                73,
+            ),
+            price: Rao(
+                15208487,
+            ),
+            tao_reserve: Rao(
+                3623027216215,
+            ),
+            alpha_reserve: 238224039639742,
+            alpha_out: 1054731591667956,
+            lifetime_volume: 328069287634220,
+        },
+        PricePoint {
+            netuid: NetUid(
+                74,
+            ),
+            price: Rao(
+                2275622,
+            ),
+            tao_reserve: Rao(
+                1130317584018,
+            ),
+            alpha_reserve: 496706982073505,
+            alpha_out: 863452904041054,
+            lifetime_volume: 53475441197307,
+        },
+        PricePoint {
+            netuid: NetUid(
+                75,
+            ),
+            price: Rao(
+                14640235,
+            ),
+            tao_reserve: Rao(
+                9227581774851,
+            ),
+            alpha_reserve: 630289163223234,
+            alpha_out: 655396653596900,
+            lifetime_volume: 267227370313272,
+        },
+        PricePoint {
+            netuid: NetUid(
+                76,
+            ),
+            price: Rao(
+                2773695,
+            ),
+            tao_reserve: Rao(
+                1914814907708,
+            ),
+            alpha_reserve: 690347835944088,
+            alpha_out: 647026521782049,
+            lifetime_volume: 53150428289829,
+        },
+        PricePoint {
+            netuid: NetUid(
+                77,
+            ),
+            price: Rao(
+                13619956,
+            ),
+            tao_reserve: Rao(
+                6227260073958,
+            ),
+            alpha_reserve: 457215848652064,
+            alpha_out: 835592263724689,
+            lifetime_volume: 178833295432568,
+        },
+        PricePoint {
+            netuid: NetUid(
+                78,
+            ),
+            price: Rao(
+                2770039,
+            ),
+            tao_reserve: Rao(
+                1169585500760,
+            ),
+            alpha_reserve: 422227048020708,
+            alpha_out: 876496458201425,
+            lifetime_volume: 21394524848402,
+        },
+        PricePoint {
+            netuid: NetUid(
+                79,
+            ),
+            price: Rao(
+                3110502,
+            ),
+            tao_reserve: Rao(
+                1862905957710,
+            ),
+            alpha_reserve: 598908388210122,
+            alpha_out: 596317738420197,
+            lifetime_volume: 56159435734871,
+        },
+        PricePoint {
+            netuid: NetUid(
+                80,
+            ),
+            price: Rao(
+                2303428,
+            ),
+            tao_reserve: Rao(
+                1128578310834,
+            ),
+            alpha_reserve: 489955893570294,
+            alpha_out: 717419052763093,
+            lifetime_volume: 38332772433796,
+        },
+        PricePoint {
+            netuid: NetUid(
+                81,
+            ),
+            price: Rao(
+                12188664,
+            ),
+            tao_reserve: Rao(
+                7333110001908,
+            ),
+            alpha_reserve: 601633582027646,
+            alpha_out: 460913752555645,
+            lifetime_volume: 279710098525243,
+        },
+        PricePoint {
+            netuid: NetUid(
+                82,
+            ),
+            price: Rao(
+                2605124,
+            ),
+            tao_reserve: Rao(
+                956833071130,
+            ),
+            alpha_reserve: 367288765527976,
+            alpha_out: 801213266352352,
+            lifetime_volume: 27951101706458,
+        },
+        PricePoint {
+            netuid: NetUid(
+                83,
+            ),
+            price: Rao(
+                27597740464,
+            ),
+            tao_reserve: Rao(
+                5293954448,
+            ),
+            alpha_reserve: 191825648,
+            alpha_out: 808174352,
+            lifetime_volume: 436850271658,
+        },
+        PricePoint {
+            netuid: NetUid(
+                84,
+            ),
+            price: Rao(
+                2297975,
+            ),
+            tao_reserve: Rao(
+                948397305908,
+            ),
+            alpha_reserve: 412710012368496,
+            alpha_out: 538270638762918,
+            lifetime_volume: 29863095641962,
+        },
+        PricePoint {
+            netuid: NetUid(
+                85,
+            ),
+            price: Rao(
+                7826007,
+            ),
+            tao_reserve: Rao(
+                3933215716458,
+            ),
+            alpha_reserve: 502582672363949,
+            alpha_out: 362352763498896,
+            lifetime_volume: 119277329372416,
+        },
+        PricePoint {
+            netuid: NetUid(
+                86,
+            ),
+            price: Rao(
+                1386975,
+            ),
+            tao_reserve: Rao(
+                518880957691,
+            ),
+            alpha_reserve: 374109756470469,
+            alpha_out: 363091965362984,
+            lifetime_volume: 18344372485268,
+        },
+        PricePoint {
+            netuid: NetUid(
+                87,
+            ),
+            price: Rao(
+                1665480,
+            ),
+            tao_reserve: Rao(
+                536093401757,
+            ),
+            alpha_reserve: 321885150186428,
+            alpha_out: 491109083588641,
+            lifetime_volume: 29598640803487,
+        },
+        PricePoint {
+            netuid: NetUid(
+                88,
+            ),
+            price: Rao(
+                3962900,
+            ),
+            tao_reserve: Rao(
+                1664015682005,
+            ),
+            alpha_reserve: 419898407095201,
+            alpha_out: 510222189330746,
+            lifetime_volume: 92767237525927,
+        },
+        PricePoint {
+            netuid: NetUid(
+                89,
+            ),
+            price: Rao(
+                3120586,
+            ),
+            tao_reserve: Rao(
+                357480425897,
+            ),
+            alpha_reserve: 114555534798022,
+            alpha_out: 267974716730500,
+            lifetime_volume: 4590442874883,
+        },
+        PricePoint {
+            netuid: NetUid(
+                90,
+            ),
+            price: Rao(
+                3764633,
+            ),
+            tao_reserve: Rao(
+                545887243974,
+            ),
+            alpha_reserve: 145004087696300,
+            alpha_out: 146342580797710,
+            lifetime_volume: 10275642515993,
+        },
+        PricePoint {
+            netuid: NetUid(
+                91,
+            ),
+            price: Rao(
+                2452398,
+            ),
+            tao_reserve: Rao(
+                1085694147412,
+            ),
+            alpha_reserve: 442707026499269,
+            alpha_out: 419684203740951,
+            lifetime_volume: 52693347288868,
+        },
+        PricePoint {
+            netuid: NetUid(
+                92,
+            ),
+            price: Rao(
+                1928489,
+            ),
+            tao_reserve: Rao(
+                728636302512,
+            ),
+            alpha_reserve: 377827422499009,
+            alpha_out: 444653637501656,
+            lifetime_volume: 17145950764233,
+        },
+        PricePoint {
+            netuid: NetUid(
+                93,
+            ),
+            price: Rao(
+                3286997,
+            ),
+            tao_reserve: Rao(
+                1014102292513,
+            ),
+            alpha_reserve: 308519364801008,
+            alpha_out: 431746229513816,
+            lifetime_volume: 23610604184851,
+        },
+        PricePoint {
+            netuid: NetUid(
+                94,
+            ),
+            price: Rao(
+                2094039,
+            ),
+            tao_reserve: Rao(
+                808748320452,
+            ),
+            alpha_reserve: 386214409283185,
+            alpha_out: 397652723978428,
+            lifetime_volume: 22551115279202,
+        },
+        PricePoint {
+            netuid: NetUid(
+                95,
+            ),
+            price: Rao(
+                29533903090,
+            ),
+            tao_reserve: Rao(
+                5465995768,
+            ),
+            alpha_reserve: 185075293,
+            alpha_out: 421808554,
+            lifetime_volume: 538853234564,
+        },
+        PricePoint {
+            netuid: NetUid(
+                96,
+            ),
+            price: Rao(
+                4830304,
+            ),
+            tao_reserve: Rao(
+                1966283463551,
+            ),
+            alpha_reserve: 407072391906924,
+            alpha_out: 268846405114304,
+            lifetime_volume: 77757670362094,
+        },
+        PricePoint {
+            netuid: NetUid(
+                97,
+            ),
+            price: Rao(
+                2352066,
+            ),
+            tao_reserve: Rao(
+                450798149151,
+            ),
+            alpha_reserve: 191660447798516,
+            alpha_out: 251417854006027,
+            lifetime_volume: 9114195381350,
+        },
+        PricePoint {
+            netuid: NetUid(
+                98,
+            ),
+            price: Rao(
+                6799821,
+            ),
+            tao_reserve: Rao(
+                1038132361458,
+            ),
+            alpha_reserve: 152670533378854,
+            alpha_out: 292060691824514,
+            lifetime_volume: 14269121137546,
+        },
+        PricePoint {
+            netuid: NetUid(
+                99,
+            ),
+            price: Rao(
+                9248664672,
+            ),
+            tao_reserve: Rao(
+                3076029513,
+            ),
+            alpha_reserve: 332591744,
+            alpha_out: 318761375,
+            lifetime_volume: 877443979865,
+        },
+        PricePoint {
+            netuid: NetUid(
+                100,
+            ),
+            price: Rao(
+                20043322133,
+            ),
+            tao_reserve: Rao(
+                4514366604,
+            ),
+            alpha_reserve: 225230457,
+            alpha_out: 346476322,
+            lifetime_volume: 662653509022,
+        },
+        PricePoint {
+            netuid: NetUid(
+                101,
+            ),
+            price: Rao(
+                11332367027,
+            ),
+            tao_reserve: Rao(
+                3379482785,
+            ),
+            alpha_reserve: 298215084,
+            alpha_out: 201784916,
+            lifetime_volume: 306846064529,
+        },
+        PricePoint {
+            netuid: NetUid(
+                102,
+            ),
+            price: Rao(
+                5950930243,
+            ),
+            tao_reserve: Rao(
+                2455798234,
+            ),
+            alpha_reserve: 412674680,
+            alpha_out: 270417202,
+            lifetime_volume: 279900574084,
+        },
+        PricePoint {
+            netuid: NetUid(
+                103,
+            ),
+            price: Rao(
+                113640160556,
+            ),
+            tao_reserve: Rao(
+                10734170125,
+            ),
+            alpha_reserve: 94457541,
+            alpha_out: 220108031,
+            lifetime_volume: 214864681515,
+        },
+        PricePoint {
+            netuid: NetUid(
+                104,
+            ),
+            price: Rao(
+                2229868,
+            ),
+            tao_reserve: Rao(
+                484126609248,
+            ),
+            alpha_reserve: 217109960616497,
+            alpha_out: 379472507117153,
+            lifetime_volume: 19737003786211,
+        },
+        PricePoint {
+            netuid: NetUid(
+                105,
+            ),
+            price: Rao(
+                1629216,
+            ),
+            tao_reserve: Rao(
+                347724421227,
+            ),
+            alpha_reserve: 213430393504042,
+            alpha_out: 339199014893142,
+            lifetime_volume: 3910187672385,
+        },
+        PricePoint {
+            netuid: NetUid(
+                106,
+            ),
+            price: Rao(
+                11040880,
+            ),
+            tao_reserve: Rao(
+                1927031837423,
+            ),
+            alpha_reserve: 174536060393639,
+            alpha_out: 352643483485542,
+            lifetime_volume: 27529797385660,
+        },
+        PricePoint {
+            netuid: NetUid(
+                107,
+            ),
+            price: Rao(
+                2661818,
+            ),
+            tao_reserve: Rao(
+                390590490925,
+            ),
+            alpha_reserve: 146738220022183,
+            alpha_out: 265709513324423,
+            lifetime_volume: 2935281809704,
+        },
+        PricePoint {
+            netuid: NetUid(
+                108,
+            ),
+            price: Rao(
+                2467630,
+            ),
+            tao_reserve: Rao(
+                383168750881,
+            ),
+            alpha_reserve: 155277980979133,
+            alpha_out: 334246748839835,
+            lifetime_volume: 7396981866611,
+        },
+        PricePoint {
+            netuid: NetUid(
+                109,
+            ),
+            price: Rao(
+                1455794,
+            ),
+            tao_reserve: Rao(
+                15366052769,
+            ),
+            alpha_reserve: 10555094692715,
+            alpha_out: 64386881560602,
+            lifetime_volume: 326526705752,
+        },
+        PricePoint {
+            netuid: NetUid(
+                110,
+            ),
+            price: Rao(
+                4674433198,
+            ),
+            tao_reserve: Rao(
+                2166113268,
+            ),
+            alpha_reserve: 463395919,
+            alpha_out: 195899213,
+            lifetime_volume: 20240486058,
+        },
+        PricePoint {
+            netuid: NetUid(
+                111,
+            ),
+            price: Rao(
+                2295483,
+            ),
+            tao_reserve: Rao(
+                288523524740,
+            ),
+            alpha_reserve: 125691834715986,
+            alpha_out: 133998062858633,
+            lifetime_volume: 1633081680607,
+        },
+        PricePoint {
+            netuid: NetUid(
+                112,
+            ),
+            price: Rao(
+                4216633896,
+            ),
+            tao_reserve: Rao(
+                2056051695,
+            ),
+            alpha_reserve: 487604982,
+            alpha_out: 233443272,
+            lifetime_volume: 25245410829,
+        },
+        PricePoint {
+            netuid: NetUid(
+                113,
+            ),
+            price: Rao(
+                2852842,
+            ),
+            tao_reserve: Rao(
+                415060279836,
+            ),
+            alpha_reserve: 145490056211791,
+            alpha_out: 240153053192195,
+            lifetime_volume: 4198078986749,
+        },
+        PricePoint {
+            netuid: NetUid(
+                114,
+            ),
+            price: Rao(
+                4290824,
+            ),
+            tao_reserve: Rao(
+                388220776597,
+            ),
+            alpha_reserve: 90476968673656,
+            alpha_out: 184675469965149,
+            lifetime_volume: 1792384291574,
+        },
+        PricePoint {
+            netuid: NetUid(
+                115,
+            ),
+            price: Rao(
+                7343479283,
+            ),
+            tao_reserve: Rao(
+                2711843415,
+            ),
+            alpha_reserve: 369285908,
+            alpha_out: 49866362,
+            lifetime_volume: 10746037725,
+        },
+        PricePoint {
+            netuid: NetUid(
+                116,
+            ),
+            price: Rao(
+                7765686724,
+            ),
+            tao_reserve: Rao(
+                2788340432,
+            ),
+            alpha_reserve: 359059093,
+            alpha_out: 273156548,
+            lifetime_volume: 10371047950,
+        },
+        PricePoint {
+            netuid: NetUid(
+                117,
+            ),
+            price: Rao(
+                9463203174,
+            ),
+            tao_reserve: Rao(
+                3078044579,
+            ),
+            alpha_reserve: 325264556,
+            alpha_out: 467852806,
+            lifetime_volume: 12251301735,
+        },
+        PricePoint {
+            netuid: NetUid(
+                118,
+            ),
+            price: Rao(
+                3018558356,
+            ),
+            tao_reserve: Rao(
+                1737928499,
+            ),
+            alpha_reserve: 575747855,
+            alpha_out: 22990396,
+            lifetime_volume: 5535160335,
+        },
+        PricePoint {
+            netuid: NetUid(
+                119,
+            ),
+            price: Rao(
+                3745921882,
+            ),
+            tao_reserve: Rao(
+                1936154003,
+            ),
+            alpha_reserve: 516869829,
+            alpha_out: 85483413,
+            lifetime_volume: 5475176041,
+        },
+        PricePoint {
+            netuid: NetUid(
+                120,
+            ),
+            price: Rao(
+                58797221643,
+            ),
+            tao_reserve: Rao(
+                7688700240,
+            ),
+            alpha_reserve: 130766387,
+            alpha_out: 616363982,
+            lifetime_volume: 263519562124,
+        },
+        PricePoint {
+            netuid: NetUid(
+                121,
+            ),
+            price: Rao(
+                3277215,
+            ),
+            tao_reserve: Rao(
+                160456347401,
+            ),
+            alpha_reserve: 48961186762019,
+            alpha_out: 105407147376923,
+            lifetime_volume: 911799433518,
+        },
+        PricePoint {
+            netuid: NetUid(
+                122,
+            ),
+            price: Rao(
+                2394318,
+            ),
+            tao_reserve: Rao(
+                3633207273,
+            ),
+            alpha_reserve: 1517428793738,
+            alpha_out: 16848293773737,
+            lifetime_volume: 124199930581,
+        },
+        PricePoint {
+            netuid: NetUid(
+                123,
+            ),
+            price: Rao(
+                5303061,
+            ),
+            tao_reserve: Rao(
+                366121282193,
+            ),
+            alpha_reserve: 69039611569670,
+            alpha_out: 83443821604794,
+            lifetime_volume: 4632547513932,
+        },
+        PricePoint {
+            netuid: NetUid(
+                124,
+            ),
+            price: Rao(
+                3470105,
+            ),
+            tao_reserve: Rao(
+                165913801538,
+            ),
+            alpha_reserve: 47812322610647,
+            alpha_out: 57943357559184,
+            lifetime_volume: 1462567427113,
+        },
+        PricePoint {
+            netuid: NetUid(
+                125,
+            ),
+            price: Rao(
+                1784284,
+            ),
+            tao_reserve: Rao(
+                54004618,
+            ),
+            alpha_reserve: 30266817668,
+            alpha_out: 453121884064,
+            lifetime_volume: 7037342731,
+        },
+        PricePoint {
+            netuid: NetUid(
+                126,
+            ),
+            price: Rao(
+                8707112189,
+            ),
+            tao_reserve: Rao(
+                2950781635,
+            ),
+            alpha_reserve: 338893260,
+            alpha_out: 0,
+            lifetime_volume: 1950781635,
+        },
+        PricePoint {
+            netuid: NetUid(
+                127,
+            ),
+            price: Rao(
+                1659452,
+            ),
+            tao_reserve: Rao(
+                431903288,
+            ),
+            alpha_reserve: 260268568095,
+            alpha_out: 8939451727825,
+            lifetime_volume: 28775188206,
+        },
+        PricePoint {
+            netuid: NetUid(
+                128,
+            ),
+            price: Rao(
+                2354680088,
+            ),
+            tao_reserve: Rao(
+                1534496691,
+            ),
+            alpha_reserve: 651679478,
+            alpha_out: 0,
+            lifetime_volume: 534496691,
+        },
+    ],
+}

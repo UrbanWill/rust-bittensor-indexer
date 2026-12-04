@@ -1,6 +1,10 @@
 //! The `bt-indexer` binary.
 
+mod fixture;
+mod metadata;
+mod specs;
 mod status;
+mod validators;
 
 use bt_chain::{BlockSource, Chain, Decodes, Item, declares};
 use bt_domain::{BlockNumber, BlockRef};
@@ -24,6 +28,16 @@ enum Cmd {
     Chain {
         #[command(subcommand)]
         cmd: ChainCmd,
+    },
+    /// Record test fixtures.
+    Fixture {
+        #[command(subcommand)]
+        cmd: FixtureCmd,
+    },
+    /// Compare runtime metadata between specs.
+    Metadata {
+        #[command(subcommand)]
+        cmd: MetadataCmd,
     },
     /// Apply the database migrations.
     Migrate {
@@ -91,6 +105,55 @@ enum ChainCmd {
         /// The block number. Omit it to use the finalized head.
         #[arg(long)]
         block: Option<BlockNumber>,
+    },
+    /// Print `spec,first_block` for the spec at a block and every runtime upgrade after it.
+    Specs {
+        /// The archive node's WebSocket URL.
+        #[arg(long, env = "BT_CHAIN__URLS")]
+        url: String,
+        /// The block to start from. It gives the first row.
+        #[arg(long)]
+        from: BlockNumber,
+    },
+    /// Read every input of the validator snapshot at a block, and print its delegates, key pages,
+    /// node requests, and seconds.
+    Validators {
+        /// The archive node's WebSocket URL.
+        #[arg(long, env = "BT_CHAIN__URLS")]
+        url: String,
+        /// The block number.
+        #[arg(long)]
+        block: BlockNumber,
+    },
+}
+
+#[derive(Subcommand)]
+enum MetadataCmd {
+    /// Print, as Markdown, each spec in `fixtures/specs.csv` where an item we read or decode
+    /// changed type. Caches each spec's metadata in `.cache/metadata`.
+    Diff {
+        /// The archive node's WebSocket URL. Needed only for a spec that is not cached yet.
+        #[arg(long, env = "BT_CHAIN__URLS")]
+        url: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum FixtureCmd {
+    /// Run one `Chain` read at a block and save the bytes it fetched as `fixtures/state/<case>.json`.
+    Record {
+        /// The archive node's WebSocket URL.
+        #[arg(long, env = "BT_CHAIN__URLS")]
+        url: String,
+        /// The block number.
+        #[arg(long)]
+        block: BlockNumber,
+        /// The test case, which names the file.
+        #[arg(long)]
+        case: String,
+        /// The read to run.
+        #[arg(long, value_enum)]
+        read: fixture::Read,
     },
 }
 
@@ -187,6 +250,24 @@ async fn main() -> anyhow::Result<()> {
                 );
             }
         }
+        Cmd::Chain {
+            cmd: ChainCmd::Specs { url, from },
+        } => specs::run(&Chain::connect(&url).await?, from).await?,
+        Cmd::Chain {
+            cmd: ChainCmd::Validators { url, block },
+        } => validators::run(&url, block).await?,
+        Cmd::Fixture {
+            cmd:
+                FixtureCmd::Record {
+                    url,
+                    block,
+                    case,
+                    read,
+                },
+        } => fixture::record(&url, block, &case, read).await?,
+        Cmd::Metadata {
+            cmd: MetadataCmd::Diff { url },
+        } => metadata::diff(url.as_deref()).await?,
         Cmd::Migrate { database_url } => {
             let report = Store::migrate(&database_url).await?;
             if report.applied.is_empty() {

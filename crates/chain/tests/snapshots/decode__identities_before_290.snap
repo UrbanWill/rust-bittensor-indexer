@@ -1,0 +1,26 @@
+---
+source: crates/chain/tests/decode.rs
+expression: identities
+---
+Identities {
+    state: BlockState {
+        at: BlockRef {
+            number: BlockNumber(
+                5947547,
+            ),
+            hash: 0xaa826a4e34bdf23ddc67ab6c7b40d3855b2f8bceb77d1c7eed9f3c4bf6cc0a31,
+            spec: SpecAt {
+                executed_by: SpecVersion(
+                    277,
+                ),
+                state: SpecVersion(
+                    277,
+                ),
+            },
+        },
+        ts: Timestamp(
+            2025-07-07T21:48:00Z,
+        ),
+    },
+    identities: [],
+}

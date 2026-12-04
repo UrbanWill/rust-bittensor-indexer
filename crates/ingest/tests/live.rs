@@ -46,6 +46,14 @@ impl BlockSource for AnyBlock {
     async fn runtime_api(&self, at: BlockRef, _: RuntimeCall) -> Result<Vec<u8>, ChainError> {
         Err(ChainError::BlockNotFound(at.number))
     }
+
+    async fn code_hash(&self, _: BlockNumber) -> Result<[u8; 32], ChainError> {
+        Ok([7; 32])
+    }
+
+    async fn spec(&self, _: BlockNumber) -> Result<SpecVersion, ChainError> {
+        Ok(SpecVersion::new(300))
+    }
 }
 
 fn block_ts(n: BlockNumber) -> Timestamp {
