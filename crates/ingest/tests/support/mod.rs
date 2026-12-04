@@ -15,6 +15,8 @@ use bt_domain::{BlockNumber, BlockRef, Head, History, Schedule, Timestamp};
 use bt_ingest::Job;
 use bt_store::{Store, StoreError};
 use chrono::{TimeZone, Utc};
+use metrics_util::CompositeKey;
+use metrics_util::debugging::DebugValue;
 use sqlx::{PgTransaction, Row};
 use std::collections::BTreeMap;
 use std::future::{self, Future};
@@ -231,4 +233,28 @@ impl Job for Recorder {
             None => Ok(()),
         }
     }
+}
+
+/// What a `DebuggingRecorder` snapshot holds for each metric.
+pub type Recorded = [(
+    CompositeKey,
+    Option<metrics::Unit>,
+    Option<metrics::SharedString>,
+    DebugValue,
+)];
+
+/// The value of the metric `name` with exactly the labels `labels`.
+pub fn recorded<'a>(
+    metrics: &'a Recorded,
+    name: &str,
+    labels: &[(&str, &str)],
+) -> Option<&'a DebugValue> {
+    let mut wanted = labels.to_vec();
+    wanted.sort();
+    metrics.iter().find_map(|(key, _, _, value)| {
+        let key = key.key();
+        let mut held: Vec<_> = key.labels().map(|l| (l.key(), l.value())).collect();
+        held.sort();
+        (key.name() == name && held == wanted).then_some(value)
+    })
 }

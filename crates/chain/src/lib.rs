@@ -1,9 +1,12 @@
 //! Reads Bittensor chain data from an archive node.
 
-use bt_domain::{BlockNumber, BlockRef, BlockState, SpecVersion, Timestamp};
+use bt_domain::{
+    BlockNumber, BlockRef, BlockState, Disposition, HasDisposition, SpecVersion, Timestamp,
+};
 use std::future::Future;
 use std::num::NonZeroU32;
-use tokio::time;
+use std::sync::Arc;
+use tokio::time::{self, Instant};
 use tokio_util::sync::CancellationToken;
 
 mod config;
@@ -37,25 +40,47 @@ pub use source::{
 };
 pub use versions::{SpecsError, VersionTable};
 
+/// The `worker` label of a chain that `Chain::for_worker` has not named, which the subcommands
+/// that make a few calls and exit use.
+const UNNAMED_WORKER: &str = "cli";
+
 /// Reads and decodes chain data from a `BlockSource`.
 pub struct Chain<S: BlockSource> {
-    source: S,
+    source: Arc<S>,
     runtimes: Runtimes,
     limits: RpcLimits,
     token: CancellationToken,
     page: NonZeroU32,
+    /// Who makes the calls, the `worker` label of the node call metrics.
+    worker: &'static str,
 }
 
 impl<S: BlockSource> Chain<S> {
     /// Reads through `source` under `limits`, with an empty metadata cache. A cancel of `token`
     /// ends the wait between two attempts of a call, and the call returns its last error.
+    ///
+    /// Its calls carry the `worker` label `cli` until `for_worker` names the caller.
     pub fn new(source: S, limits: RpcLimits, token: CancellationToken) -> Self {
         Self {
-            source,
+            source: Arc::new(source),
             runtimes: Runtimes::default(),
             limits,
             token,
             page: paging::PAGE,
+            worker: UNNAMED_WORKER,
+        }
+    }
+
+    /// A chain whose calls carry the `worker` label `worker`, a job's name or `head`. It shares
+    /// this chain's source, metadata cache, limits, and token.
+    pub fn for_worker(&self, worker: &'static str) -> Chain<S> {
+        Chain {
+            source: Arc::clone(&self.source),
+            runtimes: self.runtimes.clone(),
+            limits: self.limits.clone(),
+            token: self.token.clone(),
+            page: self.page,
+            worker,
         }
     }
 
@@ -82,6 +107,9 @@ impl<S: BlockSource> Chain<S> {
     /// An attempt takes a permit, then a rate token, and then runs for at most `limits.timeout`.
     /// An attempt that fails with a retryable error is made again as `limits.retry` says, and
     /// holds neither a permit nor a token while it waits for its next turn.
+    ///
+    /// Each attempt counts in the `bt_rpc_*` metrics under this chain's `worker`.
+    #[tracing::instrument(level = "debug", name = "rpc", skip_all, fields(method = method))]
     async fn call<T, Fut>(
         &self,
         method: &'static str,
@@ -91,29 +119,41 @@ impl<S: BlockSource> Chain<S> {
     where
         Fut: Future<Output = Result<T, ChainError>>,
     {
+        let worker = self.worker;
         retry_with_backoff(&self.limits.retry, &self.token, || {
             let attempt = request();
             async move {
-                // The permit comes before the token, so a call that waits for a permit holds no
-                // token to start with later, in a burst past the cap (D23).
                 let _permit = self
                     .limits
-                    .permits
-                    .acquire()
+                    .admit(worker)
                     .await
                     .map_err(|_closed| ChainError::other("the node call permits are closed"))?;
-                self.limits.rate.take().await;
 
                 // The timeout starts here, so a cap far below demand makes calls wait and not
                 // fail.
-                match time::timeout(self.limits.timeout, attempt).await {
+                let _in_flight = InFlight::start(worker);
+                let started = Instant::now();
+                let result = match time::timeout(self.limits.timeout, attempt).await {
                     Ok(result) => result,
                     Err(_elapsed) => Err(ChainError::Timeout {
                         method,
                         block,
                         after: self.limits.timeout,
                     }),
+                };
+                metrics::histogram!("bt_rpc_request_seconds", "worker" => worker, "method" => method)
+                    .record(started.elapsed());
+                metrics::counter!(
+                    "bt_rpc_requests_total",
+                    "worker" => worker,
+                    "method" => method,
+                    "outcome" => outcome(&result),
+                )
+                .increment(1);
+                if let Err(ChainError::Disconnected(_)) = &result {
+                    metrics::counter!("bt_rpc_disconnects_total").increment(1);
                 }
+                result
             }
         })
         .await
@@ -182,15 +222,43 @@ impl<S: BlockSource> Chain<S> {
     }
 }
 
+/// One node call in progress, counted in `bt_rpc_in_flight` until it is dropped, which also
+/// covers a call whose task was aborted.
+struct InFlight(&'static str);
+
+impl InFlight {
+    fn start(worker: &'static str) -> InFlight {
+        metrics::gauge!("bt_rpc_in_flight", "worker" => worker).increment(1);
+        InFlight(worker)
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        metrics::gauge!("bt_rpc_in_flight", "worker" => self.0).decrement(1);
+    }
+}
+
+/// The `outcome` label of an attempt: `ok`, `timeout`, `retry` for another error the call
+/// retries, or `error`.
+fn outcome<T>(result: &Result<T, ChainError>) -> &'static str {
+    match result {
+        Ok(_) => "ok",
+        Err(ChainError::Timeout { .. }) => "timeout",
+        Err(err) if err.disposition() == Disposition::Retry => "retry",
+        Err(_) => "error",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use metrics_util::CompositeKey;
+    use metrics_util::debugging::{DebugValue, DebuggingRecorder};
     use std::ops::RangeInclusive;
-    use std::sync::Arc;
     use std::time::Duration;
     use tokio::sync::Semaphore;
     use tokio::task::JoinSet;
-    use tokio::time::Instant;
 
     const HOUR: Duration = Duration::from_secs(3600);
 
@@ -346,5 +414,121 @@ mod tests {
         started.sort();
         let gaps: Vec<Duration> = started.windows(2).map(|pair| pair[1] - pair[0]).collect();
         assert!(gaps.iter().all(|gap| *gap >= apart), "{gaps:?}");
+    }
+
+    /// What a `DebuggingRecorder` snapshot holds for each metric.
+    type Recorded = [(
+        CompositeKey,
+        Option<metrics::Unit>,
+        Option<metrics::SharedString>,
+        DebugValue,
+    )];
+
+    /// The value of the metric `name` with exactly the labels `labels`.
+    fn recorded<'a>(
+        metrics: &'a Recorded,
+        name: &str,
+        labels: &[(&str, &str)],
+    ) -> Option<&'a DebugValue> {
+        let mut wanted = labels.to_vec();
+        wanted.sort();
+        metrics.iter().find_map(|(key, _, _, value)| {
+            let key = key.key();
+            let mut held: Vec<_> = key.labels().map(|l| (l.key(), l.value())).collect();
+            held.sort();
+            (key.name() == name && held == wanted).then_some(value)
+        })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn permit_wait_counts_the_wait_for_a_rate_token() {
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        let _local = metrics::set_default_local_recorder(&recorder);
+        let limits = RpcLimits {
+            rate: Arc::new(TokenBucket::new(NonZeroU32::MIN)),
+            ..RpcLimits::default()
+        };
+        let chain = Chain::new(
+            FixtureSource::synthetic(blocks(1..=2)),
+            limits,
+            CancellationToken::new(),
+        )
+        .for_worker("prices");
+
+        chain.block_ref(BlockNumber::new(1)).await.unwrap();
+        chain.block_ref(BlockNumber::new(2)).await.unwrap();
+
+        let snapshot = snapshotter.snapshot().into_vec();
+        let Some(DebugValue::Histogram(waits)) = recorded(
+            &snapshot,
+            "bt_rpc_permit_wait_seconds",
+            &[("worker", "prices")],
+        ) else {
+            panic!("no permit wait was recorded for prices");
+        };
+        let waits: Vec<f64> = waits.iter().map(|wait| wait.0).collect();
+        assert_eq!(waits.len(), 2);
+        assert_eq!(waits[0], 0.0);
+        assert!((waits[1] - 1.0).abs() < 0.01, "{waits:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn call_metrics_count_each_attempt_under_its_worker() {
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        let _local = metrics::set_default_local_recorder(&recorder);
+        let lost = FixtureSource::synthetic(blocks(1..=2)).fail_at(BlockNumber::new(1));
+        let lost = Chain::new(lost, RpcLimits::default(), CancellationToken::new());
+        let hung = FixtureSource::synthetic(blocks(1..=1)).with_latency(HOUR..=HOUR);
+        let hung = Chain::new(hung, RpcLimits::default(), CancellationToken::new());
+
+        lost.for_worker("prices")
+            .block_ref(BlockNumber::new(1))
+            .await
+            .unwrap_err();
+        lost.for_worker("prices")
+            .block_ref(BlockNumber::new(2))
+            .await
+            .unwrap();
+        hung.for_worker("head")
+            .block_ref(BlockNumber::new(1))
+            .await
+            .unwrap_err();
+
+        let snapshot = snapshotter.snapshot().into_vec();
+        let requests = |worker, outcome| {
+            recorded(
+                &snapshot,
+                "bt_rpc_requests_total",
+                &[
+                    ("worker", worker),
+                    ("method", "chain_getBlockHash"),
+                    ("outcome", outcome),
+                ],
+            )
+        };
+        assert_eq!(requests("prices", "retry"), Some(&DebugValue::Counter(8)));
+        assert_eq!(requests("prices", "ok"), Some(&DebugValue::Counter(1)));
+        assert_eq!(requests("head", "timeout"), Some(&DebugValue::Counter(8)));
+        assert_eq!(
+            recorded(&snapshot, "bt_rpc_disconnects_total", &[]),
+            Some(&DebugValue::Counter(8))
+        );
+        let Some(DebugValue::Histogram(took)) = recorded(
+            &snapshot,
+            "bt_rpc_request_seconds",
+            &[("worker", "head"), ("method", "chain_getBlockHash")],
+        ) else {
+            panic!("no call time was recorded for head");
+        };
+        assert!(took.iter().all(|took| took.0 == 90.0), "{took:?}");
+        for worker in ["prices", "head"] {
+            assert_eq!(
+                recorded(&snapshot, "bt_rpc_in_flight", &[("worker", worker)]),
+                Some(&DebugValue::Gauge(0.0.into())),
+                "{worker}"
+            );
+        }
     }
 }

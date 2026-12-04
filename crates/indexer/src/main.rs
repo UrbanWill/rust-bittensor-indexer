@@ -10,10 +10,11 @@ mod validators;
 use bt_chain::{BlockSource, Chain, Decodes, Item, RpcLimits, declares};
 use bt_domain::{BlockNumber, BlockRef, Mode};
 use bt_ingest::{
-    BatchSettings, DEFAULT_CHANNEL_CAPACITY, DEFAULT_CONCURRENCY, DEFAULT_SHUTDOWN_TIMEOUT,
+    BatchSettings, DEFAULT_CHANNEL_CAPACITY, DEFAULT_CONCURRENCY, DEFAULT_SHUTDOWN_TIMEOUT, Job,
     PricesJob, ReadPlan, RunnerDeps, Supervisor, learn_specs, load_specs, next_block,
 };
 use bt_store::{PoolSettings, Store};
+use bt_telemetry::TelemetryConfig;
 use clap::{Parser, Subcommand};
 use std::io;
 use std::process::ExitCode;
@@ -179,6 +180,7 @@ async fn block_at<S: BlockSource>(
 }
 
 async fn ingest(url: &str, database_url: &str) -> anyhow::Result<()> {
+    let _telemetry = bt_telemetry::init(&TelemetryConfig::default())?;
     let store = Store::connect(database_url, PoolSettings::ingest()).await?;
     store.check_version().await?;
     let (table, runtimes) = load_specs(&store).await?;
@@ -190,11 +192,13 @@ async fn ingest(url: &str, database_url: &str) -> anyhow::Result<()> {
         .await?
         .with_specs(Arc::clone(&table));
     let chain = Chain::new(source, limits, token.clone()).with_runtimes(runtimes);
-    let chain = Arc::new(chain);
+    // The calls before the jobs start follow the head and learn its specs, as the tracker does.
+    let tracker = Arc::new(chain.for_worker("head"));
+    let prices = Arc::new(chain.for_worker(PricesJob::NAME));
 
-    let head = chain.finalized_head().await?.number;
+    let head = tracker.finalized_head().await?.number;
     let next = next_block::<PricesJob>(&store, Mode::Live, head).await?;
-    learn_specs(&chain, &store, &table, next..=head).await?;
+    learn_specs(&tracker, &store, &table, next..=head).await?;
     let plan = ReadPlan {
         next,
         until: None,
@@ -203,8 +207,12 @@ async fn ingest(url: &str, database_url: &str) -> anyhow::Result<()> {
 
     let mut supervisor = Supervisor::new(token.clone());
     let (tx, head) = watch::channel(None);
-    supervisor.spawn_head(Arc::clone(&chain), store.clone(), table, tx);
-    let deps = RunnerDeps { chain, store, head };
+    supervisor.spawn_head(tracker, store.clone(), table, tx);
+    let deps = RunnerDeps {
+        chain: prices,
+        store,
+        head,
+    };
     supervisor.spawn_job(
         PricesJob,
         deps,
@@ -219,9 +227,11 @@ async fn ingest(url: &str, database_url: &str) -> anyhow::Result<()> {
     tokio::select! {
         ended = &mut running => ended?,
         signalled = shutdown_signal() => {
+            tracing::info!("stopping on a signal");
             token.cancel();
             running.await?;
             signalled?;
+            tracing::info!("stopped");
         }
     }
 

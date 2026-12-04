@@ -3,15 +3,18 @@
 
 use crate::{Job, RunnerError, ToWriter};
 use bt_chain::{RetryPolicy, retry_with_backoff};
-use bt_domain::{BlockNumber, Disposition, HasDisposition, Head};
+use bt_domain::{
+    BlockNumber, Checkpoint, Disposition, HasDisposition, Head, Mode, Schedule, progress,
+};
 use bt_store::{CheckpointUpdate, Store, StoreError, commit_checkpoint};
 use std::mem;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::sync::{mpsc, watch};
 use tokio::time::{self, Instant};
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument;
 
 /// When the writer commits: once a batch holds `blocks` blocks, or `max_wait` after its first
 /// block arrived, whichever comes first.
@@ -139,6 +142,9 @@ async fn next_event<R>(
 ///
 /// A channel that closes before `End` is `RunnerError::UpstreamClosed`, after every block that
 /// arrived is committed, so a run never ends as a success with part of its range missing.
+///
+/// Each commit runs in an `info` span `batch`, logs one `info` line with the job's progress, and
+/// moves the job's progress metrics on from its checkpoint row, which must exist.
 pub async fn write_stage<J: Job>(
     job: Arc<J>,
     store: Store,
@@ -148,6 +154,8 @@ pub async fn write_stage<J: Job>(
     retry: RetryPolicy,
     token: CancellationToken,
 ) -> Result<(), RunnerError> {
+    let schedule = job.schedule();
+    let mut cp = store.checkpoint(J::NAME).await?;
     let mut held = Batch::default();
     loop {
         let ended = match next_event(&mut rx, held.deadline, &token).await {
@@ -161,9 +169,22 @@ pub async fn write_stage<J: Job>(
             Event::End | Event::Cancelled => Some(Ok(())),
             Event::Closed => Some(Err(RunnerError::UpstreamClosed)),
         };
-        if let Some((_first, last, rows)) = held.take() {
-            match commit_batch(&*job, &store, last, &rows, &head, &retry, &token).await? {
-                Committed::Done => {}
+        if let Some((first, last, rows)) = held.take() {
+            // With no head on the channel, the newest block known to be finalized is `last`.
+            let target_block = head.borrow().map_or(last, |head| head.number);
+            let span = tracing::info_span!(
+                "batch",
+                worker = J::NAME,
+                from = first.get(),
+                to = last.get()
+            );
+            let committed = commit_batch(&*job, &store, last, target_block, &rows, &retry, &token)
+                .instrument(span)
+                .await?;
+            match committed {
+                Committed::Done => {
+                    report_commit(J::NAME, &mut cp, schedule, first, last, target_block);
+                }
                 Committed::Stopped => return Ok(()),
             }
         }
@@ -183,8 +204,8 @@ enum Committed {
 }
 
 /// Writes `batch` and moves the checkpoint to `last`, the batch's last block, in one
-/// transaction, with the newest head on `head` as the checkpoint's target. An empty batch
-/// begins no transaction.
+/// transaction, with `target_block` as the checkpoint's target. An empty batch begins no
+/// transaction. Each attempt runs in an `info` span `write_batch`.
 ///
 /// An attempt that fails with a retryable error is made again as `retry` says, in a new
 /// transaction. A retryable error after `token` was cancelled is `Committed::Stopped`, because
@@ -194,8 +215,8 @@ async fn commit_batch<J: Job>(
     job: &J,
     store: &Store,
     last: BlockNumber,
+    target_block: BlockNumber,
     batch: &[J::Rows],
-    head: &watch::Receiver<Option<Head>>,
     retry: &RetryPolicy,
     token: &CancellationToken,
 ) -> Result<Committed, RunnerError> {
@@ -206,8 +227,6 @@ async fn commit_batch<J: Job>(
     let attempt = || async {
         let mut tx = store.begin().await?;
         job.write(&mut tx, batch).await?;
-        // With no head on the channel, the newest block known to be finalized is `last`.
-        let target_block = head.borrow().map_or(last, |head| head.number);
         let cp = CheckpointUpdate {
             worker: J::NAME,
             last_block: last,
@@ -218,13 +237,68 @@ async fn commit_batch<J: Job>(
         commit_checkpoint(&mut tx, cp).await?;
         tx.commit().await.map_err(StoreError::from)
     };
-    match retry_with_backoff(retry, token, attempt).await {
+    let traced = || attempt().instrument(tracing::info_span!("write_batch", blocks = batch.len()));
+    match retry_with_backoff(retry, token, traced).await {
         Ok(()) => Ok(Committed::Done),
         Err(err) if err.disposition() == Disposition::Retry && token.is_cancelled() => {
             Ok(Committed::Stopped)
         }
         Err(err) => Err(err.into()),
     }
+}
+
+/// Sets the progress metrics that a job's checkpoint row gives before its first commit. The age
+/// of the last commit counts from the row's `updated_at`, so a crash loop does not reset it.
+pub(crate) fn report_start(worker: &'static str, cp: &Checkpoint) {
+    metrics::gauge!("bt_start_block", "worker" => worker).set(cp.start_block.get());
+    metrics::gauge!("bt_checkpoint_block", "worker" => worker).set(cp.last_block.get());
+    for mode in [Mode::Backfill, Mode::Live] {
+        let current = if mode == cp.mode { 1.0 } else { 0.0 };
+        metrics::gauge!("bt_worker_mode", "worker" => worker, "mode" => mode.as_str()).set(current);
+    }
+    let updated_at = cp.updated_at.0.timestamp_micros() as f64 / 1e6;
+    metrics::gauge!("bt_last_commit_timestamp_seconds", "worker" => worker).set(updated_at);
+}
+
+/// Moves `cp` to the commit of `first..=last` with `target_block` as its target, as the database
+/// row moved, logs the commit line, and sets the progress metrics. The lag and the ETA come from
+/// `progress`, as in `bt-indexer status` (D20).
+fn report_commit(
+    worker: &'static str,
+    cp: &mut Checkpoint,
+    schedule: Schedule,
+    first: BlockNumber,
+    last: BlockNumber,
+    target_block: BlockNumber,
+) {
+    // The row never moves back, so a commit at or below it advances nothing.
+    let advanced = last.get().saturating_sub(cp.last_block.get());
+    cp.last_block = cp.last_block.max(last);
+    cp.target_block = target_block;
+    let p = progress(cp, schedule, target_block);
+    let eta = p
+        .eta_secs()
+        .map(|secs| format!("{secs}s"))
+        .unwrap_or_default();
+    tracing::info!(
+        worker = %worker,
+        mode = %cp.mode,
+        from = first.get(),
+        to = last.get(),
+        head = target_block.get(),
+        lag = p.lag,
+        rate = %format_args!("{:.1}/s", cp.blocks_per_sec),
+        eta = %eta,
+    );
+
+    metrics::gauge!("bt_checkpoint_block", "worker" => worker).set(cp.last_block.get());
+    metrics::gauge!("bt_lag_blocks", "worker" => worker).set(p.lag);
+    metrics::counter!("bt_blocks_processed_total", "worker" => worker)
+        .increment(u64::from(advanced));
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
+    metrics::gauge!("bt_last_commit_timestamp_seconds", "worker" => worker).set(now);
 }
 
 #[cfg(test)]

@@ -101,7 +101,7 @@ impl Supervisor {
     /// the other tasks have stopped. A panic is `RunnerError::TaskPanicked`.
     ///
     /// From the cancel on, the tasks have `shutdown_timeout` to stop. `run` then aborts the ones
-    /// still running and says how many on stderr. An abort is not an error, because writes are
+    /// still running and logs how many as a warning. An abort is not an error, because writes are
     /// idempotent and the next run reads the same blocks again.
     pub async fn run(mut self, shutdown_timeout: Duration) -> Result<(), RunnerError> {
         let mut failed = loop {
@@ -128,9 +128,10 @@ impl Supervisor {
             let aborted = self.tasks.len();
             self.tasks.abort_all();
             while self.tasks.join_next().await.is_some() {}
-            // Step 30 logs this through `tracing`.
-            eprintln!(
-                "warning: aborted {aborted} tasks that did not stop within {shutdown_timeout:?}"
+            tracing::warn!(
+                aborted,
+                ?shutdown_timeout,
+                "aborted the tasks that did not stop in time"
             );
         }
 

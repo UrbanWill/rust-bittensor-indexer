@@ -62,6 +62,7 @@ async fn poll_head<S: BlockSource>(
     store.upsert_chain_head(&head).await?;
     // `send` returns an error when no receiver is alive. The head must still be published.
     tx.send_replace(Some(head));
+    metrics::gauge!("bt_chain_finalized_block").set(head.number.get());
 
     Ok(())
 }

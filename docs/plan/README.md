@@ -146,10 +146,14 @@ Each step that first needs a crate says so with a line that links here. Add the 
 | `tokio-util` | `=0.7.20` | `rt` | `bt-ingest`, then `bt-indexer` (28), `bt-chain` (29), and `bt-api` (43) | 26 |
 | `rand` | `0.9.5` | none | `bt-chain` | 29 |
 | `tracing` | `0.1.44` | none | `bt-telemetry` and every crate with a span | 30 |
-| `tracing-subscriber` | choose at that step (0.3.23 already resolves through another crate) | `json` for `telemetry.log_format` | `bt-telemetry` | 30 |
-| `opentelemetry`, `opentelemetry-otlp`, `tracing-opentelemetry` | choose at that step | choose at that step | `bt-telemetry` | 30 |
+| `tracing-subscriber` | `0.3.23` | default, `env-filter` for `RUST_LOG`, `json` for `telemetry.log_format` | `bt-telemetry` | 30 |
+| `opentelemetry` | `0.33.1` | `default-features = false`, `trace` | `bt-telemetry` | 30 |
+| `opentelemetry_sdk` | `0.33.1` | `default-features = false`, `trace` | `bt-telemetry` | 30 |
+| `opentelemetry-otlp` | `0.33.1` | `default-features = false`, `trace`, `grpc-tonic`. Its tonic 0.14 is the one `testcontainers` already pulls in | `bt-telemetry` | 30 |
+| `tracing-opentelemetry` | `0.34.0` | `default-features = false` | `bt-telemetry` | 30 |
 | `metrics` | `=0.24.6` | none | `bt-telemetry`, `bt-chain`, `bt-ingest`, `bt-api` | 30 |
-| `metrics-exporter-prometheus` | `=0.18.3` | `default-features = false`, plus its HTTP listener feature for its own port | `bt-telemetry` | 30 |
+| `metrics-exporter-prometheus` | `=0.18.3` | `default-features = false`, `http-listener` for its own port | `bt-telemetry` | 30 |
+| `metrics-util` | `0.20.4` | `default-features = false`, `debugging` for a recorder local to a test | `bt-chain` dev, `bt-ingest` dev | 30 |
 | `axum` | `=0.8.9` | `macros`, for `#[axum::debug_handler]` | `bt-api` | 31 |
 | `tower` | `=0.5.3` | `limit`, `load-shed`, `timeout`, `util` | `bt-api` (`util` for `oneshot` in step 31's test) | 31 |
 | `figment` | `0.10.19` | `toml`, `env`; dev `test` for `Jail` | `bt-indexer` | 32 |

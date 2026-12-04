@@ -9,6 +9,7 @@ use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
+use tracing::{Instrument, Span, field};
 
 /// The blocks a read stage reads.
 #[derive(Clone, Copy, Debug)]
@@ -22,16 +23,25 @@ pub struct ReadPlan {
 }
 
 /// Reads block `n` on a task of its own, so the read runs to its end even while nothing polls
-/// the handle. Dropping the handle aborts the read.
+/// the handle. Dropping the handle aborts the read. The read runs in a `debug` span `read` with
+/// the job, the block, and the spec of the block's state.
 pub fn spawn_read<J: Job, S: BlockSource>(
     job: Arc<J>,
     chain: Arc<Chain<S>>,
     n: BlockNumber,
 ) -> AbortOnDropHandle<Result<J::Rows, ChainError>> {
-    AbortOnDropHandle::new(tokio::spawn(async move {
+    let span = tracing::debug_span!(
+        "read",
+        worker = J::NAME,
+        block = n.get(),
+        spec = field::Empty
+    );
+    let read = async move {
         let at = chain.block_ref(n).await?;
+        Span::current().record("spec", at.spec.state.0);
         job.read(&chain, at).await
-    }))
+    };
+    AbortOnDropHandle::new(tokio::spawn(read.instrument(span)))
 }
 
 /// Reads each block that `job` schedules from `plan.next` on, `plan.concurrency` at once, never

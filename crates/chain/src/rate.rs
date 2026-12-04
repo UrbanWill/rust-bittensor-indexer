@@ -5,7 +5,7 @@ use crate::RetryPolicy;
 use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
-use tokio::sync::Semaphore;
+use tokio::sync::{AcquireError, Semaphore, SemaphorePermit};
 use tokio::time::{self, Instant};
 
 /// The most tokens a bucket holds. With one, no two calls start closer than `1 / per_second`.
@@ -81,6 +81,26 @@ pub struct RpcLimits {
     pub timeout: Duration,
     /// How a call that failed with a retryable error is made again.
     pub retry: RetryPolicy,
+}
+
+impl RpcLimits {
+    /// Waits for a permit and then for a rate token, and records the whole wait in
+    /// `bt_rpc_permit_wait_seconds` under `worker`. The call holds the permit it returns.
+    ///
+    /// The permit comes before the token, so a call that waits for a permit holds no token to
+    /// start with later, in a burst past the cap (D23).
+    pub(crate) async fn admit(
+        &self,
+        worker: &'static str,
+    ) -> Result<SemaphorePermit<'_>, AcquireError> {
+        let asked = Instant::now();
+        let permit = self.permits.acquire().await?;
+        self.rate.take().await;
+        metrics::histogram!("bt_rpc_permit_wait_seconds", "worker" => worker)
+            .record(asked.elapsed());
+
+        Ok(permit)
+    }
 }
 
 impl Default for RpcLimits {

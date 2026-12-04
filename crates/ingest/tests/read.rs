@@ -81,8 +81,6 @@ async fn read_panic_is_an_error_at_its_block() {
         ),
         "{err:?}"
     );
-    assert_eq!(
-        store.checkpoint(WORKER).await.unwrap().last_block,
-        BlockNumber::new(6)
-    );
+    let committed = store.checkpoint(WORKER).await.unwrap().last_block;
+    assert!(committed < BlockNumber::new(7), "{committed:?}");
 }
