@@ -3,22 +3,47 @@
 mod support;
 
 use bt_chain::{Chain, ChainError, FixtureSource};
-use bt_domain::{BlockNumber, Mode, Schedule};
+use bt_domain::{BlockNumber, Head, Mode, Schedule};
 use bt_ingest::{
-    BatchSettings, ReadPlan, RunnerError, ToWriter, next_block, run_job, run_range, write_stage,
+    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, ReadPlan, RunnerDeps, RunnerError, Supervisor,
+    ToWriter, next_block, run_range, write_stage,
 };
-use bt_store::StoreError;
+use bt_store::{Store, StoreError};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
-use support::{Recorder, WORKER, block_ts, blocks};
+use std::time::Duration;
+use support::{Recorder, WORKER, block_ts, blocks, within};
 use tokio::sync::{mpsc, watch};
+use tokio::time;
+use tokio_util::sync::CancellationToken;
 
 const CONCURRENCY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const CAPACITY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
+/// A job has stopped reading once it ends no read for this long.
+const QUIET: Duration = Duration::from_millis(200);
 
 fn chain(numbers: RangeInclusive<u32>) -> Chain<FixtureSource> {
     Chain::new(FixtureSource::synthetic(blocks(numbers)))
+}
+
+/// Starts `job` alone, committing each block as it arrives, under a supervisor that nothing
+/// cancels from outside.
+fn supervise(
+    job: Recorder,
+    chain: Chain<FixtureSource>,
+    store: &Store,
+    head: watch::Receiver<Option<Head>>,
+    plan: ReadPlan,
+) -> Supervisor {
+    let mut supervisor = Supervisor::new(CancellationToken::new());
+    let deps = RunnerDeps {
+        chain: Arc::new(chain),
+        store: store.clone(),
+        head,
+    };
+    supervisor.spawn_job(job, deps, plan, BatchSettings::LIVE, CAPACITY);
+    supervisor
 }
 
 #[tokio::test]
@@ -35,16 +60,7 @@ async fn the_first_run_starts_at_the_head_and_follows_it() {
         until: Some(BlockNumber::new(103)),
         concurrency: CONCURRENCY,
     };
-    let chain = Arc::new(chain(100..=103));
-    let run = tokio::spawn(run_job(
-        job,
-        chain,
-        store.clone(),
-        head,
-        plan,
-        BatchSettings::LIVE,
-        CAPACITY,
-    ));
+    let supervisor = supervise(job, chain(100..=103), &store, head, plan);
 
     let at_the_first_head = reads
         .wait_for(|reads| !reads.is_empty())
@@ -52,7 +68,7 @@ async fn the_first_run_starts_at_the_head_and_follows_it() {
         .unwrap()
         .clone();
     heads.send_replace(support::head(103));
-    run.await.unwrap().unwrap();
+    supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT).await.unwrap();
 
     assert_eq!(at_the_first_head, [100]);
     assert_eq!(*reads.borrow(), [100, 101, 102, 103]);
@@ -168,17 +184,10 @@ async fn a_head_the_receiver_has_already_seen_still_starts_the_job() {
     };
     let job = Recorder::new(Schedule::EveryBlock);
 
-    run_job(
-        job,
-        Arc::new(chain(100..=100)),
-        store.clone(),
-        head,
-        plan,
-        BatchSettings::LIVE,
-        CAPACITY,
-    )
-    .await
-    .unwrap();
+    supervise(job, chain(100..=100), &store, head, plan)
+        .run(DEFAULT_SHUTDOWN_TIMEOUT)
+        .await
+        .unwrap();
 
     assert_eq!(
         store.checkpoint(WORKER).await.unwrap().last_block,
@@ -201,17 +210,10 @@ async fn a_run_with_no_end_fails_once_the_head_sender_is_gone() {
     };
     let job = Recorder::new(Schedule::EveryBlock);
 
-    let err = run_job(
-        job,
-        Arc::new(chain(100..=102)),
-        store.clone(),
-        head,
-        plan,
-        BatchSettings::LIVE,
-        CAPACITY,
-    )
-    .await
-    .unwrap_err();
+    let err = supervise(job, chain(100..=102), &store, head, plan)
+        .run(DEFAULT_SHUTDOWN_TIMEOUT)
+        .await
+        .unwrap_err();
 
     assert!(matches!(err, RunnerError::UpstreamClosed), "{err:?}");
     assert_eq!(
@@ -234,7 +236,8 @@ async fn the_writer_takes_the_block_from_the_message_and_its_time_from_the_rows(
         .unwrap();
     tx.send(ToWriter::End).await.unwrap();
 
-    write_stage(job, store.clone(), rx, BatchSettings::LIVE)
+    let token = CancellationToken::new();
+    write_stage(job, store.clone(), rx, BatchSettings::LIVE, token)
         .await
         .unwrap();
 
@@ -256,7 +259,8 @@ async fn a_channel_that_closes_before_end_is_an_error_after_its_rows_are_committ
     }
     drop(tx);
 
-    let err = write_stage(job, store.clone(), rx, BatchSettings::BACKFILL)
+    let token = CancellationToken::new();
+    let err = write_stage(job, store.clone(), rx, BatchSettings::BACKFILL, token)
         .await
         .unwrap_err();
 
@@ -265,4 +269,45 @@ async fn a_channel_that_closes_before_end_is_an_error_after_its_rows_are_committ
         store.checkpoint(WORKER).await.unwrap().last_block,
         BlockNumber::new(3)
     );
+}
+
+#[tokio::test]
+async fn a_stalled_writer_stops_the_reads_at_the_batch_the_channel_and_the_concurrency() {
+    let store = support::test_db().await;
+    let batch = BatchSettings {
+        blocks: NonZeroUsize::new(3).unwrap(),
+        max_wait: Duration::from_secs(3600),
+    };
+    let bound = batch.blocks.get() + CAPACITY.get() + CONCURRENCY.get();
+    let first = BlockNumber::new(1);
+    let job = Recorder {
+        stall_at: Some(first),
+        ..Recorder::new(Schedule::EveryBlock)
+    };
+    let mut reads = job.reads.subscribe();
+    let mut writes = job.writes.subscribe();
+    let chain = Arc::new(chain(1..=100));
+    let (_heads, head) = watch::channel(support::head(100));
+    let plan = ReadPlan {
+        next: next_block::<Recorder>(&store, Mode::Live, first)
+            .await
+            .unwrap(),
+        until: None,
+        concurrency: CONCURRENCY,
+    };
+    let mut supervisor = Supervisor::new(CancellationToken::new());
+    let deps = RunnerDeps {
+        chain: Arc::clone(&chain),
+        store: store.clone(),
+        head,
+    };
+    supervisor.spawn_job(job, deps, plan, batch, CAPACITY);
+
+    let stalled = within(writes.wait_for(|writes| !writes.is_empty()));
+    let stalled = stalled.await.unwrap().clone();
+    while let Ok(Ok(())) = time::timeout(QUIET, reads.changed()).await {}
+
+    assert_eq!(stalled, [1, 2, 3]);
+    assert_eq!(reads.borrow().len(), bound);
+    assert_eq!(chain.source().in_flight(), 0);
 }

@@ -14,7 +14,9 @@ use bt_store::{Store, StoreError};
 use chrono::{TimeZone, Utc};
 use sqlx::{PgTransaction, Row};
 use std::collections::BTreeMap;
+use std::future::{self, Future};
 use std::ops::RangeInclusive;
+use std::time::Duration;
 use tokio::sync::watch;
 
 /// The columns a correct rerun changes, left out of `dump_tables`.
@@ -86,6 +88,17 @@ pub async fn rewind(store: &Store, worker: &str, to: BlockNumber) {
     tx.commit().await.unwrap();
 }
 
+/// The longest a test waits for one step of a healthy run, which takes milliseconds.
+pub const LIMIT: Duration = Duration::from_secs(10);
+
+/// Runs `step`, and fails the test when it takes longer than `LIMIT`, so a step that hangs ends
+/// the test.
+pub async fn within<T>(step: impl Future<Output = T>) -> T {
+    tokio::time::timeout(LIMIT, step)
+        .await
+        .expect("the step took longer than a healthy run")
+}
+
 /// The worker name of `Recorder`.
 pub const WORKER: &str = "test";
 
@@ -116,8 +129,12 @@ pub struct Recorder {
     pub schedule: Schedule,
     /// The block whose write fails.
     pub fail_at: Option<BlockNumber>,
+    /// The block whose write never returns.
+    pub stall_at: Option<BlockNumber>,
     /// The blocks read so far, in the order their reads ended.
     pub reads: watch::Sender<Vec<u32>>,
+    /// The blocks `write` was given so far, in order.
+    pub writes: watch::Sender<Vec<u32>>,
 }
 
 impl Recorder {
@@ -125,7 +142,9 @@ impl Recorder {
         Self {
             schedule,
             fail_at: None,
+            stall_at: None,
             reads: watch::Sender::new(Vec::new()),
+            writes: watch::Sender::new(Vec::new()),
         }
     }
 }
@@ -164,6 +183,11 @@ impl Job for Recorder {
         _: &mut PgTransaction<'_>,
         batch: &[BlockNumber],
     ) -> Result<(), StoreError> {
+        self.writes
+            .send_modify(|writes| writes.extend(batch.iter().map(|n| n.get())));
+        if batch.iter().any(|&n| Some(n) == self.stall_at) {
+            return future::pending().await;
+        }
         match batch.iter().find(|&&n| Some(n) == self.fail_at) {
             Some(n) => Err(StoreError::Overflow {
                 column: "test",

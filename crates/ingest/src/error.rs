@@ -30,4 +30,7 @@ pub enum RunnerError {
         #[source]
         source: JoinError,
     },
+    /// A task of the supervisor panicked.
+    #[error("a task panicked")]
+    TaskPanicked(#[source] JoinError),
 }

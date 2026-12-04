@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::{self, Instant};
+use tokio_util::sync::CancellationToken;
 
 /// When the writer commits: once a batch holds `blocks` blocks, or `max_wait` after its first
 /// block arrived, whichever comes first.
@@ -84,6 +85,8 @@ impl<R> Batch<R> {
 
 /// What the writer waits for.
 enum Event<R> {
+    /// The run is stopping.
+    Cancelled,
     /// The batch's deadline passed.
     Deadline,
     /// A block's rows arrived.
@@ -94,16 +97,19 @@ enum Event<R> {
     Closed,
 }
 
-/// Waits for the next message on `rx` or for `deadline`, whichever comes first. With no
-/// deadline it waits for a message only.
+/// Waits for `token` to be cancelled, for `deadline`, or for the next message on `rx`, whichever
+/// comes first. With no deadline it waits for the other two only.
 async fn next_event<R>(
     rx: &mut mpsc::Receiver<ToWriter<R>>,
     deadline: Option<Instant>,
+    token: &CancellationToken,
 ) -> Event<R> {
     tokio::select! {
-        // The deadline goes first, so a channel that always holds a message cannot hold off a
+        // The cancel goes first, so a shutdown never waits for a channel to drain. The deadline
+        // goes before the channel, so a channel that always holds a message cannot hold off a
         // commit.
         biased;
+        () = token.cancelled() => Event::Cancelled,
         // `select!` evaluates a disabled branch's expression too, so it must not unwrap.
         () = time::sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
             Event::Deadline
@@ -117,8 +123,12 @@ async fn next_event<R>(
 }
 
 /// Commits the blocks that arrive on `rx` in batches that `settings` bounds, in the order they
-/// arrive, until `ToWriter::End`. Each batch commits its rows and the job's checkpoint in one
-/// transaction.
+/// arrive, until `ToWriter::End` or until `token` is cancelled. Each batch commits its rows and
+/// the job's checkpoint in one transaction.
+///
+/// On a cancel it commits the blocks it holds and returns `Ok`. The blocks still on `rx` are
+/// dropped, and the next run reads them again. A commit that has begun always runs to its end,
+/// because `token` wakes the writer only while it waits.
 ///
 /// A channel that closes before `End` is `RunnerError::UpstreamClosed`, after every block that
 /// arrived is committed, so a run never ends as a success with part of its range missing.
@@ -127,10 +137,11 @@ pub async fn write_stage<J: Job>(
     store: Store,
     mut rx: mpsc::Receiver<ToWriter<J::Rows>>,
     settings: BatchSettings,
+    token: CancellationToken,
 ) -> Result<(), RunnerError> {
     let mut batch = Batch::default();
     loop {
-        let ended = match next_event(&mut rx, batch.deadline).await {
+        let ended = match next_event(&mut rx, batch.deadline, &token).await {
             Event::Rows(n, rows) => {
                 if !batch.push(n, rows, &settings) {
                     continue;
@@ -138,7 +149,7 @@ pub async fn write_stage<J: Job>(
                 None
             }
             Event::Deadline => None,
-            Event::End => Some(Ok(())),
+            Event::End | Event::Cancelled => Some(Ok(())),
             Event::Closed => Some(Err(RunnerError::UpstreamClosed)),
         };
         if let Some((_first, last, rows)) = batch.take() {
@@ -207,23 +218,24 @@ mod tests {
     async fn batch_flushes_at_deadline() {
         let s = BatchSettings::BACKFILL;
         let (tx, mut rx) = mpsc::channel(4);
+        let token = CancellationToken::new();
         let mut batch = Batch::default();
         let start = Instant::now();
 
         tx.send(ToWriter::Rows(block(1), 1)).await.unwrap();
-        let Event::Rows(n, rows) = next_event(&mut rx, batch.deadline).await else {
+        let Event::Rows(n, rows) = next_event(&mut rx, batch.deadline, &token).await else {
             panic!("block 1 did not arrive");
         };
         assert!(!batch.push(n, rows, &s));
         time::sleep(Duration::from_secs(3)).await;
         tx.send(ToWriter::Rows(block(2), 2)).await.unwrap();
-        let Event::Rows(n, rows) = next_event(&mut rx, batch.deadline).await else {
+        let Event::Rows(n, rows) = next_event(&mut rx, batch.deadline, &token).await else {
             panic!("block 2 did not arrive");
         };
         assert!(!batch.push(n, rows, &s));
 
         assert!(matches!(
-            next_event(&mut rx, batch.deadline).await,
+            next_event(&mut rx, batch.deadline, &token).await,
             Event::Deadline
         ));
         assert_eq!(start.elapsed(), Duration::from_secs(5));
@@ -237,16 +249,20 @@ mod tests {
         for n in 1..=100 {
             tx.try_send(ToWriter::Rows(block(n), n)).unwrap();
         }
+        let token = CancellationToken::new();
         let mut batch = Batch::default();
 
         for n in 1..=100 {
-            let Event::Rows(at, rows) = next_event(&mut rx, batch.deadline).await else {
+            let Event::Rows(at, rows) = next_event(&mut rx, batch.deadline, &token).await else {
                 panic!("block {n} did not arrive");
             };
             assert!(!batch.push(at, rows, &s));
             time::advance(s.max_wait).await;
             assert!(
-                matches!(next_event(&mut rx, batch.deadline).await, Event::Deadline),
+                matches!(
+                    next_event(&mut rx, batch.deadline, &token).await,
+                    Event::Deadline
+                ),
                 "block {n} waited past its deadline while the channel held more blocks"
             );
             assert_eq!(batch.take(), Some((block(n), block(n), vec![n])));
@@ -256,6 +272,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn batch_never_commits_empty() {
         let (tx, mut rx) = mpsc::channel::<ToWriter<u32>>(4);
+        let token = CancellationToken::new();
         let mut batch = Batch::default();
 
         assert_eq!(batch.take(), None);
@@ -265,9 +282,28 @@ mod tests {
 
         let idle = time::timeout(
             Duration::from_secs(3600),
-            next_event(&mut rx, batch.deadline),
+            next_event(&mut rx, batch.deadline, &token),
         );
         assert!(idle.await.is_err(), "an empty batch has a deadline");
         drop(tx);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancel_beats_a_due_deadline_and_a_waiting_block() {
+        let s = BatchSettings::BACKFILL;
+        let (tx, mut rx) = mpsc::channel(4);
+        let token = CancellationToken::new();
+        let mut batch = Batch::default();
+        assert!(!batch.push(block(1), 1, &s));
+        tx.try_send(ToWriter::Rows(block(2), 2)).unwrap();
+        time::advance(s.max_wait).await;
+
+        token.cancel();
+
+        assert!(matches!(
+            next_event(&mut rx, batch.deadline, &token).await,
+            Event::Cancelled
+        ));
+        assert_eq!(batch.take(), Some((block(1), block(1), vec![1])));
     }
 }

@@ -143,7 +143,7 @@ Each step that first needs a crate says so with a line that links here. Add the 
 | `scale-info` | `=2.11.6` | none | `bt-chain` dev, for the edited metadata of step 16, then `bt-chain` (22), to resolve types in `metadata diff` | 16 |
 | `scale-decode` | `0.16.2` | `derive` | `bt-domain`, `bt-chain` | 17 |
 | `futures` | `0.3.31` | none | `bt-ingest`, `bt-chain` | 26 |
-| `tokio-util` | `=0.7.20` | `rt` | `bt-ingest`, then `bt-chain` (29) and `bt-api` (43) | 26 |
+| `tokio-util` | `=0.7.20` | `rt` | `bt-ingest`, then `bt-indexer` (28), `bt-chain` (29), and `bt-api` (43) | 26 |
 | `rand` | `0.9.5` | none | `bt-chain` | 29 |
 | `tracing` | `0.1.44` | none | `bt-telemetry` and every crate with a span | 30 |
 | `tracing-subscriber` | choose at that step (0.3.23 already resolves through another crate) | `json` for `telemetry.log_format` | `bt-telemetry` | 30 |

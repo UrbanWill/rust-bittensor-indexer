@@ -1,13 +1,15 @@
-//! Running one job: where its reads start, and its two stages side by side.
+//! Running one job: where its reads start, and a run over a range with an end.
 
-use crate::{BatchSettings, Job, ReadPlan, RunnerError, read_stage, write_stage};
+use crate::{
+    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, Job, ReadPlan, RunnerDeps, RunnerError, Supervisor,
+};
 use bt_chain::{BlockSource, Chain};
 use bt_domain::{BlockNumber, Head, Mode, Timestamp};
 use bt_store::{Store, StoreError};
 use std::num::NonZeroUsize;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 /// The default number of blocks a job reads at once, `ingest.backfill.concurrency`. Step 33 adds
@@ -33,37 +35,6 @@ pub async fn next_block<J: Job>(
     Ok(last.next().unwrap_or(last))
 }
 
-/// Runs `job`'s read stage and its writer, with `channel_capacity` blocks between them and the
-/// writer's commits bounded by `batch`, and returns once the writer has committed the last block
-/// of `plan` or a stage has failed. A plan with no `until` runs until the caller drops the future.
-pub async fn run_job<J: Job, S: BlockSource>(
-    job: J,
-    chain: Arc<Chain<S>>,
-    store: Store,
-    head: watch::Receiver<Option<Head>>,
-    plan: ReadPlan,
-    batch: BatchSettings,
-    channel_capacity: NonZeroUsize,
-) -> Result<(), RunnerError> {
-    let job = Arc::new(job);
-    let (tx, rx) = mpsc::channel(channel_capacity.get());
-    let token = CancellationToken::new();
-    let reading = read_stage(Arc::clone(&job), chain, head, plan, tx, token);
-    let writing = write_stage(job, store, rx, batch);
-    tokio::pin!(writing);
-
-    let read = tokio::select! {
-        read = reading => read,
-        // The writer ends first only when it fails. Returning drops the read stage, which
-        // aborts its reads.
-        wrote = &mut writing => return wrote,
-    };
-    // A read stage that failed dropped the channel with no `End`, so the writer commits what it
-    // was sent and returns `UpstreamClosed`. The read's error is the cause, and it is returned.
-    let wrote = writing.await;
-    read.and(wrote)
-}
-
 /// Indexes `job` at each block its schedule selects in `range`, in order, and returns once the
 /// last block is committed, in batches of the backfill settings. On its first run the job starts
 /// at the range's first block. A later run continues from the job's checkpoint.
@@ -86,15 +57,20 @@ pub async fn run_range<J: Job, S: BlockSource>(
         ts: Timestamp(Default::default()),
     };
     let (_, head) = watch::channel(Some(head));
-
-    run_job(
-        job,
-        Arc::new(chain),
-        store.clone(),
+    let deps = RunnerDeps {
+        chain: Arc::new(chain),
+        store: store.clone(),
         head,
+    };
+
+    // Nothing cancels this token from outside, so the run ends when the job does.
+    let mut supervisor = Supervisor::new(CancellationToken::new());
+    supervisor.spawn_job(
+        job,
+        deps,
         plan,
         BatchSettings::BACKFILL,
         DEFAULT_CHANNEL_CAPACITY,
-    )
-    .await
+    );
+    supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT).await
 }

@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use support::{WORKER, block_ts};
 use tokio::sync::{mpsc, watch};
+use tokio_util::sync::CancellationToken;
 
 /// A job that writes each block's number to `batch_rows`, and whose write fails after it wrote
 /// the batch that holds `fail_at`.
@@ -95,7 +96,8 @@ async fn batch_commits_rows_and_checkpoint_together() {
         max_wait: Duration::from_secs(3600),
     };
 
-    let err = write_stage(Arc::clone(&job), store.clone(), rx, settings)
+    let token = CancellationToken::new();
+    let err = write_stage(Arc::clone(&job), store.clone(), rx, settings, token)
         .await
         .unwrap_err();
 

@@ -13,6 +13,7 @@ bt-store.workspace = true
 chrono.workspace = true
 clap.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 
 [lints]
 workspace = true

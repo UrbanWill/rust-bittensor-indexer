@@ -6,12 +6,14 @@ mod job;
 mod jobs;
 mod read;
 mod runner;
+mod supervisor;
 mod writer;
 
 pub use error::RunnerError;
-pub use head::{learn_specs, load_specs, track_head};
+pub use head::{learn_specs, load_specs};
 pub use job::{Job, ToWriter};
 pub use jobs::PricesJob;
 pub use read::{ReadPlan, read_stage, spawn_read};
-pub use runner::{DEFAULT_CHANNEL_CAPACITY, DEFAULT_CONCURRENCY, next_block, run_job, run_range};
+pub use runner::{DEFAULT_CHANNEL_CAPACITY, DEFAULT_CONCURRENCY, next_block, run_range};
+pub use supervisor::{DEFAULT_SHUTDOWN_TIMEOUT, RunnerDeps, Supervisor};
 pub use writer::{BatchSettings, write_stage};

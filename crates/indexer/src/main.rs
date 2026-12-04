@@ -9,14 +9,18 @@ mod validators;
 use bt_chain::{BlockSource, Chain, Decodes, Item, SubxtSource, declares};
 use bt_domain::{BlockNumber, BlockRef, Mode};
 use bt_ingest::{
-    BatchSettings, DEFAULT_CHANNEL_CAPACITY, DEFAULT_CONCURRENCY, PricesJob, ReadPlan, learn_specs,
-    load_specs, next_block, run_job, track_head,
+    BatchSettings, DEFAULT_CHANNEL_CAPACITY, DEFAULT_CONCURRENCY, DEFAULT_SHUTDOWN_TIMEOUT,
+    PricesJob, ReadPlan, RunnerDeps, Supervisor, learn_specs, load_specs, next_block,
 };
 use bt_store::{PoolSettings, Store};
 use clap::{Parser, Subcommand};
+use std::io;
+use std::process::ExitCode;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
+use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 
 /// Indexes the Bittensor chain.
 #[derive(Parser)]
@@ -192,29 +196,56 @@ async fn ingest(url: &str, database_url: &str) -> anyhow::Result<()> {
         concurrency: DEFAULT_CONCURRENCY,
     };
 
-    let (tx, rx) = watch::channel(None);
-    let tracking = track_head(Arc::clone(&chain), store.clone(), table, tx);
-    let indexing = run_job(
+    let token = CancellationToken::new();
+    let mut supervisor = Supervisor::new(token.clone());
+    let (tx, head) = watch::channel(None);
+    supervisor.spawn_head(Arc::clone(&chain), store.clone(), table, tx);
+    let deps = RunnerDeps { chain, store, head };
+    supervisor.spawn_job(
         PricesJob,
-        chain,
-        store,
-        rx,
+        deps,
         plan,
         BatchSettings::LIVE,
         DEFAULT_CHANNEL_CAPACITY,
     );
+
+    let running = supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT);
+    tokio::pin!(running);
     tokio::select! {
-        tracked = tracking => tracked?,
-        indexed = indexing => indexed?,
-        interrupted = tokio::signal::ctrl_c() => interrupted?,
+        ended = &mut running => ended?,
+        signalled = shutdown_signal() => {
+            token.cancel();
+            running.await?;
+            signalled?;
+        }
     }
 
     Ok(())
 }
 
+/// Waits for SIGTERM or SIGINT.
+async fn shutdown_signal() -> io::Result<()> {
+    let mut terminated = signal(SignalKind::terminate())?;
+    tokio::select! {
+        _ = terminated.recv() => Ok(()),
+        interrupted = tokio::signal::ctrl_c() => interrupted,
+    }
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    match Cli::parse().cmd {
+async fn main() -> ExitCode {
+    match run(Cli::parse().cmd).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("Error: {err:?}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Runs one subcommand.
+async fn run(cmd: Cmd) -> anyhow::Result<()> {
+    match cmd {
         Cmd::Chain {
             cmd: ChainCmd::Spec { url, block },
         } => {
