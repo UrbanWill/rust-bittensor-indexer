@@ -57,7 +57,7 @@ pub async fn run_range<J: Job, S: BlockSource>(
         number: last,
         ts: Timestamp(Default::default()),
     };
-    let (_, head) = watch::channel(Some(head));
+    let (_heads, head) = watch::channel(Some(head));
     let deps = RunnerDeps {
         chain: Arc::new(chain.for_worker(J::NAME)),
         store: store.clone(),
