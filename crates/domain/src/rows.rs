@@ -1,6 +1,6 @@
 //! The rows each job reads from the chain.
 
-use crate::{BlockRef, EpochDividend, PricePoint, PriceSource, Timestamp};
+use crate::{BasketSnapshot, BlockRef, EpochDividend, PricePoint, PriceSource, Timestamp};
 
 /// The state every job records for a block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,4 +30,14 @@ pub struct Epochs {
     /// The nonzero dividends of every subnet that ran an epoch at the block, sorted by netuid and
     /// then hotkey. Empty when no subnet ran one.
     pub dividends: Vec<EpochDividend>,
+}
+
+/// The `baskets` job's rows for one block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Baskets {
+    /// The block and its timestamp.
+    pub state: BlockState,
+    /// One snapshot per validator with a basket, sorted by hotkey. Empty when the block's spec has
+    /// no basket runtime API.
+    pub baskets: Vec<BasketSnapshot>,
 }

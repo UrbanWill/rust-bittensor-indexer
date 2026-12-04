@@ -1,16 +1,18 @@
 //! Decodes recorded blocks offline, through `Chain<FixtureSource>`.
 
 use bt_chain::{
-    Chain, DecodeError, DecodeKind, Decodes, FixtureError, FixtureSource, StakeAdded, Subtensor,
-    VersionTable, stake_added_at,
+    Chain, DecodeError, DecodeKind, Decodes, FixtureError, FixtureSource, RuntimeCall, StakeAdded,
+    Subtensor, VersionTable, stake_added_at,
 };
-use bt_domain::{BlockNumber, Epochs, PriceSource, Prices, SpecAt, SpecVersion};
+use bt_domain::{Baskets, BlockNumber, Epochs, Hotkey, PriceSource, Prices, SpecAt, SpecVersion};
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 use subxt::config::Config;
 use subxt::ext::codec::{Decode, Encode};
+use subxt::ext::frame_decode::runtime_apis::decode_runtime_api_response;
 use subxt::ext::frame_metadata::{RuntimeMetadata, RuntimeMetadataPrefixed};
+use subxt::ext::scale_decode::{DecodeAsType, IntoVisitor};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -233,5 +235,88 @@ async fn epochs_post_261() -> TestResult {
     assert!(epochs.dividends.iter().all(|d| d.dividend != 0));
     assert!(epochs.dividends.iter().all(|d| d.stake_at_epoch.is_some()));
     insta::assert_debug_snapshot!(epochs);
+    Ok(())
+}
+
+/// Runs `Chain::baskets` at `block` over the repository's fixture `case`.
+async fn baskets(case: &str, block: u32) -> Result<Baskets, Box<dyn Error>> {
+    let chain = chain(&[case])?;
+    let at = chain.block_ref(BlockNumber::new(block)).await?;
+    Ok(chain.baskets(at).await?)
+}
+
+/// The shape of spec 441 to 459, which `Chain::baskets` has no field for.
+#[derive(DecodeAsType)]
+#[decode_as_type(crate_path = "subxt::ext::scale_decode")]
+struct BasketWithWeights {
+    hotkey: Hotkey,
+    nav_tao: u64,
+    shares: u64,
+    weights: Vec<(u16, u16)>,
+}
+
+/// Decodes the recorded `get_all_validator_baskets` result of `block` with the weights field.
+async fn recorded_baskets_with_weights(
+    case: &str,
+    block: u32,
+) -> Result<Vec<BasketWithWeights>, Box<dyn Error>> {
+    const API: &str = "BetaBasketRuntimeApi";
+    const METHOD: &str = "get_all_validator_baskets";
+    let chain = chain(&[case])?;
+    let at = chain.block_ref(BlockNumber::new(block)).await?;
+    let (_, md) = chain.metadata(at, Decodes::RuntimeApi).await?;
+    let call = RuntimeCall {
+        name: format!("{API}_{METHOD}"),
+        args: Vec::new(),
+    };
+    let bytes = chain.runtime_api(at, call).await?;
+    let mut cursor = &bytes[..];
+    let decoded = decode_runtime_api_response(
+        API,
+        METHOD,
+        &mut cursor,
+        &*md,
+        md.types(),
+        Vec::<BasketWithWeights>::into_visitor(),
+    )?;
+    assert!(cursor.is_empty());
+    Ok(decoded)
+}
+
+#[tokio::test]
+async fn baskets_with_weights() -> TestResult {
+    let baskets = baskets("baskets_with_weights", 9_088_596).await?;
+    let recorded = recorded_baskets_with_weights("baskets_with_weights", 9_088_596).await?;
+
+    let nonempty = recorded.iter().filter(|b| !b.weights.is_empty()).count();
+    assert_eq!(nonempty, 21);
+    let mut expected: Vec<_> = recorded
+        .iter()
+        .map(|b| (b.hotkey, b.nav_tao, b.shares))
+        .collect();
+    expected.sort_by_key(|&(hotkey, ..)| hotkey);
+    let skipped: Vec<_> = baskets
+        .baskets
+        .iter()
+        .map(|b| (b.hotkey, b.nav_tao.get(), b.shares))
+        .collect();
+    assert_eq!(skipped, expected);
+    assert!(baskets.baskets.iter().all(|b| b.rate_bits.is_some()));
+    insta::assert_debug_snapshot!(baskets);
+    Ok(())
+}
+
+#[tokio::test]
+async fn baskets_head() -> TestResult {
+    let baskets = baskets("baskets_head", 9_490_000).await?;
+    assert_eq!(baskets.baskets.len(), 191);
+    assert!(
+        baskets
+            .baskets
+            .windows(2)
+            .all(|w| w[0].hotkey < w[1].hotkey)
+    );
+    assert!(baskets.baskets.iter().all(|b| b.rate_bits.is_some()));
+    insta::assert_debug_snapshot!(baskets);
     Ok(())
 }

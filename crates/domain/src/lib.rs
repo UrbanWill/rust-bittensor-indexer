@@ -4,6 +4,7 @@
 
 mod account;
 mod amount;
+mod basket;
 mod block;
 mod disposition;
 mod epoch;
@@ -17,6 +18,7 @@ mod time;
 
 pub use account::{Coldkey, Hotkey};
 pub use amount::Rao;
+pub use basket::BasketSnapshot;
 pub use block::{BlockHash, BlockNumber, BlockNumberError, BlockRef, SpecAt, SpecVersion};
 pub use disposition::Disposition;
 pub use epoch::{EpochDividend, epoch_netuids};
@@ -24,6 +26,6 @@ pub use head::Head;
 pub use netuid::NetUid;
 pub use price::{PricePoint, PriceSource, storage_price};
 pub use progress::{Checkpoint, Mode, Progress, UnknownMode, progress};
-pub use rows::{BlockState, Epochs, Prices};
+pub use rows::{Baskets, BlockState, Epochs, Prices};
 pub use schedule::{History, PRICES, Schedule, newest_scheduled, schedule_of, schedules};
 pub use time::Timestamp;

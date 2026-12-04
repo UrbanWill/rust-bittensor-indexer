@@ -1,0 +1,1897 @@
+---
+source: crates/chain/tests/decode.rs
+expression: baskets
+---
+Baskets {
+    state: BlockState {
+        at: BlockRef {
+            number: BlockNumber(
+                9088596,
+            ),
+            hash: 0x80db796cd4731dd160bc408c3c9043d62db6d0ffe8798174b9f0c1833c4cd7f0,
+            spec: SpecAt {
+                executed_by: SpecVersion(
+                    459,
+                ),
+                state: SpecVersion(
+                    459,
+                ),
+            },
+        },
+        ts: Timestamp(
+            2026-09-17T16:33:36Z,
+        ),
+    },
+    baskets: [
+        BasketSnapshot {
+            hotkey: 0x006f3c1780ddab1f40ec4eee926e70d3f2eece6db208b7177a8ad5918dd88e47,
+            nav_tao: Rao(
+                70235834,
+            ),
+            shares: 63315442,
+            rate_bits: Some(
+                89480628,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x0074827f5695b3143915b97b0bde43adfc19f382d993d84c1529bd8898ef6679,
+            nav_tao: Rao(
+                756722,
+            ),
+            shares: 1438963,
+            rate_bits: Some(
+                60628,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x02436627e377a0d907e9fe121bcf65b24a62769723ccd455f3323e6e3f163d1a,
+            nav_tao: Rao(
+                5,
+            ),
+            shares: 6,
+            rate_bits: Some(
+                630003,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x02e5bcc91706ae7b74e2d22e30a5a0d2ff888be0914220c24c22d6f9be01a933,
+            nav_tao: Rao(
+                522945231,
+            ),
+            shares: 1025858337,
+            rate_bits: Some(
+                97635,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x042b7414492b6c85097f0d4aa042bd56dbbb8e3072a8fc133bb4c76442b6d169,
+            nav_tao: Rao(
+                162833,
+            ),
+            shares: 188372,
+            rate_bits: Some(
+                8195514,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x04509e7e45d04aa2ce1c38db667c4291399953c99bd3b51a7fe44f9418e2ff46,
+            nav_tao: Rao(
+                3286,
+            ),
+            shares: 3734,
+            rate_bits: Some(
+                410377,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x0457ecae2e05bb3fba174ca6ccc6c5b3f63cf057d2035bc88a55f0268b06c24c,
+            nav_tao: Rao(
+                1307173908555,
+            ),
+            shares: 14467310275416,
+            rate_bits: Some(
+                424915865,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x04f7f18abdf7e4b271989a8bfa638f3c137ae83a1baaee1af47e1305520dc377,
+            nav_tao: Rao(
+                6173,
+            ),
+            shares: 734062,
+            rate_bits: Some(
+                63061731,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x0607ff97356713dc29612ac04e1418c07c85d5f02610c43ea4ce1c4a5e38e610,
+            nav_tao: Rao(
+                18476,
+            ),
+            shares: 19482,
+            rate_bits: Some(
+                5971318,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x0610681c6117ded45c239a393877555bf795b9e4c21cfe90e09b94da5cfba910,
+            nav_tao: Rao(
+                90884,
+            ),
+            shares: 53861,
+            rate_bits: Some(
+                237945,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x06c727e81a7612dcbf31a838a922d6d52ec14a53bd7820e30cf66cf221e38924,
+            nav_tao: Rao(
+                3733,
+            ),
+            shares: 3931,
+            rate_bits: Some(
+                6607815,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x08893640c9bdc0e927c0f2b061aefcf064d74a549e7c582bc0a0d98741fc480d,
+            nav_tao: Rao(
+                2,
+            ),
+            shares: 3,
+            rate_bits: Some(
+                78593,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x0af1bff38638abb04344d0ba5c236df20b7f75605045812360b61c73fefbcd66,
+            nav_tao: Rao(
+                4738,
+            ),
+            shares: 4657,
+            rate_bits: Some(
+                410001,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x1052e69c1c831d7971138263b0468a2e66bb311cbac0bd6c580dcc9df654481b,
+            nav_tao: Rao(
+                0,
+            ),
+            shares: 39,
+            rate_bits: Some(
+                1231644,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x1086b93abe731838b5fa13a810371c09a9bedc66853bc924d0191f5898135737,
+            nav_tao: Rao(
+                20361,
+            ),
+            shares: 21474,
+            rate_bits: Some(
+                3267522,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x1283d1749e81c5204b5e5422e2619c55706de8636d36aeda97935e98cda85a03,
+            nav_tao: Rao(
+                671,
+            ),
+            shares: 776,
+            rate_bits: Some(
+                14371916,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x12a2a8299cf267b22cfbf824fba31fa4047ff74f46602973e07791c66627ed64,
+            nav_tao: Rao(
+                2131655,
+            ),
+            shares: 2027188,
+            rate_bits: Some(
+                111808660,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x12c16d52a03db68c2e8912a6409ac036e4afb266e4c6f5ff80f87364db753e48,
+            nav_tao: Rao(
+                1206,
+            ),
+            shares: 1318,
+            rate_bits: Some(
+                258350,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x169368e0414b48dee3362df0720cf77e16454a1f013610738f0290c8f93cb242,
+            nav_tao: Rao(
+                597208,
+            ),
+            shares: 697977,
+            rate_bits: Some(
+                2800718,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x1806e98c2abcb0e954ee90780e3c724710cccf637f78c77a80fcb99f8afc9d19,
+            nav_tao: Rao(
+                23558933458,
+            ),
+            shares: 23892893623,
+            rate_bits: Some(
+                323793407,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x18b4c4bacdf2f94784333d1fd20f885c5af984c29d51cdc0c0ec3837267a8356,
+            nav_tao: Rao(
+                6631,
+            ),
+            shares: 6641,
+            rate_bits: Some(
+                734183,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x18cd60c86a250fb256233d6543e72c915130b4d0b8151e22860e2b7c9648a92d,
+            nav_tao: Rao(
+                0,
+            ),
+            shares: 33089,
+            rate_bits: Some(
+                1884418,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x1a71b34645f6f2f2d0bc726461a919ff34582cf9f69d93ba7ef36cb3e4adf541,
+            nav_tao: Rao(
+                400,
+            ),
+            shares: 539,
+            rate_bits: Some(
+                325160,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x1c7af0258db5230cf441bc21d73d2ee0a90d8983cafc24ed46073b458d25f45a,
+            nav_tao: Rao(
+                51505,
+            ),
+            shares: 55181,
+            rate_bits: Some(
+                513654,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x1c87b11bbce129110d78b79103cb05221f638f4d541398e80b9aa0e035d6ac0f,
+            nav_tao: Rao(
+                46175,
+            ),
+            shares: 50489,
+            rate_bits: Some(
+                2260810,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x1e6a13fdfb36d77467c3f7fe1d7eeedee18b9f2a82d8d9bc7e595721efd9c97f,
+            nav_tao: Rao(
+                949748931258,
+            ),
+            shares: 920465313656,
+            rate_bits: Some(
+                143512857,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x20a6680ac9131b9fc969ff8c8ceeb37154a37025b6e07c0f645415e0ad87697e,
+            nav_tao: Rao(
+                0,
+            ),
+            shares: 4211,
+            rate_bits: Some(
+                3925914,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x20b0f8ac1d5416d32f5a552f98b570f06e8392ccb803029e04f63fbe0553c954,
+            nav_tao: Rao(
+                28684102681,
+            ),
+            shares: 58696995579,
+            rate_bits: Some(
+                186228521,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x221a8357a8280453bd142870c5a55780759bcdefb5f4f9e026fa3f0e32123f33,
+            nav_tao: Rao(
+                1760472362,
+            ),
+            shares: 1745286925,
+            rate_bits: Some(
+                197703671,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x2402d2dd859f24ff5305ce12d54e02f3c2cafe6788af4b405bbe0d407695af37,
+            nav_tao: Rao(
+                1059345939671,
+            ),
+            shares: 2078357149617,
+            rate_bits: Some(
+                241481939,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x2410116f3b1163d8b934f70648d20ea7722cdb2bc70abcd2a1be80fa441e865b,
+            nav_tao: Rao(
+                104855125563,
+            ),
+            shares: 115689854462,
+            rate_bits: Some(
+                231175777,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x2618db4f96b02fc7a29c1d934cfc11db35033e5f2790aa70030d28812d752a2b,
+            nav_tao: Rao(
+                931,
+            ),
+            shares: 1125,
+            rate_bits: Some(
+                95096,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x284911c7ad7e4e474cecbc5646a740077f4d2f01338f870fd3c684583c42ce3a,
+            nav_tao: Rao(
+                566742,
+            ),
+            shares: 949420,
+            rate_bits: Some(
+                2703170,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x286bec6ea8a7362a6f3a8f30cfe114c361ac11baa125fb64ea4caf1a2e5f5931,
+            nav_tao: Rao(
+                13210,
+            ),
+            shares: 13541,
+            rate_bits: Some(
+                12855374,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x28d741c370363079b256aee3809e6ac4806f3dd22b496c8a436e5018c9c25731,
+            nav_tao: Rao(
+                358692,
+            ),
+            shares: 358968,
+            rate_bits: Some(
+                31264410,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x2a1338c71b294e4631d53c523aef9bfe441beac7f0e8ec114e2923ea511abe7d,
+            nav_tao: Rao(
+                0,
+            ),
+            shares: 653,
+            rate_bits: Some(
+                730139,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x2c36c8b88903c8507aa3a9a6dcfc016caf5cfd3d8bf755b97e63f8f8b7c56836,
+            nav_tao: Rao(
+                138581435736,
+            ),
+            shares: 151986720036,
+            rate_bits: Some(
+                175918379,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x2c50388e613feadf0f4a2643453a6dfd28d868001e6e2288c2333c06d2640a5b,
+            nav_tao: Rao(
+                345,
+            ),
+            shares: 11430,
+            rate_bits: Some(
+                9477684,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x2ce159c95f25cec1e8a10cbc4939800a8ed323e1fcc85e1e373594f03049d542,
+            nav_tao: Rao(
+                1799,
+            ),
+            shares: 2049,
+            rate_bits: Some(
+                394097,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x2e5f77c11c870696013ded7f7bb8470e5a6a609c92f30f2b79ab0bca02742819,
+            nav_tao: Rao(
+                2687,
+            ),
+            shares: 2716,
+            rate_bits: Some(
+                12794,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x2ebcf2eb4a476221443e6b88e9955bdede7fd07c9eb379fdf6b3731c4978ac00,
+            nav_tao: Rao(
+                20,
+            ),
+            shares: 14,
+            rate_bits: Some(
+                3834363,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x300986034f2cd71da0f3e44f5760d77d62735ed7682aaf033fa565f52a291e30,
+            nav_tao: Rao(
+                2008,
+            ),
+            shares: 2295,
+            rate_bits: Some(
+                541144,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x3210475a20ac62d308e3070aa508cbfabcb352016bc2ebfb11aebaef52792667,
+            nav_tao: Rao(
+                262,
+            ),
+            shares: 309,
+            rate_bits: Some(
+                32922,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x34cd09f4c7fdc154730c287e42fdfb6beda619a276877bd5a72d5f78ce473c68,
+            nav_tao: Rao(
+                3648,
+            ),
+            shares: 3482,
+            rate_bits: Some(
+                4222436,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x38bebacdaaf2648eb65bc692d7ed483a54208c6d4c5ff32ecf713d133baa8011,
+            nav_tao: Rao(
+                20650986566,
+            ),
+            shares: 34806935625,
+            rate_bits: Some(
+                196047194,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x38dac754bfdffbd7b11dbce7cde6bd3a95072566bb864baa182a13f83e87320b,
+            nav_tao: Rao(
+                6,
+            ),
+            shares: 7,
+            rate_bits: Some(
+                387360,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x3ad6d4149399abb003094952761f869924b144749545330ce5931b7b8ebf9e71,
+            nav_tao: Rao(
+                31441,
+            ),
+            shares: 31132,
+            rate_bits: Some(
+                2037537,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x3c039afa794954b4d048858ba039bdbdd321e8c6872828ebfcdfddf5bdee4922,
+            nav_tao: Rao(
+                56787,
+            ),
+            shares: 39449,
+            rate_bits: Some(
+                222076,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x3c9febb64cdff1015cc93bf7f6f9e27d30b20a2e10e95e64d41592ec0768f866,
+            nav_tao: Rao(
+                18025,
+            ),
+            shares: 13633,
+            rate_bits: Some(
+                257932,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x3e02bb3f6e2c447fc1acda0b3fc79c9bc9ced3a6f8bee638b612c529bfbd3916,
+            nav_tao: Rao(
+                0,
+            ),
+            shares: 1714285,
+            rate_bits: Some(
+                9402970,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x3e22a4a0f68c310084d347f36f5b24f70f449077d3e0f34d67adcfb005533e30,
+            nav_tao: Rao(
+                111285,
+            ),
+            shares: 88280,
+            rate_bits: Some(
+                537486,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x3eb07d26d2eb18f2fe4dbfbc4892b6ed0b189be11a308557295c973512544a30,
+            nav_tao: Rao(
+                11593106079,
+            ),
+            shares: 9755350817,
+            rate_bits: Some(
+                50709731,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x407f82ff61c35dd32e9dee3bab81e0820c47ea397e62e1c06b0dc8e57fb3cc41,
+            nav_tao: Rao(
+                5080,
+            ),
+            shares: 1833,
+            rate_bits: Some(
+                491523,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x40c47b6a294686fe9612b5d78dd369f4c77fa3bbf96a4286ede97410ba2e3209,
+            nav_tao: Rao(
+                2810839533484,
+            ),
+            shares: 2851248823562,
+            rate_bits: Some(
+                209846639,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x429ba164a52aa76b98848f7f553f1cf1db7d946214388bd75ba6456343d9c037,
+            nav_tao: Rao(
+                5,
+            ),
+            shares: 5,
+            rate_bits: Some(
+                1521453,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x44f7a87e1b1de487eaf9e10413f485855444a46148bfe32cf6b225fdc610a03b,
+            nav_tao: Rao(
+                1386267553781,
+            ),
+            shares: 1353896110791,
+            rate_bits: Some(
+                180886826,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x463c6131db33685e022246b775f8d338dad3d8ac8c672d87ed3cf4b9eeb8c51c,
+            nav_tao: Rao(
+                324878228742,
+            ),
+            shares: 326405526954,
+            rate_bits: Some(
+                126256281,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x4a1f885debc56a3a42eb6399683e74e672bdfc58ca9d31da29e46ad429af2126,
+            nav_tao: Rao(
+                5391047503,
+            ),
+            shares: 7057926465,
+            rate_bits: Some(
+                19457084,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x4a646bd87d6e84ff6d57f4d2d94fa137fa69733208392ac3e816ad59a7f45f5f,
+            nav_tao: Rao(
+                151185122128,
+            ),
+            shares: 130577050980,
+            rate_bits: Some(
+                125991572,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x4c050d14320d29d6efe752157b28985774b1d1a765f9a5e3dc4b67ff05d58411,
+            nav_tao: Rao(
+                6446,
+            ),
+            shares: 6573,
+            rate_bits: Some(
+                253546,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x4e855687d5720803f4b2bf08f9555619cad3b3e90799eae4b32250892a648556,
+            nav_tao: Rao(
+                5,
+            ),
+            shares: 5,
+            rate_bits: Some(
+                2227947,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x4e87dcb112d048d0843915d812ed6fc1b08216fd59a0c963ca9da79074f32a09,
+            nav_tao: Rao(
+                733,
+            ),
+            shares: 906,
+            rate_bits: Some(
+                35586,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x5200a98464dcefa3304153aef5195ee6be96ae336dc547f9d1bbaa8799d28d40,
+            nav_tao: Rao(
+                20689697,
+            ),
+            shares: 19963330,
+            rate_bits: Some(
+                23637823,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x522f432f51287df57711a3a00f6c7a334b0c813ff178c22649f01566ef4a5d48,
+            nav_tao: Rao(
+                192580547586,
+            ),
+            shares: 190813316265,
+            rate_bits: Some(
+                173844411,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x52c466a5d3e9fe713019e622a081262dcdcf4833e41bf55a6f090a64bf330171,
+            nav_tao: Rao(
+                188371,
+            ),
+            shares: 195924,
+            rate_bits: Some(
+                804391,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x546eab3b711b9f2a11ba2e7d4e5f8b32c7e564be4d2841de9f86a7d818cf857f,
+            nav_tao: Rao(
+                1271,
+            ),
+            shares: 1434,
+            rate_bits: Some(
+                558464,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x56a9aee6291bd03ab6d36d4d13e2bebae7cd403518066c72fba1b417d6ddd748,
+            nav_tao: Rao(
+                6009062133855,
+            ),
+            shares: 13850965328879,
+            rate_bits: Some(
+                286737047,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x58aef7b1efb44806fe14c6c58d0c1eb634a59fd2513f0ced6f2d10e0569af40d,
+            nav_tao: Rao(
+                121691149868,
+            ),
+            shares: 124747119959,
+            rate_bits: Some(
+                181430370,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x5ab6b5bf90a8f152a909d9aff09fdd08eb1d33da64f1d6983a293cfdc7ef8b21,
+            nav_tao: Rao(
+                1554,
+            ),
+            shares: 1538,
+            rate_bits: Some(
+                903478,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x5cecac2d9da6f87215a01479807c396a496ff2d9244993f723add5887ab7c00e,
+            nav_tao: Rao(
+                5,
+            ),
+            shares: 5,
+            rate_bits: Some(
+                3452080,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x5e046a820e2a75597064a4089caafff0f8cb4660ba8abee41850f6a9af29c041,
+            nav_tao: Rao(
+                94014099455,
+            ),
+            shares: 91614201994,
+            rate_bits: Some(
+                25654580,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x5e61975d91675fa168c3de0a699da85ddb47c27eac4321eb90aded249f7ea82c,
+            nav_tao: Rao(
+                2561,
+            ),
+            shares: 2458,
+            rate_bits: Some(
+                120498,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x5e923b169bcca9acf70f85cd40e58d3447117676a174b3e92ccbc10e432bbc63,
+            nav_tao: Rao(
+                79432,
+            ),
+            shares: 80064,
+            rate_bits: Some(
+                24058152,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x5ebcb8be55eb228e6c994b8291815cab88c36c1571d28d803600ba96e2076c7e,
+            nav_tao: Rao(
+                1759421,
+            ),
+            shares: 3388687,
+            rate_bits: Some(
+                68615,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x5edf76d8d5f40da1e4336f8a051f3fbcfd53ac7387dbf12eee67507ac7dc747e,
+            nav_tao: Rao(
+                712666,
+            ),
+            shares: 1370110,
+            rate_bits: Some(
+                54682,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x601c0b284da1aa32eab507c0041ff3767c98e79e2aa66a07f5034f8e8319e865,
+            nav_tao: Rao(
+                1915,
+            ),
+            shares: 1660,
+            rate_bits: Some(
+                721102,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x620d96b10af2be9bffe63fd72c44609d7653c5dfde249470c468c74b889e501d,
+            nav_tao: Rao(
+                205,
+            ),
+            shares: 213,
+            rate_bits: Some(
+                490843,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x6288584af5616fb53601b8bcf1302a1c4623cae28ab6db7af9d2b4dc0894321d,
+            nav_tao: Rao(
+                145,
+            ),
+            shares: 161,
+            rate_bits: Some(
+                513487914,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x647471cfcbece5b4bc955b4ef88052d2556a0ac830df321ac4fab68250cb4719,
+            nav_tao: Rao(
+                14478437643,
+            ),
+            shares: 13807628006,
+            rate_bits: Some(
+                164673719,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x6c058da17bc7d63e08f10d97e6f7996a3edcf8105b150a8c5b789a0c6d97d803,
+            nav_tao: Rao(
+                142160,
+            ),
+            shares: 140410,
+            rate_bits: Some(
+                13426234,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x6ced20bd915a42d844a5a2283ca16c7ec778b2e3a5f9560bd61cee223cfe4d20,
+            nav_tao: Rao(
+                10232,
+            ),
+            shares: 10292,
+            rate_bits: Some(
+                2277272,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x6e3580c80ffe910f54c4619d9c5f81ecdfeb1acb5e14c0c5385ed600a0069311,
+            nav_tao: Rao(
+                35,
+            ),
+            shares: 39,
+            rate_bits: Some(
+                1989041335,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x72b671b003beda076e4da19ecc60933611fd11adf4abc27993beee5375519d59,
+            nav_tao: Rao(
+                144,
+            ),
+            shares: 184,
+            rate_bits: Some(
+                13042672,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x74c261e5c069b77a7cf5d187e728053663b8561707ecd7afd0617c418a9ab216,
+            nav_tao: Rao(
+                4943,
+            ),
+            shares: 6073,
+            rate_bits: Some(
+                1348645,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x789617bd926a21ca670f5d4865f449f8002ad8bc39d1a62b60783e3dde6bb624,
+            nav_tao: Rao(
+                12534,
+            ),
+            shares: 15739,
+            rate_bits: Some(
+                1569048,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x78c22e0189bc3946fefa0f32395a67dedd11b49504ec1d49702c1f9503f06932,
+            nav_tao: Rao(
+                895,
+            ),
+            shares: 939,
+            rate_bits: Some(
+                35964377,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x7aab789abbbd053eddd86cb12c58225d2b01127e37ee5020fc72caa4c9712f0a,
+            nav_tao: Rao(
+                8396540993,
+            ),
+            shares: 8684786289,
+            rate_bits: Some(
+                30117038,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x7ce76d0477c45a6d22ba6b82d72882700d6af2206bbda5de672efe97ae907179,
+            nav_tao: Rao(
+                34854021949,
+            ),
+            shares: 34367025180,
+            rate_bits: Some(
+                126312199,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x800753561df323d580c56c13ee1e398433688fcba46fdbba4b57cf98e6181e59,
+            nav_tao: Rao(
+                3397,
+            ),
+            shares: 3810,
+            rate_bits: Some(
+                154042,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x8024bfbc91882fa0e4ff0ec17d153575bb7ac15b58c033b15634f655abdfab69,
+            nav_tao: Rao(
+                0,
+            ),
+            shares: 4788,
+            rate_bits: Some(
+                189644,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x82b9ad19799ddb1bf0c237ee5f0c4726d5c2ad27d71d2c276ee20d31b5391c37,
+            nav_tao: Rao(
+                0,
+            ),
+            shares: 1876337,
+            rate_bits: Some(
+                25118468,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x82ff618e05720d0303561bddb25243b90794d21e810839ffcd572de72331c07c,
+            nav_tao: Rao(
+                27,
+            ),
+            shares: 27,
+            rate_bits: Some(
+                329776,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x8478bde728923a15b6a88f6b7ccdab839a476564ffa348b476e9cb9571e35720,
+            nav_tao: Rao(
+                31,
+            ),
+            shares: 38,
+            rate_bits: Some(
+                1017641,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x84cee44602b0360962d3d035b9fa7771d8411b6629e4ed5612442ab4661aa379,
+            nav_tao: Rao(
+                2793,
+            ),
+            shares: 2942,
+            rate_bits: Some(
+                399888,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x86da269e6c84a0959c5bf16afc99bb195e5e012052c1671052bfe503eb554944,
+            nav_tao: Rao(
+                2138,
+            ),
+            shares: 1538,
+            rate_bits: Some(
+                1745621,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x86f12d1bbcd4450ea8f135ca367280f9ced006f896663a865ccd2943902bbc41,
+            nav_tao: Rao(
+                7537822361,
+            ),
+            shares: 7427926878,
+            rate_bits: Some(
+                203618590,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x887bd96622d2d2fcdd565441ad0ce69dfccdde8ae9e3fd24bce56302a8c58c33,
+            nav_tao: Rao(
+                6396,
+            ),
+            shares: 6719,
+            rate_bits: Some(
+                326112,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x88ab34ff088598e84d8000b20c1161456596b11c37812a2b93188007c262b41d,
+            nav_tao: Rao(
+                5128,
+            ),
+            shares: 6835,
+            rate_bits: Some(
+                580873,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x8a261ac8e03188e91c378ddfbc24f3a428970e1e274988b0c4a31fa9f8e8fd25,
+            nav_tao: Rao(
+                36860556,
+            ),
+            shares: 28691204,
+            rate_bits: Some(
+                155108048,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x8cd280d43e4cf6501ae3b425583975ff63ce4d7470cf518074b5903ff375600e,
+            nav_tao: Rao(
+                104679632022,
+            ),
+            shares: 1207408811051,
+            rate_bits: Some(
+                403553574,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x8ce3a57a4092955b903289e59515c3fe795319676c434e53375c35207fc8c151,
+            nav_tao: Rao(
+                15689493590,
+            ),
+            shares: 23630286350,
+            rate_bits: Some(
+                242357055,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x8ce4fa208215a1672ba3ba6b999371e3188ae90ff924f31e74e5ff715008fa54,
+            nav_tao: Rao(
+                0,
+            ),
+            shares: 22927,
+            rate_bits: Some(
+                826126,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x8e8d8e249d7725c31d5be14cd68e8a34320940be3bcc5da339feed3512b65528,
+            nav_tao: Rao(
+                3516467,
+            ),
+            shares: 3771516,
+            rate_bits: Some(
+                638690,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x8ee93ad9e56babf0252fff61adf8ed2d2bf286259f0ca2e263401be176497225,
+            nav_tao: Rao(
+                4,
+            ),
+            shares: 5,
+            rate_bits: Some(
+                345210283,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x96819b20b112d7189fe7fa19d0cf26fc60e1f9b7743baeb6ca460291e2a3e25c,
+            nav_tao: Rao(
+                713,
+            ),
+            shares: 943,
+            rate_bits: Some(
+                401338,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x988b534323ca088a6e8b82867b8064d0a858b747304cdbafa041e655bbff684b,
+            nav_tao: Rao(
+                282866,
+            ),
+            shares: 233702,
+            rate_bits: Some(
+                4567407,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x9a49e0b1c6210d796429299a11e942f0e6cffa5b7e4aaae60c069be07ef68017,
+            nav_tao: Rao(
+                2040,
+            ),
+            shares: 2608,
+            rate_bits: Some(
+                763486,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x9a88793abff0cedc04d13a1d349687259094805da02e60721c03590368916f60,
+            nav_tao: Rao(
+                3628,
+            ),
+            shares: 4669,
+            rate_bits: Some(
+                414888,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x9c8976e009171d9f73905447ef4d3b8a1b0bcce3ffdb2fb6b8004397670eaf3f,
+            nav_tao: Rao(
+                29405,
+            ),
+            shares: 30750,
+            rate_bits: Some(
+                4344212,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x9cfaad41f06ee5e2219c74c57e1107ea113f2e09ce355522b291cbceb222df69,
+            nav_tao: Rao(
+                506097,
+            ),
+            shares: 502500,
+            rate_bits: Some(
+                34233,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0x9e59078f38458a82998a7a1487c14e600a3a4008942af71f4c5feb6739bc5265,
+            nav_tao: Rao(
+                484542388,
+            ),
+            shares: 474225061,
+            rate_bits: Some(
+                38648259,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xa2ab8e3f27f7ef09b8504b4f197f33ed7f116342904812b67f405e8193b89c21,
+            nav_tao: Rao(
+                2985,
+            ),
+            shares: 3764,
+            rate_bits: Some(
+                298324,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xa2bc898f52eeac7ddead13dafa690c31932753809d773c29fb36e040d8bd1d51,
+            nav_tao: Rao(
+                66,
+            ),
+            shares: 1,
+            rate_bits: Some(
+                4696,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xa46744bcb265665d326da016bee88d65f678d4bcdb5cbd9c9d3314646dc91c6e,
+            nav_tao: Rao(
+                42641876749,
+            ),
+            shares: 83579649880,
+            rate_bits: Some(
+                251430075,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xa63d5f6a61c0dc2da88456739bed69aba4b41454c0731ff70c77144f53f6ba42,
+            nav_tao: Rao(
+                5667,
+            ),
+            shares: 5784,
+            rate_bits: Some(
+                1157668,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xa65a2458a2703db198410e8f914b68067be6015bb112a308ced05d526150841a,
+            nav_tao: Rao(
+                5987436052,
+            ),
+            shares: 6093827429,
+            rate_bits: Some(
+                22464237,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xa66491ad06b2f93fa69cd46a5ac8dae2aaaf4e92cd0b8067ccf8fb342eeb5365,
+            nav_tao: Rao(
+                503411,
+            ),
+            shares: 330109,
+            rate_bits: Some(
+                4566864,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xa68dc1932f29b5e5eb4285713dd9a6ce4c9f3c575b66184b1583515114f67b1e,
+            nav_tao: Rao(
+                197206860974,
+            ),
+            shares: 193593680969,
+            rate_bits: Some(
+                140166539,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xa83815be32f697073f67df3b2d73dbba9b9c44d22244e5965d6e249b74a4646a,
+            nav_tao: Rao(
+                0,
+            ),
+            shares: 286802,
+            rate_bits: Some(
+                45894600,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xa84d00d2c55c61ff457317eb1f23089749cf358d99c2178420e25101c8eb247a,
+            nav_tao: Rao(
+                2541,
+            ),
+            shares: 2914,
+            rate_bits: Some(
+                294424,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xa8d6ee3f729b74dbc20d277150bd2a80e54ef4b70b2f211dd8716aee04df9b7b,
+            nav_tao: Rao(
+                452895,
+            ),
+            shares: 458549,
+            rate_bits: Some(
+                81458353,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xa8eb4153119d95c0fc6c143573d82fa07d68748261d64a42a70f896a286e9810,
+            nav_tao: Rao(
+                380162364491,
+            ),
+            shares: 578954964139,
+            rate_bits: Some(
+                228307577,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xaaa6e7cc5c9a0898906cd97af3beb21c2d00be5398dc40e17667e86b74cdd83d,
+            nav_tao: Rao(
+                7359,
+            ),
+            shares: 7845,
+            rate_bits: Some(
+                1494827,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xac1120a8fec4ef2db840ad7b397ddf4c4130ac4ccaf2f67ff27bbbeb3b4fcd0a,
+            nav_tao: Rao(
+                193167,
+            ),
+            shares: 204935,
+            rate_bits: Some(
+                18793454,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xac4940c852c524ee030d9e1ccb32aa223cfe7975bb4ffefdc4351c6ce28dd941,
+            nav_tao: Rao(
+                1513,
+            ),
+            shares: 1633,
+            rate_bits: Some(
+                934694,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xac4ba7704623c5beb4950ef97ddea57c9c12b91938c86f28475f8050741ac956,
+            nav_tao: Rao(
+                2530034435,
+            ),
+            shares: 2719624316,
+            rate_bits: Some(
+                87265603,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xac6745a53776ff5ad82304c3fe3f2edf6baa32ed3577bd7db726082181756d49,
+            nav_tao: Rao(
+                294,
+            ),
+            shares: 327,
+            rate_bits: Some(
+                282051734,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xac9f1bbd2e45cdb5788d6c094284c22e96cbecf1643216f9c51e4cd81e0e9938,
+            nav_tao: Rao(
+                233407125668,
+            ),
+            shares: 270123744592,
+            rate_bits: Some(
+                196396537,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xacf34e305f1474e4817a66352af736fe6b0bcf5cdfeef18c441e24645c742339,
+            nav_tao: Rao(
+                25930120,
+            ),
+            shares: 25307903,
+            rate_bits: Some(
+                65152051,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xae50423dd8d5cd61d945bf63a09b19664074ef8e2b73c48620dafb9f823d395c,
+            nav_tao: Rao(
+                17825,
+            ),
+            shares: 23178,
+            rate_bits: Some(
+                552263,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xae66d26fed539fc501b4340faaef65e20feb0dbf388658997c034babad06bf43,
+            nav_tao: Rao(
+                379678619109,
+            ),
+            shares: 372495434102,
+            rate_bits: Some(
+                184504228,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xb05b1de3868a6b49f218680ef3978d2ade38e04700a4006bd22ec529a7517045,
+            nav_tao: Rao(
+                1062775729776,
+            ),
+            shares: 1755200092752,
+            rate_bits: Some(
+                153027014,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xb292287462e919346514c25a4a815c3f1fff4deb4ff47bc3dc46091956de8b73,
+            nav_tao: Rao(
+                5243,
+            ),
+            shares: 2348,
+            rate_bits: Some(
+                1126912,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xb4c087119097fbe3985298eef52f35ef6271c48322a8c2d430902a9cc38d9473,
+            nav_tao: Rao(
+                281651734159,
+            ),
+            shares: 391118336515,
+            rate_bits: Some(
+                263791037,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xb4ccc02bfc47047e3129e976ad201aa4f53a55f54d9337fffad02d4765e82e05,
+            nav_tao: Rao(
+                500093013710,
+            ),
+            shares: 481341726016,
+            rate_bits: Some(
+                89650720,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xb6d28aea36b58918946243b1260f1b79fc8a11195b1a7b1600fa22cdb0a29076,
+            nav_tao: Rao(
+                39080,
+            ),
+            shares: 37452,
+            rate_bits: Some(
+                476526,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xbc0e6b701243978c1fe73d721c7b157943a713fca9f3c88cad7a9f7799bc6b26,
+            nav_tao: Rao(
+                3409840710939,
+            ),
+            shares: 3648337955067,
+            rate_bits: Some(
+                216165977,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xbc97e396a9dec36e3218b9e096307cec6e16a3fc03742df5af81630b2c2e7d2a,
+            nav_tao: Rao(
+                5,
+            ),
+            shares: 4,
+            rate_bits: Some(
+                183981,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xbefb4b2b719c0dc08273b9293fa8166180fe3c0e6e0fc9f4cb224f429dc8163c,
+            nav_tao: Rao(
+                373068101044,
+            ),
+            shares: 442024819971,
+            rate_bits: Some(
+                231371875,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xc065b0c58caa8513e462626b8ffa894eda31c213fc71fb6a7beae5bdfff39149,
+            nav_tao: Rao(
+                462,
+            ),
+            shares: 523,
+            rate_bits: Some(
+                466830,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xc212623fa30e6a3c2bb7dd53a3a5ae2deba2ff222c2b260d051c0ecc14e8525b,
+            nav_tao: Rao(
+                1139,
+            ),
+            shares: 1922,
+            rate_bits: Some(
+                720519,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xc256da3199a6bad8b3e7ddecbfaca7215cdc28c99ac70c2bc13fea751ed0924e,
+            nav_tao: Rao(
+                588763336010,
+            ),
+            shares: 536789544253,
+            rate_bits: Some(
+                81474885,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xc2c12c2be75e623a4d0b44564889279d35701ba436179db3a916b9bbc2b0e42c,
+            nav_tao: Rao(
+                7821,
+            ),
+            shares: 7948,
+            rate_bits: Some(
+                1591900,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xc6bab7a749270ca316f5c52915d4ce2619dd9dca37439d160312f0ac8a9ba804,
+            nav_tao: Rao(
+                6850,
+            ),
+            shares: 6518,
+            rate_bits: Some(
+                323461,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xc8ef68d174659bc68bf2af5986f1df36a601b5a52dd1a57fe7820e33625ae057,
+            nav_tao: Rao(
+                100789541300,
+            ),
+            shares: 199822918598,
+            rate_bits: Some(
+                251998649,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xc8f1f79693409717186537848672035443b08120d10c026c1ba748fa693e7175,
+            nav_tao: Rao(
+                5296906,
+            ),
+            shares: 9630779,
+            rate_bits: Some(
+                69507,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xcc183d660ef2df97745481ed58dbe6388d8501fd140555240fe583d8acc29b5c,
+            nav_tao: Rao(
+                0,
+            ),
+            shares: 5519,
+            rate_bits: Some(
+                273476,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xcc4e45cdde2c1f2c4762333b3754faf7407e973e731884584fdbb7b16e25354c,
+            nav_tao: Rao(
+                899367753831,
+            ),
+            shares: 1597202500625,
+            rate_bits: Some(
+                224246844,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xccede49ae047ce9f075898136ef2819b4f45be169792988dcfa583c6cc689032,
+            nav_tao: Rao(
+                2266,
+            ),
+            shares: 2388,
+            rate_bits: Some(
+                2233716,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xce85d1f6b0e4e4a97f6645a1b81079ad3a28469977533e4fa4e801291f773504,
+            nav_tao: Rao(
+                1474,
+            ),
+            shares: 1419,
+            rate_bits: Some(
+                571810,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xd0622986d748433d484b9b351b9a38737ee869ef2a50b75e5f890bee2c3afb18,
+            nav_tao: Rao(
+                8124723352,
+            ),
+            shares: 21581213,
+            rate_bits: Some(
+                18859063,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xd418706cf73cddb19d6da19cf8764f9b3fed7ff4fe3f6c5b801f080af001b013,
+            nav_tao: Rao(
+                23054919839,
+            ),
+            shares: 22009230293,
+            rate_bits: Some(
+                25541733,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xd8a47209c707116644da27e03d981732a0783d39e6eca5730ec945f713fd8278,
+            nav_tao: Rao(
+                40,
+            ),
+            shares: 43,
+            rate_bits: Some(
+                754271,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xd8ead290762461f10a23cb2ba3be7b51e368b141badf0d1640845a1902b23b68,
+            nav_tao: Rao(
+                2085,
+            ),
+            shares: 2233,
+            rate_bits: Some(
+                521690,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xda4444747aef88ceda387fe9978920329a94c07a42c435874c90d6a307ce9320,
+            nav_tao: Rao(
+                0,
+            ),
+            shares: 762019,
+            rate_bits: Some(
+                61880167,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xda90d29acfd8620a68276b37f07b8c77c837a9084648ea8e751df57966dcfd22,
+            nav_tao: Rao(
+                116,
+            ),
+            shares: 143,
+            rate_bits: Some(
+                4961,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xde4e11940aec8bec137f9df5735e315c90f9a1ecfc50365c542ddb41e0e65c65,
+            nav_tao: Rao(
+                2520099,
+            ),
+            shares: 4970035,
+            rate_bits: Some(
+                70384,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xdee84a858ce9d0761dcde249d30aadee33b94021e41e2eb4dbb75fc82fd3445b,
+            nav_tao: Rao(
+                3469077108,
+            ),
+            shares: 3208812666,
+            rate_bits: Some(
+                21073758,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xdee84f01ab802df18a2d108ab53c4143badef14feae1bdcd4d2b27690935830d,
+            nav_tao: Rao(
+                3347,
+            ),
+            shares: 3790,
+            rate_bits: Some(
+                310914,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xe08d6ca8aef999e816fcfe4043c7bbee9dcf4bfae9de07e2875812272cc89473,
+            nav_tao: Rao(
+                348,
+            ),
+            shares: 386,
+            rate_bits: Some(
+                1276290021,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xe092c2be2b560dfeb00c877e35631a1a339144b5ddd360cc8dced9495db1d52b,
+            nav_tao: Rao(
+                723569305411,
+            ),
+            shares: 677616775687,
+            rate_bits: Some(
+                37052435,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xe200236e1082460f1bfbb8550a24bd6572002baa98009507471f63fe7edb634b,
+            nav_tao: Rao(
+                1599,
+            ),
+            shares: 1543,
+            rate_bits: Some(
+                662792,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xe25b770b15456d20aaf844044ff418ab7c47e616b4965448461d70fc9827fa7d,
+            nav_tao: Rao(
+                159331,
+            ),
+            shares: 164239,
+            rate_bits: Some(
+                29513694,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xe2d5a80a04d6397256f6b05e051dba931147ade47fc5c1218dcab284460a8b46,
+            nav_tao: Rao(
+                1556,
+            ),
+            shares: 1660,
+            rate_bits: Some(
+                60601,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xe2eb11cc7391d64e3358d8c9f5c998bb246e972d6122a21ea2c75b2d512c3e1a,
+            nav_tao: Rao(
+                187906,
+            ),
+            shares: 180322,
+            rate_bits: Some(
+                99102857,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xe815ea52dced66d657944e8f624096e7bb800dc70e7b351c07072f2159ec683f,
+            nav_tao: Rao(
+                268936987919,
+            ),
+            shares: 510102978132,
+            rate_bits: Some(
+                236637098,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xe818d0abd237faf1e3060b549c992cffa4c8ecf3d3a07e43e85fdc9ad1182c69,
+            nav_tao: Rao(
+                114124309252,
+            ),
+            shares: 112784873684,
+            rate_bits: Some(
+                210652399,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xe824c935940357af73c961bdd7387e1ab821ec2939ecd19daafe6081ae9ae674,
+            nav_tao: Rao(
+                1434951062484,
+            ),
+            shares: 4453406711010,
+            rate_bits: Some(
+                271629306,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xe8cfd1681be3da6930c3a524c9481c50f0a0ca4d6729fad16ca3d85afd7fe108,
+            nav_tao: Rao(
+                1240,
+            ),
+            shares: 1327,
+            rate_bits: Some(
+                613908,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xecc9bca8c98c5fc3bbde01c0722e0b750e20e4c05f4ebd35c59ecb74dbaf663c,
+            nav_tao: Rao(
+                42787865,
+            ),
+            shares: 78283510,
+            rate_bits: Some(
+                39847084,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xee4ac64d6f40d3b6bbefb03db8e17e774a8a491bddb96805377754f14acf0519,
+            nav_tao: Rao(
+                6028406279,
+            ),
+            shares: 6084019790,
+            rate_bits: Some(
+                58090664,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xeec6039f1c65aad5d1aa7ced94f4da413b314dd0d1c2700b107d8d680c10bf58,
+            nav_tao: Rao(
+                200760,
+            ),
+            shares: 232287,
+            rate_bits: Some(
+                7863831,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xf21bc57e4c7b0a010e758aa45f61ec014e1153313d014632caf21a4de49fb114,
+            nav_tao: Rao(
+                26671,
+            ),
+            shares: 29236,
+            rate_bits: Some(
+                7566,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xf2af019707f473abd639e62a580aef851b302bc51b607fb47884821fc8d23e71,
+            nav_tao: Rao(
+                7251,
+            ),
+            shares: 5827,
+            rate_bits: Some(
+                7626071,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xf2d93ef774832af5aec0b812a7156e83ae9cf871ecebbc9f878a76ff85318476,
+            nav_tao: Rao(
+                3163983,
+            ),
+            shares: 2248411,
+            rate_bits: Some(
+                174407357,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xf49e736c28d28ffd1a72809332be7e46b9b02c50b4c55ffd06b0a62c2902c643,
+            nav_tao: Rao(
+                333110155093,
+            ),
+            shares: 316596359277,
+            rate_bits: Some(
+                168790932,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xf4a3f591d9f98ff6ccf3b471a6b23f4f4373e74b2a13b133ba3e1eb615621301,
+            nav_tao: Rao(
+                330,
+            ),
+            shares: 262,
+            rate_bits: Some(
+                139851,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xf608e30e40cfa598a1538bb38506cc4d4c3aec9e7ee99ab9b8aeb9a810565219,
+            nav_tao: Rao(
+                20895,
+            ),
+            shares: 21733,
+            rate_bits: Some(
+                429354,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xf62822946955e9c70d08ccc7eb2f3cedd3054cd5712ada28c76e7e5da961b462,
+            nav_tao: Rao(
+                1611,
+            ),
+            shares: 1333,
+            rate_bits: Some(
+                1434064,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xf674091bba3da09c679f6c8a51faa045b2a080a3d4ae80f137b0649bae3fb407,
+            nav_tao: Rao(
+                178,
+            ),
+            shares: 56,
+            rate_bits: Some(
+                1220086,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xf6d009771cef1d86306991ed10b3f792300b50c99cb5e294ba551b451f3b250c,
+            nav_tao: Rao(
+                717022,
+            ),
+            shares: 1365261,
+            rate_bits: Some(
+                56794,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xfaa86f83e4f3a1c997ebcc87dfd434a95d6a600adf17c2c62e6a17593fd92d67,
+            nav_tao: Rao(
+                0,
+            ),
+            shares: 929,
+            rate_bits: Some(
+                669096,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xfc1b72fd01378d1407336f27055e09dc999cde0dddc0455598cfcc0893ff2a0e,
+            nav_tao: Rao(
+                4421,
+            ),
+            shares: 3166,
+            rate_bits: Some(
+                5189416,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xfc60d783375e62bd086191bed2f7cf693875c90fb153166f6aa9df442f03cf21,
+            nav_tao: Rao(
+                246702,
+            ),
+            shares: 132522,
+            rate_bits: Some(
+                1839387,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xfc6f884f98f7d7eb204fe5e4a5641bc22fbc4e7996188b7957f2ac3457611044,
+            nav_tao: Rao(
+                71538989,
+            ),
+            shares: 69709336,
+            rate_bits: Some(
+                57222607,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xfe32e033f4c4b81bf0f1d2a35f3d2818a7e3fcb4464d54e6819b4d9ef9117a6a,
+            nav_tao: Rao(
+                414188,
+            ),
+            shares: 418904,
+            rate_bits: Some(
+                49103309,
+            ),
+        },
+        BasketSnapshot {
+            hotkey: 0xfee94dcacc7ab8ad1ec933ccb3d6a93915503f882ee539a308cbbd54cb6dc678,
+            nav_tao: Rao(
+                5,
+            ),
+            shares: 6,
+            rate_bits: Some(
+                783027,
+            ),
+        },
+    ],
+}
