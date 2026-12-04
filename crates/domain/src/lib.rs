@@ -5,15 +5,21 @@
 mod amount;
 mod block;
 mod disposition;
+mod head;
 mod netuid;
 mod price;
+mod progress;
 mod rows;
+mod schedule;
 mod time;
 
 pub use amount::Rao;
 pub use block::{BlockHash, BlockNumber, BlockNumberError, BlockRef, SpecAt, SpecVersion};
 pub use disposition::Disposition;
+pub use head::Head;
 pub use netuid::NetUid;
 pub use price::{PricePoint, PriceSource, storage_price};
+pub use progress::{Checkpoint, Mode, Progress, UnknownMode, progress};
 pub use rows::{BlockState, Prices};
+pub use schedule::{History, PRICES, Schedule, newest_scheduled, schedule_of, schedules};
 pub use time::Timestamp;

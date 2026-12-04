@@ -1,0 +1,223 @@
+//! Migrations, the version check, and error classification against a real database.
+
+mod support;
+
+use bt_domain::Disposition;
+use bt_store::{MigrateReport, PoolSettings, Store, StoreError};
+use sqlx::migrate::MigrateError;
+use sqlx::{Connection, PgConnection};
+use std::time::Duration;
+
+#[tokio::test]
+async fn migrate_applies_once_then_reports_up_to_date() {
+    let url = support::empty().await;
+
+    let first = Store::migrate(&url).await.unwrap();
+    let second = Store::migrate(&url).await.unwrap();
+
+    assert_eq!(
+        first,
+        MigrateReport {
+            applied: vec![
+                "0001_pipeline_state".to_owned(),
+                "0002_subnet_price".to_owned()
+            ]
+        }
+    );
+    assert_eq!(second, MigrateReport { applied: vec![] });
+}
+
+#[tokio::test]
+async fn migrate_creates_the_pipeline_tables() {
+    let url = support::empty().await;
+    Store::migrate(&url).await.unwrap();
+
+    let mut conn = PgConnection::connect(&url).await.unwrap();
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT table_name::text FROM information_schema.tables \
+         WHERE table_schema = 'public' AND table_name IN ('runtime_version', 'checkpoint', 'chain_head') \
+         ORDER BY 1",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap();
+
+    assert_eq!(tables, ["chain_head", "checkpoint", "runtime_version"]);
+}
+
+#[tokio::test]
+async fn migrate_makes_subnet_price_a_hypertable() {
+    let url = support::empty().await;
+    Store::migrate(&url).await.unwrap();
+
+    let mut conn = PgConnection::connect(&url).await.unwrap();
+    let hypertables: Vec<String> =
+        sqlx::query_scalar("SELECT hypertable_name::text FROM timescaledb_information.hypertables")
+            .fetch_all(&mut conn)
+            .await
+            .unwrap();
+
+    assert_eq!(hypertables, ["subnet_price"]);
+}
+
+#[tokio::test]
+async fn connect_sets_the_statement_timeout_on_every_connection() {
+    let url = support::empty().await;
+    let settings = PoolSettings {
+        statement_timeout: Duration::from_millis(1500),
+        ..PoolSettings::ingest()
+    };
+    let store = Store::connect(&url, settings).await.unwrap();
+    let mut tx = store.begin().await.unwrap();
+
+    let timeout: String = sqlx::query_scalar("SHOW statement_timeout")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+
+    assert_eq!(timeout, "1500ms");
+}
+
+#[tokio::test]
+async fn check_version_passes_on_a_migrated_database() {
+    let (store, _) = support::migrated().await;
+
+    store.check_version().await.unwrap();
+}
+
+#[tokio::test]
+async fn check_version_reports_an_empty_database_as_behind_without_writing() {
+    let url = support::empty().await;
+    let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
+
+    let err = store.check_version().await.unwrap_err();
+
+    assert!(matches!(
+        err,
+        StoreError::Version(MigrateError::VersionNotPresent(1))
+    ));
+    let mut conn = PgConnection::connect(&url).await.unwrap();
+    let has_table: bool = sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations') IS NOT NULL")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert!(!has_table);
+}
+
+#[tokio::test]
+async fn check_version_reports_a_database_ahead_of_the_binary() {
+    let (store, url) = support::migrated().await;
+    execute(
+        &url,
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \
+         VALUES (3, 'from the future', TRUE, '\\x00', 0)",
+    )
+    .await
+    .unwrap();
+
+    let err = store.check_version().await.unwrap_err();
+
+    assert!(matches!(
+        err,
+        StoreError::Version(MigrateError::VersionMissing(3))
+    ));
+}
+
+#[tokio::test]
+async fn check_version_reports_an_edited_migration() {
+    let (store, url) = support::migrated().await;
+    execute(&url, "UPDATE _sqlx_migrations SET checksum = '\\x00'")
+        .await
+        .unwrap();
+
+    let err = store.check_version().await.unwrap_err();
+
+    assert!(matches!(
+        err,
+        StoreError::Version(MigrateError::VersionMismatch(1))
+    ));
+}
+
+#[tokio::test]
+async fn check_version_reports_an_unsuccessful_migration() {
+    let (store, url) = support::migrated().await;
+    execute(&url, "UPDATE _sqlx_migrations SET success = FALSE")
+        .await
+        .unwrap();
+
+    let err = store.check_version().await.unwrap_err();
+
+    assert!(matches!(err, StoreError::Version(MigrateError::Dirty(1))));
+}
+
+#[test]
+fn row_not_found_is_not_found() {
+    let err = StoreError::from(sqlx::Error::RowNotFound);
+
+    assert!(matches!(err, StoreError::NotFound));
+}
+
+#[test]
+fn a_pool_timeout_retries() {
+    let err = StoreError::from(sqlx::Error::PoolTimedOut);
+
+    assert_eq!(err.disposition(), Disposition::Retry);
+}
+
+#[tokio::test]
+async fn a_statement_timeout_from_postgres_retries() {
+    let url = support::empty().await;
+    let mut conn = PgConnection::connect(&url).await.unwrap();
+    sqlx::query("SET statement_timeout = '50ms'")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+
+    let err = sqlx::query("SELECT pg_sleep(5)")
+        .execute(&mut conn)
+        .await
+        .unwrap_err();
+
+    assert_eq!(StoreError::from(err).disposition(), Disposition::Retry);
+}
+
+#[tokio::test]
+async fn a_constraint_violation_stops_the_process() {
+    let (_, url) = support::migrated().await;
+    let mut conn = PgConnection::connect(&url).await.unwrap();
+
+    let err = sqlx::query(
+        "INSERT INTO chain_head (id, finalized_block, finalized_ts) VALUES (2, 1, now())",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap_err();
+
+    assert_eq!(
+        StoreError::from(err).disposition(),
+        Disposition::StopProcess
+    );
+}
+
+#[test]
+fn the_test_image_is_the_compose_image() {
+    let compose = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../deploy/compose.yaml"
+    ))
+    .unwrap();
+
+    let pinned = format!("image: {}:{}@sha256:", support::IMAGE, support::TAG);
+
+    assert!(
+        compose.contains(&pinned),
+        "compose.yaml must contain {pinned}"
+    );
+}
+
+async fn execute(url: &str, sql: &str) -> Result<(), sqlx::Error> {
+    let mut conn = PgConnection::connect(url).await?;
+    sqlx::query(sql).execute(&mut conn).await?;
+
+    Ok(())
+}

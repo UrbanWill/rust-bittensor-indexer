@@ -1,0 +1,128 @@
+//! Which blocks a job reads, and how far back it starts.
+
+use crate::BlockNumber;
+use std::num::NonZeroU32;
+use std::time::Duration;
+
+/// The blocks a job reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Schedule {
+    /// Every block.
+    EveryBlock,
+    /// Every block whose number is a multiple of `k`.
+    Every(NonZeroU32),
+}
+
+impl Schedule {
+    /// Whether the job reads block `n`.
+    pub fn selects(self, n: BlockNumber) -> bool {
+        match self {
+            Self::EveryBlock => true,
+            Self::Every(k) => n.get().is_multiple_of(k.get()),
+        }
+    }
+}
+
+/// The `prices` job: every block.
+pub const PRICES: (&str, Schedule) = ("prices", Schedule::EveryBlock);
+
+/// Every job's name and schedule.
+pub fn schedules() -> Vec<(&'static str, Schedule)> {
+    vec![PRICES]
+}
+
+/// The schedule of the job named `worker`. `None` for a name the table lacks.
+pub fn schedule_of(worker: &str) -> Option<Schedule> {
+    schedules()
+        .into_iter()
+        .find_map(|(name, schedule)| (name == worker).then_some(schedule))
+}
+
+/// The newest block at or below `head` that `schedule` selects.
+pub fn newest_scheduled(schedule: Schedule, head: BlockNumber) -> BlockNumber {
+    match schedule {
+        Schedule::EveryBlock => head,
+        Schedule::Every(k) => BlockNumber::new(head.get().saturating_sub(head.get() % k)),
+    }
+}
+
+/// Where a job starts on its first run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum History {
+    /// From the first dTAO block.
+    Full,
+    /// The last stretch of chain time this long.
+    Window(Duration),
+    /// Only the newest scheduled block. The job never backfills.
+    Latest,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn every(k: u32) -> Schedule {
+        Schedule::Every(NonZeroU32::new(k).unwrap())
+    }
+
+    #[test]
+    fn every_block_selects_each_block() {
+        for n in [0, 1, 4_920_350, u32::MAX] {
+            assert!(Schedule::EveryBlock.selects(BlockNumber::new(n)), "{n}");
+        }
+    }
+
+    #[test]
+    fn newest_scheduled_is_the_head_for_an_every_block_job() {
+        let head = BlockNumber::new(9_491_345);
+
+        assert_eq!(newest_scheduled(Schedule::EveryBlock, head), head);
+    }
+
+    #[test]
+    fn newest_scheduled_rounds_down_to_a_multiple_of_k() {
+        let at = |k, head| newest_scheduled(every(k), BlockNumber::new(head)).get();
+
+        assert_eq!(at(100, 9_491_345), 9_491_300);
+        assert_eq!(at(100, 9_491_400), 9_491_400);
+        assert_eq!(at(500, 9_491_345), 9_491_000);
+        assert_eq!(at(100, 99), 0);
+        assert_eq!(at(1, 9_491_345), 9_491_345);
+        assert_eq!(at(100, u32::MAX), 4_294_967_200);
+    }
+
+    #[test]
+    fn newest_scheduled_is_always_selected() {
+        for head in [0, 1, 99, 100, 9_491_345, u32::MAX] {
+            let head = BlockNumber::new(head);
+            for schedule in [Schedule::EveryBlock, every(100), every(500)] {
+                assert!(schedule.selects(newest_scheduled(schedule, head)));
+            }
+        }
+    }
+
+    #[test]
+    fn schedule_of_finds_a_job_by_its_worker_name() {
+        assert_eq!(schedule_of("prices"), Some(Schedule::EveryBlock));
+        assert_eq!(schedule_of("newer-job"), None);
+    }
+
+    #[test]
+    fn schedules_name_each_job_once() {
+        let names: Vec<&str> = schedules().into_iter().map(|(name, _)| name).collect();
+
+        assert_eq!(names, ["prices"]);
+    }
+
+    #[test]
+    fn every_k_selects_the_multiples_of_k() {
+        let selected: Vec<u32> = (9_491_298..=9_491_402)
+            .filter(|&n| every(100).selects(BlockNumber::new(n)))
+            .collect();
+
+        assert_eq!(selected, [9_491_300, 9_491_400]);
+        assert!(every(2).selects(BlockNumber::new(0)));
+        assert!(!every(2).selects(BlockNumber::new(u32::MAX)));
+        assert!(every(1).selects(BlockNumber::new(u32::MAX)));
+    }
+}

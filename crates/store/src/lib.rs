@@ -1,0 +1,162 @@
+//! The PostgreSQL store: migrations, the connection pool, and the queries of each job.
+
+mod checkpoint;
+mod column;
+mod error;
+mod prices;
+mod progress;
+
+pub use checkpoint::{CheckpointUpdate, commit_checkpoint};
+pub use error::StoreError;
+pub use prices::insert_prices;
+
+use sqlx::migrate::{AppliedMigration, Migrate, MigrateError, Migration, Migrator};
+use sqlx::postgres::PgPoolOptions;
+use sqlx::{Connection, PgConnection, PgPool, PgTransaction};
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+static MIGRATOR: Migrator = sqlx::migrate!();
+
+/// How a pool connects and how long its calls may run.
+#[derive(Clone, Copy, Debug)]
+pub struct PoolSettings {
+    /// The most connections the pool opens.
+    pub max_connections: u32,
+    /// How long a caller waits for a free connection.
+    pub acquire_timeout: Duration,
+    /// How long one statement runs before the server cancels it.
+    pub statement_timeout: Duration,
+}
+
+impl PoolSettings {
+    /// The settings of the ingest process.
+    pub const fn ingest() -> Self {
+        Self {
+            max_connections: 10,
+            acquire_timeout: Duration::from_secs(5),
+            statement_timeout: Duration::from_secs(60),
+        }
+    }
+}
+
+/// The migrations one `Store::migrate` run applied.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MigrateReport {
+    /// Each applied migration as `{version:04}_{description}`, such as `0001_pipeline_state`.
+    /// Empty when the database was up to date.
+    pub applied: Vec<String>,
+}
+
+/// A handle to the database. Cloning shares the pool.
+#[derive(Clone)]
+pub struct Store {
+    pool: PgPool,
+}
+
+impl Store {
+    /// Opens a pool that sets `statement_timeout` on every connection.
+    pub async fn connect(url: &str, settings: PoolSettings) -> Result<Store, StoreError> {
+        let statement_timeout_ms = settings.statement_timeout.as_millis().to_string();
+        let pool = PgPoolOptions::new()
+            .max_connections(settings.max_connections)
+            .acquire_timeout(settings.acquire_timeout)
+            .after_connect(move |conn, _| {
+                let statement_timeout_ms = statement_timeout_ms.clone();
+                Box::pin(async move {
+                    sqlx::query("SELECT set_config('statement_timeout', $1, false)")
+                        .bind(statement_timeout_ms)
+                        .execute(conn)
+                        .await?;
+                    Ok(())
+                })
+            })
+            .connect(url)
+            .await?;
+
+        Ok(Store { pool })
+    }
+
+    /// Begins a transaction. Dropping it without `commit` rolls it back.
+    pub async fn begin(&self) -> Result<PgTransaction<'static>, StoreError> {
+        Ok(self.pool.begin().await?)
+    }
+
+    /// Applies the embedded migrations on one connection, not a pool.
+    /// A failed run keeps its advisory lock until its connection closes, so the connection closes here.
+    pub async fn migrate(url: &str) -> Result<MigrateReport, StoreError> {
+        let mut conn = PgConnection::connect(url).await?;
+        let report = apply(&mut conn).await;
+        let _ = conn.close().await;
+
+        report
+    }
+
+    /// Checks that the database has exactly the migrations this binary embeds. Changes nothing.
+    pub async fn check_version(&self) -> Result<(), StoreError> {
+        let mut conn = self.pool.acquire().await?;
+        let applied = applied(&mut conn).await?;
+        if !applied.is_empty()
+            && let Some(version) = conn.dirty_version().await?
+        {
+            return Err(StoreError::Version(MigrateError::Dirty(version)));
+        }
+
+        verify(&applied).map_err(StoreError::Version)
+    }
+}
+
+async fn apply(conn: &mut PgConnection) -> Result<MigrateReport, StoreError> {
+    let before = applied_versions(conn).await?;
+    MIGRATOR.run(&mut *conn).await?;
+    let after = applied_versions(conn).await?;
+    let applied = MIGRATOR
+        .iter()
+        .filter(|m| after.contains(&m.version) && !before.contains(&m.version))
+        .map(name)
+        .collect();
+
+    Ok(MigrateReport { applied })
+}
+
+async fn applied_versions(conn: &mut PgConnection) -> Result<BTreeSet<i64>, StoreError> {
+    let applied = applied(conn).await?;
+
+    Ok(applied.iter().map(|a| a.version).collect())
+}
+
+async fn applied(conn: &mut PgConnection) -> Result<Vec<AppliedMigration>, StoreError> {
+    let has_table: bool = sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations') IS NOT NULL")
+        .fetch_one(&mut *conn)
+        .await?;
+    if !has_table {
+        return Ok(Vec::new());
+    }
+
+    Ok(conn.list_applied_migrations().await?)
+}
+
+fn verify(applied: &[AppliedMigration]) -> Result<(), MigrateError> {
+    for row in applied {
+        match MIGRATOR.iter().find(|m| m.version == row.version) {
+            None => return Err(MigrateError::VersionMissing(row.version)),
+            Some(m) if m.checksum != row.checksum => {
+                return Err(MigrateError::VersionMismatch(row.version));
+            }
+            Some(_) => {}
+        }
+    }
+    let behind = MIGRATOR
+        .iter()
+        .find(|m| !applied.iter().any(|row| row.version == m.version));
+
+    match behind {
+        Some(m) => Err(MigrateError::VersionNotPresent(m.version)),
+        None => Ok(()),
+    }
+}
+
+/// sqlx stores the description with spaces, such as `pipeline state`.
+fn name(m: &Migration) -> String {
+    format!("{:04}_{}", m.version, m.description.replace(' ', "_"))
+}

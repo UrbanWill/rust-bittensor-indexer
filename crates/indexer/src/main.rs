@@ -1,9 +1,15 @@
 //! The `bt-indexer` binary.
 
+mod status;
+
 use bt_chain::{BlockSource, Chain, Decodes, Item, declares};
 use bt_domain::{BlockNumber, BlockRef};
+use bt_ingest::{PricesJob, run_live, track_head};
+use bt_store::{PoolSettings, Store};
 use clap::{Parser, Subcommand};
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::watch;
 
 /// Indexes the Bittensor chain.
 #[derive(Parser)]
@@ -18,6 +24,30 @@ enum Cmd {
     Chain {
         #[command(subcommand)]
         cmd: ChainCmd,
+    },
+    /// Apply the database migrations.
+    Migrate {
+        /// The database URL.
+        #[arg(long, env = "BT_DATABASE__URL")]
+        database_url: String,
+    },
+    /// Follow the finalized head and index prices until interrupted.
+    Ingest {
+        /// The archive node's WebSocket URL.
+        #[arg(long, env = "BT_CHAIN__URLS")]
+        url: String,
+        /// The database URL.
+        #[arg(long, env = "BT_DATABASE__URL")]
+        database_url: String,
+    },
+    /// Show where each job is, from the database alone.
+    Status {
+        /// The database URL.
+        #[arg(long, env = "BT_DATABASE__URL")]
+        database_url: String,
+        /// Print the table again every 2 seconds until Ctrl-C.
+        #[arg(long)]
+        watch: bool,
     },
 }
 
@@ -75,6 +105,20 @@ async fn block_at<S: BlockSource>(
     };
 
     Ok(at)
+}
+
+async fn ingest(url: &str, database_url: &str) -> anyhow::Result<()> {
+    let store = Store::connect(database_url, PoolSettings::ingest()).await?;
+    store.check_version().await?;
+    let chain = Arc::new(Chain::connect(url).await?);
+    let (tx, rx) = watch::channel(None);
+    tokio::select! {
+        tracked = track_head(Arc::clone(&chain), store.clone(), tx) => tracked?,
+        indexed = run_live(PricesJob, chain, store, rx) => indexed?,
+        interrupted = tokio::signal::ctrl_c() => interrupted?,
+    }
+
+    Ok(())
 }
 
 #[tokio::main]
@@ -143,6 +187,20 @@ async fn main() -> anyhow::Result<()> {
                 );
             }
         }
+        Cmd::Migrate { database_url } => {
+            let report = Store::migrate(&database_url).await?;
+            if report.applied.is_empty() {
+                println!("database is up to date");
+            }
+            for name in &report.applied {
+                println!("applied {name}");
+            }
+        }
+        Cmd::Ingest { url, database_url } => ingest(&url, &database_url).await?,
+        Cmd::Status {
+            database_url,
+            watch,
+        } => status::run(&database_url, watch).await?,
     }
     Ok(())
 }
