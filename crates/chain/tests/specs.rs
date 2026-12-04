@@ -1,10 +1,11 @@
 //! Learns the specs a reader needs from a spec table and the chain, offline.
 
-use bt_chain::{BlockSource, Chain, FixtureSource, Runtimes, VersionTable};
+use bt_chain::{BlockSource, Chain, FixtureSource, RpcLimits, Runtimes, VersionTable};
 use bt_domain::{BlockNumber, NewRuntime, SpecVersion};
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
+use tokio_util::sync::CancellationToken;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -47,7 +48,8 @@ fn upgrades(learned: &[NewRuntime]) -> Vec<(u32, u32)> {
 async fn sparse_reader_stores_the_upgrade_block() -> TestResult {
     let chain_specs = VersionTable::parse("spec,first_block\n488,1\n490,1234\n")?;
     let source = FixtureSource::load(&fixtures(), &[CASE])?.with_specs(chain_specs);
-    let chain = Chain::new(source).with_runtimes(Runtimes::load(vec![stored(488, 1)?])?);
+    let chain = Chain::new(source, RpcLimits::default(), CancellationToken::new())
+        .with_runtimes(Runtimes::load(vec![stored(488, 1)?])?);
     let table = VersionTable::parse("spec,first_block\n488,1\n")?;
 
     let learned = learn_each(&chain, &table, [1_000, 1_500]).await?;
@@ -71,7 +73,7 @@ async fn sparse_reader_finds_490_missing_from_the_table() -> TestResult {
         Some((BlockNumber::new(9_442_681), SpecVersion::new(488)))
     );
     let source = FixtureSource::load(&fixtures(), &[CASE])?.with_specs(VersionTable::seed()?);
-    let chain = Chain::new(source);
+    let chain = Chain::new(source, RpcLimits::default(), CancellationToken::new());
 
     let learned = learn_each(&chain, &table, (9_478_000..=9_478_300).step_by(100)).await?;
 

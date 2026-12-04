@@ -18,7 +18,7 @@ const LAST: BlockNumber = BlockNumber::new(9_490_003);
 
 fn chain() -> Result<Chain<FixtureSource>, FixtureError> {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
-    Ok(Chain::new(FixtureSource::load(&fixtures, &CASES)?))
+    Ok(support::chain(FixtureSource::load(&fixtures, &CASES)?))
 }
 
 #[tokio::test]

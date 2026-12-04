@@ -24,7 +24,7 @@ pub use account::{Coldkey, Hotkey};
 pub use amount::Rao;
 pub use basket::BasketSnapshot;
 pub use block::{BlockHash, BlockNumber, BlockNumberError, BlockRef, SpecAt, SpecVersion};
-pub use disposition::Disposition;
+pub use disposition::{Disposition, HasDisposition};
 pub use epoch::{EpochDividend, epoch_netuids};
 pub use head::Head;
 pub use identity::SubnetIdentity;

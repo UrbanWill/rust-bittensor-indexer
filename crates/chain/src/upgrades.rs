@@ -125,9 +125,10 @@ impl<S: BlockSource> Chain<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{RuntimeCall, Runtimes, StoragePage, StorageQuery};
+    use crate::{RpcLimits, RuntimeCall, Runtimes, StoragePage, StorageQuery};
     use bt_domain::BlockRef;
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    use tokio_util::sync::CancellationToken;
 
     /// Each spec from its upgrade block, with a count of the `:code` hashes and specs asked for.
     struct Specs {
@@ -186,8 +187,16 @@ mod tests {
         }
     }
 
+    fn chain(eras: &[(u32, u32)]) -> Chain<Specs> {
+        Chain::new(
+            Specs::new(eras),
+            RpcLimits::default(),
+            CancellationToken::new(),
+        )
+    }
+
     async fn next_upgrade(specs: &[(u32, u32)], lo: u32, hi: u32) -> Option<(u32, u32)> {
-        Chain::new(Specs::new(specs))
+        chain(specs)
             .next_upgrade(BlockNumber::new(lo), BlockNumber::new(hi))
             .await
             .unwrap()
@@ -219,7 +228,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_spec_that_goes_down_is_an_error() {
-        let chain = Chain::new(Specs::new(&[(0, 3), (500, 2)]));
+        let chain = chain(&[(0, 3), (500, 2)]);
         let err = chain
             .next_upgrade(BlockNumber::new(1), BlockNumber::new(1000))
             .await
@@ -247,8 +256,8 @@ mod tests {
             first_block: upgrade,
             metadata: std::fs::read(path).unwrap(),
         };
-        let chain = Chain::new(Specs::new(&[(upgrade.get(), 490)]))
-            .with_runtimes(Runtimes::load(vec![stored]).unwrap());
+        let chain =
+            chain(&[(upgrade.get(), 490)]).with_runtimes(Runtimes::load(vec![stored]).unwrap());
         let table = VersionTable::parse("spec,first_block\n490,9478217\n").unwrap();
 
         let range = BlockNumber::new(9_500_000)..=BlockNumber::new(9_600_000);

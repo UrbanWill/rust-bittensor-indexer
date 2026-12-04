@@ -1,6 +1,6 @@
 //! Errors from the node and from decoding chain data.
 
-use bt_domain::{BlockNumber, BlockRef, Disposition, SpecVersion};
+use bt_domain::{BlockNumber, BlockRef, Disposition, HasDisposition, SpecVersion};
 use std::time::Duration;
 
 use crate::Decodes;
@@ -43,9 +43,11 @@ impl ChainError {
     pub(crate) fn other(what: impl Into<String>) -> Self {
         Self::Unknown(Box::new(subxt::Error::other_str(what.into())))
     }
+}
 
-    /// What the runner does after this error. No wildcard arm, so a new variant breaks the build here.
-    pub fn disposition(&self) -> Disposition {
+impl HasDisposition for ChainError {
+    // No wildcard arm, so a new variant breaks the build here.
+    fn disposition(&self) -> Disposition {
         match self {
             Self::Disconnected(_)
             | Self::RateLimited(_)

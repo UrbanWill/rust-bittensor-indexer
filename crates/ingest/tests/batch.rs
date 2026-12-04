@@ -3,7 +3,7 @@
 
 mod support;
 
-use bt_chain::{BlockSource, Chain, ChainError};
+use bt_chain::{BlockSource, Chain, ChainError, RetryPolicy};
 use bt_domain::{BlockNumber, BlockRef, History, Mode, Schedule, Timestamp};
 use bt_ingest::{BatchSettings, Job, RunnerError, ToWriter, next_block, write_stage};
 use bt_store::StoreError;
@@ -96,10 +96,17 @@ async fn batch_commits_rows_and_checkpoint_together() {
         max_wait: Duration::from_secs(3600),
     };
 
-    let token = CancellationToken::new();
-    let err = write_stage(Arc::clone(&job), store.clone(), rx, settings, token)
-        .await
-        .unwrap_err();
+    let err = write_stage(
+        Arc::clone(&job),
+        store.clone(),
+        rx,
+        watch::channel(None).1,
+        settings,
+        RetryPolicy::default(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
 
     assert!(
         matches!(

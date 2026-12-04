@@ -3,7 +3,7 @@
 
 mod support;
 
-use bt_chain::{Chain, FixtureSource};
+use bt_chain::FixtureSource;
 use bt_domain::{BlockNumber, Schedule};
 use bt_ingest::{ReadPlan, RunnerError, ToWriter, read_stage, run_range};
 use std::num::NonZeroUsize;
@@ -19,7 +19,7 @@ const LATENCY: RangeInclusive<Duration> = Duration::from_millis(20)..=Duration::
 #[tokio::test(start_paused = true)]
 async fn read_keeps_block_order() {
     let source = FixtureSource::synthetic(blocks(1..=200)).with_latency(LATENCY);
-    let chain = Arc::new(Chain::new(source));
+    let chain = Arc::new(support::chain(source));
     let job = Recorder::new(Schedule::EveryBlock);
     let ended = job.reads.subscribe();
     let (_heads, head) = watch::channel(support::head(200));
@@ -66,7 +66,7 @@ async fn read_panic_is_an_error_at_its_block() {
 
     let err = run_range(
         Recorder::new(Schedule::EveryBlock),
-        Chain::new(source),
+        support::chain(source),
         &store,
         blocks(1..=20),
     )

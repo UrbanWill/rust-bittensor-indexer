@@ -1,8 +1,8 @@
 //! Decodes recorded blocks offline, through `Chain<FixtureSource>`.
 
 use bt_chain::{
-    Chain, DecodeKind, Decodes, FixtureError, FixtureSource, RuntimeCall, Subtensor, VersionTable,
-    stake_added_at,
+    Chain, DecodeKind, Decodes, FixtureError, FixtureSource, RpcLimits, RuntimeCall, Subtensor,
+    VersionTable, stake_added_at,
 };
 use bt_domain::{
     Baskets, BlockNumber, Epochs, Hotkey, Identities, PriceSource, Prices, SpecAt, SpecVersion,
@@ -18,6 +18,7 @@ use subxt::ext::codec::{Decode, Encode};
 use subxt::ext::frame_decode::runtime_apis::decode_runtime_api_response;
 use subxt::ext::frame_metadata::{RuntimeMetadata, RuntimeMetadataPrefixed};
 use subxt::ext::scale_decode::{DecodeAsType, IntoVisitor};
+use tokio_util::sync::CancellationToken;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -32,11 +33,20 @@ fn fixtures() -> PathBuf {
 }
 
 fn chain(cases: &[&str]) -> Result<Chain<FixtureSource>, FixtureError> {
-    Ok(Chain::new(FixtureSource::load(&fixtures(), cases)?))
+    chain_in(&fixtures(), cases)
+}
+
+fn chain_in(dir: &Path, cases: &[&str]) -> Result<Chain<FixtureSource>, FixtureError> {
+    let source = FixtureSource::load(dir, cases)?;
+    Ok(Chain::new(
+        source,
+        RpcLimits::default(),
+        CancellationToken::new(),
+    ))
 }
 
 async fn prices_in(dir: &Path, case: &str, block: u32) -> Result<Prices, Box<dyn Error>> {
-    let chain = Chain::new(FixtureSource::load(dir, &[case])?);
+    let chain = chain_in(dir, &[case])?;
     let at = chain.block_ref(BlockNumber::new(block)).await?;
     Ok(chain.prices(at).await?)
 }
@@ -265,7 +275,7 @@ async fn epochs_pre_261() -> TestResult {
 async fn epochs_without_alpha_dividends_declared() -> TestResult {
     const CASE: &str = "epochs_pre_261";
     let dir = fixtures_without(CASE, &[], 244, "AlphaDividendsPerSubnet")?;
-    let chain = Chain::new(FixtureSource::load(&dir.0, &[CASE])?);
+    let chain = chain_in(&dir.0, &[CASE])?;
     let at = chain.block_ref(BlockNumber::new(4_999_997)).await?;
     let epochs = chain.epochs(at).await?;
     assert_eq!(epochs.dividends, []);

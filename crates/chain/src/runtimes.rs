@@ -156,9 +156,10 @@ impl<S: BlockSource> Chain<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{StoragePage, StorageQuery};
+    use crate::{RpcLimits, StoragePage, StorageQuery};
     use bt_domain::{BlockHash, BlockNumber, SpecAt};
     use std::sync::Mutex;
+    use tokio_util::sync::CancellationToken;
 
     struct Versions {
         versions: Vec<u32>,
@@ -199,10 +200,11 @@ mod tests {
     }
 
     async fn asked_version(versions: &[u32]) -> Vec<u8> {
-        let chain = Chain::new(Versions {
+        let source = Versions {
             versions: versions.to_vec(),
             asked: Mutex::default(),
-        });
+        };
+        let chain = Chain::new(source, RpcLimits::default(), CancellationToken::new());
         let spec = SpecVersion::new(290);
         let at = BlockRef {
             number: BlockNumber::new(5_947_549),

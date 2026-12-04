@@ -733,6 +733,7 @@ dependencies = [
  "chrono",
  "hex",
  "insta",
+ "rand 0.9.5",
  "scale-decode",
  "scale-info",
  "serde",
@@ -740,6 +741,7 @@ dependencies = [
  "subxt",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]
@@ -1502,6 +1504,16 @@ name = "find-msvc-tools"
 version = "0.1.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
+
+[[package]]
+name = "finito"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2384245d85162258a14b43567a9ee3598f5ae746a1581fb5d3d2cb780f0dbf95"
+dependencies = [
+ "futures-timer",
+ "pin-project",
+]
 
 [[package]]
 name = "fixed-hash"
@@ -4562,6 +4574,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae25b936ce2002aeaf42b8a8c7e3bb8f20dfd9213fec33971163239097bd1d47"
 dependencies = [
  "derive-where",
+ "finito",
  "frame-metadata",
  "futures",
  "hex",
@@ -4573,6 +4586,7 @@ dependencies = [
  "serde_json",
  "subxt-lightclient",
  "thiserror 2.0.21",
+ "tokio",
  "tokio-util",
  "tracing",
  "url",

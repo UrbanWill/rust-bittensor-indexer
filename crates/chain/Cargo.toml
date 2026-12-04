@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 bt-domain.workspace = true
 hex.workspace = true
+rand.workspace = true
 scale-decode.workspace = true
 scale-info.workspace = true
 serde.workspace = true
@@ -15,9 +16,11 @@ subxt.workspace = true
 thiserror.workspace = true
 chrono.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

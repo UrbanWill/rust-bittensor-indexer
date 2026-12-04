@@ -1,6 +1,6 @@
 //! Errors from the database.
 
-use bt_domain::Disposition;
+use bt_domain::{Disposition, HasDisposition};
 use sqlx::migrate::MigrateError;
 
 const RETRY_SQLSTATES: [&str; 6] = [
@@ -52,9 +52,9 @@ impl From<MigrateError> for StoreError {
     }
 }
 
-impl StoreError {
-    /// What the runner does after this error. No wildcard arm, so a new variant breaks the build here.
-    pub fn disposition(&self) -> Disposition {
+impl HasDisposition for StoreError {
+    // No wildcard arm, so a new variant breaks the build here.
+    fn disposition(&self) -> Disposition {
         match self {
             Self::NotFound | Self::Overflow { .. } | Self::Version(_) => Disposition::StopProcess,
             Self::Db(err) => db_disposition(err),

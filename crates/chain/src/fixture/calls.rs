@@ -1,27 +1,30 @@
-//! What a test asks of a `FixtureSource` around its answers: a wait, a panic, and counts of its
-//! calls.
+//! What a test asks of a `FixtureSource` around its answers: a wait, a panic, a failure, and
+//! counts of its calls.
 
+use crate::ChainError;
 use bt_domain::BlockNumber;
 use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
+use subxt::rpcs::Error as RpcsError;
 
-/// The wait and the panic a test set, and the counters every call moves.
+/// The wait, the panic, and the failure a test set, and the counters every call moves.
 #[derive(Default)]
 pub(super) struct Calls {
     pub(super) latency: Option<RangeInclusive<Duration>>,
     pub(super) panic_at: Option<BlockNumber>,
+    pub(super) fail_at: Option<BlockNumber>,
     received: AtomicU64,
     in_flight: AtomicUsize,
     max_in_flight: AtomicUsize,
 }
 
 impl Calls {
-    /// Starts one call about block `n`: counts it, waits its latency, and panics if the test
-    /// asked for a panic at `n`. The call is in flight until the guard is dropped, which also
+    /// Starts one call about block `n`: counts it, waits its latency, and panics or fails if the
+    /// test asked for that at `n`. The call is in flight until the guard is dropped, which also
     /// covers a caller that is aborted during the wait.
     #[expect(clippy::panic, reason = "`panic_at` asks for this panic")]
-    pub(super) async fn begin(&self, n: BlockNumber) -> InFlight<'_> {
+    pub(super) async fn begin(&self, n: BlockNumber) -> Result<InFlight<'_>, ChainError> {
         self.received.fetch_add(1, Ordering::Relaxed);
         let now = self.in_flight.fetch_add(1, Ordering::Relaxed) + 1;
         self.max_in_flight.fetch_max(now, Ordering::Relaxed);
@@ -33,7 +36,14 @@ impl Calls {
         if self.panic_at == Some(n) {
             panic!("the fixture source was told to panic at block {n}");
         }
-        call
+        if self.fail_at == Some(n) {
+            let lost = RpcsError::DisconnectedWillReconnect(format!(
+                "the fixture source was told to fail at block {n}"
+            ));
+            let lost = subxt::Error::OtherRpcClientError(lost);
+            return Err(ChainError::Disconnected(Box::new(lost)));
+        }
+        Ok(call)
     }
 
     pub(super) fn received(&self) -> u64 {

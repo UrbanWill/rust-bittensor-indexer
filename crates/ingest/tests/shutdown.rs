@@ -3,7 +3,7 @@
 
 mod support;
 
-use bt_chain::{Chain, FixtureError, FixtureSource, VersionTable};
+use bt_chain::{FixtureError, FixtureSource, RetryPolicy, VersionTable};
 use bt_domain::{BlockNumber, Mode, Schedule};
 use bt_ingest::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, PricesJob, ReadPlan, RunnerDeps, RunnerError,
@@ -60,7 +60,7 @@ async fn until(ready: impl Fn() -> bool) {
 #[tokio::test]
 async fn shutdown_while_waiting() {
     let store = support::test_db().await;
-    let chain = Arc::new(Chain::new(FixtureSource::synthetic(blocks(1..=4))));
+    let chain = Arc::new(support::chain(FixtureSource::synthetic(blocks(1..=4))));
     let job = Recorder::new(Schedule::EveryBlock);
     let mut reads = job.reads.subscribe();
     let (_heads, head) = watch::channel(support::head(4));
@@ -74,7 +74,14 @@ async fn shutdown_while_waiting() {
         store: store.clone(),
         head,
     };
-    supervisor.spawn_job(job, deps, follow_from(next), HELD, CAPACITY);
+    supervisor.spawn_job(
+        job,
+        deps,
+        follow_from(next),
+        HELD,
+        CAPACITY,
+        RetryPolicy::default(),
+    );
     within(reads.wait_for(|reads| reads.len() == 4))
         .await
         .unwrap();
@@ -100,7 +107,7 @@ async fn shutdown_failed_job_cancels_the_rest() {
     let table = VersionTable::seed().unwrap();
     let node = recorded().unwrap().with_specs(table.clone());
     let slow = recorded().unwrap().with_latency(HOUR..=HOUR);
-    let slow = Arc::new(Chain::new(slow));
+    let slow = Arc::new(support::chain(slow));
     let broken = FixtureSource::synthetic(HEAD..=HEAD).panic_at(HEAD);
     let prices_from = next_block::<PricesJob>(&store, Mode::Live, HEAD)
         .await
@@ -112,7 +119,7 @@ async fn shutdown_failed_job_cancels_the_rest() {
     let mut supervisor = Supervisor::new(token.clone());
     let (heads, head) = watch::channel(None);
     supervisor.spawn_head(
-        Arc::new(Chain::new(node)),
+        Arc::new(support::chain(node)),
         store.clone(),
         Arc::new(RwLock::new(table)),
         heads,
@@ -128,11 +135,12 @@ async fn shutdown_failed_job_cancels_the_rest() {
         follow_from(prices_from),
         BatchSettings::LIVE,
         CAPACITY,
+        RetryPolicy::default(),
     );
     within(until(|| slow.source().in_flight() == 1)).await;
 
     let deps = RunnerDeps {
-        chain: Arc::new(Chain::new(broken)),
+        chain: Arc::new(support::chain(broken)),
         store: store.clone(),
         head,
     };
@@ -142,6 +150,7 @@ async fn shutdown_failed_job_cancels_the_rest() {
         follow_from(failing_from),
         BatchSettings::LIVE,
         CAPACITY,
+        RetryPolicy::default(),
     );
     let stopped = time::timeout(SECOND, supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT)).await;
 
@@ -182,11 +191,18 @@ async fn shutdown_stuck_task_is_aborted_at_timeout() {
     let token = CancellationToken::new();
     let mut supervisor = Supervisor::new(token.clone());
     let deps = RunnerDeps {
-        chain: Arc::new(Chain::new(FixtureSource::synthetic(first..=first))),
+        chain: Arc::new(support::chain(FixtureSource::synthetic(first..=first))),
         store: store.clone(),
         head,
     };
-    supervisor.spawn_job(job, deps, follow_from(next), BatchSettings::LIVE, CAPACITY);
+    supervisor.spawn_job(
+        job,
+        deps,
+        follow_from(next),
+        BatchSettings::LIVE,
+        CAPACITY,
+        RetryPolicy::default(),
+    );
     within(writes.wait_for(|writes| !writes.is_empty()))
         .await
         .unwrap();

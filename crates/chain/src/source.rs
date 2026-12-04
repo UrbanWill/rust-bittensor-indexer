@@ -1,6 +1,7 @@
 //! Where `Chain` gets raw block data: a live node, or recorded bytes in tests.
 
 use bt_domain::{BlockHash, BlockNumber, BlockRef, SpecAt, SpecVersion};
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, PoisonError, RwLock};
@@ -12,7 +13,10 @@ use subxt::error::{
     RpcError, RuntimeApiError, StorageError,
 };
 use subxt::rpcs::Error as RpcsError;
+use subxt::rpcs::client::ReconnectingRpcClient;
+use subxt::rpcs::client::reconnecting_rpc_client::Error as ReconnectingError;
 use subxt::rpcs::{LegacyRpcMethods, RpcClient, rpc_params};
+use tokio::time;
 
 use crate::{ChainError, DecodeError, DecodeKind, Decodes, VersionTable};
 
@@ -112,6 +116,112 @@ pub struct RuntimeCall {
     pub args: Vec<u8>,
 }
 
+/// Why `connect` returned no client. The text names the URL by its place in `chain.urls` and
+/// never holds the URL, because the URL carries the node's key.
+#[derive(Debug, thiserror::Error)]
+pub enum ConnectError {
+    /// The node did not complete a connection in time.
+    #[error("no answer from chain.urls[{index}] within {after:?}; a plain connect said: {plain}")]
+    TimedOut {
+        /// The place of the URL in `chain.urls`.
+        index: usize,
+        /// How long `connect` waited.
+        after: Duration,
+        /// What one attempt with a client that does not reconnect reported, such as a handshake
+        /// the node rejected.
+        plain: String,
+    },
+    /// No connection could be attempted.
+    #[error("cannot connect to chain.urls[{index}]: {reason}")]
+    Failed {
+        /// The place of the URL in `chain.urls`.
+        index: usize,
+        /// What stopped the attempt, such as a URL that does not parse.
+        reason: String,
+    },
+}
+
+/// How far the client's own request timeout sits above `rpc_timeout`, so that the timeout of
+/// `Chain` always ends a call first.
+const CLIENT_TIMEOUT_MARGIN: Duration = Duration::from_secs(30);
+
+/// The longest wait for the one plain attempt that explains a connect that timed out. A node
+/// that rejects the handshake answers in well under a second.
+const PLAIN_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What stands in an error text for a part of the node's URL.
+const REDACTED: &str = "<redacted>";
+
+/// Connects to the node at `urls[index]` with a client that reconnects when its socket drops,
+/// and waits at most `rpc_timeout` for the first connection.
+///
+/// The client retries that one URL and never moves to another one. Its own request timeout is
+/// set above `rpc_timeout`, which is the bound `Chain` puts on a call.
+pub async fn connect(
+    urls: &[String],
+    index: usize,
+    rpc_timeout: Duration,
+) -> Result<RpcClient, ConnectError> {
+    let failed = |reason| ConnectError::Failed { index, reason };
+    let url = urls
+        .get(index)
+        .ok_or_else(|| failed(format!("chain.urls holds {} URLs", urls.len())))?;
+
+    let builder =
+        ReconnectingRpcClient::builder().request_timeout(rpc_timeout + CLIENT_TIMEOUT_MARGIN);
+    // Without the timeout a wrong URL would hang the start, because `build` retries the first
+    // connection with no limit.
+    match time::timeout(rpc_timeout, builder.build(url)).await {
+        Ok(Ok(client)) => Ok(RpcClient::new(client)),
+        Ok(Err(err)) => Err(failed(redact(&err.to_string(), url))),
+        Err(_elapsed) => Err(ConnectError::TimedOut {
+            index,
+            after: rpc_timeout,
+            plain: plain_connect(url, rpc_timeout.min(PLAIN_CONNECT_TIMEOUT)).await,
+        }),
+    }
+}
+
+/// Tries `url` once with the client that does not reconnect, and says how the attempt ended.
+/// That client reports a rejected handshake at once, where the reconnecting one keeps trying
+/// and reports nothing.
+async fn plain_connect(url: &str, timeout: Duration) -> String {
+    match time::timeout(timeout, RpcClient::from_url(url)).await {
+        Ok(Ok(_client)) => "it connected".to_owned(),
+        Ok(Err(err)) => redact(&err.to_string(), url),
+        Err(_elapsed) => format!("no answer within {timeout:?}"),
+    }
+}
+
+/// Replaces `url`, its host, and each part of its path and query in `text` with `REDACTED`, so
+/// that an error text cannot leak the node's address or key. An error can quote any of them: an
+/// insecure URL whole, a host that does not resolve, or a redirect to a URL with the same key.
+fn redact(text: &str, url: &str) -> String {
+    let after_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let path_starts = after_scheme
+        .find(['/', '?', '#'])
+        .unwrap_or(after_scheme.len());
+    let (authority, path_and_query) = after_scheme.split_at(path_starts);
+    let host_and_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let host = match host_and_port.rsplit_once(':') {
+        Some((host, port)) if port.bytes().all(|b| b.is_ascii_digit()) => host,
+        _ => host_and_port,
+    };
+
+    let mut parts: Vec<&str> = path_and_query
+        .split(['/', '?', '#', '&', '='])
+        .chain([url, authority, host, host.trim_matches(['[', ']'])])
+        .filter(|part| !part.is_empty())
+        .collect();
+    // The longest part goes first, so that a short part cannot cut a longer one in two.
+    parts.sort_by_key(|part| Reverse(part.len()));
+    parts
+        .into_iter()
+        .fold(text.to_owned(), |text, part| text.replace(part, REDACTED))
+}
+
 /// A `BlockSource` backed by one archive node.
 pub struct SubxtSource {
     client: RpcClient,
@@ -120,17 +230,14 @@ pub struct SubxtSource {
 }
 
 impl SubxtSource {
-    /// Connects to a node over a secure WebSocket. Until `with_specs`, `block_ref` asks the node
-    /// for both specs, which takes four requests a block.
-    pub async fn connect(url: &str) -> Result<Self, ChainError> {
-        let client = RpcClient::from_url(url)
-            .await
-            .map_err(|e| ChainError::Unknown(Box::new(e.into())))?;
-        Ok(Self {
+    /// Reads through `client`, such as the one `connect` returns. Until `with_specs`,
+    /// `block_ref` asks the node for both specs, which takes four requests a block.
+    pub fn new(client: RpcClient) -> SubxtSource {
+        SubxtSource {
             rpc: LegacyRpcMethods::new(client.clone()),
             client,
             specs: None,
-        })
+        }
     }
 
     /// Takes the specs of `block_ref` from `table` instead of asking the node, so a block costs one
@@ -212,6 +319,8 @@ impl BlockSource for SubxtSource {
         })
         .await?;
 
+        // The head's specs come from the node even with a spec table. The head is where a new
+        // spec first shows, before the table holds it.
         self.block_at_hash(hash, None).await
     }
 
@@ -410,7 +519,8 @@ fn rpc_error(err: &subxt::Error) -> Option<&RpcsError> {
     }
 }
 
-/// The client's own request timeout. The plain client boxes jsonrpsee's `RequestTimeout` bare inside
+/// The client's own request timeout. The reconnecting client boxes jsonrpsee's `RequestTimeout`
+/// inside its own `Error::RpcError`, and the plain client boxes it bare, both inside
 /// `subxt::rpcs::Error::Client`.
 fn is_request_timeout(err: &RpcsError) -> bool {
     use subxt::ext::jsonrpsee::core::client::Error as Jsonrpsee;
@@ -418,6 +528,9 @@ fn is_request_timeout(err: &RpcsError) -> bool {
         return false;
     };
     matches!(
+        inner.downcast_ref::<ReconnectingError>(),
+        Some(ReconnectingError::RpcError(Jsonrpsee::RequestTimeout))
+    ) || matches!(
         inner.downcast_ref::<Jsonrpsee>(),
         Some(Jsonrpsee::RequestTimeout)
     )
@@ -426,7 +539,7 @@ fn is_request_timeout(err: &RpcsError) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bt_domain::Disposition;
+    use bt_domain::{Disposition, HasDisposition};
 
     const AT: BlockNumber = BlockNumber::new(4_920_350);
     const SPEC: SpecVersion = SpecVersion::new(233);
@@ -502,13 +615,91 @@ mod tests {
     #[test]
     fn classify_client_request_timeout_is_timeout() {
         use subxt::ext::jsonrpsee::core::client::Error as Jsonrpsee;
-        let e = rpc(RpcsError::Client(Box::new(Jsonrpsee::RequestTimeout)));
-        let c = classify(e, "state_call", AT, Some(SPEC), Duration::from_secs(60));
-        assert!(matches!(
-            c,
-            ChainError::Timeout { method: "state_call", block: AT, after, .. }
-                if after == Duration::from_secs(60)
-        ));
-        assert_eq!(c.disposition(), Disposition::Retry);
+        let reconnecting = ReconnectingError::RpcError(Jsonrpsee::RequestTimeout);
+        let shapes: [Box<dyn std::error::Error + Send + Sync>; 2] =
+            [Box::new(reconnecting), Box::new(Jsonrpsee::RequestTimeout)];
+
+        for shape in shapes {
+            let e = rpc(RpcsError::Client(shape));
+            let c = classify(e, "state_call", AT, Some(SPEC), Duration::from_secs(60));
+            assert!(
+                matches!(
+                    c,
+                    ChainError::Timeout { method: "state_call", block: AT, after, .. }
+                        if after == Duration::from_secs(60)
+                ),
+                "{c:?}"
+            );
+            assert_eq!(c.disposition(), Disposition::Retry);
+        }
+    }
+
+    #[tokio::test]
+    async fn connect_times_out_names_the_url_index() {
+        // Nothing accepts on the listener, so the system completes each TCP connection and no
+        // WebSocket handshake is ever answered.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = silent.local_addr().unwrap().port();
+        let urls = [format!("ws://127.0.0.1:{port}/v2?apikey=s3cr3t")];
+        let rpc_timeout = Duration::from_millis(200);
+        let started = Instant::now();
+
+        let err = connect(&urls, 0, rpc_timeout).await.err().unwrap();
+
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(
+            err.to_string(),
+            "no answer from chain.urls[0] within 200ms; a plain connect said: no answer within 200ms"
+        );
+        let debug = format!("{err:?}");
+        for part in ["127.0.0.1", &port.to_string(), "s3cr3t"] {
+            assert!(!debug.contains(part), "{debug}");
+        }
+    }
+
+    #[tokio::test]
+    async fn connect_to_a_missing_url_fails_at_once() {
+        let urls = ["wss://node.example/key".to_owned()];
+
+        let err = connect(&urls, 1, Duration::from_secs(90))
+            .await
+            .err()
+            .unwrap();
+
+        assert_eq!(
+            err.to_string(),
+            "cannot connect to chain.urls[1]: chain.urls holds 1 URLs"
+        );
+    }
+
+    #[test]
+    fn redact_removes_the_url_its_host_and_its_key() {
+        let url = "wss://archive.node.example:443/ws/k3y-in-the-path?apikey=s3cr3t";
+        let quoted = [
+            format!("RPC error: insecure URL: {url}"),
+            "No IP address found for this hostname: archive.node.example".to_owned(),
+            "redirected with status code: 301 and location: https://other.example/k3y-in-the-path/"
+                .to_owned(),
+            "status 403 for /ws?apikey=s3cr3t".to_owned(),
+        ];
+
+        let redacted = quoted.map(|text| redact(&text, url));
+
+        assert_eq!(
+            redacted,
+            [
+                "RPC error: insecure URL: <redacted>",
+                "No IP address found for this hostname: <redacted>",
+                "redirected with status code: 301 and location: https://other.example/<redacted>/",
+                "status 403 for /<redacted>?<redacted>=<redacted>",
+            ]
+        );
+    }
+
+    #[test]
+    fn redact_leaves_a_text_that_quotes_nothing_alone() {
+        let text = "Connection rejected with status code: 403";
+
+        assert_eq!(redact(text, "wss://node.example/key"), text);
     }
 }

@@ -101,9 +101,10 @@ pub(crate) async fn read_keys<S: BlockSource>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{RuntimeCall, SpecVersion};
+    use crate::{RpcLimits, RuntimeCall, SpecVersion};
     use bt_domain::{BlockHash, BlockNumber, SpecAt};
     use std::sync::Mutex;
+    use tokio_util::sync::CancellationToken;
 
     const PREFIX: &[u8] = &[9];
 
@@ -180,7 +181,7 @@ mod tests {
     }
 
     async fn read(map: Map) -> (Result<usize, ChainError>, Vec<Option<Vec<u8>>>) {
-        let chain = Chain::new(map);
+        let chain = Chain::new(map, RpcLimits::default(), CancellationToken::new());
         let read = read_all_pages(&chain, at(), PREFIX.to_vec(), NonZeroU32::new(3).unwrap()).await;
         let starts = chain.source().starts.lock().unwrap().clone();
         (read.map(|entries| entries.len()), starts)

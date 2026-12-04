@@ -2,7 +2,7 @@
 
 mod support;
 
-use bt_chain::{Chain, ChainError, FixtureSource};
+use bt_chain::{Chain, ChainError, FixtureSource, RetryPolicy};
 use bt_domain::{BlockNumber, Head, Mode, Schedule};
 use bt_ingest::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, ReadPlan, RunnerDeps, RunnerError, Supervisor,
@@ -24,7 +24,12 @@ const CAPACITY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const QUIET: Duration = Duration::from_millis(200);
 
 fn chain(numbers: RangeInclusive<u32>) -> Chain<FixtureSource> {
-    Chain::new(FixtureSource::synthetic(blocks(numbers)))
+    support::chain(FixtureSource::synthetic(blocks(numbers)))
+}
+
+/// The head channel of a writer that the test hands its rows, before any head arrived.
+fn no_head() -> watch::Receiver<Option<Head>> {
+    watch::channel(None).1
 }
 
 /// Starts `job` alone, committing each block as it arrives, under a supervisor that nothing
@@ -42,7 +47,14 @@ fn supervise(
         store: store.clone(),
         head,
     };
-    supervisor.spawn_job(job, deps, plan, BatchSettings::LIVE, CAPACITY);
+    supervisor.spawn_job(
+        job,
+        deps,
+        plan,
+        BatchSettings::LIVE,
+        CAPACITY,
+        RetryPolicy::default(),
+    );
     supervisor
 }
 
@@ -236,14 +248,51 @@ async fn the_writer_takes_the_block_from_the_message_and_its_time_from_the_rows(
         .unwrap();
     tx.send(ToWriter::End).await.unwrap();
 
-    let token = CancellationToken::new();
-    write_stage(job, store.clone(), rx, BatchSettings::LIVE, token)
-        .await
-        .unwrap();
+    write_stage(
+        job,
+        store.clone(),
+        rx,
+        no_head(),
+        BatchSettings::LIVE,
+        RetryPolicy::default(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
 
     let cp = store.checkpoint(WORKER).await.unwrap();
     assert_eq!(cp.last_block, BlockNumber::new(5));
     assert_eq!(cp.last_block_ts, block_ts(rows));
+}
+
+#[tokio::test]
+async fn the_checkpoint_target_is_the_head_at_the_commit() {
+    let store = support::test_db().await;
+    next_block::<Recorder>(&store, Mode::Live, BlockNumber::new(5))
+        .await
+        .unwrap();
+    let job = Arc::new(Recorder::new(Schedule::EveryBlock));
+    let (tx, rx) = mpsc::channel(CAPACITY.get());
+    let n = BlockNumber::new(5);
+    tx.send(ToWriter::Rows(n, n)).await.unwrap();
+    tx.send(ToWriter::End).await.unwrap();
+    let (_heads, head) = watch::channel(support::head(9));
+
+    write_stage(
+        job,
+        store.clone(),
+        rx,
+        head,
+        BatchSettings::LIVE,
+        RetryPolicy::default(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+
+    let cp = store.checkpoint(WORKER).await.unwrap();
+    assert_eq!(cp.last_block, n);
+    assert_eq!(cp.target_block, BlockNumber::new(9));
 }
 
 #[tokio::test]
@@ -259,10 +308,17 @@ async fn a_channel_that_closes_before_end_is_an_error_after_its_rows_are_committ
     }
     drop(tx);
 
-    let token = CancellationToken::new();
-    let err = write_stage(job, store.clone(), rx, BatchSettings::BACKFILL, token)
-        .await
-        .unwrap_err();
+    let err = write_stage(
+        job,
+        store.clone(),
+        rx,
+        no_head(),
+        BatchSettings::BACKFILL,
+        RetryPolicy::default(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
 
     assert!(matches!(err, RunnerError::UpstreamClosed), "{err:?}");
     assert_eq!(
@@ -301,7 +357,7 @@ async fn a_stalled_writer_stops_the_reads_at_the_batch_the_channel_and_the_concu
         store: store.clone(),
         head,
     };
-    supervisor.spawn_job(job, deps, plan, batch, CAPACITY);
+    supervisor.spawn_job(job, deps, plan, batch, CAPACITY, RetryPolicy::default());
 
     let stalled = within(writes.wait_for(|writes| !writes.is_empty()));
     let stalled = stalled.await.unwrap().clone();

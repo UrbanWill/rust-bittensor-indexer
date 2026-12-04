@@ -3,7 +3,7 @@
 use crate::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, Job, ReadPlan, RunnerDeps, RunnerError, Supervisor,
 };
-use bt_chain::{BlockSource, Chain};
+use bt_chain::{BlockSource, Chain, RetryPolicy};
 use bt_domain::{BlockNumber, Head, Mode, Timestamp};
 use bt_store::{Store, StoreError};
 use std::num::NonZeroUsize;
@@ -71,6 +71,7 @@ pub async fn run_range<J: Job, S: BlockSource>(
         plan,
         BatchSettings::BACKFILL,
         DEFAULT_CHANNEL_CAPACITY,
+        RetryPolicy::default(),
     );
     supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT).await
 }

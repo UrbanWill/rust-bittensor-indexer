@@ -7,7 +7,10 @@
 #[path = "../../../store/tests/support/mod.rs"]
 mod db;
 
-use bt_chain::{BlockSource, Chain, ChainError, FixtureSource, StorageQuery};
+use bt_chain::{
+    BlockSource, Chain, ChainError, FixtureSource, RetryPolicy, RpcLimits, StorageQuery,
+    TokenBucket,
+};
 use bt_domain::{BlockNumber, BlockRef, Head, History, Schedule, Timestamp};
 use bt_ingest::Job;
 use bt_store::{Store, StoreError};
@@ -15,9 +18,12 @@ use chrono::{TimeZone, Utc};
 use sqlx::{PgTransaction, Row};
 use std::collections::BTreeMap;
 use std::future::{self, Future};
+use std::num::NonZeroU32;
 use std::ops::RangeInclusive;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 
 /// The columns a correct rerun changes, left out of `dump_tables`.
 const VOLATILE: [(&str, &str); 3] = [
@@ -99,6 +105,38 @@ pub async fn within<T>(step: impl Future<Output = T>) -> T {
         .expect("the step took longer than a healthy run")
 }
 
+/// A retry policy whose waits a test on real time does not notice: a first wait of 1 ms.
+pub fn quick_retry() -> RetryPolicy {
+    RetryPolicy {
+        first: Duration::from_millis(1),
+        ..RetryPolicy::default()
+    }
+}
+
+/// A chain over `source` whose limits do not slow a test on real time: a cap on calls a second
+/// that no test reaches, and `quick_retry`. Nothing cancels its calls.
+pub fn chain<S: BlockSource>(source: S) -> Chain<S> {
+    let limits = RpcLimits {
+        rate: Arc::new(TokenBucket::new(NonZeroU32::MAX)),
+        retry: quick_retry(),
+        ..RpcLimits::default()
+    };
+    Chain::new(source, limits, CancellationToken::new())
+}
+
+/// The number that block `at` of a `FixtureSource::synthetic` holds under its one key.
+pub async fn synthetic_number<S: BlockSource>(
+    chain: &Chain<S>,
+    at: BlockRef,
+) -> Result<BlockNumber, ChainError> {
+    let key = FixtureSource::SYNTHETIC_KEY.to_vec();
+    let page = chain.storage(at, StorageQuery::Keys(vec![key])).await?;
+    let (_, value) = page.entries.first().unwrap();
+    let stored = u32::from_le_bytes(value.as_deref().unwrap().try_into().unwrap());
+
+    Ok(BlockNumber::new(stored))
+}
+
 /// The worker name of `Recorder`.
 pub const WORKER: &str = "test";
 
@@ -166,12 +204,9 @@ impl Job for Recorder {
         chain: &Chain<S>,
         at: BlockRef,
     ) -> Result<BlockNumber, ChainError> {
-        let key = FixtureSource::SYNTHETIC_KEY.to_vec();
-        let page = chain.storage(at, StorageQuery::Keys(vec![key])).await?;
-        let (_, value) = page.entries.first().unwrap();
-        let stored = u32::from_le_bytes(value.as_deref().unwrap().try_into().unwrap());
-        self.reads.send_modify(|reads| reads.push(stored));
-        Ok(BlockNumber::new(stored))
+        let stored = synthetic_number(chain, at).await?;
+        self.reads.send_modify(|reads| reads.push(stored.get()));
+        Ok(stored)
     }
 
     fn block_ts(rows: &BlockNumber) -> Timestamp {

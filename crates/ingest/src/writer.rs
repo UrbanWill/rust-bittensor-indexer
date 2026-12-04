@@ -2,13 +2,14 @@
 //! at a time.
 
 use crate::{Job, RunnerError, ToWriter};
-use bt_domain::BlockNumber;
+use bt_chain::{RetryPolicy, retry_with_backoff};
+use bt_domain::{BlockNumber, Disposition, HasDisposition, Head};
 use bt_store::{CheckpointUpdate, Store, StoreError, commit_checkpoint};
 use std::mem;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::time::{self, Instant};
 use tokio_util::sync::CancellationToken;
 
@@ -122,13 +123,19 @@ async fn next_event<R>(
     }
 }
 
-/// Commits the blocks that arrive on `rx` in batches that `settings` bounds, in the order they
+/// Commits the blocks that arrive on `rx` in batches that `batch` bounds, in the order they
 /// arrive, until `ToWriter::End` or until `token` is cancelled. Each batch commits its rows and
-/// the job's checkpoint in one transaction.
+/// the job's checkpoint in one transaction, and the checkpoint's target is the newest head on
+/// `head` at that time.
+///
+/// A commit that fails with a retryable error is made again as `retry` says, the whole batch in
+/// a new transaction. After the last attempt the error is returned.
 ///
 /// On a cancel it commits the blocks it holds and returns `Ok`. The blocks still on `rx` are
 /// dropped, and the next run reads them again. A commit that has begun always runs to its end,
-/// because `token` wakes the writer only while it waits.
+/// because `token` wakes the writer only while it waits. A cancel during the wait between two
+/// attempts of a commit gives the batch up and returns `Ok`, and the next run reads its blocks
+/// again.
 ///
 /// A channel that closes before `End` is `RunnerError::UpstreamClosed`, after every block that
 /// arrived is committed, so a run never ends as a success with part of its range missing.
@@ -136,14 +143,16 @@ pub async fn write_stage<J: Job>(
     job: Arc<J>,
     store: Store,
     mut rx: mpsc::Receiver<ToWriter<J::Rows>>,
-    settings: BatchSettings,
+    head: watch::Receiver<Option<Head>>,
+    batch: BatchSettings,
+    retry: RetryPolicy,
     token: CancellationToken,
 ) -> Result<(), RunnerError> {
-    let mut batch = Batch::default();
+    let mut held = Batch::default();
     loop {
-        let ended = match next_event(&mut rx, batch.deadline, &token).await {
+        let ended = match next_event(&mut rx, held.deadline, &token).await {
             Event::Rows(n, rows) => {
-                if !batch.push(n, rows, &settings) {
+                if !held.push(n, rows, &batch) {
                     continue;
                 }
                 None
@@ -152,8 +161,11 @@ pub async fn write_stage<J: Job>(
             Event::End | Event::Cancelled => Some(Ok(())),
             Event::Closed => Some(Err(RunnerError::UpstreamClosed)),
         };
-        if let Some((_first, last, rows)) = batch.take() {
-            commit_batch(&*job, &store, last, &rows).await?;
+        if let Some((_first, last, rows)) = held.take() {
+            match commit_batch(&*job, &store, last, &rows, &head, &retry, &token).await? {
+                Committed::Done => {}
+                Committed::Stopped => return Ok(()),
+            }
         }
         if let Some(ended) = ended {
             return ended;
@@ -161,33 +173,58 @@ pub async fn write_stage<J: Job>(
     }
 }
 
+/// How `commit_batch` ended without an error.
+enum Committed {
+    /// The batch and its checkpoint are in the database.
+    Done,
+    /// The run was cancelled while the commit waited for its next attempt, and the batch was
+    /// given up.
+    Stopped,
+}
+
 /// Writes `batch` and moves the checkpoint to `last`, the batch's last block, in one
-/// transaction. An empty batch begins no transaction.
+/// transaction, with the newest head on `head` as the checkpoint's target. An empty batch
+/// begins no transaction.
+///
+/// An attempt that fails with a retryable error is made again as `retry` says, in a new
+/// transaction. A retryable error after `token` was cancelled is `Committed::Stopped`, because
+/// the writes are idempotent and the next run commits the batch. Any other error is returned,
+/// so a run that is stopping still fails on an error no retry would cure.
 async fn commit_batch<J: Job>(
     job: &J,
     store: &Store,
     last: BlockNumber,
     batch: &[J::Rows],
-) -> Result<(), RunnerError> {
+    head: &watch::Receiver<Option<Head>>,
+    retry: &RetryPolicy,
+    token: &CancellationToken,
+) -> Result<Committed, RunnerError> {
     let Some(newest) = batch.last() else {
-        return Ok(());
+        return Ok(Committed::Done);
     };
 
-    let mut tx = store.begin().await?;
-    job.write(&mut tx, batch).await?;
-    let cp = CheckpointUpdate {
-        worker: J::NAME,
-        last_block: last,
-        last_block_ts: J::block_ts(newest),
-        // Step 29 gives the writer the head. Until then the newest block it knows is finalized
-        // is the one it commits.
-        target_block: last,
-        blocks_per_sec: 0.0,
+    let attempt = || async {
+        let mut tx = store.begin().await?;
+        job.write(&mut tx, batch).await?;
+        // With no head on the channel, the newest block known to be finalized is `last`.
+        let target_block = head.borrow().map_or(last, |head| head.number);
+        let cp = CheckpointUpdate {
+            worker: J::NAME,
+            last_block: last,
+            last_block_ts: J::block_ts(newest),
+            target_block,
+            blocks_per_sec: 0.0,
+        };
+        commit_checkpoint(&mut tx, cp).await?;
+        tx.commit().await.map_err(StoreError::from)
     };
-    commit_checkpoint(&mut tx, cp).await?;
-    tx.commit().await.map_err(StoreError::from)?;
-
-    Ok(())
+    match retry_with_backoff(retry, token, attempt).await {
+        Ok(()) => Ok(Committed::Done),
+        Err(err) if err.disposition() == Disposition::Retry && token.is_cancelled() => {
+            Ok(Committed::Stopped)
+        }
+        Err(err) => Err(err.into()),
+    }
 }
 
 #[cfg(test)]

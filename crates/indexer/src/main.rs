@@ -2,11 +2,12 @@
 
 mod fixture;
 mod metadata;
+mod node;
 mod specs;
 mod status;
 mod validators;
 
-use bt_chain::{BlockSource, Chain, Decodes, Item, SubxtSource, declares};
+use bt_chain::{BlockSource, Chain, Decodes, Item, RpcLimits, declares};
 use bt_domain::{BlockNumber, BlockRef, Mode};
 use bt_ingest::{
     BatchSettings, DEFAULT_CHANNEL_CAPACITY, DEFAULT_CONCURRENCY, DEFAULT_SHUTDOWN_TIMEOUT,
@@ -100,9 +101,9 @@ enum ChainCmd {
         /// The block number. Omit it to use the finalized head.
         #[arg(long)]
         block: Option<BlockNumber>,
-        /// The bound on each node call, in milliseconds.
-        #[arg(long, default_value_t = 90_000)]
-        rpc_timeout_ms: u64,
+        /// The bound on each node call, in milliseconds. Omit it to use the default.
+        #[arg(long)]
+        rpc_timeout_ms: Option<u64>,
     },
     /// Print every subnet's price and reserves at a block.
     Prices {
@@ -182,10 +183,14 @@ async fn ingest(url: &str, database_url: &str) -> anyhow::Result<()> {
     store.check_version().await?;
     let (table, runtimes) = load_specs(&store).await?;
     let table = Arc::new(RwLock::new(table));
-    let source = SubxtSource::connect(url)
+    let limits = RpcLimits::default();
+    let retry = limits.retry.clone();
+    let token = CancellationToken::new();
+    let source = node::source(url, limits.timeout)
         .await?
         .with_specs(Arc::clone(&table));
-    let chain = Arc::new(Chain::new(source).with_runtimes(runtimes));
+    let chain = Chain::new(source, limits, token.clone()).with_runtimes(runtimes);
+    let chain = Arc::new(chain);
 
     let head = chain.finalized_head().await?.number;
     let next = next_block::<PricesJob>(&store, Mode::Live, head).await?;
@@ -196,7 +201,6 @@ async fn ingest(url: &str, database_url: &str) -> anyhow::Result<()> {
         concurrency: DEFAULT_CONCURRENCY,
     };
 
-    let token = CancellationToken::new();
     let mut supervisor = Supervisor::new(token.clone());
     let (tx, head) = watch::channel(None);
     supervisor.spawn_head(Arc::clone(&chain), store.clone(), table, tx);
@@ -207,6 +211,7 @@ async fn ingest(url: &str, database_url: &str) -> anyhow::Result<()> {
         plan,
         BatchSettings::LIVE,
         DEFAULT_CHANNEL_CAPACITY,
+        retry,
     );
 
     let running = supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT);
@@ -249,7 +254,7 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
         Cmd::Chain {
             cmd: ChainCmd::Spec { url, block },
         } => {
-            let chain = Chain::connect(&url).await?;
+            let chain = node::chain(&url).await?;
             let s = block_at(&chain, block).await?;
             println!(
                 "block={} hash={:?} executed_by={} state={}",
@@ -259,7 +264,7 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
         Cmd::Chain {
             cmd: ChainCmd::Metadata { url, block },
         } => {
-            let chain = Chain::connect(&url).await?;
+            let chain = node::chain(&url).await?;
             let at = block_at(&chain, block).await?;
             let (spec, md) = chain.metadata(at, Decodes::RuntimeApi).await?;
             let yn = |b: bool| if b { "yes" } else { "no" };
@@ -280,9 +285,12 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
                     rpc_timeout_ms,
                 },
         } => {
-            let chain = Chain::connect(&url)
-                .await?
-                .with_rpc_timeout(Duration::from_millis(rpc_timeout_ms));
+            let mut limits = RpcLimits::default();
+            let node = node::source(&url, limits.timeout).await?;
+            if let Some(ms) = rpc_timeout_ms {
+                limits.timeout = Duration::from_millis(ms);
+            }
+            let chain = Chain::new(node, limits, CancellationToken::new());
             let at = block_at(&chain, block).await?;
             let (ts, spec) = chain.timestamp(at).await?;
             println!(
@@ -293,7 +301,7 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
         Cmd::Chain {
             cmd: ChainCmd::Prices { url, block },
         } => {
-            let chain = Chain::connect(&url).await?;
+            let chain = node::chain(&url).await?;
             let at = block_at(&chain, block).await?;
             let prices = chain.prices(at).await?;
             println!(
@@ -311,7 +319,7 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
         }
         Cmd::Chain {
             cmd: ChainCmd::Specs { url, from },
-        } => specs::run(&Chain::connect(&url).await?, from).await?,
+        } => specs::run(&node::chain(&url).await?, from).await?,
         Cmd::Chain {
             cmd: ChainCmd::Validators { url, block },
         } => validators::run(&url, block).await?,

@@ -3,7 +3,7 @@
 
 use crate::head::track_head;
 use crate::{BatchSettings, Job, ReadPlan, RunnerError, read_stage, write_stage};
-use bt_chain::{BlockSource, Chain, VersionTable};
+use bt_chain::{BlockSource, Chain, RetryPolicy, VersionTable};
 use bt_domain::Head;
 use bt_store::Store;
 use std::num::NonZeroUsize;
@@ -56,8 +56,9 @@ impl Supervisor {
             .spawn(track_head(chain, store, table, tx, self.token.clone()));
     }
 
-    /// Starts `job`'s read stage and its writer, with `channel_capacity` blocks between them and
-    /// the writer's commits bounded by `batch`.
+    /// Starts `job`'s read stage and its writer, with `channel_capacity` blocks between them,
+    /// the writer's commits bounded by `batch`, and a commit that fails with a retryable error
+    /// made again as `retry` says.
     pub fn spawn_job<J: Job, S: BlockSource>(
         &mut self,
         job: J,
@@ -65,20 +66,29 @@ impl Supervisor {
         plan: ReadPlan,
         batch: BatchSettings,
         channel_capacity: NonZeroUsize,
+        retry: RetryPolicy,
     ) {
         let job = Arc::new(job);
         let (tx, rx) = mpsc::channel(channel_capacity.get());
         let reading = read_stage(
             Arc::clone(&job),
             deps.chain,
-            deps.head,
+            deps.head.clone(),
             plan,
             tx,
             self.token.clone(),
         );
         self.tasks.spawn(reading);
-        self.tasks
-            .spawn(write_stage(job, deps.store, rx, batch, self.token.clone()));
+        let writing = write_stage(
+            job,
+            deps.store,
+            rx,
+            deps.head,
+            batch,
+            retry,
+            self.token.clone(),
+        );
+        self.tasks.spawn(writing);
     }
 
     /// Waits until every task has ended, and returns `Ok` when each of them returned `Ok`.

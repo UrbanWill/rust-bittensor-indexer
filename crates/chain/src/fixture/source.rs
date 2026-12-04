@@ -25,8 +25,9 @@ use crate::{BlockSource, ChainError, RuntimeCall, StoragePage, StorageQuery, Ver
 /// runtime code hash of each.
 ///
 /// For tests of the code that drives reads, `synthetic` makes blocks with no files behind them,
-/// `with_latency` and `panic_at` make calls slow or fatal, and `calls`, `in_flight`, and
-/// `max_in_flight` count the calls. A call is one `BlockSource` method call about a block.
+/// `with_latency`, `panic_at`, and `fail_at` make calls slow, fatal, or failing, and `calls`,
+/// `in_flight`, and `max_in_flight` count the calls. A call is one `BlockSource` method call
+/// about a block.
 pub struct FixtureSource {
     blocks: BTreeMap<BlockNumber, Fixture>,
     metadata: HashMap<SpecVersion, Vec<u8>>,
@@ -138,6 +139,13 @@ impl FixtureSource {
         self
     }
 
+    /// Fails each call about `block` with a lost connection, after the call's wait, as a node
+    /// that stays away would. A lost connection is an error the caller retries.
+    pub fn fail_at(mut self, block: BlockNumber) -> FixtureSource {
+        self.calls.fail_at = Some(block);
+        self
+    }
+
     /// Returns how many calls the source has received.
     pub fn calls(&self) -> u64 {
         self.calls.received()
@@ -239,17 +247,17 @@ impl BlockSource for FixtureSource {
             .next_back()
             .map(Fixture::at)
             .ok_or_else(|| ChainError::other("no fixture is loaded"))?;
-        let _call = self.calls.begin(head.number).await;
+        let _call = self.calls.begin(head.number).await?;
         Ok(head)
     }
 
     async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
-        let _call = self.calls.begin(n).await;
+        let _call = self.calls.begin(n).await?;
         self.block_at(n)
     }
 
     async fn storage(&self, at: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
-        let _call = self.calls.begin(at.number).await;
+        let _call = self.calls.begin(at.number).await?;
         let fixture = self.fixture(at)?;
         let pair = |e: &Entry| (e.key.0.clone(), e.value.as_ref().map(|v| v.0.clone()));
         let entries = match q {
@@ -300,7 +308,7 @@ impl BlockSource for FixtureSource {
     }
 
     async fn runtime_api(&self, at: BlockRef, call: RuntimeCall) -> Result<Vec<u8>, ChainError> {
-        let _call = self.calls.begin(at.number).await;
+        let _call = self.calls.begin(at.number).await?;
         let spec = at.spec.state;
         match call.name.as_str() {
             METADATA_VERSIONS => {
@@ -338,7 +346,7 @@ impl BlockSource for FixtureSource {
     }
 
     async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
-        let _call = self.calls.begin(n).await;
+        let _call = self.calls.begin(n).await?;
         if self.specs.is_none() {
             return Err(ChainError::other(format!(
                 "fixtures record no runtime code hash, and block {n} asked for one"
@@ -350,7 +358,7 @@ impl BlockSource for FixtureSource {
     }
 
     async fn spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
-        let _call = self.calls.begin(n).await;
+        let _call = self.calls.begin(n).await?;
         self.state_spec(n)
     }
 }
