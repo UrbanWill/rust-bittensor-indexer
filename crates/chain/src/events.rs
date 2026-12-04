@@ -11,6 +11,7 @@ use crate::{BlockSource, Chain, ChainError, DecodeError, Decodes, StorageQuery, 
 
 const SUBTENSOR: &str = "SubtensorModule";
 const STAKE_ADDED: &str = "StakeAdded";
+const EVENTS: &str = "Events";
 
 /// `StakeAdded` up to spec 257: coldkey, hotkey, TAO staked, alpha received, netuid.
 #[derive(DecodeAsType)]
@@ -92,7 +93,7 @@ pub fn stake_added_at(
         return Err(DecodeError::event(
             n,
             SpecVersion::new(0),
-            STAKE_ADDED,
+            EVENTS,
             format!("no spec in the version table executed block {n}"),
         ));
     };
@@ -100,11 +101,11 @@ pub fn stake_added_at(
     let client = OfflineClient::new_with_config(cfg);
     let at = client
         .at_block(n)
-        .map_err(|e| DecodeError::event(n, spec, STAKE_ADDED, e))?;
+        .map_err(|e| DecodeError::event(n, spec, EVENTS, e))?;
 
     let mut stakes = Vec::new();
     for event in at.events().from_bytes(raw_events).iter() {
-        let event = event.map_err(|e| DecodeError::event(n, spec, STAKE_ADDED, e))?;
+        let event = event.map_err(|e| DecodeError::event(n, spec, EVENTS, e))?;
         if event.pallet_name() == SUBTENSOR && event.event_name() == STAKE_ADDED {
             stakes.push(stake_added(&event, n, spec)?);
         }
@@ -117,10 +118,10 @@ impl<S: BlockSource> Chain<S> {
     /// an empty `Vec`, which decodes as no events.
     pub async fn raw_events(&self, at: BlockRef) -> Result<Vec<u8>, ChainError> {
         let (_, md) = self.metadata(at, Decodes::Storage).await?;
-        let key = encode_storage_key("System", "Events", (), &*md, md.types())
-            .map_err(|e| DecodeError::state(at, Decodes::Storage, "Events", e))?;
+        let key = encode_storage_key("System", EVENTS, (), &*md, md.types())
+            .map_err(|e| DecodeError::state(at, Decodes::Storage, EVENTS, e))?;
         let page = self.storage(at, StorageQuery::Keys(vec![key])).await?;
-        let value = page.values().next(at, "Events")?;
+        let value = page.values().next(at, EVENTS)?;
         Ok(value.map(<[u8]>::to_vec).unwrap_or_default())
     }
 }
