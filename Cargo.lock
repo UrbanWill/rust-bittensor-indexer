@@ -734,6 +734,7 @@ dependencies = [
  "hex",
  "insta",
  "scale-decode",
+ "scale-info",
  "serde",
  "serde_json",
  "subxt",

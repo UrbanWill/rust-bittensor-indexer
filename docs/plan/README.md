@@ -140,7 +140,7 @@ Each step that first needs a crate says so with a line that links here. Add the 
 | `serde_json` | `1.0.154` | none | `bt-chain`, `bt-indexer`, `bt-api` | 14 |
 | `hex` | `0.4.3` | none | `bt-chain` and its tests | 14 |
 | `insta` | `1.49.0` | none | `bt-chain` dev, then `bt-api` dev (31) | 15 |
-| `scale-info` | `=2.11.6` | none | `bt-chain` dev, for the edited metadata of step 16 | 16 |
+| `scale-info` | `=2.11.6` | none | `bt-chain` dev, for the edited metadata of step 16, then `bt-chain` (22), to resolve types in `metadata diff` | 16 |
 | `scale-decode` | `0.16.2` | `derive` | `bt-domain`, `bt-chain` | 17 |
 | `futures` | `0.3.31` | none | `bt-ingest`, `bt-chain` | 26 |
 | `tokio-util` | `=0.7.20` | `rt` | `bt-ingest`, then `bt-chain` (29) and `bt-api` (43) | 26 |

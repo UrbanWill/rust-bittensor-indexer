@@ -1,6 +1,7 @@
 //! The `bt-indexer` binary.
 
 mod fixture;
+mod metadata;
 mod specs;
 mod status;
 mod validators;
@@ -32,6 +33,11 @@ enum Cmd {
     Fixture {
         #[command(subcommand)]
         cmd: FixtureCmd,
+    },
+    /// Compare runtime metadata between specs.
+    Metadata {
+        #[command(subcommand)]
+        cmd: MetadataCmd,
     },
     /// Apply the database migrations.
     Migrate {
@@ -118,6 +124,17 @@ enum ChainCmd {
         /// The block number.
         #[arg(long)]
         block: BlockNumber,
+    },
+}
+
+#[derive(Subcommand)]
+enum MetadataCmd {
+    /// Print, as Markdown, each spec in `fixtures/specs.csv` where an item we read or decode
+    /// changed type. Caches each spec's metadata in `.cache/metadata`.
+    Diff {
+        /// The archive node's WebSocket URL. Needed only for a spec that is not cached yet.
+        #[arg(long, env = "BT_CHAIN__URLS")]
+        url: Option<String>,
     },
 }
 
@@ -248,6 +265,9 @@ async fn main() -> anyhow::Result<()> {
                     read,
                 },
         } => fixture::record(&url, block, &case, read).await?,
+        Cmd::Metadata {
+            cmd: MetadataCmd::Diff { url },
+        } => metadata::diff(url.as_deref()).await?,
         Cmd::Migrate { database_url } => {
             let report = Store::migrate(&database_url).await?;
             if report.applied.is_empty() {

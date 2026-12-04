@@ -14,6 +14,11 @@ pub(crate) const METADATA_VERSIONS: &str = "Metadata_metadata_versions";
 /// The runtime API call that returns one metadata version as `Option<RuntimeMetadataPrefixed bytes>`.
 pub(crate) const METADATA_AT_VERSION: &str = "Metadata_metadata_at_version";
 
+/// Decodes `RuntimeMetadataPrefixed` bytes, as `Chain::metadata_bytes` returns them.
+pub fn decode_metadata(bytes: &[u8]) -> Result<Metadata, subxt::ext::codec::Error> {
+    Metadata::decode(&mut &*bytes)
+}
+
 /// Metadata fetched so far, one entry per spec. Clones share the same cache.
 #[derive(Clone, Default)]
 pub struct Runtimes {
@@ -78,13 +83,17 @@ impl<S: BlockSource> Chain<S> {
             Decodes::RuntimeApi => at,
         };
 
-        let md = self.fetch_metadata(fetch_at).await?;
+        let bytes = self.metadata_bytes(fetch_at).await?;
+        let md = decode_metadata(&bytes)
+            .map_err(|e| DecodeError::state(fetch_at, Decodes::RuntimeApi, METADATA_AT_VERSION, e))?
+            .arc();
         self.runtimes.insert(spec, md.clone());
         Ok((spec, md))
     }
 
-    /// Fetches the highest stable metadata version at `at`, through `runtime_api`.
-    async fn fetch_metadata(&self, at: BlockRef) -> Result<ArcMetadata, ChainError> {
+    /// Fetches the highest stable metadata version of the runtime in `at`'s state, through
+    /// `runtime_api`, as `RuntimeMetadataPrefixed` bytes, which `Metadata::decode` reads.
+    pub async fn metadata_bytes(&self, at: BlockRef) -> Result<Vec<u8>, ChainError> {
         let spec = at.spec.state;
         let fail = |item: &'static str, e: subxt::ext::codec::Error| {
             DecodeError::state(at, Decodes::RuntimeApi, item, e)
@@ -110,9 +119,7 @@ impl<S: BlockSource> Chain<S> {
         let opaque = Option::<Vec<u8>>::decode(&mut bytes.as_slice())
             .map_err(|e| fail(METADATA_AT_VERSION, e))?
             .ok_or(ChainError::MetadataMissing(spec))?;
-        let md =
-            Metadata::decode(&mut opaque.as_slice()).map_err(|e| fail(METADATA_AT_VERSION, e))?;
 
-        Ok(md.arc())
+        Ok(opaque)
     }
 }

@@ -7,6 +7,7 @@ use std::time::Duration;
 
 mod config;
 mod decode;
+mod diff;
 mod error;
 mod events;
 mod fixture;
@@ -19,14 +20,15 @@ mod source;
 mod upgrades;
 mod versions;
 pub use config::Subtensor;
+pub use diff::{Change, changes};
 pub use error::{ChainError, DecodeError, DecodeKind};
 pub use events::{StakeAdded, stake_added_at};
 pub use fixture::{
     Call, Entry, Fixture, FixtureError, FixtureSource, Hex, Prefix, Recorder, Specs,
 };
-pub use items::{Item, declares};
+pub use items::{EVENTS, Item, READS, declares};
 pub use jobs::prices::price_source;
-pub use runtimes::{Decodes, Runtimes};
+pub use runtimes::{Decodes, Runtimes, decode_metadata};
 pub use source::{BlockSource, RuntimeCall, StoragePage, StorageQuery, SubxtSource};
 pub use versions::{SpecsError, VersionTable};
 
