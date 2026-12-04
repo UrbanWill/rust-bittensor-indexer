@@ -1,0 +1,38 @@
+---
+source: crates/chain/tests/decode.rs
+expression: stakes
+---
+[
+    StakeAdded {
+        coldkey: 0x1814b2e94e436794c09d1f49e71df337a7b80a2d998d00ba55d8065282793958,
+        hotkey: 0x84d83d08ca89f8e60424ffa286f165c16dd8752e4faa4d8977221e6720678d28,
+        tao: 99950000,
+        alpha: 3499381546,
+        netuid: 1,
+        fee: None,
+    },
+    StakeAdded {
+        coldkey: 0x94129b6220bf4c4acd565f91855e371b2b9ae7eeeebcd60dee0aaa6069d9b149,
+        hotkey: 0x3af7e19ea604f5275dcdb1e27570f67607ffa6c64e361d442cf35f6abcbfee0a,
+        tao: 223680569,
+        alpha: 3989095329,
+        netuid: 19,
+        fee: None,
+    },
+    StakeAdded {
+        coldkey: 0x90e9c1c90ea3f970bdcd85e87987f7c9961f537fecdbf61d742c8694983c6230,
+        hotkey: 0x5063a3000daa02d892617cda479bc20bb8acf430a8cb167e653c5395b9d4f834,
+        tao: 29950000,
+        alpha: 141491632,
+        netuid: 64,
+        fee: None,
+    },
+    StakeAdded {
+        coldkey: 0xe4189904d8bb03ceffd2f3fd373c023baeaa6a57056d198f8324d376c2472447,
+        hotkey: 0xea5f6ae779b99cd4cc10bf2df05752235296dee4faa9c242548e8b36cceadc2c,
+        tao: 14950000,
+        alpha: 5340877223,
+        netuid: 23,
+        fee: None,
+    },
+]

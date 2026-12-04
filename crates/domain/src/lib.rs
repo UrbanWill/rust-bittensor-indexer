@@ -2,6 +2,7 @@
 
 #![deny(clippy::arithmetic_side_effects)]
 
+mod account;
 mod amount;
 mod block;
 mod disposition;
@@ -13,6 +14,7 @@ mod rows;
 mod schedule;
 mod time;
 
+pub use account::{Coldkey, Hotkey};
 pub use amount::Rao;
 pub use block::{BlockHash, BlockNumber, BlockNumberError, BlockRef, SpecAt, SpecVersion};
 pub use disposition::Disposition;

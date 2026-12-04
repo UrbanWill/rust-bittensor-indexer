@@ -1,10 +1,14 @@
 //! Decodes recorded blocks offline, through `Chain<FixtureSource>`.
 
-use bt_chain::{Chain, FixtureError, FixtureSource};
-use bt_domain::{BlockNumber, PriceSource, Prices, SpecVersion};
+use bt_chain::{
+    Chain, DecodeError, DecodeKind, Decodes, FixtureError, FixtureSource, StakeAdded, Subtensor,
+    VersionTable, stake_added_at,
+};
+use bt_domain::{BlockNumber, PriceSource, Prices, SpecAt, SpecVersion};
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
+use subxt::config::Config;
 use subxt::ext::codec::{Decode, Encode};
 use subxt::ext::frame_metadata::{RuntimeMetadata, RuntimeMetadataPrefixed};
 
@@ -12,6 +16,9 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 /// The upgrade block of spec 490, which spec 488 executed.
 const UPGRADE_490: u32 = 9_478_217;
+
+/// The upgrade block of spec 257, which spec 252 executed. Its `StakeAdded` have 5 fields.
+const UPGRADE_257: u32 = 5_228_683;
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
@@ -161,5 +168,43 @@ async fn upgrade_block_storage_metadata_9478217() -> TestResult {
 
     let prices = prices_in(&dir.0, CASE, UPGRADE_490).await?;
     assert_eq!(prices.points.len(), 128);
+    Ok(())
+}
+
+/// Decodes the `StakeAdded` of block 5,228,683 with the metadata a read of kind `of` uses,
+/// registered under spec 252, the spec that executed the block.
+async fn stake_added_upgrade_257(
+    of: Decodes,
+) -> Result<Result<Vec<StakeAdded>, DecodeError>, Box<dyn Error>> {
+    let chain = chain(&["stake_added_5228683"])?;
+    let at = chain.block_ref(BlockNumber::new(UPGRADE_257)).await?;
+    assert_eq!(
+        at.spec,
+        SpecAt {
+            executed_by: SpecVersion::new(252),
+            state: SpecVersion::new(257),
+        }
+    );
+    let (_, md) = chain.metadata(at, of).await?;
+    let cfg = Subtensor::new(&VersionTable::seed()?);
+    cfg.set_metadata_for_spec_version(252, md);
+    Ok(stake_added_at(cfg, at.number, chain.raw_events(at).await?))
+}
+
+#[tokio::test]
+async fn parent_metadata_decodes_upgrade_block() -> TestResult {
+    let stakes = stake_added_upgrade_257(Decodes::Storage).await??;
+    assert_eq!(stakes.len(), 4);
+    assert!(stakes.iter().all(|s| s.fee.is_none()), "{stakes:?}");
+    insta::assert_debug_snapshot!(stakes);
+    Ok(())
+}
+
+#[tokio::test]
+async fn own_metadata_rejects_upgrade_block() -> TestResult {
+    let err = stake_added_upgrade_257(Decodes::RuntimeApi)
+        .await?
+        .expect_err("spec 257's metadata decoded the events of block 5,228,683");
+    assert_eq!(err.kind, DecodeKind::Event);
     Ok(())
 }

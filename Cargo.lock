@@ -733,6 +733,7 @@ dependencies = [
  "chrono",
  "hex",
  "insta",
+ "scale-decode",
  "serde",
  "serde_json",
  "subxt",
@@ -745,6 +746,7 @@ name = "bt-domain"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "scale-decode",
  "serde",
  "thiserror 2.0.21",
 ]

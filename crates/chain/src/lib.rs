@@ -4,8 +4,10 @@ use bt_domain::{BlockNumber, BlockRef, BlockState, SpecVersion, Timestamp};
 use std::future::Future;
 use std::time::Duration;
 
+mod config;
 mod decode;
 mod error;
+mod events;
 mod fixture;
 mod items;
 mod jobs;
@@ -14,7 +16,9 @@ mod runtimes;
 mod source;
 mod upgrades;
 mod versions;
+pub use config::Subtensor;
 pub use error::{ChainError, DecodeError, DecodeKind};
+pub use events::{StakeAdded, stake_added_at};
 pub use fixture::{
     Call, Entry, Fixture, FixtureError, FixtureSource, Hex, Prefix, Recorder, Specs,
 };
