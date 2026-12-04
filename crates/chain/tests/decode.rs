@@ -1,8 +1,8 @@
 //! Decodes recorded blocks offline, through `Chain<FixtureSource>`.
 
 use bt_chain::{
-    Chain, DecodeError, DecodeKind, Decodes, FixtureError, FixtureSource, RuntimeCall, StakeAdded,
-    Subtensor, VersionTable, stake_added_at,
+    Chain, DecodeKind, Decodes, FixtureError, FixtureSource, RuntimeCall, Subtensor, VersionTable,
+    stake_added_at,
 };
 use bt_domain::{
     Baskets, BlockNumber, Epochs, Hotkey, Identities, PriceSource, Prices, SpecAt, SpecVersion,
@@ -210,27 +210,30 @@ async fn upgrade_block_storage_metadata_9478217() -> TestResult {
     Ok(())
 }
 
-async fn stake_added_upgrade_257(
-    of: Decodes,
-) -> Result<Result<Vec<StakeAdded>, DecodeError>, Box<dyn Error>> {
+struct UpgradeTo257 {
+    spec: SpecAt,
+    cfg: Subtensor,
+    raw_events: Vec<u8>,
+}
+
+async fn upgrade_to_257_with_metadata_of(of: Decodes) -> Result<UpgradeTo257, Box<dyn Error>> {
     let chain = chain(&["stake_added_5228683"])?;
     let at = chain.block_ref(BlockNumber::new(UPGRADE_257)).await?;
-    assert_eq!(
-        at.spec,
-        SpecAt {
-            executed_by: SpecVersion::new(252),
-            state: SpecVersion::new(257),
-        }
-    );
     let (_, md) = chain.metadata(at, of).await?;
     let cfg = Subtensor::new(&VersionTable::seed()?);
-    cfg.set_metadata_for_spec_version(252, md);
-    Ok(stake_added_at(cfg, at.number, chain.raw_events(at).await?))
+    cfg.set_metadata_for_spec_version(at.spec.executed_by.get(), md);
+    Ok(UpgradeTo257 {
+        spec: at.spec,
+        cfg,
+        raw_events: chain.raw_events(at).await?,
+    })
 }
 
 #[tokio::test]
 async fn parent_metadata_decodes_upgrade_block() -> TestResult {
-    let stakes = stake_added_upgrade_257(Decodes::Storage).await??;
+    let block = upgrade_to_257_with_metadata_of(Decodes::Storage).await?;
+    assert_eq!(block.spec, spec_at(252, 257));
+    let stakes = stake_added_at(block.cfg, BlockNumber::new(UPGRADE_257), block.raw_events)?;
     assert_eq!(stakes.len(), 4);
     assert!(stakes.iter().all(|s| s.fee.is_none()), "{stakes:?}");
     insta::assert_debug_snapshot!(stakes);
@@ -239,8 +242,8 @@ async fn parent_metadata_decodes_upgrade_block() -> TestResult {
 
 #[tokio::test]
 async fn own_metadata_rejects_upgrade_block() -> TestResult {
-    let err = stake_added_upgrade_257(Decodes::RuntimeApi)
-        .await?
+    let block = upgrade_to_257_with_metadata_of(Decodes::RuntimeApi).await?;
+    let err = stake_added_at(block.cfg, BlockNumber::new(UPGRADE_257), block.raw_events)
         .expect_err("spec 257's metadata decoded the events of block 5,228,683");
     assert_eq!(err.kind, DecodeKind::Event);
     Ok(())
@@ -426,15 +429,14 @@ async fn identities_head() -> TestResult {
     Ok(())
 }
 
-async fn checked_validator_inputs(
-    case: &str,
-    block: u32,
-) -> Result<ValidatorInputs, Box<dyn Error>> {
+async fn validator_inputs(case: &str, block: u32) -> Result<ValidatorInputs, Box<dyn Error>> {
     let page = NonZeroU32::new(3).ok_or("a page of 0")?;
     let chain = chain(&[case])?.with_page_size(page);
     let at = chain.block_ref(BlockNumber::new(block)).await?;
-    let inputs = chain.validator_inputs(at).await?;
+    Ok(chain.validator_inputs(at).await?)
+}
 
+fn assert_sorted_and_joined(inputs: &ValidatorInputs) {
     assert!(inputs.delegates.is_sorted_by(|a, b| a.0 < b.0));
     assert!(inputs.alpha.is_sorted_by(|a, b| (a.0, a.1) < (b.0, b.1)));
     assert!(inputs.staking.is_sorted_by(|a, b| a.0 < b.0));
@@ -450,20 +452,21 @@ async fn checked_validator_inputs(
     let owners: BTreeSet<_> = inputs.owners.iter().map(|o| o.1).collect();
     let named: BTreeSet<_> = inputs.names.iter().map(|n| n.0).collect();
     assert_eq!(named, owners);
-    Ok(inputs)
 }
 
 #[tokio::test]
 async fn validators_before_432() -> TestResult {
-    insta::assert_debug_snapshot!(
-        checked_validator_inputs("validators_before_432", 8_636_190).await?
-    );
+    let inputs = validator_inputs("validators_before_432", 8_636_190).await?;
+    assert_sorted_and_joined(&inputs);
+    insta::assert_debug_snapshot!(inputs);
     Ok(())
 }
 
 #[tokio::test]
 async fn validators_head() -> TestResult {
-    insta::assert_debug_snapshot!(checked_validator_inputs("validators_head", 9_490_000).await?);
+    let inputs = validator_inputs("validators_head", 9_490_000).await?;
+    assert_sorted_and_joined(&inputs);
+    insta::assert_debug_snapshot!(inputs);
     Ok(())
 }
 
