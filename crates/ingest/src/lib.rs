@@ -7,7 +7,7 @@ mod jobs;
 mod live;
 
 pub use error::RunnerError;
-pub use head::track_head;
+pub use head::{learn_specs, load_specs, track_head};
 pub use job::Job;
 pub use jobs::PricesJob;
 pub use live::run_live;

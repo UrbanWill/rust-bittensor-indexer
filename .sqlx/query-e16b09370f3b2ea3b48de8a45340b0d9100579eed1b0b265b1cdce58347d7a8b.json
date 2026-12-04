@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO runtime_version (spec_version, first_block, metadata) VALUES ($1, $2, $3) ON CONFLICT (spec_version) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e16b09370f3b2ea3b48de8a45340b0d9100579eed1b0b265b1cdce58347d7a8b"
+}

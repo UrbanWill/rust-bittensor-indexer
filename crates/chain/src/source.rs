@@ -3,6 +3,7 @@
 use bt_domain::{BlockHash, BlockNumber, BlockRef, SpecAt, SpecVersion};
 use std::collections::HashMap;
 use std::future::Future;
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 use subxt::config::substrate::H256;
 use subxt::config::{Header, RpcConfigFor, SubstrateConfig};
@@ -13,7 +14,7 @@ use subxt::error::{
 use subxt::rpcs::Error as RpcsError;
 use subxt::rpcs::{LegacyRpcMethods, RpcClient, rpc_params};
 
-use crate::{ChainError, DecodeError, DecodeKind, Decodes};
+use crate::{ChainError, DecodeError, DecodeKind, Decodes, VersionTable};
 
 /// The storage key of the runtime code, `:code` in hex.
 const CODE_KEY: &str = "0x3a636f6465";
@@ -115,10 +116,12 @@ pub struct RuntimeCall {
 pub struct SubxtSource {
     client: RpcClient,
     rpc: LegacyRpcMethods<RpcConfigFor<SubstrateConfig>>,
+    specs: Option<Arc<RwLock<VersionTable>>>,
 }
 
 impl SubxtSource {
-    /// Connects to a node over a secure WebSocket.
+    /// Connects to a node over a secure WebSocket. Until `with_specs`, `block_ref` asks the node
+    /// for both specs, which takes four requests a block.
     pub async fn connect(url: &str) -> Result<Self, ChainError> {
         let client = RpcClient::from_url(url)
             .await
@@ -126,7 +129,18 @@ impl SubxtSource {
         Ok(Self {
             rpc: LegacyRpcMethods::new(client.clone()),
             client,
+            specs: None,
         })
+    }
+
+    /// Takes the specs of `block_ref` from `table` instead of asking the node, so a block costs one
+    /// request. The caller keeps the table current: a block past a spec the table lacks gets the
+    /// spec before it. A block the table cannot answer, at or before its base row, still asks the node.
+    pub fn with_specs(self, table: Arc<RwLock<VersionTable>>) -> SubxtSource {
+        SubxtSource {
+            specs: Some(table),
+            ..self
+        }
     }
 
     async fn hash(&self, n: BlockNumber) -> Result<H256, ChainError> {
@@ -203,7 +217,18 @@ impl BlockSource for SubxtSource {
 
     async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
         let hash = self.hash(n).await?;
-        self.block_at_hash(hash, Some(n)).await
+        let spec = self.specs.as_ref().and_then(|table| {
+            let table = table.read().unwrap_or_else(PoisonError::into_inner);
+            table.spec_at(n)
+        });
+        match spec {
+            Some(spec) => Ok(BlockRef {
+                number: n,
+                hash: BlockHash(hash.0),
+                spec,
+            }),
+            None => self.block_at_hash(hash, Some(n)).await,
+        }
     }
 
     async fn storage(&self, at: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {

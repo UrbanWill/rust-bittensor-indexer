@@ -59,6 +59,12 @@ impl<S: BlockSource> Chain<S> {
         }
     }
 
+    /// Reads with `runtimes` as the metadata cache, such as the one `Runtimes::load` fills from
+    /// the stored runtimes.
+    pub fn with_runtimes(self, runtimes: Runtimes) -> Self {
+        Self { runtimes, ..self }
+    }
+
     /// Bounds every node call by `rpc_timeout` instead of `DEFAULT_RPC_TIMEOUT`.
     pub fn with_rpc_timeout(self, rpc_timeout: Duration) -> Self {
         Self {

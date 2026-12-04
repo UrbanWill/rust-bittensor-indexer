@@ -1,11 +1,71 @@
 //! Finds runtime upgrade blocks by bisection over the runtime code.
 
-use bt_domain::{BlockNumber, SpecVersion};
+use bt_domain::{BlockNumber, NewRuntime, SpecVersion};
 use std::cmp::Ordering;
+use std::ops::RangeInclusive;
 
-use crate::{BlockSource, Chain, ChainError};
+use crate::{BlockSource, Chain, ChainError, VersionTable};
 
 impl<S: BlockSource> Chain<S> {
+    /// Returns a `NewRuntime` for each spec that a read of a block in `range` may decode with and
+    /// whose metadata the cache does not hold yet, and caches that metadata. The specs are those
+    /// of the states from the block before `range` to its end.
+    ///
+    /// The table gives the specs it knows. From each row that gives a state in the range, one
+    /// `:code` hash at the row's upgrade block and one at the end of its stretch rule out a spec
+    /// the table lacks. Where the two differ, a bisection finds each upgrade block and confirms it
+    /// with the spec at `n - 1` and `n`, so a spec past the table's last row is found at its true
+    /// upgrade block. The caller stores each `NewRuntime` and adds a spec the table lacks.
+    pub async fn learn_specs(
+        &self,
+        table: &VersionTable,
+        range: RangeInclusive<BlockNumber>,
+    ) -> Result<Vec<NewRuntime>, ChainError> {
+        let (start, end) = range.into_inner();
+        if end < start {
+            return Ok(Vec::new());
+        }
+        let from = start.prev().unwrap_or(start);
+        let mut rows = table.rows_over(from..=end).into_iter().peekable();
+        if rows.peek().is_none() {
+            return Err(ChainError::other(format!(
+                "the spec table has no row at or before block {from}"
+            )));
+        }
+
+        let mut specs = Vec::new();
+        while let Some(row) = rows.next() {
+            let stretch_end = rows
+                .peek()
+                .and_then(|&(next, _)| next.prev())
+                .unwrap_or(end);
+            specs.push(row);
+            let mut lo = row.0;
+            while let Some(upgrade) = self.next_upgrade(lo, stretch_end).await? {
+                specs.push(upgrade);
+                lo = upgrade.0;
+            }
+        }
+
+        let mut found = Vec::new();
+        for (first_block, spec) in specs {
+            if self.runtimes.get(spec).is_some() {
+                continue;
+            }
+            let mut at = self.block_ref(first_block).await?;
+            // The table gives the block's state only once the caller has added `spec`.
+            at.spec.state = spec;
+            let (metadata, md) = self.fetch_metadata(at).await?;
+            self.runtimes.insert(spec, md);
+            found.push(NewRuntime {
+                spec,
+                first_block,
+                metadata,
+            });
+        }
+        Ok(found)
+    }
+
     /// Returns the first upgrade block in `(lo, hi]` with the spec it upgraded to, or `None` when
     /// the range holds no upgrade. The upgrade block is the first block whose state reports the
     /// new spec. A code change that keeps the spec is not an upgrade, and a spec that goes down
@@ -65,15 +125,29 @@ impl<S: BlockSource> Chain<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{RuntimeCall, StoragePage, StorageQuery};
+    use crate::{RuntimeCall, Runtimes, StoragePage, StorageQuery};
     use bt_domain::BlockRef;
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-    struct Specs(Vec<(u32, u32)>);
+    /// Each spec from its upgrade block, with a count of the `:code` hashes and specs asked for.
+    struct Specs {
+        eras: Vec<(u32, u32)>,
+        hashes: AtomicU32,
+        specs: AtomicU32,
+    }
 
     impl Specs {
+        fn new(eras: &[(u32, u32)]) -> Self {
+            Self {
+                eras: eras.to_vec(),
+                hashes: AtomicU32::new(0),
+                specs: AtomicU32::new(0),
+            }
+        }
+
         fn at(&self, n: BlockNumber) -> SpecVersion {
             let (_, spec) = self
-                .0
+                .eras
                 .iter()
                 .rev()
                 .find(|(first, _)| *first <= n.get())
@@ -100,18 +174,20 @@ mod tests {
         }
 
         async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
+            self.hashes.fetch_add(1, Relaxed);
             let mut code = [0; 32];
             code[..4].copy_from_slice(&self.at(n).get().to_le_bytes());
             Ok(code)
         }
 
         async fn spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
+            self.specs.fetch_add(1, Relaxed);
             Ok(self.at(n))
         }
     }
 
     async fn next_upgrade(specs: &[(u32, u32)], lo: u32, hi: u32) -> Option<(u32, u32)> {
-        Chain::new(Specs(specs.to_vec()))
+        Chain::new(Specs::new(specs))
             .next_upgrade(BlockNumber::new(lo), BlockNumber::new(hi))
             .await
             .unwrap()
@@ -143,7 +219,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_spec_that_goes_down_is_an_error() {
-        let chain = Chain::new(Specs(vec![(0, 3), (500, 2)]));
+        let chain = Chain::new(Specs::new(&[(0, 3), (500, 2)]));
         let err = chain
             .next_upgrade(BlockNumber::new(1), BlockNumber::new(1000))
             .await
@@ -157,5 +233,29 @@ mod tests {
                 .ends_with("spec went down from 3 to 2 at block 500"),
             "{reason}"
         );
+    }
+
+    #[tokio::test]
+    async fn learn_specs_without_a_new_spec_hashes_the_code_twice() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/metadata/490.scale"
+        );
+        let upgrade = BlockNumber::new(9_478_217);
+        let stored = NewRuntime {
+            spec: SpecVersion::new(490),
+            first_block: upgrade,
+            metadata: std::fs::read(path).unwrap(),
+        };
+        let chain = Chain::new(Specs::new(&[(upgrade.get(), 490)]))
+            .with_runtimes(Runtimes::load(vec![stored]).unwrap());
+        let table = VersionTable::parse("spec,first_block\n490,9478217\n").unwrap();
+
+        let range = BlockNumber::new(9_500_000)..=BlockNumber::new(9_600_000);
+        let learned = chain.learn_specs(&table, range).await.unwrap();
+
+        assert_eq!(learned, []);
+        assert_eq!(chain.source().hashes.load(Relaxed), 2);
+        assert_eq!(chain.source().specs.load(Relaxed), 0);
     }
 }

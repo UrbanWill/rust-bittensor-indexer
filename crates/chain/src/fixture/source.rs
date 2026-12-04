@@ -9,7 +9,7 @@ use subxt::ext::codec::Encode;
 
 use super::{Entry, Fixture, FixtureError, metadata_path, state_path};
 use crate::runtimes::{METADATA_AT_VERSION, METADATA_VERSIONS};
-use crate::{BlockSource, ChainError, RuntimeCall, StoragePage, StorageQuery};
+use crate::{BlockSource, ChainError, RuntimeCall, StoragePage, StorageQuery, VersionTable};
 
 /// A `BlockSource` that answers from recorded fixtures, with no node.
 ///
@@ -17,9 +17,13 @@ use crate::{BlockSource, ChainError, RuntimeCall, StoragePage, StorageQuery};
 /// value. It serves metadata by spec from the metadata files. The parent of a recorded block is a
 /// block with a zero hash whose two specs are the recorded block's `executed_by`, which is all
 /// `Chain::metadata` needs to fetch the storage metadata.
+///
+/// With a spec table from `with_specs`, it also answers every block the table covers, and the
+/// runtime code hash of each.
 pub struct FixtureSource {
     blocks: BTreeMap<BlockNumber, Fixture>,
     metadata: HashMap<SpecVersion, Vec<u8>>,
+    specs: Option<VersionTable>,
     served: Mutex<Vec<(BlockNumber, SpecVersion)>>,
 }
 
@@ -61,8 +65,19 @@ impl FixtureSource {
         Ok(FixtureSource {
             blocks,
             metadata,
+            specs: None,
             served: Mutex::default(),
         })
+    }
+
+    /// Serves the chain's specs from `table`: a block that no fixture records gets a zero hash and
+    /// the specs `table` gives it, and a block's runtime code hash stands for the spec of its state,
+    /// since the code changes exactly when the spec does.
+    pub fn with_specs(self, table: VersionTable) -> FixtureSource {
+        FixtureSource {
+            specs: Some(table),
+            ..self
+        }
     }
 
     /// Returns the block and spec of each metadata it served, in order.
@@ -118,6 +133,13 @@ impl BlockSource for FixtureSource {
     async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
         if let Some(fixture) = self.blocks.get(&n) {
             return Ok(fixture.at());
+        }
+        if let Some(spec) = self.specs.as_ref().and_then(|table| table.spec_at(n)) {
+            return Ok(BlockRef {
+                number: n,
+                hash: BlockHash([0; 32]),
+                spec,
+            });
         }
         let child = n
             .next()
@@ -222,13 +244,24 @@ impl BlockSource for FixtureSource {
     }
 
     async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
-        Err(ChainError::other(format!(
-            "fixtures record no runtime code hash, and block {n} asked for one"
-        )))
+        if self.specs.is_none() {
+            return Err(ChainError::other(format!(
+                "fixtures record no runtime code hash, and block {n} asked for one"
+            )));
+        }
+        let mut code = [0; 32];
+        code[..4].copy_from_slice(&self.spec(n).await?.get().to_le_bytes());
+        Ok(code)
     }
 
     async fn spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
-        self.block_ref(n).await.map(|at| at.spec.state)
+        if let Some(fixture) = self.blocks.get(&n) {
+            return Ok(SpecVersion::new(fixture.spec.state));
+        }
+        match self.specs.as_ref().and_then(|table| table.state(n)) {
+            Some(spec) => Ok(spec),
+            None => self.block_ref(n).await.map(|at| at.spec.state),
+        }
     }
 }
 

@@ -5,6 +5,7 @@ mod column;
 mod error;
 mod prices;
 mod progress;
+mod runtime_version;
 
 pub use checkpoint::{CheckpointUpdate, commit_checkpoint};
 pub use error::StoreError;

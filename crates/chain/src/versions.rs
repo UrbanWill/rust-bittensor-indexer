@@ -2,6 +2,9 @@
 
 use bt_domain::{BlockNumber, SpecAt, SpecVersion};
 use std::collections::BTreeMap;
+use std::iter;
+use std::ops::Bound::{Excluded, Included};
+use std::ops::RangeInclusive;
 
 /// Every runtime upgrade from the base row on, keyed by upgrade block.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,6 +24,14 @@ pub enum SpecsError {
     /// The line's block or spec is not above the line before.
     #[error("line {0} of the specs file is not above the line before")]
     Order(usize),
+    /// A row added to the table is not above its last row.
+    #[error("spec {spec} at block {first_block} is not above the last row of the spec table")]
+    NotAbove {
+        /// The spec of the row.
+        spec: SpecVersion,
+        /// The upgrade block of the row.
+        first_block: BlockNumber,
+    },
 }
 
 const HEADER: &str = "spec,first_block";
@@ -39,8 +50,9 @@ impl VersionTable {
             return Err(SpecsError::Header);
         }
 
-        let mut first_block = BTreeMap::new();
-        let mut last: Option<(BlockNumber, SpecVersion)> = None;
+        let mut table = VersionTable {
+            first_block: BTreeMap::new(),
+        };
         for (line, number) in lines {
             let (spec, block): (SpecVersion, BlockNumber) = line
                 .split_once(',')
@@ -48,22 +60,60 @@ impl VersionTable {
                     Some((SpecVersion::new(spec.parse().ok()?), block.parse().ok()?))
                 })
                 .ok_or(SpecsError::Row(number))?;
-            if last.is_some_and(|(b, s)| block <= b || spec <= s) {
-                return Err(SpecsError::Order(number));
-            }
-            first_block.insert(block, spec);
-            last = Some((block, spec));
+            table
+                .add(spec, block)
+                .map_err(|_| SpecsError::Order(number))?;
         }
-        Ok(VersionTable { first_block })
+        Ok(table)
+    }
+
+    /// Adds the row of a spec that upgraded the chain at `first_block`, after the last row. A
+    /// spec or a block that is not above the last row's is `NotAbove`, and the table is unchanged.
+    pub fn add(&mut self, spec: SpecVersion, first_block: BlockNumber) -> Result<(), SpecsError> {
+        let last = self.first_block.last_key_value();
+        if last.is_some_and(|(&b, &s)| first_block <= b || spec <= s) {
+            return Err(SpecsError::NotAbove { spec, first_block });
+        }
+        self.first_block.insert(first_block, spec);
+        Ok(())
     }
 
     /// Returns both specs of block `n`: `state` from the last row at or before `n`, and
     /// `executed_by` from the last row before `n`. Returns `None` at or before the base row's
     /// block, where no row gives the spec that executed it.
     pub fn spec_at(&self, n: BlockNumber) -> Option<SpecAt> {
-        let (_, &executed_by) = self.first_block.range(..n).next_back()?;
-        let (_, &state) = self.first_block.range(..=n).next_back()?;
-        Some(SpecAt { executed_by, state })
+        Some(SpecAt {
+            executed_by: self.state(n.prev()?)?,
+            state: self.state(n)?,
+        })
+    }
+
+    /// Returns the spec that the state of block `n` reports, from the last row at or before `n`.
+    pub(crate) fn state(&self, n: BlockNumber) -> Option<SpecVersion> {
+        self.first_block
+            .range(..=n)
+            .next_back()
+            .map(|(_, &spec)| spec)
+    }
+
+    /// Returns the rows that give the state of a block in `blocks`: the last row at or before its
+    /// start, then each row inside it. Empty when `blocks` is empty or no row is at or before its start.
+    pub(crate) fn rows_over(
+        &self,
+        blocks: RangeInclusive<BlockNumber>,
+    ) -> Vec<(BlockNumber, SpecVersion)> {
+        let (start, end) = blocks.into_inner();
+        if end < start {
+            return Vec::new();
+        }
+        let Some(first) = self.first_block.range(..=start).next_back() else {
+            return Vec::new();
+        };
+        let inside = self.first_block.range((Excluded(start), Included(end)));
+        iter::once(first)
+            .chain(inside)
+            .map(|(&block, &spec)| (block, spec))
+            .collect()
     }
 
     /// Returns each row as its upgrade block and spec, in block order.
@@ -151,6 +201,28 @@ mod tests {
             let csv = format!("spec,first_block\n219,4920349\n233,{block}\n");
             assert_eq!(VersionTable::parse(&csv), Err(SpecsError::Order(3)));
         }
+    }
+
+    #[test]
+    fn version_table_add_appends_a_row_above_the_last() {
+        let mut table = VersionTable::parse("spec,first_block\n1,10\n2,20\n").unwrap();
+        table
+            .add(SpecVersion::new(3), BlockNumber::new(30))
+            .unwrap();
+        assert_eq!(table.spec_at(BlockNumber::new(31)), specs(3, 3));
+    }
+
+    #[test]
+    fn version_table_add_rejects_a_row_not_above_the_last() {
+        let mut table = VersionTable::parse("spec,first_block\n1,10\n2,20\n").unwrap();
+        for (spec, block) in [(3, 20), (3, 15), (2, 30), (1, 30)] {
+            let (spec, first_block) = (SpecVersion::new(spec), BlockNumber::new(block));
+            assert_eq!(
+                table.add(spec, first_block),
+                Err(SpecsError::NotAbove { spec, first_block })
+            );
+        }
+        assert_eq!(table.rows().count(), 2);
     }
 
     #[test]
