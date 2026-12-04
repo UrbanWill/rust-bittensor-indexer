@@ -1,6 +1,7 @@
 //! The head tracker, and the spec table it keeps current.
 
 use crate::RunnerError;
+use crate::error::stopped_by_cancel;
 use bt_chain::{BlockSource, Chain, Runtimes, VersionTable};
 use bt_domain::{BlockNumber, Head, SpecVersion};
 use bt_store::Store;
@@ -26,8 +27,9 @@ pub(crate) async fn track_head<S: BlockSource>(
     while token.run_until_cancelled(ticks.tick()).await.is_some() {
         let polled = poll_head(&chain, &store, &table, &tx);
         match token.run_until_cancelled(polled).await {
-            Some(polled) => polled?,
             None => break,
+            Some(Err(RunnerError::Chain(err))) if stopped_by_cancel(&err, &token) => break,
+            Some(polled) => polled?,
         }
     }
 

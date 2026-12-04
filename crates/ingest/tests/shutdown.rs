@@ -3,18 +3,18 @@
 
 mod support;
 
-use bt_chain::{FixtureError, FixtureSource, RetryPolicy, VersionTable};
+use bt_chain::{Chain, FixtureError, FixtureSource, RetryPolicy, RpcLimits, VersionTable};
 use bt_domain::{BlockNumber, Mode, Schedule};
 use bt_ingest::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, PricesJob, ReadPlan, RunnerDeps, RunnerError,
-    Supervisor, next_block,
+    Supervisor, next_block, read_stage,
 };
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use support::{LIMIT, Recorder, WORKER, blocks, within};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio::time;
 use tokio_util::sync::CancellationToken;
 
@@ -52,6 +52,27 @@ async fn until(ready: impl Fn() -> bool) {
     while !ready() {
         tokio::task::yield_now().await;
     }
+}
+
+/// A chain whose every call about `block` fails, and then waits an hour before its next attempt
+/// unless `token` is cancelled.
+fn waiting_to_retry(block: BlockNumber, token: &CancellationToken) -> Arc<Chain<FixtureSource>> {
+    let limits = RpcLimits {
+        retry: RetryPolicy {
+            first: HOUR,
+            max: HOUR,
+            ..RetryPolicy::default()
+        },
+        ..RpcLimits::default()
+    };
+    let source = FixtureSource::synthetic(block..=block).fail_at(block);
+
+    Arc::new(Chain::new(source, limits, token.clone()))
+}
+
+async fn failed_once(chain: &Chain<FixtureSource>) {
+    let source = chain.source();
+    within(until(|| source.calls() > 0 && source.in_flight() == 0)).await;
 }
 
 #[tokio::test]
@@ -217,4 +238,48 @@ async fn shutdown_stuck_task_is_aborted_at_timeout() {
         store.checkpoint(WORKER).await.unwrap().last_block,
         BlockNumber::new(0)
     );
+}
+
+#[tokio::test]
+async fn shutdown_during_the_head_retry_wait_is_ok() {
+    let store = support::test_db().await;
+    let token = CancellationToken::new();
+    let chain = waiting_to_retry(BlockNumber::new(5), &token);
+    let table = Arc::new(RwLock::new(VersionTable::seed().unwrap()));
+    let (heads, _head) = watch::channel(None);
+    let mut supervisor = Supervisor::new(token.clone());
+    supervisor.spawn_head(Arc::clone(&chain), store, table, heads);
+    let running = tokio::spawn(supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT));
+    failed_once(&chain).await;
+
+    token.cancel();
+    let stopped = within(running).await.unwrap();
+
+    assert!(stopped.is_ok(), "{stopped:?}");
+    assert_eq!(chain.source().calls(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn shutdown_during_a_read_retry_wait_is_ok() {
+    let first = BlockNumber::new(1);
+    for round in 0..50 {
+        let token = CancellationToken::new();
+        let chain = waiting_to_retry(first, &token);
+        let (_heads, head) = watch::channel(support::head(1));
+        let (tx, _rx) = mpsc::channel(CAPACITY.get());
+        let reading = tokio::spawn(read_stage(
+            Arc::new(Recorder::new(Schedule::EveryBlock)),
+            Arc::clone(&chain),
+            head,
+            follow_from(first),
+            tx,
+            token.clone(),
+        ));
+        failed_once(&chain).await;
+
+        token.cancel();
+        let stopped = within(reading).await.unwrap();
+
+        assert!(stopped.is_ok(), "round {round}: {stopped:?}");
+    }
 }

@@ -1,5 +1,6 @@
 //! The read stage: spawned block reads, returned in block order.
 
+use crate::error::stopped_by_cancel;
 use crate::{Job, RunnerError, ToWriter};
 use bt_chain::{BlockSource, Chain, ChainError};
 use bt_domain::{BlockNumber, Head};
@@ -50,7 +51,8 @@ pub fn spawn_read<J: Job, S: BlockSource>(
 ///
 /// A failed read returns its error, and a read that panicked is `RunnerError::ReadPanicked` at
 /// its block. Both drop `tx` with no `End`. So do the three ways the stage stops early with `Ok`:
-/// `token` is cancelled, the sender of `head` is gone, or the writer dropped its receiver.
+/// `token` is cancelled, the sender of `head` is gone, or the writer dropped its receiver. A read
+/// that a cancel cut short in its retry wait is a cancel, and not a failed read.
 pub async fn read_stage<J: Job, S: BlockSource>(
     job: Arc<J>,
     chain: Arc<Chain<S>>,
@@ -80,8 +82,12 @@ pub async fn read_stage<J: Job, S: BlockSource>(
                 return Ok(());
             };
             let Some((n, joined)) = read else { break };
-            let rows =
-                joined.map_err(|source| RunnerError::ReadPanicked { block: n, source })??;
+            let rows = match joined {
+                Ok(Ok(rows)) => rows,
+                Ok(Err(err)) if stopped_by_cancel(&err, &token) => return Ok(()),
+                Ok(Err(err)) => return Err(err.into()),
+                Err(source) => return Err(RunnerError::ReadPanicked { block: n, source }),
+            };
             match token
                 .run_until_cancelled(tx.send(ToWriter::Rows(n, rows)))
                 .await

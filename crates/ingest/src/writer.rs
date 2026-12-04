@@ -1,11 +1,10 @@
 //! The write stage: the one task that commits a job's rows and its checkpoint, a batch of blocks
 //! at a time.
 
+use crate::error::stopped_by_cancel;
 use crate::{Job, RunnerError, ToWriter};
 use bt_chain::{RetryPolicy, retry_with_backoff};
-use bt_domain::{
-    BlockNumber, Checkpoint, Disposition, HasDisposition, Head, Mode, Schedule, progress,
-};
+use bt_domain::{BlockNumber, Checkpoint, Head, Mode, Schedule, progress};
 use bt_store::{CheckpointUpdate, Store, StoreError, commit_checkpoint};
 use std::mem;
 use std::num::NonZeroUsize;
@@ -210,9 +209,7 @@ async fn commit_batch<J: Job>(
     let traced = || attempt().instrument(tracing::info_span!("write_batch", blocks = batch.len()));
     match retry_with_backoff(retry, token, traced).await {
         Ok(()) => Ok(Committed::Done),
-        Err(err) if err.disposition() == Disposition::Retry && token.is_cancelled() => {
-            Ok(Committed::Stopped)
-        }
+        Err(err) if stopped_by_cancel(&err, token) => Ok(Committed::Stopped),
         Err(err) => Err(err.into()),
     }
 }
