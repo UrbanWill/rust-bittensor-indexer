@@ -158,10 +158,13 @@ fn metadata_path(dir: &Path, spec: SpecVersion) -> PathBuf {
 }
 
 /// Writes `bytes` to `path` through a temporary file beside it, so a run that stops halfway
-/// leaves the old file or none.
+/// leaves the old file or none. The temporary file is named after this process, so two
+/// recorders never write the same one.
 fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), FixtureError> {
     create_parent(path)?;
-    let tmp = PathBuf::from(format!("{}.tmp", path.display()));
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".{}.tmp", std::process::id()));
+    let tmp = PathBuf::from(tmp);
     let io = |file: &Path| {
         let path = file.to_owned();
         move |source| FixtureError::Io { path, source }

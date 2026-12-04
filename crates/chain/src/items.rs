@@ -109,16 +109,19 @@ mod tests {
     use subxt::ext::codec::Decode;
     use subxt::ext::frame_decode::storage::encode_storage_key;
 
-    fn fixture_files(dir: &str) -> Vec<PathBuf> {
+    fn fixture_files(dir: &str, extension: &str) -> Vec<PathBuf> {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures")
             .join(dir);
         let files = fs::read_dir(dir).unwrap();
-        files.map(|entry| entry.unwrap().path()).collect()
+        files
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|e| e == extension))
+            .collect()
     }
 
     fn committed_metadata() -> Vec<Metadata> {
-        fixture_files("metadata")
+        fixture_files("metadata", "scale")
             .into_iter()
             .map(|path| Metadata::decode(&mut fs::read(path).unwrap().as_slice()).unwrap())
             .collect()
@@ -155,7 +158,7 @@ mod tests {
             }
         }
 
-        for path in fixture_files("state") {
+        for path in fixture_files("state", "json") {
             let fixture: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
             let list = |field: &str| fixture[field].as_array().unwrap().iter();
             let pages = list("prefixes").flat_map(|p| p["pages"].as_array().unwrap().iter());
