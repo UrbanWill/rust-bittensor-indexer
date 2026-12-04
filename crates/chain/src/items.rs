@@ -102,21 +102,31 @@ pub fn declares(md: &Metadata, item: Item) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
+    use std::collections::BTreeSet;
     use std::fs;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use subxt::ext::codec::Decode;
+    use subxt::ext::frame_decode::storage::encode_storage_key;
+
+    fn fixture_files(dir: &str) -> Vec<PathBuf> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures")
+            .join(dir);
+        let files = fs::read_dir(dir).unwrap();
+        files.map(|entry| entry.unwrap().path()).collect()
+    }
+
+    fn committed_metadata() -> Vec<Metadata> {
+        fixture_files("metadata")
+            .into_iter()
+            .map(|path| Metadata::decode(&mut fs::read(path).unwrap().as_slice()).unwrap())
+            .collect()
+    }
 
     #[test]
     fn every_listed_item_is_declared_by_a_committed_metadata() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/metadata");
-        let mds: Vec<Metadata> = fs::read_dir(dir)
-            .unwrap()
-            .map(|entry| {
-                let bytes = fs::read(entry.unwrap().path()).unwrap();
-                Metadata::decode(&mut bytes.as_slice()).unwrap()
-            })
-            .collect();
-
+        let mds = committed_metadata();
         let undeclared: Vec<Item> = READS
             .iter()
             .chain(EVENTS)
@@ -124,5 +134,44 @@ mod tests {
             .filter(|&item| !mds.iter().any(|md| declares(md, item)))
             .collect();
         assert_eq!(undeclared, [], "no committed metadata declares these");
+    }
+
+    /// A fixture records what a job's own read asked for, so a job that reads an item `READS`
+    /// lacks fails here as soon as its fixture is recorded.
+    #[test]
+    fn every_recorded_read_is_a_listed_item() {
+        let mds = committed_metadata();
+        let mut entries = BTreeSet::new();
+        let mut calls = BTreeSet::new();
+        for &item in READS {
+            match item {
+                Item::Storage(pallet, entry) => {
+                    let md = mds.iter().find(|md| declares(md, item)).unwrap();
+                    let prefix = encode_storage_key(pallet, entry, (), md, md.types()).unwrap();
+                    entries.insert(format!("0x{}", hex::encode(prefix)));
+                }
+                Item::Api(api, method) => drop(calls.insert(format!("{api}_{method}"))),
+                Item::Event(..) => {}
+            }
+        }
+
+        for path in fixture_files("state") {
+            let fixture: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            let list = |field: &str| fixture[field].as_array().unwrap().iter();
+            let pages = list("prefixes").flat_map(|p| p["pages"].as_array().unwrap().iter());
+            let keys = list("storage")
+                .chain(pages.flat_map(|page| page.as_array().unwrap().iter()))
+                .map(|entry| &entry["key"])
+                .chain(list("prefixes").map(|p| &p["prefix"]));
+            for key in keys {
+                let key = key.as_str().unwrap();
+                let entry = key.get(..66).unwrap_or(key);
+                assert!(entries.contains(entry), "{}: {key}", path.display());
+            }
+            for call in list("calls") {
+                let name = call["name"].as_str().unwrap();
+                assert!(calls.contains(name), "{}: {name}", path.display());
+            }
+        }
     }
 }
