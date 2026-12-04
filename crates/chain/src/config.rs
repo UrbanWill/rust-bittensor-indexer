@@ -1,6 +1,7 @@
 //! The subxt `Config` for events: which spec executed a block, and that spec's metadata (D6).
 
-use std::collections::{BTreeMap, HashMap};
+use bt_domain::BlockNumber;
+use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, RwLock};
 use subxt::ArcMetadata;
 use subxt::config::substrate::SubstrateExtrinsicParams;
@@ -10,22 +11,18 @@ use crate::VersionTable;
 
 /// Answers subxt's per-block hooks from a version table. Use it only for events, through
 /// `OfflineClient`: its hook gives the spec that executed a block, while runtime API calls need
-/// the spec in the block's own state. Clones share both maps.
-#[derive(Clone, Debug, Default)]
+/// the spec in the block's own state. Clones share the registered metadata.
+#[derive(Clone, Debug)]
 pub struct Subtensor {
-    versions: Arc<RwLock<BTreeMap<u64, u32>>>,
+    table: Arc<VersionTable>,
     metadata: Arc<RwLock<HashMap<u32, ArcMetadata>>>,
 }
 
 impl Subtensor {
     /// Builds the hook from `table`, with no metadata registered.
     pub fn new(table: &VersionTable) -> Subtensor {
-        let versions = table
-            .rows()
-            .map(|(block, spec)| (u64::from(block), spec.get()))
-            .collect();
         Subtensor {
-            versions: Arc::new(RwLock::new(versions)),
+            table: Arc::new(table.clone()),
             metadata: Arc::default(),
         }
     }
@@ -43,8 +40,9 @@ impl Config for Subtensor {
     /// subxt reads the transaction version only to build transactions, which this config never
     /// does, so it is always 1.
     fn spec_and_transaction_version_for_block_number(&self, n: u64) -> Option<(u32, u32)> {
-        let versions = self.versions.read().unwrap_or_else(PoisonError::into_inner);
-        versions.range(..n).next_back().map(|(_, &spec)| (spec, 1))
+        let n = BlockNumber::new(u32::try_from(n).ok()?);
+        let spec = self.table.spec_at(n)?;
+        Some((spec.executed_by.get(), 1))
     }
 
     fn metadata_for_spec_version(&self, spec: u32) -> Option<ArcMetadata> {
