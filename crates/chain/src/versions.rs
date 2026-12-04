@@ -88,7 +88,6 @@ impl VersionTable {
         })
     }
 
-    /// Returns the spec that the state of block `n` reports, from the last row at or before `n`.
     pub(crate) fn state(&self, n: BlockNumber) -> Option<SpecVersion> {
         self.first_block
             .range(..=n)
@@ -96,8 +95,6 @@ impl VersionTable {
             .map(|(_, &spec)| spec)
     }
 
-    /// Returns the rows that give the state of a block in `blocks`: the last row at or before its
-    /// start, then each row inside it. Empty when `blocks` is empty or no row is at or before its start.
     pub(crate) fn rows_over(
         &self,
         blocks: RangeInclusive<BlockNumber>,

@@ -53,7 +53,6 @@ impl From<MigrateError> for StoreError {
 }
 
 impl HasDisposition for StoreError {
-    // No wildcard arm, so a new variant breaks the build here.
     fn disposition(&self) -> Disposition {
         match self {
             Self::NotFound | Self::Overflow { .. } | Self::Version(_) => Disposition::StopProcess,

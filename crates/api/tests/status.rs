@@ -6,18 +6,17 @@ mod db;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use bt_api::{ApiConfig, AppState, router};
+use bt_api::{AppState, router};
 use bt_domain::{BlockNumber, Head, Timestamp};
 use bt_store::{PoolSettings, Store};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::net::TcpListener;
-use std::sync::Arc;
 use std::time::Duration;
 use tower::ServiceExt;
 
 fn app(store: Store) -> axum::Router {
-    router(AppState::new(store, Arc::new(ApiConfig::default())))
+    router(AppState::new(store))
 }
 
 async fn get(store: Store, path: &str) -> (StatusCode, String) {
@@ -103,10 +102,10 @@ async fn status_lists_every_worker() {
     for worker in json["workers"].as_array().unwrap() {
         let age = worker["last_commit_age_seconds"].as_u64().unwrap();
         let committed = time(worker["last_commit_time"].as_str().unwrap());
-        // The body writes the commit time to the second, so the age can read one second less.
         let elapsed = |now: DateTime<Utc>| u64::try_from((now - committed).num_seconds()).unwrap();
+        let cut_from_the_written_time = 1;
         assert!(
-            (elapsed(before) - 1..=elapsed(after)).contains(&age),
+            (elapsed(before) - cut_from_the_written_time..=elapsed(after)).contains(&age),
             "{age}"
         );
         redacted = redacted.replacen(

@@ -2,8 +2,6 @@
 //! A migrated database of its own for each test, helpers that read and move a job's tables, and
 //! a job over synthetic blocks.
 
-// The container, the template, and the clone lock are the store's, so both crates' tests run
-// against one definition of them.
 #[path = "../../../store/tests/support/mod.rs"]
 mod db;
 
@@ -27,7 +25,6 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-/// The columns a correct rerun changes, left out of `dump_tables`.
 const VOLATILE: [(&str, &str); 3] = [
     ("checkpoint", "updated_at"),
     ("checkpoint", "blocks_per_sec"),

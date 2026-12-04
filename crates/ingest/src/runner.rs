@@ -35,7 +35,6 @@ pub async fn next_block<J: Job>(
     report_start(J::NAME, &cp);
     let last = cp.last_block;
 
-    // The highest block number has no next block. Reading it again writes nothing new.
     Ok(last.next().unwrap_or(last))
 }
 
@@ -54,8 +53,6 @@ pub async fn run_range<J: Job, S: BlockSource>(
         until: Some(last),
         concurrency: DEFAULT_CONCURRENCY,
     };
-    // The range is finalized already, so its last block stands in for the head. The stages read
-    // only the head's number, and the block's time is not known here.
     let head = Head {
         number: last,
         ts: Timestamp(Default::default()),
@@ -67,7 +64,6 @@ pub async fn run_range<J: Job, S: BlockSource>(
         head,
     };
 
-    // Nothing cancels this token from outside, so the run ends when the job does.
     let mut supervisor = Supervisor::new(CancellationToken::new());
     supervisor.spawn_job(
         job,

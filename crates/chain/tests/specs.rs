@@ -9,7 +9,6 @@ use tokio_util::sync::CancellationToken;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// The upgrade block of spec 490, recorded with the metadata of 488 and 490.
 const CASE: &str = "prices_upgrade_block_9478217";
 
 fn fixtures() -> PathBuf {
@@ -24,7 +23,6 @@ fn stored(spec: u32, first_block: u32) -> Result<NewRuntime, Box<dyn Error>> {
     })
 }
 
-/// Learns the specs of each block a reader reads, one block at a time, and returns what it learned.
 async fn learn_each<S: BlockSource>(
     chain: &Chain<S>,
     table: &VersionTable,

@@ -14,9 +14,6 @@ use tokio_util::sync::CancellationToken;
 /// How often the tracker asks the node for the finalized head (D19).
 const POLL_INTERVAL: Duration = Duration::from_secs(3);
 
-/// Polls the finalized head every `POLL_INTERVAL` and publishes each new one, until `token` is
-/// cancelled, which is `Ok`, or a call fails. A cancel wakes the tracker in its wait for the next
-/// poll and in a call to the node or the database.
 pub(crate) async fn track_head<S: BlockSource>(
     chain: Arc<Chain<S>>,
     store: Store,
@@ -37,10 +34,6 @@ pub(crate) async fn track_head<S: BlockSource>(
     Ok(())
 }
 
-/// Reads the finalized head. When it is past the one `tx` holds, learns its specs into `table`,
-/// records it in `chain_head`, and publishes it on `tx`, so `tx` never goes back. The tracker is
-/// the only writer of `table`, and it adds a new spec before it publishes a head past the spec's
-/// upgrade block.
 async fn poll_head<S: BlockSource>(
     chain: &Chain<S>,
     store: &Store,
@@ -52,7 +45,6 @@ async fn poll_head<S: BlockSource>(
     if published.is_some_and(|head| head.number >= at.number) {
         return Ok(());
     }
-    // The check runs from the table's last row, so it also covers the blocks since the last head.
     learn_specs(chain, store, table, at.number..=at.number).await?;
     let (ts, _) = chain.timestamp(at).await?;
     let head = Head {

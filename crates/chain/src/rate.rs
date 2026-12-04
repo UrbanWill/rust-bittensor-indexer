@@ -8,9 +8,14 @@ use std::time::Duration;
 use tokio::sync::{AcquireError, Semaphore, SemaphorePermit};
 use tokio::time::{self, Instant};
 
-/// The most tokens a bucket holds. With one, no two calls start closer than `1 / per_second`.
-/// A bucket that held a second of tokens would let twice the cap into one second (D23).
-const HELD: f64 = 1.0;
+/// The most tokens the bucket holds. With one, no two calls start closer than `1 / per_second`.
+const BURST: f64 = 1.0;
+
+/// The tokens in a bucket. A balance below zero is owed to the callers that wait for their turn.
+struct Tokens {
+    balance: f64,
+    as_of: Instant,
+}
 
 /// Caps how many calls start per second.
 ///
@@ -18,9 +23,7 @@ const HELD: f64 = 1.0;
 /// token, so calls start at least `1 / per_second` apart.
 pub struct TokenBucket {
     per_second: NonZeroU32,
-    /// The tokens in the bucket and when they were counted. Each whole token below zero is a
-    /// caller that waits for its turn.
-    state: Mutex<(f64, Instant)>,
+    tokens: Mutex<Tokens>,
 }
 
 impl TokenBucket {
@@ -28,7 +31,10 @@ impl TokenBucket {
     pub fn new(per_second: NonZeroU32) -> TokenBucket {
         TokenBucket {
             per_second,
-            state: Mutex::new((HELD, Instant::now())),
+            tokens: Mutex::new(Tokens {
+                balance: BURST,
+                as_of: Instant::now(),
+            }),
         }
     }
 
@@ -36,8 +42,8 @@ impl TokenBucket {
     /// their tokens in the order they asked.
     pub async fn take(&self) {
         let wait = {
-            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            reserve(&mut state, Instant::now(), self.per_second, HELD)
+            let mut tokens = self.tokens.lock().unwrap_or_else(PoisonError::into_inner);
+            reserve(&mut tokens, Instant::now(), self.per_second, BURST)
         };
         if !wait.is_zero() {
             time::sleep(wait).await;
@@ -45,26 +51,21 @@ impl TokenBucket {
     }
 }
 
-/// Takes one token out of `state` at `now`, for a bucket that gains `per_second` tokens a second
-/// up to `held`, and returns how long the caller waits for its token. A caller that finds no
-/// token takes the bucket below zero, which books the next free slot, so the caller after it
-/// waits one slot longer.
-fn reserve(
-    state: &mut (f64, Instant),
-    now: Instant,
-    per_second: NonZeroU32,
-    held: f64,
-) -> Duration {
+/// Takes one token at `now` from a bucket that gains `per_second` tokens a second up to `burst`,
+/// and returns how long the caller waits for it.
+fn reserve(tokens: &mut Tokens, now: Instant, per_second: NonZeroU32, burst: f64) -> Duration {
     let rate = f64::from(per_second.get());
-    let (tokens, counted) = *state;
-    let gained = now.duration_since(counted).as_secs_f64() * rate;
-    let left = (tokens + gained).min(held) - 1.0;
-    *state = (left, now);
+    let gained = now.duration_since(tokens.as_of).as_secs_f64() * rate;
+    let balance = (tokens.balance + gained).min(burst) - 1.0;
+    *tokens = Tokens {
+        balance,
+        as_of: now,
+    };
 
-    if left >= 0.0 {
+    if balance >= 0.0 {
         Duration::ZERO
     } else {
-        Duration::from_secs_f64(-left / rate)
+        Duration::from_secs_f64(-balance / rate)
     }
 }
 
@@ -84,11 +85,6 @@ pub struct RpcLimits {
 }
 
 impl RpcLimits {
-    /// Waits for a permit and then for a rate token, and records the whole wait in
-    /// `bt_rpc_permit_wait_seconds` under `worker`. The call holds the permit it returns.
-    ///
-    /// The permit comes before the token, so a call that waits for a permit holds no token to
-    /// start with later, in a burst past the cap (D23).
     pub(crate) async fn admit(
         &self,
         worker: &'static str,
@@ -127,8 +123,6 @@ mod tests {
     const CAP: NonZeroU32 = NonZeroU32::new(120).unwrap();
     const SECOND: Duration = Duration::from_secs(1);
 
-    /// Has 64 callers take tokens through `take` as fast as it lets them for 5 s, and returns
-    /// the most tokens that were handed out within any one second.
     async fn busiest_second<F, Fut>(take: F) -> usize
     where
         F: Fn() -> Fut + Send + Sync + 'static,
@@ -170,10 +164,13 @@ mod tests {
         .await;
 
         let second_of_tokens = f64::from(CAP.get());
-        let full = Mutex::new((second_of_tokens, Instant::now()));
+        let full = Mutex::new(Tokens {
+            balance: second_of_tokens,
+            as_of: Instant::now(),
+        });
         let burst = busiest_second(move || {
-            let mut state = full.lock().unwrap();
-            time::sleep(reserve(&mut state, Instant::now(), CAP, second_of_tokens))
+            let mut tokens = full.lock().unwrap();
+            time::sleep(reserve(&mut tokens, Instant::now(), CAP, second_of_tokens))
         })
         .await;
 

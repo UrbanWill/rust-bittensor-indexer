@@ -14,10 +14,9 @@ use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer, fmt};
 
 /// The filter when `RUST_LOG` is not set: `debug` for the workspace's crates, whose targets all
-/// start with `bt_`, `warn` for `sqlx`, which logs every query at `info`, and `info` for the rest.
-const DEFAULT_FILTER: &str = "info,bt_=debug,sqlx=warn";
+/// start with `bt_`, and `info` for the rest.
+const DEFAULT_FILTER: &str = "info,bt_=debug";
 
-/// The service name the exported spans carry.
 const SERVICE: &str = "bt-indexer";
 
 /// How log lines are written.
@@ -43,8 +42,7 @@ pub struct TelemetryConfig {
 }
 
 impl Default for TelemetryConfig {
-    /// JSON lines, no span export, and metrics on `0.0.0.0:9100`, the port of `ingest`. `serve`
-    /// sets `metrics_addr` to `0.0.0.0:9101`, so both processes run on one host.
+    /// JSON lines, no span export, and metrics on `0.0.0.0:9100`.
     fn default() -> Self {
         TelemetryConfig {
             log_format: LogFormat::Json,
@@ -133,7 +131,6 @@ pub fn init(config: &TelemetryConfig) -> Result<Guard, TelemetryError> {
     Ok(Guard { provider })
 }
 
-/// A provider that batches spans and sends them to `endpoint` over OTLP/gRPC.
 fn tracer_provider(endpoint: &str) -> Result<SdkTracerProvider, TelemetryError> {
     let exporter = SpanExporter::builder()
         .with_tonic()

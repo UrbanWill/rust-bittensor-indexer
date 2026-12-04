@@ -20,20 +20,16 @@ use tokio_util::sync::CancellationToken;
 
 const CONCURRENCY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const CAPACITY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
-/// A job has stopped reading once it ends no read for this long.
 const QUIET: Duration = Duration::from_millis(200);
 
 fn chain(numbers: RangeInclusive<u32>) -> Chain<FixtureSource> {
     support::chain(FixtureSource::synthetic(blocks(numbers)))
 }
 
-/// The head channel of a writer that the test hands its rows, before any head arrived.
 fn no_head() -> watch::Receiver<Option<Head>> {
     watch::channel(None).1
 }
 
-/// Starts `job` alone, committing each block as it arrives, under a supervisor that nothing
-/// cancels from outside.
 fn supervise(
     job: Recorder,
     chain: Chain<FixtureSource>,

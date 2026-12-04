@@ -46,7 +46,6 @@ impl ChainError {
 }
 
 impl HasDisposition for ChainError {
-    // No wildcard arm, so a new variant breaks the build here.
     fn disposition(&self) -> Disposition {
         match self {
             Self::Disconnected(_)

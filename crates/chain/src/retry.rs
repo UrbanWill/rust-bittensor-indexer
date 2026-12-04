@@ -69,9 +69,6 @@ where
     }
 }
 
-/// The wait after failed attempt number `attempt`, counted from 1: a uniform time from zero to
-/// `policy.first` doubled for each attempt after the first, at most `policy.max`. The full
-/// jitter keeps callers that failed together from retrying together.
 fn backoff(policy: &RetryPolicy, attempt: u32, rng: &mut impl Rng) -> Duration {
     let doublings = attempt.saturating_sub(1);
     let longest = policy
@@ -89,7 +86,6 @@ mod tests {
     use rand::rngs::StdRng;
     use tokio::time::Instant;
 
-    /// An error that holds the number of the attempt it ended and what the runner does after it.
     #[derive(Debug, PartialEq)]
     struct Failed(u32, Disposition);
 
@@ -99,8 +95,6 @@ mod tests {
         }
     }
 
-    /// Runs an operation that fails every attempt with `disposition`, and returns how many
-    /// attempts it got and what the retry returned.
     async fn always_failing(
         policy: &RetryPolicy,
         token: &CancellationToken,
@@ -218,7 +212,6 @@ mod tests {
                 waits.iter().all(|wait| *wait <= longest),
                 "attempt {attempt} waited past {longest:?}"
             );
-            // Above half of the longest wait is above the longest wait of the attempt before.
             assert!(
                 waits.iter().any(|wait| *wait > longest / 2),
                 "attempt {attempt} never waited near {longest:?}"

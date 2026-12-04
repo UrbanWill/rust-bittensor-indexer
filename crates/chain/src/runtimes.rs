@@ -108,7 +108,6 @@ impl<S: BlockSource> Chain<S> {
         Ok((spec, md))
     }
 
-    /// Fetches the metadata of the runtime in `at`'s state, as bytes and decoded.
     pub(crate) async fn fetch_metadata(
         &self,
         at: BlockRef,

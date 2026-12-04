@@ -139,14 +139,10 @@ impl Supervisor {
     }
 }
 
-/// A joined task's two layers as one result: the task's own error, or its panic.
 fn outcome(joined: Result<Result<(), RunnerError>, JoinError>) -> Result<(), RunnerError> {
     joined.unwrap_or_else(|panic| Err(RunnerError::TaskPanicked(panic)))
 }
 
-/// The error a run reports, of the one it holds and a later one. The first error stays, because
-/// the later ones follow from the cancel it caused. `UpstreamClosed` gives way, because it is
-/// how a writer reports that its read stage stopped, and the later error says why.
 fn cause(first: Option<RunnerError>, later: RunnerError) -> RunnerError {
     match first {
         None | Some(RunnerError::UpstreamClosed) => later,

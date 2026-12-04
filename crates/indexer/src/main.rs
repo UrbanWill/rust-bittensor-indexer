@@ -29,7 +29,6 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-/// Where `serve` exports its metrics, beside `ingest` on the default port.
 const SERVE_METRICS_ADDR: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 9101);
 
 /// Indexes the Bittensor chain.
@@ -209,7 +208,6 @@ async fn ingest(url: &str, database_url: &str) -> anyhow::Result<()> {
         .await?
         .with_specs(Arc::clone(&table));
     let chain = Chain::new(source, limits, token.clone()).with_runtimes(runtimes);
-    // The calls before the jobs start follow the head and learn its specs, as the tracker does.
     let tracker = Arc::new(chain.for_worker("head"));
     let prices = Arc::new(chain.for_worker(PricesJob::NAME));
 
@@ -272,7 +270,7 @@ async fn serve(database_url: &str, listen_addr: SocketAddr) -> anyhow::Result<()
     store.check_version().await?;
 
     let token = CancellationToken::new();
-    let app = bt_api::router(AppState::new(store, Arc::new(config)));
+    let app = bt_api::router(AppState::new(store));
     let server = axum::serve(listener, app)
         .with_graceful_shutdown(token.clone().cancelled_owned())
         .into_future();
@@ -292,7 +290,6 @@ async fn serve(database_url: &str, listen_addr: SocketAddr) -> anyhow::Result<()
     Ok(())
 }
 
-/// Waits for SIGTERM or SIGINT.
 async fn shutdown_signal() -> io::Result<()> {
     let mut terminated = signal(SignalKind::terminate())?;
     tokio::select! {
@@ -312,7 +309,6 @@ async fn main() -> ExitCode {
     }
 }
 
-/// Runs one subcommand.
 async fn run(cmd: Cmd) -> anyhow::Result<()> {
     match cmd {
         Cmd::Chain {

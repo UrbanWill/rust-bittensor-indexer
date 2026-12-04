@@ -53,7 +53,6 @@ impl<S: BlockSource> Chain<S> {
                 continue;
             }
             let mut at = self.block_ref(first_block).await?;
-            // The table gives the block's state only once the caller has added `spec`.
             at.spec.state = spec;
             let (metadata, md) = self.fetch_metadata(at).await?;
             self.runtimes.insert(spec, md);
@@ -130,7 +129,6 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
     use tokio_util::sync::CancellationToken;
 
-    /// Each spec from its upgrade block, with a count of the `:code` hashes and specs asked for.
     struct Specs {
         eras: Vec<(u32, u32)>,
         hashes: AtomicU32,

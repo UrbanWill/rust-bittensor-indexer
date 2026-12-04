@@ -21,13 +21,11 @@ use tokio_util::sync::CancellationToken;
 
 const SECOND: Duration = Duration::from_secs(1);
 const HOUR: Duration = Duration::from_secs(3600);
+const INSERT_THAT_FAILS_ON_A_DUPLICATE: &str =
+    "INSERT INTO crash_rows SELECT * FROM UNNEST($1::int8[])";
 
-/// A job over `FixtureSource::synthetic` blocks that writes each block's number to `crash_rows`.
 struct Numbers {
-    /// How many of the first writes fail, after they wrote their rows, as a database with no
-    /// free connection does. The runner retries that error.
     failing_writes: u32,
-    /// How many times `write` was called.
     writes: watch::Sender<u32>,
 }
 
@@ -70,13 +68,11 @@ impl Job for Numbers {
         batch: &[BlockNumber],
     ) -> Result<(), StoreError> {
         let blocks: Vec<i64> = batch.iter().map(|n| n.get().into()).collect();
-        // A plain insert, so a block that is written twice fails the run on the primary key.
-        sqlx::query("INSERT INTO crash_rows SELECT * FROM UNNEST($1::int8[])")
+        sqlx::query(INSERT_THAT_FAILS_ON_A_DUPLICATE)
             .bind(blocks)
             .execute(&mut **tx)
             .await?;
 
-        // Counted last, so the write waits for nothing after a test sees the count.
         let mut call = 0;
         self.writes.send_modify(|writes| {
             *writes += 1;
@@ -89,7 +85,6 @@ impl Job for Numbers {
     }
 }
 
-/// A migrated database with the table `Numbers` writes.
 async fn db() -> Result<Store, StoreError> {
     let store = support::test_db().await;
     let mut schema = store.begin().await?;
@@ -101,7 +96,6 @@ async fn db() -> Result<Store, StoreError> {
     Ok(store)
 }
 
-/// The blocks in `crash_rows`, in order.
 async fn stored(store: &Store) -> Result<Vec<i64>, StoreError> {
     let blocks = sqlx::query_scalar("SELECT block FROM crash_rows ORDER BY block")
         .fetch_all(&mut *store.begin().await?)
@@ -110,8 +104,6 @@ async fn stored(store: &Store) -> Result<Vec<i64>, StoreError> {
     Ok(blocks)
 }
 
-/// Starts `job` at block 1 under `token`, following a head at block 1, committing each block as
-/// it arrives, with `retry` for its commits.
 async fn follow(
     job: Numbers,
     store: &Store,

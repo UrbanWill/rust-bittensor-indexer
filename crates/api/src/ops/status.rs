@@ -57,7 +57,6 @@ pub struct WorkerDto {
     pub last_commit_age_seconds: u64,
 }
 
-/// Reads both tables on every request.
 pub(super) async fn status(State(s): State<AppState>) -> Result<Json<StatusDto>, ApiError> {
     let head = s.db.chain_head().await?;
     let checkpoints = s.db.checkpoints().await?;

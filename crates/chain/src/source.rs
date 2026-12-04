@@ -141,15 +141,10 @@ pub enum ConnectError {
     },
 }
 
-/// How far the client's own request timeout sits above `rpc_timeout`, so that the timeout of
-/// `Chain` always ends a call first.
 const CLIENT_TIMEOUT_MARGIN: Duration = Duration::from_secs(30);
 
-/// The longest wait for the one plain attempt that explains a connect that timed out. A node
-/// that rejects the handshake answers in well under a second.
 const PLAIN_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// What stands in an error text for a part of the node's URL.
 const REDACTED: &str = "<redacted>";
 
 /// Connects to the node at `urls[index]` with a client that reconnects when its socket drops,
@@ -182,7 +177,6 @@ pub async fn connect(
     }
 }
 
-/// Tries `url` once with the client that does not reconnect, and says how the attempt ended.
 /// That client reports a rejected handshake at once, where the reconnecting one keeps trying
 /// and reports nothing.
 async fn plain_connect(url: &str, timeout: Duration) -> String {
@@ -193,9 +187,7 @@ async fn plain_connect(url: &str, timeout: Duration) -> String {
     }
 }
 
-/// Replaces `url`, its host, and each part of its path and query in `text` with `REDACTED`, so
-/// that an error text cannot leak the node's address or key. An error can quote any of them: an
-/// insecure URL whole, a host that does not resolve, or a redirect to a URL with the same key.
+/// A connect error can quote the URL whole, its host, or a redirect to a URL with the same key.
 fn redact(text: &str, url: &str) -> String {
     let after_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
     let path_starts = after_scheme
@@ -215,7 +207,6 @@ fn redact(text: &str, url: &str) -> String {
         .chain([url, authority, host, host.trim_matches(['[', ']'])])
         .filter(|part| !part.is_empty())
         .collect();
-    // The longest part goes first, so that a short part cannot cut a longer one in two.
     parts.sort_by_key(|part| Reverse(part.len()));
     parts
         .into_iter()
@@ -319,8 +310,6 @@ impl BlockSource for SubxtSource {
         })
         .await?;
 
-        // The head's specs come from the node even with a spec table. The head is where a new
-        // spec first shows, before the table holds it.
         self.block_at_hash(hash, None).await
     }
 

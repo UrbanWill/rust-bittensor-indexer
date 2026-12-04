@@ -2,8 +2,7 @@
 
 use crate::{BlockNumber, SpecVersion};
 
-/// One row of `runtime_version`: a spec, its upgrade block, and its metadata. The chain crate
-/// cannot write the table, so it returns the row, and dropping it unused is a warning (D8).
+/// One row of `runtime_version`: a spec, its upgrade block, and its metadata.
 #[must_use]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewRuntime {

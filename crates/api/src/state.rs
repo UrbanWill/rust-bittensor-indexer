@@ -2,7 +2,6 @@
 
 use bt_store::Store;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::Arc;
 
 /// The `api.*` settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,17 +29,15 @@ impl Default for ApiConfig {
     }
 }
 
-/// The state every handler shares. Cloning shares the pool and the config.
+/// The state every handler shares. Cloning shares the pool.
 #[derive(Clone)]
 pub struct AppState {
     pub(crate) db: Store,
-    #[expect(dead_code, reason = "the load-shedding layers and readiness read it")]
-    pub(crate) config: Arc<ApiConfig>,
 }
 
 impl AppState {
     /// The state over the API's own pool.
-    pub fn new(db: Store, config: Arc<ApiConfig>) -> AppState {
-        AppState { db, config }
+    pub fn new(db: Store) -> AppState {
+        AppState { db }
     }
 }

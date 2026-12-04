@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 use subxt::rpcs::Error as RpcsError;
 
-/// The wait, the panic, and the failure a test set, and the counters every call moves.
 #[derive(Default)]
 pub(super) struct Calls {
     pub(super) latency: Option<RangeInclusive<Duration>>,
@@ -20,9 +19,6 @@ pub(super) struct Calls {
 }
 
 impl Calls {
-    /// Starts one call about block `n`: counts it, waits its latency, and panics or fails if the
-    /// test asked for that at `n`. The call is in flight until the guard is dropped, which also
-    /// covers a caller that is aborted during the wait.
     #[expect(clippy::panic, reason = "`panic_at` asks for this panic")]
     pub(super) async fn begin(&self, n: BlockNumber) -> Result<InFlight<'_>, ChainError> {
         self.received.fetch_add(1, Ordering::Relaxed);
@@ -59,7 +55,6 @@ impl Calls {
     }
 }
 
-/// One call in flight, until dropped.
 pub(super) struct InFlight<'a>(&'a AtomicUsize);
 
 impl Drop for InFlight<'_> {
@@ -68,11 +63,12 @@ impl Drop for InFlight<'_> {
     }
 }
 
-/// A time in `latency` that is fixed for a block and scattered across blocks, so a later block
-/// often answers before an earlier one, and a rerun waits the same times.
+/// The multiplier of Knuth's multiplicative hash, which spreads consecutive numbers over `u32`.
+const KNUTH: u32 = 2_654_435_761;
+
+/// A wait in `latency` that is fixed for block `n` and scattered between consecutive blocks.
 fn latency_at(latency: &RangeInclusive<Duration>, n: BlockNumber) -> Duration {
-    // Knuth's multiplicative hash spreads consecutive numbers over the whole `u32` range.
-    let scattered = n.get().wrapping_mul(2_654_435_761);
+    let scattered = n.get().wrapping_mul(KNUTH);
     let share = f64::from(scattered) / f64::from(u32::MAX);
     let spread = latency.end().saturating_sub(*latency.start());
 

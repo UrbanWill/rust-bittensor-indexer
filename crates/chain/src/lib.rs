@@ -40,8 +40,6 @@ pub use source::{
 };
 pub use versions::{SpecsError, VersionTable};
 
-/// The `worker` label of a chain that `Chain::for_worker` has not named, which the subcommands
-/// that make a few calls and exit use.
 const UNNAMED_WORKER: &str = "cli";
 
 /// Reads and decodes chain data from a `BlockSource`.
@@ -51,7 +49,6 @@ pub struct Chain<S: BlockSource> {
     limits: RpcLimits,
     token: CancellationToken,
     page: NonZeroU32,
-    /// Who makes the calls, the `worker` label of the node call metrics.
     worker: &'static str,
 }
 
@@ -102,13 +99,6 @@ impl<S: BlockSource> Chain<S> {
         &self.source
     }
 
-    /// Runs one node call under the limits. `request` builds a new future for each attempt.
-    ///
-    /// An attempt takes a permit, then a rate token, and then runs for at most `limits.timeout`.
-    /// An attempt that fails with a retryable error is made again as `limits.retry` says, and
-    /// holds neither a permit nor a token while it waits for its next turn.
-    ///
-    /// Each attempt counts in the `bt_rpc_*` metrics under this chain's `worker`.
     #[tracing::instrument(level = "debug", name = "rpc", skip_all, fields(method = method))]
     async fn call<T, Fut>(
         &self,
@@ -129,8 +119,6 @@ impl<S: BlockSource> Chain<S> {
                     .await
                     .map_err(|_closed| ChainError::other("the node call permits are closed"))?;
 
-                // The timeout starts here, so a cap far below demand makes calls wait and not
-                // fail.
                 let _in_flight = InFlight::start(worker);
                 let started = Instant::now();
                 let result = match time::timeout(self.limits.timeout, attempt).await {
@@ -222,8 +210,6 @@ impl<S: BlockSource> Chain<S> {
     }
 }
 
-/// One node call in progress, counted in `bt_rpc_in_flight` until it is dropped, which also
-/// covers a call whose task was aborted.
 struct InFlight(&'static str);
 
 impl InFlight {
@@ -239,8 +225,6 @@ impl Drop for InFlight {
     }
 }
 
-/// The `outcome` label of an attempt: `ok`, `timeout`, `retry` for another error the call
-/// retries, or `error`.
 fn outcome<T>(result: &Result<T, ChainError>) -> &'static str {
     match result {
         Ok(_) => "ok",
@@ -270,8 +254,6 @@ mod tests {
         Arc::new(Chain::new(source, limits, CancellationToken::new()))
     }
 
-    /// Asks `chain` for each block of `numbers` at the same time, and returns for each call its
-    /// result and when it ended.
     async fn all_at_once(
         chain: &Arc<Chain<FixtureSource>>,
         numbers: RangeInclusive<u32>,
@@ -294,7 +276,6 @@ mod tests {
         let calls = all_at_once(&chain, 1..=64).await;
 
         assert!(calls.iter().all(|(result, _)| result.is_ok()));
-        // The rate cap alone would let 24 of these calls overlap.
         assert_eq!(chain.source().max_in_flight(), 16);
         assert_eq!(limits.permits.available_permits(), 16);
     }
@@ -314,7 +295,6 @@ mod tests {
         let failed: Vec<_> = calls.iter().filter_map(|(r, _)| r.as_ref().err()).collect();
         assert!(failed.is_empty(), "{failed:?}");
         assert_eq!(chain.source().calls(), 8);
-        // At one call a second the eighth call waits 7 s for its token, past the timeout of 2 s.
         assert_eq!(started.elapsed(), Duration::from_secs(7));
     }
 
@@ -409,14 +389,12 @@ mod tests {
         both_permits.await.unwrap();
 
         assert_eq!(in_flight_before, 2);
-        // A call of `fast` returns at once, so it ended when it started.
-        let mut started: Vec<Instant> = queued.iter().map(|(_, ended)| *ended).collect();
-        started.sort();
-        let gaps: Vec<Duration> = started.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        let mut ended: Vec<Instant> = queued.iter().map(|(_, ended)| *ended).collect();
+        ended.sort();
+        let gaps: Vec<Duration> = ended.windows(2).map(|pair| pair[1] - pair[0]).collect();
         assert!(gaps.iter().all(|gap| *gap >= apart), "{gaps:?}");
     }
 
-    /// What a `DebuggingRecorder` snapshot holds for each metric.
     type Recorded = [(
         CompositeKey,
         Option<metrics::Unit>,
@@ -424,7 +402,6 @@ mod tests {
         DebugValue,
     )];
 
-    /// The value of the metric `name` with exactly the labels `labels`.
     fn recorded<'a>(
         metrics: &'a Recorded,
         name: &str,

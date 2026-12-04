@@ -41,13 +41,10 @@ impl BatchSettings {
     };
 }
 
-/// The blocks the writer holds and has not committed.
 struct Batch<R> {
     first: Option<BlockNumber>,
     last: Option<BlockNumber>,
     rows: Vec<R>,
-    /// When the batch commits however few blocks it holds. Set by the first block of an empty
-    /// batch, and `None` while the batch is empty.
     deadline: Option<Instant>,
 }
 
@@ -63,7 +60,6 @@ impl<R> Default for Batch<R> {
 }
 
 impl<R> Batch<R> {
-    /// Adds block `n`'s rows and returns true once the batch holds `s.blocks` blocks.
     fn push(&mut self, n: BlockNumber, rows: R, s: &BatchSettings) -> bool {
         if self.first.is_none() {
             self.first = Some(n);
@@ -75,8 +71,6 @@ impl<R> Batch<R> {
         self.rows.len() >= s.blocks.get()
     }
 
-    /// Empties the batch and returns its first block, its last block, and its rows in block
-    /// order. `None` when the batch holds no block.
     fn take(&mut self) -> Option<(BlockNumber, BlockNumber, Vec<R>)> {
         self.deadline = None;
         let (Some(first), Some(last)) = (self.first.take(), self.last.take()) else {
@@ -87,31 +81,20 @@ impl<R> Batch<R> {
     }
 }
 
-/// What the writer waits for.
 enum Event<R> {
-    /// The run is stopping.
     Cancelled,
-    /// The batch's deadline passed.
     Deadline,
-    /// A block's rows arrived.
     Rows(BlockNumber, R),
-    /// The read stage sent every block of its range.
     End,
-    /// The channel closed with no `End`.
     Closed,
 }
 
-/// Waits for `token` to be cancelled, for `deadline`, or for the next message on `rx`, whichever
-/// comes first. With no deadline it waits for the other two only.
 async fn next_event<R>(
     rx: &mut mpsc::Receiver<ToWriter<R>>,
     deadline: Option<Instant>,
     token: &CancellationToken,
 ) -> Event<R> {
     tokio::select! {
-        // The cancel goes first, so a shutdown never waits for a channel to drain. The deadline
-        // goes before the channel, so a channel that always holds a message cannot hold off a
-        // commit.
         biased;
         () = token.cancelled() => Event::Cancelled,
         // `select!` evaluates a disabled branch's expression too, so it must not unwrap.
@@ -170,7 +153,6 @@ pub async fn write_stage<J: Job>(
             Event::Closed => Some(Err(RunnerError::UpstreamClosed)),
         };
         if let Some((first, last, rows)) = held.take() {
-            // With no head on the channel, the newest block known to be finalized is `last`.
             let target_block = head.borrow().map_or(last, |head| head.number);
             let span = tracing::info_span!(
                 "batch",
@@ -194,23 +176,11 @@ pub async fn write_stage<J: Job>(
     }
 }
 
-/// How `commit_batch` ended without an error.
 enum Committed {
-    /// The batch and its checkpoint are in the database.
     Done,
-    /// The run was cancelled while the commit waited for its next attempt, and the batch was
-    /// given up.
     Stopped,
 }
 
-/// Writes `batch` and moves the checkpoint to `last`, the batch's last block, in one
-/// transaction, with `target_block` as the checkpoint's target. An empty batch begins no
-/// transaction. Each attempt runs in an `info` span `write_batch`.
-///
-/// An attempt that fails with a retryable error is made again as `retry` says, in a new
-/// transaction. A retryable error after `token` was cancelled is `Committed::Stopped`, because
-/// the writes are idempotent and the next run commits the batch. Any other error is returned,
-/// so a run that is stopping still fails on an error no retry would cure.
 async fn commit_batch<J: Job>(
     job: &J,
     store: &Store,
@@ -247,8 +217,6 @@ async fn commit_batch<J: Job>(
     }
 }
 
-/// Sets the progress metrics that a job's checkpoint row gives before its first commit. The age
-/// of the last commit counts from the row's `updated_at`, so a crash loop does not reset it.
 pub(crate) fn report_start(worker: &'static str, cp: &Checkpoint) {
     metrics::gauge!("bt_start_block", "worker" => worker).set(cp.start_block.get());
     metrics::gauge!("bt_checkpoint_block", "worker" => worker).set(cp.last_block.get());
@@ -260,9 +228,6 @@ pub(crate) fn report_start(worker: &'static str, cp: &Checkpoint) {
     metrics::gauge!("bt_last_commit_timestamp_seconds", "worker" => worker).set(updated_at);
 }
 
-/// Moves `cp` to the commit of `first..=last` with `target_block` as its target, as the database
-/// row moved, logs the commit line, and sets the progress metrics. The lag and the ETA come from
-/// `progress`, as in `bt-indexer status` (D20).
 fn report_commit(
     worker: &'static str,
     cp: &mut Checkpoint,
@@ -271,7 +236,6 @@ fn report_commit(
     last: BlockNumber,
     target_block: BlockNumber,
 ) {
-    // The row never moves back, so a commit at or below it advances nothing.
     let advanced = last.get().saturating_sub(cp.last_block.get());
     cp.last_block = cp.last_block.max(last);
     cp.target_block = target_block;

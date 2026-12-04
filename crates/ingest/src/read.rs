@@ -87,20 +87,16 @@ pub async fn read_stage<J: Job, S: BlockSource>(
                 .await
             {
                 Some(Ok(())) => {}
-                // A writer that dropped its receiver returns its own error.
                 None | Some(Err(_)) => return Ok(()),
             }
         }
         next = target.next();
     }
 
-    // Nobody waits for `End` after a cancel, or once the writer is gone.
     let _ = token.run_until_cancelled(tx.send(ToWriter::End)).await;
     Ok(())
 }
 
-/// Waits until `head` holds a block at or above `from` and returns its number. `None` once the
-/// sender is gone and the channel holds no such head.
 async fn head_from(
     head: &mut watch::Receiver<Option<Head>>,
     from: BlockNumber,

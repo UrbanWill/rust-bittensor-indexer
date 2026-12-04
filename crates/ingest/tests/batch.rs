@@ -15,11 +15,8 @@ use support::{WORKER, block_ts};
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
-/// A job that writes each block's number to `batch_rows`, and whose write fails after it wrote
-/// the batch that holds `fail_at`.
 struct TableJob {
     fail_at: BlockNumber,
-    /// The blocks of each `write` call, in call order.
     writes: watch::Sender<Vec<Vec<u32>>>,
 }
 

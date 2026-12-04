@@ -23,13 +23,11 @@ const CAPACITY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const SECOND: Duration = Duration::from_secs(1);
 const HOUR: Duration = Duration::from_secs(3600);
 
-/// A batch that neither fills nor comes due within a test, so the writer holds its rows.
 const HELD: BatchSettings = BatchSettings {
     blocks: NonZeroUsize::new(500).unwrap(),
     max_wait: HOUR,
 };
 
-/// Three consecutive recorded blocks. The last one is the head a tracker finds.
 const CASES: [&str; 3] = [
     "prices_head_9490001",
     "prices_head_9490002",
@@ -50,7 +48,6 @@ fn follow_from(next: BlockNumber) -> ReadPlan {
     }
 }
 
-/// Lets the other tasks run until `ready` holds, for a state that no channel announces.
 async fn until(ready: impl Fn() -> bool) {
     while !ready() {
         tokio::task::yield_now().await;
@@ -85,8 +82,6 @@ async fn shutdown_while_waiting() {
     within(reads.wait_for(|reads| reads.len() == 4))
         .await
         .unwrap();
-    // Nothing announces that the writer holds a row. The test's single-threaded runtime runs
-    // every ready task before it returns to the test, so the writer has taken the four rows.
     let before = store.checkpoint(WORKER).await.unwrap().last_block;
 
     token.cancel();
@@ -163,7 +158,6 @@ async fn shutdown_failed_job_cancels_the_rest() {
         "{stopped:?}"
     );
     assert!(token.is_cancelled());
-    // The read the `prices` job had in flight takes an hour, so it can only have been aborted.
     // An aborted read ends when the runtime next polls it.
     let aborted = time::timeout(LIMIT, until(|| slow.source().in_flight() == 0)).await;
     assert!(

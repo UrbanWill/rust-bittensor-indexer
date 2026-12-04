@@ -7,7 +7,6 @@ use bt_domain::BlockNumber;
 use bt_ingest::{Job, PricesJob, run_range};
 use std::path::Path;
 
-/// Three consecutive blocks under spec 490, one recorded case each.
 const CASES: [&str; 3] = [
     "prices_head_9490001",
     "prices_head_9490002",

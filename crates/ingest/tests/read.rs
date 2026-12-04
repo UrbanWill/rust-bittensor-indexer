@@ -54,7 +54,6 @@ async fn read_keeps_block_order() {
         !ended.borrow().is_sorted(),
         "the reads ended in block order, so nothing put the rows back in order"
     );
-    // A read makes its two calls one after the other, so the calls in flight count the reads.
     assert_eq!(chain.source().max_in_flight(), 8);
     assert_eq!(chain.source().calls(), 400);
 }
