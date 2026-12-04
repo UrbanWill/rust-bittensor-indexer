@@ -3,7 +3,7 @@
 use crate::RunnerError;
 use crate::error::stopped_by_cancel;
 use bt_chain::{BlockSource, Chain, Runtimes, VersionTable};
-use bt_domain::{BlockNumber, Head, SpecVersion};
+use bt_domain::{BlockNumber, Head};
 use bt_store::Store;
 use std::ops::RangeInclusive;
 use std::sync::{Arc, PoisonError, RwLock};
@@ -67,7 +67,7 @@ pub async fn load_specs(store: &Store) -> Result<(VersionTable, Runtimes), Runne
     let stored = store.runtimes().await?;
     let mut table = VersionTable::seed()?;
     for rt in &stored {
-        if !holds(&table, rt.spec) {
+        if !table.contains(rt.spec) {
             table.add(rt.spec, rt.first_block)?;
         }
     }
@@ -85,14 +85,10 @@ pub async fn learn_specs<S: BlockSource>(
     let known = table.read().unwrap_or_else(PoisonError::into_inner).clone();
     for rt in chain.learn_specs(&known, range).await? {
         store.insert_runtime(&rt).await?;
-        if !holds(&known, rt.spec) {
+        if !known.contains(rt.spec) {
             let mut table = table.write().unwrap_or_else(PoisonError::into_inner);
             table.add(rt.spec, rt.first_block)?;
         }
     }
     Ok(())
-}
-
-fn holds(table: &VersionTable, spec: SpecVersion) -> bool {
-    table.rows().any(|(_, row)| row == spec)
 }

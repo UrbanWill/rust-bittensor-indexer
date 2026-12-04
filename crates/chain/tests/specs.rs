@@ -58,6 +58,21 @@ async fn sparse_reader_stores_the_upgrade_block() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_spec_with_cached_metadata_that_the_table_lacks_is_still_learned() -> TestResult {
+    let chain_specs = VersionTable::parse("spec,first_block\n488,1\n490,1234\n")?;
+    let source = FixtureSource::load(&fixtures(), &[CASE])?.with_specs(chain_specs);
+    let cached = Runtimes::load(vec![stored(488, 1)?, stored(490, 1_234)?])?;
+    let chain =
+        Chain::new(source, RpcLimits::default(), CancellationToken::new()).with_runtimes(cached);
+    let table = VersionTable::parse("spec,first_block\n488,1\n")?;
+
+    let learned = learn_each(&chain, &table, [1_500]).await?;
+
+    assert_eq!(learned, [stored(490, 1_234)?]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn sparse_reader_finds_490_missing_from_the_table() -> TestResult {
     let file = fs::read_to_string(fixtures().join("specs.csv"))?;
     let before_490: String = file

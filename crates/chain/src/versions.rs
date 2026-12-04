@@ -113,6 +113,11 @@ impl VersionTable {
             .collect()
     }
 
+    /// Whether a row holds `spec`.
+    pub fn contains(&self, spec: SpecVersion) -> bool {
+        self.first_block.values().any(|&row| row == spec)
+    }
+
     /// Returns each row as its upgrade block and spec, in block order.
     pub fn rows(&self) -> impl Iterator<Item = (BlockNumber, SpecVersion)> + '_ {
         self.first_block.iter().map(|(&block, &spec)| (block, spec))

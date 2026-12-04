@@ -8,8 +8,12 @@ use crate::{BlockSource, Chain, ChainError, VersionTable};
 
 impl<S: BlockSource> Chain<S> {
     /// Returns a `NewRuntime` for each spec that a read of a block in `range` may decode with and
-    /// whose metadata the cache does not hold yet, and caches that metadata. The specs are those
-    /// of the states from the block before `range` to its end.
+    /// that the cache or `table` lacks, and caches its metadata. The specs are those of the states
+    /// from the block before `range` to its end.
+    ///
+    /// A spec the cache holds and the table lacks is returned again, with its metadata fetched
+    /// again. A call that failed after it cached the spec left it that way, and the caller has
+    /// neither stored it nor added it to the table.
     ///
     /// The table gives the specs it knows. From each row that gives a state in the range, one
     /// `:code` hash at the row's upgrade block and one at the end of its stretch rule out a spec
@@ -49,7 +53,7 @@ impl<S: BlockSource> Chain<S> {
 
         let mut found = Vec::new();
         for (first_block, spec) in specs {
-            if self.runtimes.get(spec).is_some() {
+            if self.runtimes.get(spec).is_some() && table.contains(spec) {
                 continue;
             }
             let mut at = self.block_ref(first_block).await?;
