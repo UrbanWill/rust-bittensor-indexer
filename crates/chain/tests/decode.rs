@@ -243,9 +243,11 @@ async fn parent_metadata_decodes_upgrade_block() -> TestResult {
 #[tokio::test]
 async fn own_metadata_rejects_upgrade_block() -> TestResult {
     let block = upgrade_to_257_with_metadata_of(Decodes::RuntimeApi).await?;
+    assert_eq!(block.spec, spec_at(252, 257));
     let err = stake_added_at(block.cfg, BlockNumber::new(UPGRADE_257), block.raw_events)
         .expect_err("spec 257's metadata decoded the events of block 5,228,683");
     assert_eq!(err.kind, DecodeKind::Event);
+    assert_eq!(err.item, "StakeAdded");
     Ok(())
 }
 
