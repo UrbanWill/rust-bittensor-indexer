@@ -156,13 +156,10 @@ impl SubxtSource {
         .await?
         .ok_or_else(|| match known {
             Some(n) => ChainError::BlockNotFound(n),
-            None => ChainError::Unknown(Box::new(subxt::Error::other_str("header not found"))),
+            None => ChainError::other("header not found"),
         })?;
-        let number = BlockNumber::try_from(header.number()).map_err(|_| {
-            ChainError::Unknown(Box::new(subxt::Error::other_str(
-                "block number does not fit in u32",
-            )))
-        })?;
+        let number = BlockNumber::try_from(header.number())
+            .map_err(|_| ChainError::other("block number does not fit in u32"))?;
 
         Ok(BlockRef {
             number,
@@ -276,11 +273,7 @@ impl BlockSource for SubxtSource {
                 .map_err(subxt::Error::from)
         })
         .await?
-        .ok_or_else(|| {
-            ChainError::Unknown(Box::new(subxt::Error::other_str(format!(
-                "block {n} has no runtime code"
-            ))))
-        })?;
+        .ok_or_else(|| ChainError::other(format!("block {n} has no runtime code")))?;
         Ok(code.0)
     }
 

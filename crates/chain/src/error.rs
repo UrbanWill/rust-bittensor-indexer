@@ -39,6 +39,11 @@ pub enum ChainError {
 }
 
 impl ChainError {
+    /// Builds an `Unknown` error that says `what` went wrong.
+    pub(crate) fn other(what: impl Into<String>) -> Self {
+        Self::Unknown(Box::new(subxt::Error::other_str(what.into())))
+    }
+
     /// What the runner does after this error. No wildcard arm, so a new variant breaks the build here.
     pub fn disposition(&self) -> Disposition {
         match self {

@@ -74,9 +74,10 @@ impl<S: BlockSource> Chain<S> {
 
         let fetch_at = match of {
             Decodes::Storage => {
-                let parent = at.number.prev().ok_or_else(|| {
-                    ChainError::Unknown(Box::new(subxt::Error::other_str("block 0 has no parent")))
-                })?;
+                let parent = at
+                    .number
+                    .prev()
+                    .ok_or_else(|| ChainError::other("block 0 has no parent"))?;
                 self.block_ref(parent).await?
             }
             Decodes::RuntimeApi => at,

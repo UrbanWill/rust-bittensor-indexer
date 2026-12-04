@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 use subxt::ext::codec::Encode;
 
-use super::{Entry, Fixture, FixtureError, metadata_path, not_recorded, state_path};
+use super::{Entry, Fixture, FixtureError, metadata_path, state_path};
 use crate::runtimes::{METADATA_AT_VERSION, METADATA_VERSIONS};
 use crate::{BlockSource, ChainError, RuntimeCall, StoragePage, StorageQuery};
 
@@ -83,13 +83,13 @@ impl FixtureSource {
         let bytes = self
             .metadata
             .get(&spec)
-            .ok_or_else(|| not_recorded(format!("no metadata is loaded for spec {spec}")))?;
+            .ok_or_else(|| ChainError::other(format!("no metadata is loaded for spec {spec}")))?;
         // `RuntimeMetadataPrefixed` is the magic `meta`, then the version byte.
         let version = bytes
             .strip_prefix(b"meta")
             .and_then(|rest| rest.first())
             .ok_or_else(|| {
-                not_recorded(format!("the metadata of spec {spec} has no `meta` prefix"))
+                ChainError::other(format!("the metadata of spec {spec} has no `meta` prefix"))
             })?;
         Ok((u32::from(*version), bytes))
     }
@@ -112,7 +112,7 @@ impl BlockSource for FixtureSource {
             .values()
             .next_back()
             .map(Fixture::at)
-            .ok_or_else(|| not_recorded("no fixture is loaded".to_owned()))
+            .ok_or_else(|| ChainError::other("no fixture is loaded"))
     }
 
     async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
@@ -147,7 +147,7 @@ impl BlockSource for FixtureSource {
                         .find(|e| e.key.0 == *key)
                         .map(pair)
                         .ok_or_else(|| {
-                            not_recorded(format!(
+                            ChainError::other(format!(
                                 "block {} has no recorded key 0x{}",
                                 at.number,
                                 hex::encode(key)
@@ -165,7 +165,7 @@ impl BlockSource for FixtureSource {
                     .iter()
                     .find(|p| p.prefix.0 == prefix)
                     .ok_or_else(|| {
-                        not_recorded(format!(
+                        ChainError::other(format!(
                             "block {} has no recorded prefix 0x{}",
                             at.number,
                             hex::encode(&prefix)
@@ -194,7 +194,7 @@ impl BlockSource for FixtureSource {
             METADATA_AT_VERSION => {
                 let (version, bytes) = self.metadata(spec)?;
                 if call.args != version.encode() {
-                    return Err(not_recorded(format!(
+                    return Err(ChainError::other(format!(
                         "the metadata of spec {spec} is version {version}, and the call asked for 0x{}",
                         hex::encode(&call.args)
                     )));
@@ -212,7 +212,7 @@ impl BlockSource for FixtureSource {
                 .find(|c| c.name == name && c.args.0 == call.args)
                 .map(|c| c.result.0.clone())
                 .ok_or_else(|| {
-                    not_recorded(format!(
+                    ChainError::other(format!(
                         "block {} has no recorded call {name}(0x{})",
                         at.number,
                         hex::encode(&call.args)
@@ -222,7 +222,7 @@ impl BlockSource for FixtureSource {
     }
 
     async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
-        Err(not_recorded(format!(
+        Err(ChainError::other(format!(
             "fixtures record no runtime code hash, and block {n} asked for one"
         )))
     }

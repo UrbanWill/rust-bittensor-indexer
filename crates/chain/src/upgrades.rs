@@ -34,9 +34,9 @@ impl<S: BlockSource> Chain<S> {
                 Ordering::Greater => return Ok(Some((BlockNumber::new(hi), after))),
                 Ordering::Equal => lo = hi,
                 Ordering::Less => {
-                    return Err(ChainError::Unknown(Box::new(subxt::Error::other_str(
-                        format!("spec went down from {before} to {after} at block {hi}"),
-                    ))));
+                    return Err(ChainError::other(format!(
+                        "spec went down from {before} to {after} at block {hi}"
+                    )));
                 }
             }
         }

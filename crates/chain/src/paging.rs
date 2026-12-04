@@ -29,9 +29,11 @@ pub(crate) async fn read_all_pages<S: BlockSource>(
         start = read.entries.last().map(|(key, _)| key.clone());
         for (key, value) in read.entries {
             let value = value.ok_or_else(|| {
-                ChainError::Unknown(Box::new(subxt::Error::other_str(
-                    "the node listed a key under the prefix but holds no value for it",
-                )))
+                ChainError::other(format!(
+                    "block {} lists key 0x{} with no value",
+                    at.number,
+                    hex::encode(&key)
+                ))
             })?;
             entries.push((key, value));
         }
@@ -104,9 +106,7 @@ mod tests {
             if let (Some(fail), Some(start)) = (self.fail_after, &start)
                 && *start == Self::key(fail)
             {
-                return Err(ChainError::Unknown(Box::new(subxt::Error::other_str(
-                    "page failed",
-                ))));
+                return Err(ChainError::other("page failed"));
             }
             let entries = (0..self.len)
                 .map(Self::key)
