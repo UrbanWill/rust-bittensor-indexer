@@ -1,6 +1,8 @@
 //! The rows each job reads from the chain.
 
-use crate::{BasketSnapshot, BlockRef, EpochDividend, PricePoint, PriceSource, Timestamp};
+use crate::{
+    BasketSnapshot, BlockRef, EpochDividend, PricePoint, PriceSource, SubnetIdentity, Timestamp,
+};
 
 /// The state every job records for a block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,4 +42,14 @@ pub struct Baskets {
     /// One snapshot per validator with a basket, sorted by hotkey. Empty when the block's spec has
     /// no basket runtime API.
     pub baskets: Vec<BasketSnapshot>,
+}
+
+/// The `identities` job's rows for one block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Identities {
+    /// The block and its timestamp.
+    pub state: BlockState,
+    /// One identity per subnet that has one, sorted by netuid. Empty when the block's executing
+    /// spec does not declare `SubnetIdentitiesV3`.
+    pub identities: Vec<SubnetIdentity>,
 }

@@ -2,5 +2,6 @@
 
 pub mod baskets;
 pub mod epochs;
+pub mod identities;
 mod netuids;
 pub mod prices;

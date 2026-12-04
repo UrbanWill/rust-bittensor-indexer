@@ -4,7 +4,9 @@ use bt_chain::{
     Chain, DecodeError, DecodeKind, Decodes, FixtureError, FixtureSource, RuntimeCall, StakeAdded,
     Subtensor, VersionTable, stake_added_at,
 };
-use bt_domain::{Baskets, BlockNumber, Epochs, Hotkey, PriceSource, Prices, SpecAt, SpecVersion};
+use bt_domain::{
+    Baskets, BlockNumber, Epochs, Hotkey, Identities, PriceSource, Prices, SpecAt, SpecVersion,
+};
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -318,5 +320,21 @@ async fn baskets_head() -> TestResult {
     );
     assert!(baskets.baskets.iter().all(|b| b.rate_bits.is_some()));
     insta::assert_debug_snapshot!(baskets);
+    Ok(())
+}
+
+#[tokio::test]
+async fn identities_head() -> TestResult {
+    let chain = chain(&["identities_head"])?;
+    let at = chain.block_ref(BlockNumber::new(9_490_000)).await?;
+    let identities: Identities = chain.identities(at).await?;
+    assert_eq!(identities.identities.len(), 121);
+    assert!(
+        identities
+            .identities
+            .windows(2)
+            .all(|w| w[0].netuid < w[1].netuid)
+    );
+    insta::assert_debug_snapshot!(identities);
     Ok(())
 }

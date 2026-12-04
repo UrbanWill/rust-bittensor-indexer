@@ -9,11 +9,13 @@ mod block;
 mod disposition;
 mod epoch;
 mod head;
+mod identity;
 mod netuid;
 mod price;
 mod progress;
 mod rows;
 mod schedule;
+mod text;
 mod time;
 
 pub use account::{Coldkey, Hotkey};
@@ -23,9 +25,11 @@ pub use block::{BlockHash, BlockNumber, BlockNumberError, BlockRef, SpecAt, Spec
 pub use disposition::Disposition;
 pub use epoch::{EpochDividend, epoch_netuids};
 pub use head::Head;
+pub use identity::SubnetIdentity;
 pub use netuid::NetUid;
 pub use price::{PricePoint, PriceSource, storage_price};
 pub use progress::{Checkpoint, Mode, Progress, UnknownMode, progress};
-pub use rows::{Baskets, BlockState, Epochs, Prices};
+pub use rows::{Baskets, BlockState, Epochs, Identities, Prices};
 pub use schedule::{History, PRICES, Schedule, newest_scheduled, schedule_of, schedules};
+pub use text::chain_text;
 pub use time::Timestamp;
