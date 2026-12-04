@@ -9,6 +9,7 @@ use opentelemetry_sdk::trace::SdkTracerProvider;
 use std::env;
 use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};
+use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer, fmt};
@@ -16,6 +17,14 @@ use tracing_subscriber::{EnvFilter, Layer, fmt};
 /// The filter when `RUST_LOG` is not set: `debug` for the workspace's crates, whose targets all
 /// start with `bt_`, and `info` for the rest.
 const DEFAULT_FILTER: &str = "info,bt_=debug";
+
+/// The log targets of the libraries that connect to the node. At `debug` the first two write the
+/// node URL, which carries the node's key, and `rustls` writes the node's host.
+const NODE_CLIENT_TARGETS: [&str; 3] = [
+    "subxt-reconnecting-rpc-client",
+    "jsonrpsee-client",
+    "rustls",
+];
 
 const SERVICE: &str = "bt-indexer";
 
@@ -92,7 +101,8 @@ impl Drop for Guard {
 
 /// Serves the metrics on `config.metrics_addr`, and installs the subscriber that writes logs in
 /// `config.log_format`, filtered by `RUST_LOG`, and sends spans to `config.otlp_endpoint` when it
-/// is set. Call it once, at the start of a subcommand that runs, from within the Tokio runtime.
+/// is set. No `RUST_LOG` turns on the `debug` lines of the libraries that connect to the node,
+/// because they carry the node URL or its host. Call it once, at the start of a subcommand that runs, from within the Tokio runtime.
 ///
 /// The metrics listener is bound first, so a taken port fails before anything is installed.
 pub fn init(config: &TelemetryConfig) -> Result<Guard, TelemetryError> {
@@ -123,12 +133,23 @@ pub fn init(config: &TelemetryConfig) -> Result<Guard, TelemetryError> {
     };
     tracing_subscriber::registry()
         .with(filter)
+        .with(node_client_cap())
         .with(spans)
         .with(lines)
         .try_init()
         .map_err(|err| TelemetryError::Subscriber(Box::new(err)))?;
 
     Ok(Guard { provider })
+}
+
+/// Holds `NODE_CLIENT_TARGETS` at `info` and lets every other line through. It is a filter of its
+/// own, beside the one from `RUST_LOG`, because a line is written only when both allow it, and
+/// so no directive in `RUST_LOG` can turn those lines back on.
+fn node_client_cap() -> Targets {
+    NODE_CLIENT_TARGETS.into_iter().fold(
+        Targets::new().with_default(LevelFilter::TRACE),
+        |cap, target| cap.with_target(target, LevelFilter::INFO),
+    )
 }
 
 fn tracer_provider(endpoint: &str) -> Result<SdkTracerProvider, TelemetryError> {
@@ -142,4 +163,50 @@ fn tracer_provider(endpoint: &str) -> Result<SdkTracerProvider, TelemetryError> 
         .with_batch_exporter(exporter)
         .with_resource(Resource::builder().with_service_name(SERVICE).build())
         .build())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use tracing::{Event, Level, Subscriber};
+    use tracing_subscriber::layer::Context;
+
+    #[derive(Clone, Default)]
+    struct Written(Arc<Mutex<Vec<(String, Level)>>>);
+
+    impl<S: Subscriber> Layer<S> for Written {
+        fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+            let meta = event.metadata();
+            let mut written = self.0.lock().unwrap();
+            written.push((meta.target().to_owned(), *meta.level()));
+        }
+    }
+
+    #[test]
+    fn rust_log_cannot_turn_on_the_lines_that_carry_the_node_url() {
+        let written = Written::default();
+        let rust_log = "trace,jsonrpsee-client=trace,jsonrpsee-client[{message}]=debug";
+        let subscriber = tracing_subscriber::registry()
+            .with(EnvFilter::try_new(rust_log).unwrap())
+            .with(node_client_cap())
+            .with(written.clone());
+
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::debug!(target: "subxt-reconnecting-rpc-client", "Connection to wss://node/key was closed");
+            tracing::debug!(target: "jsonrpsee-client", "Connecting to target: wss://node/key");
+            tracing::debug!(target: "rustls::client::hs", "No cached session for node");
+            tracing::warn!(target: "jsonrpsee-client", "set nodelay failed");
+            tracing::trace!(target: "bt_chain", "a line of ours");
+        });
+
+        let written = written.0.lock().unwrap();
+        assert_eq!(
+            *written,
+            [
+                ("jsonrpsee-client".to_owned(), Level::WARN),
+                ("bt_chain".to_owned(), Level::TRACE)
+            ]
+        );
+    }
 }
