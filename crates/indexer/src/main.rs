@@ -1,5 +1,6 @@
 //! The `bt-indexer` binary.
 
+mod fixture;
 mod specs;
 mod status;
 
@@ -25,6 +26,11 @@ enum Cmd {
     Chain {
         #[command(subcommand)]
         cmd: ChainCmd,
+    },
+    /// Record test fixtures.
+    Fixture {
+        #[command(subcommand)]
+        cmd: FixtureCmd,
     },
     /// Apply the database migrations.
     Migrate {
@@ -101,6 +107,25 @@ enum ChainCmd {
         /// The block to start from. It gives the first row.
         #[arg(long)]
         from: BlockNumber,
+    },
+}
+
+#[derive(Subcommand)]
+enum FixtureCmd {
+    /// Run one `Chain` read at a block and save the bytes it fetched as `fixtures/state/<case>.json`.
+    Record {
+        /// The archive node's WebSocket URL.
+        #[arg(long, env = "BT_CHAIN__URLS")]
+        url: String,
+        /// The block number.
+        #[arg(long)]
+        block: BlockNumber,
+        /// The test case, which names the file.
+        #[arg(long)]
+        case: String,
+        /// The read to run.
+        #[arg(long, value_enum)]
+        read: fixture::Read,
     },
 }
 
@@ -200,6 +225,15 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Chain {
             cmd: ChainCmd::Specs { url, from },
         } => specs::run(&Chain::connect(&url).await?, from).await?,
+        Cmd::Fixture {
+            cmd:
+                FixtureCmd::Record {
+                    url,
+                    block,
+                    case,
+                    read,
+                },
+        } => fixture::record(&url, block, &case, read).await?,
         Cmd::Migrate { database_url } => {
             let report = Store::migrate(&database_url).await?;
             if report.applied.is_empty() {

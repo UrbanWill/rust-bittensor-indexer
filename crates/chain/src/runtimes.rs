@@ -9,6 +9,11 @@ use subxt::ArcMetadata;
 use subxt::Metadata;
 use subxt::ext::codec::{Decode, Encode};
 
+/// The runtime API call that lists the metadata versions a runtime serves.
+pub(crate) const METADATA_VERSIONS: &str = "Metadata_metadata_versions";
+/// The runtime API call that returns one metadata version as `Option<RuntimeMetadataPrefixed bytes>`.
+pub(crate) const METADATA_AT_VERSION: &str = "Metadata_metadata_at_version";
+
 /// Metadata fetched so far, one entry per spec. Clones share the same cache.
 #[derive(Clone, Default)]
 pub struct Runtimes {
@@ -86,27 +91,27 @@ impl<S: BlockSource> Chain<S> {
         };
 
         let versions = RuntimeCall {
-            name: "Metadata_metadata_versions".to_owned(),
+            name: METADATA_VERSIONS.to_owned(),
             args: vec![],
         };
         let bytes = self.runtime_api(at, versions).await?;
         let version = Vec::<u32>::decode(&mut bytes.as_slice())
-            .map_err(|e| fail("Metadata_metadata_versions", e))?
+            .map_err(|e| fail(METADATA_VERSIONS, e))?
             .into_iter()
             .filter(|&v| v != u32::MAX)
             .max()
             .ok_or(ChainError::MetadataMissing(spec))?;
 
         let at_version = RuntimeCall {
-            name: "Metadata_metadata_at_version".to_owned(),
+            name: METADATA_AT_VERSION.to_owned(),
             args: version.encode(),
         };
         let bytes = self.runtime_api(at, at_version).await?;
         let opaque = Option::<Vec<u8>>::decode(&mut bytes.as_slice())
-            .map_err(|e| fail("Metadata_metadata_at_version", e))?
+            .map_err(|e| fail(METADATA_AT_VERSION, e))?
             .ok_or(ChainError::MetadataMissing(spec))?;
-        let md = Metadata::decode(&mut opaque.as_slice())
-            .map_err(|e| fail("Metadata_metadata_at_version", e))?;
+        let md =
+            Metadata::decode(&mut opaque.as_slice()).map_err(|e| fail(METADATA_AT_VERSION, e))?;
 
         Ok(md.arc())
     }
