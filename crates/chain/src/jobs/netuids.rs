@@ -2,15 +2,10 @@
 
 use bt_domain::{BlockRef, NetUid};
 use subxt::Metadata;
-use subxt::ext::frame_decode::storage::{
-    decode_storage_key, decode_storage_key_values, encode_storage_key,
-};
 
-use crate::decode::decode_declared;
-use crate::paging::read_all_pages;
-use crate::{BlockSource, Chain, ChainError, DecodeError, Decodes};
+use crate::paging::read_map;
+use crate::{BlockSource, Chain, ChainError};
 
-const PALLET: &str = "SubtensorModule";
 const NETWORKS_ADDED: &str = "NetworksAdded";
 
 impl<S: BlockSource> Chain<S> {
@@ -19,24 +14,13 @@ impl<S: BlockSource> Chain<S> {
         at: BlockRef,
         md: &Metadata,
     ) -> Result<Vec<NetUid>, ChainError> {
-        let prefix = encode_storage_key(PALLET, NETWORKS_ADDED, (), md, md.types())
-            .map_err(|e| DecodeError::state(at, Decodes::Storage, NETWORKS_ADDED, e))?;
-
-        let mut netuids = Vec::new();
-        for (key, value) in read_all_pages(self, at, prefix, self.page).await? {
-            let added: bool = decode_declared(md, at, PALLET, NETWORKS_ADDED, Some(&value))?;
-            if !added {
-                continue;
-            }
-            let parts = decode_storage_key(PALLET, NETWORKS_ADDED, &mut &*key, md, md.types())
-                .map_err(|e| DecodeError::state(at, Decodes::Storage, NETWORKS_ADDED, e))?;
-            let (id,) = decode_storage_key_values::<(u16,), _>(&key, &parts, md.types())
-                .map_err(|e| DecodeError::state(at, Decodes::Storage, NETWORKS_ADDED, e))?;
-            let netuid = NetUid::new(id);
-            if netuid != NetUid::ROOT {
-                netuids.push(netuid);
-            }
-        }
+        let networks: Vec<((u16,), bool)> = read_map(self, at, md, NETWORKS_ADDED, ()).await?;
+        let mut netuids: Vec<NetUid> = networks
+            .into_iter()
+            .filter(|&(_, added)| added)
+            .map(|((id,), _)| NetUid::new(id))
+            .filter(|&netuid| netuid != NetUid::ROOT)
+            .collect();
         netuids.sort();
         Ok(netuids)
     }

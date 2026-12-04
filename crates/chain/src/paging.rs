@@ -2,8 +2,15 @@
 
 use bt_domain::BlockRef;
 use std::num::NonZeroU32;
+use subxt::Metadata;
+use subxt::ext::frame_decode::storage::{
+    IntoDecodableValues, IntoEncodableValues, decode_storage_key, decode_storage_key_values,
+};
+use subxt::ext::scale_decode::IntoVisitor;
 
-use crate::{BlockSource, Chain, ChainError, StoragePage, StorageQuery};
+use crate::decode::{decode_declared, storage_key};
+use crate::items::SUBTENSOR;
+use crate::{BlockSource, Chain, ChainError, DecodeError, Decodes, StoragePage, StorageQuery};
 
 /// The default page size. The node rejects a `state_getKeysPaged` count above 1000.
 pub(crate) const PAGE: NonZeroU32 = NonZeroU32::new(1000).unwrap();
@@ -41,6 +48,37 @@ pub(crate) async fn read_all_pages<S: BlockSource>(
             return Ok(entries);
         }
     }
+}
+
+/// Reads every entry of the map `SubtensorModule.entry` under the keys `under`, `()` for the
+/// whole map, in the node's key order. Each entry is its decoded keys and its decoded value.
+pub(crate) async fn read_map<S, P, K, V>(
+    chain: &Chain<S>,
+    at: BlockRef,
+    md: &Metadata,
+    entry: &'static str,
+    under: P,
+) -> Result<Vec<(K, V)>, ChainError>
+where
+    S: BlockSource,
+    P: IntoEncodableValues,
+    K: IntoDecodableValues,
+    V: IntoVisitor,
+{
+    let prefix = storage_key(md, at, entry, under)?;
+    let entries = read_all_pages(chain, at, prefix, chain.page).await?;
+    let map = entries
+        .into_iter()
+        .map(|(key, value)| {
+            let parts = decode_storage_key(SUBTENSOR, entry, &mut &*key, md, md.types())
+                .map_err(|e| DecodeError::state(at, Decodes::Storage, entry, e))?;
+            let key = decode_storage_key_values::<K, _>(&key, &parts, md.types())
+                .map_err(|e| DecodeError::state(at, Decodes::Storage, entry, e))?;
+            let value = decode_declared(md, at, SUBTENSOR, entry, Some(&value))?;
+            Ok((key, value))
+        })
+        .collect::<Result<_, DecodeError>>()?;
+    Ok(map)
 }
 
 pub(crate) async fn read_keys<S: BlockSource>(

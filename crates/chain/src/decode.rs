@@ -3,11 +3,12 @@
 use bt_domain::{BlockRef, Timestamp};
 use subxt::Metadata;
 use subxt::ext::frame_decode::storage::{
-    StorageTypeInfo, decode_default_storage_value_with_info, decode_storage_value_with_info,
-    encode_storage_key,
+    IntoEncodableValues, StorageTypeInfo, decode_default_storage_value_with_info,
+    decode_storage_value_with_info, encode_storage_key,
 };
 use subxt::ext::scale_decode::IntoVisitor;
 
+use crate::items::SUBTENSOR;
 use crate::source::Values;
 use crate::{DecodeError, Decodes, Item, declares};
 
@@ -57,6 +58,18 @@ pub(crate) fn decode_declared<T: IntoVisitor>(
             format!("{pallet}.{entry} is not declared"),
         )
     })
+}
+
+/// Encodes the storage key of `SubtensorModule.entry` for `keys`. Fewer keys than the entry
+/// takes give the prefix of every entry under them.
+pub(crate) fn storage_key<K: IntoEncodableValues>(
+    md: &Metadata,
+    at: BlockRef,
+    entry: &'static str,
+    keys: K,
+) -> Result<Vec<u8>, DecodeError> {
+    encode_storage_key(SUBTENSOR, entry, keys, md, md.types())
+        .map_err(|e| DecodeError::state(at, Decodes::Storage, entry, e))
 }
 
 pub(crate) fn timestamp_key(md: &Metadata, at: BlockRef) -> Result<Vec<u8>, DecodeError> {

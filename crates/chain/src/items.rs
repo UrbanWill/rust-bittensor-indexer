@@ -24,7 +24,7 @@ impl fmt::Display for Item {
     }
 }
 
-const SUBTENSOR: &str = "SubtensorModule";
+pub(crate) const SUBTENSOR: &str = "SubtensorModule";
 
 /// Every storage entry and runtime API method that release 1's jobs read.
 pub const READS: &[Item] = &[

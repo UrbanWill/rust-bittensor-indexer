@@ -7,9 +7,9 @@ use subxt::config::Config;
 use subxt::events::Event;
 use subxt::ext::frame_decode::storage::encode_storage_key;
 
+use crate::items::SUBTENSOR;
 use crate::{BlockSource, Chain, ChainError, DecodeError, Decodes, StorageQuery, Subtensor};
 
-const SUBTENSOR: &str = "SubtensorModule";
 const STAKE_ADDED: &str = "StakeAdded";
 const EVENTS: &str = "Events";
 

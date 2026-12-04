@@ -5,15 +5,14 @@ use bt_domain::{
 };
 use std::collections::BTreeMap;
 use subxt::Metadata;
-use subxt::ext::frame_decode::storage::encode_storage_key;
 use subxt::ext::scale_decode::IntoVisitor;
 
-use crate::decode::{decode_declared, decode_timestamp, timestamp_key};
+use crate::decode::{decode_declared, decode_timestamp, storage_key, timestamp_key};
+use crate::items::SUBTENSOR;
 use crate::runtime_api::{decode_call, encode_call};
 use crate::source::Values;
 use crate::{BlockSource, Chain, ChainError, DecodeError, Decodes, Item, StorageQuery, declares};
 
-const PALLET: &str = "SubtensorModule";
 const TAO: &str = "SubnetTAO";
 const ALPHA_IN: &str = "SubnetAlphaIn";
 const ALPHA_OUT: &str = "SubnetAlphaOut";
@@ -86,7 +85,7 @@ fn reserve_items(md: &Metadata) -> &'static [&'static str] {
     let declared = |items: &[&'static str]| {
         items
             .iter()
-            .all(|&entry| declares(md, Item::Storage(PALLET, entry)))
+            .all(|&entry| declares(md, Item::Storage(SUBTENSOR, entry)))
     };
     if declared(&WITH_PROVIDED) {
         &WITH_PROVIDED
@@ -142,10 +141,7 @@ impl<S: BlockSource> Chain<S> {
         let mut keys = vec![timestamp_key(&md, at)?];
         for netuid in &netuids {
             for &entry in items {
-                keys.push(
-                    encode_storage_key(PALLET, entry, (netuid.get(),), &*md, md.types())
-                        .map_err(|e| DecodeError::state(at, Decodes::Storage, entry, e))?,
-                );
+                keys.push(storage_key(&md, at, entry, (netuid.get(),))?);
             }
         }
         let page = self.storage(at, StorageQuery::Keys(keys)).await?;
@@ -204,7 +200,7 @@ fn reserve<T: IntoVisitor>(
                 "the read did not ask for this item",
             )
         })?;
-    decode_declared(md, at, PALLET, entry, *bytes)
+    decode_declared(md, at, SUBTENSOR, entry, *bytes)
 }
 
 fn storage_math_point(at: BlockRef, reserves: &Reserves) -> Result<PricePoint, DecodeError> {

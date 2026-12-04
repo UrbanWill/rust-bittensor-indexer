@@ -2,15 +2,12 @@
 
 use bt_domain::{BlockRef, BlockState, EpochDividend, Epochs, Hotkey, NetUid, epoch_netuids};
 use subxt::Metadata;
-use subxt::ext::frame_decode::storage::{
-    decode_storage_key, decode_storage_key_values, encode_storage_key,
-};
 
-use crate::decode::{decode_declared, decode_timestamp, timestamp_key};
-use crate::paging::read_all_pages;
+use crate::decode::{decode_declared, decode_timestamp, storage_key, timestamp_key};
+use crate::items::SUBTENSOR;
+use crate::paging::read_map;
 use crate::{BlockSource, Chain, ChainError, DecodeError, Decodes, Item, StorageQuery, declares};
 
-const PALLET: &str = "SubtensorModule";
 /// The chain spells it `Mechansim`.
 const LAST_STEP: &str = "LastMechansimStepBlock";
 const DIVIDENDS: &str = "AlphaDividendsPerSubnet";
@@ -27,7 +24,7 @@ impl<S: BlockSource> Chain<S> {
         let (_, md) = self.metadata(at, Decodes::Storage).await?;
         let declared = [LAST_STEP, DIVIDENDS]
             .iter()
-            .all(|&entry| declares(&md, Item::Storage(PALLET, entry)));
+            .all(|&entry| declares(&md, Item::Storage(SUBTENSOR, entry)));
         let netuids = if declared {
             self.netuids(at, &md).await?
         } else {
@@ -36,10 +33,7 @@ impl<S: BlockSource> Chain<S> {
 
         let mut keys = vec![timestamp_key(&md, at)?];
         for netuid in &netuids {
-            keys.push(
-                encode_storage_key(PALLET, LAST_STEP, (netuid.get(),), &*md, md.types())
-                    .map_err(|e| DecodeError::state(at, Decodes::Storage, LAST_STEP, e))?,
-            );
+            keys.push(storage_key(&md, at, LAST_STEP, (netuid.get(),))?);
         }
         let page = self.storage(at, StorageQuery::Keys(keys)).await?;
         let mut values = page.values();
@@ -48,7 +42,7 @@ impl<S: BlockSource> Chain<S> {
             .iter()
             .map(|&netuid| {
                 let bytes = values.next(at, LAST_STEP)?;
-                let step: u64 = decode_declared(&md, at, PALLET, LAST_STEP, bytes)?;
+                let step: u64 = decode_declared(&md, at, SUBTENSOR, LAST_STEP, bytes)?;
                 Ok((netuid, step))
             })
             .collect::<Result<Vec<_>, DecodeError>>()?;
@@ -72,27 +66,18 @@ impl<S: BlockSource> Chain<S> {
         md: &Metadata,
         netuid: NetUid,
     ) -> Result<Vec<EpochDividend>, ChainError> {
-        let prefix = encode_storage_key(PALLET, DIVIDENDS, (netuid.get(),), md, md.types())
-            .map_err(|e| DecodeError::state(at, Decodes::Storage, DIVIDENDS, e))?;
-
-        let mut rows = Vec::new();
-        for (key, value) in read_all_pages(self, at, prefix, self.page).await? {
-            let dividend: u64 = decode_declared(md, at, PALLET, DIVIDENDS, Some(&value))?;
-            if dividend == 0 {
-                continue;
-            }
-            let parts = decode_storage_key(PALLET, DIVIDENDS, &mut &*key, md, md.types())
-                .map_err(|e| DecodeError::state(at, Decodes::Storage, DIVIDENDS, e))?;
-            let (id, hotkey) =
-                decode_storage_key_values::<(u16, Hotkey), _>(&key, &parts, md.types())
-                    .map_err(|e| DecodeError::state(at, Decodes::Storage, DIVIDENDS, e))?;
-            rows.push(EpochDividend {
+        let paid: Vec<((u16, Hotkey), u64)> =
+            read_map(self, at, md, DIVIDENDS, (netuid.get(),)).await?;
+        let rows = paid
+            .into_iter()
+            .filter(|&(_, dividend)| dividend != 0)
+            .map(|((id, hotkey), dividend)| EpochDividend {
                 netuid: NetUid::new(id),
                 hotkey,
                 dividend,
                 stake_at_epoch: None,
-            });
-        }
+            })
+            .collect();
         Ok(rows)
     }
 
@@ -102,28 +87,20 @@ impl<S: BlockSource> Chain<S> {
         md: &Metadata,
         dividends: &mut [EpochDividend],
     ) -> Result<(), ChainError> {
-        if dividends.is_empty() || !declares(md, Item::Storage(PALLET, STAKE_AT_EPOCH)) {
+        if dividends.is_empty() || !declares(md, Item::Storage(SUBTENSOR, STAKE_AT_EPOCH)) {
             return Ok(());
         }
         let keys = dividends
             .iter()
-            .map(|d| {
-                encode_storage_key(
-                    PALLET,
-                    STAKE_AT_EPOCH,
-                    (*d.hotkey.bytes(), d.netuid.get()),
-                    md,
-                    md.types(),
-                )
-                .map_err(|e| DecodeError::state(at, Decodes::Storage, STAKE_AT_EPOCH, e))
-            })
+            .map(|d| storage_key(md, at, STAKE_AT_EPOCH, (*d.hotkey.bytes(), d.netuid.get())))
             .collect::<Result<Vec<_>, _>>()?;
         let page = self.storage(at, StorageQuery::Keys(keys)).await?;
 
         let mut values = page.values();
         for dividend in dividends {
             let bytes = values.next(at, STAKE_AT_EPOCH)?;
-            dividend.stake_at_epoch = Some(decode_declared(md, at, PALLET, STAKE_AT_EPOCH, bytes)?);
+            dividend.stake_at_epoch =
+                Some(decode_declared(md, at, SUBTENSOR, STAKE_AT_EPOCH, bytes)?);
         }
         Ok(())
     }

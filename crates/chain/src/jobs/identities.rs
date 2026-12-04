@@ -2,15 +2,12 @@
 
 use bt_domain::{BlockRef, BlockState, Identities, NetUid, SubnetIdentity, chain_text};
 use scale_decode::DecodeAsType;
-use subxt::ext::frame_decode::storage::{
-    decode_storage_key, decode_storage_key_values, encode_storage_key,
-};
 
-use crate::decode::{decode_declared, decode_timestamp, timestamp_key};
-use crate::paging::read_all_pages;
-use crate::{BlockSource, Chain, ChainError, DecodeError, Decodes, Item, StorageQuery, declares};
+use crate::decode::{decode_timestamp, timestamp_key};
+use crate::items::SUBTENSOR;
+use crate::paging::read_map;
+use crate::{BlockSource, Chain, ChainError, Decodes, Item, StorageQuery, declares};
 
-const PALLET: &str = "SubtensorModule";
 const IDENTITIES: &str = "SubnetIdentitiesV3";
 
 /// `SubnetIdentityOfV3`, with its fields named as the chain names them.
@@ -55,18 +52,14 @@ impl<S: BlockSource> Chain<S> {
         let ts = decode_timestamp(&md, at, &mut page.values())?;
 
         let mut identities = Vec::new();
-        if declares(&md, Item::Storage(PALLET, IDENTITIES)) {
-            let prefix = encode_storage_key(PALLET, IDENTITIES, (), &*md, md.types())
-                .map_err(|e| DecodeError::state(at, Decodes::Storage, IDENTITIES, e))?;
-            for (key, value) in read_all_pages(self, at, prefix, self.page).await? {
-                let identity: ChainSubnetIdentity =
-                    decode_declared(&md, at, PALLET, IDENTITIES, Some(&value))?;
-                let parts = decode_storage_key(PALLET, IDENTITIES, &mut &*key, &*md, md.types())
-                    .map_err(|e| DecodeError::state(at, Decodes::Storage, IDENTITIES, e))?;
-                let (id,) = decode_storage_key_values::<(u16,), _>(&key, &parts, md.types())
-                    .map_err(|e| DecodeError::state(at, Decodes::Storage, IDENTITIES, e))?;
-                identities.push(identity.into_identity(NetUid::new(id)));
-            }
+        if declares(&md, Item::Storage(SUBTENSOR, IDENTITIES)) {
+            let named: Vec<((u16,), ChainSubnetIdentity)> =
+                read_map(self, at, &md, IDENTITIES, ()).await?;
+            identities.extend(
+                named
+                    .into_iter()
+                    .map(|((id,), identity)| identity.into_identity(NetUid::new(id))),
+            );
         }
         identities.sort_by_key(|i| i.netuid);
 

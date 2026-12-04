@@ -2,13 +2,12 @@
 
 use bt_domain::{BasketSnapshot, Baskets, BlockRef, BlockState, Hotkey, Rao};
 use scale_decode::DecodeAsType;
-use subxt::ext::frame_decode::storage::encode_storage_key;
 
-use crate::decode::{decode_timestamp, decode_value, timestamp_key};
+use crate::decode::{decode_timestamp, decode_value, storage_key, timestamp_key};
+use crate::items::SUBTENSOR;
 use crate::runtime_api::{decode_call, encode_call};
 use crate::{BlockSource, Chain, ChainError, DecodeError, Decodes, Item, StorageQuery, declares};
 
-const PALLET: &str = "SubtensorModule";
 const RATE: &str = "BasketRate";
 const BASKET_API: &str = "BetaBasketRuntimeApi";
 const ALL_BASKETS: &str = "get_all_validator_baskets";
@@ -61,14 +60,11 @@ impl<S: BlockSource> Chain<S> {
         summaries.sort_by_key(|s| s.hotkey);
 
         let (_, md) = self.metadata(at, Decodes::Storage).await?;
-        let rate_declared = declares(&md, Item::Storage(PALLET, RATE));
+        let rate_declared = declares(&md, Item::Storage(SUBTENSOR, RATE));
         let mut keys = vec![timestamp_key(&md, at)?];
         if rate_declared {
             for summary in &summaries {
-                keys.push(
-                    encode_storage_key(PALLET, RATE, (*summary.hotkey.bytes(),), &*md, md.types())
-                        .map_err(|e| DecodeError::state(at, Decodes::Storage, RATE, e))?,
-                );
+                keys.push(storage_key(&md, at, RATE, (*summary.hotkey.bytes(),))?);
             }
         }
         let page = self.storage(at, StorageQuery::Keys(keys)).await?;
@@ -79,7 +75,7 @@ impl<S: BlockSource> Chain<S> {
             .iter()
             .map(|summary| {
                 let rate_bits = if rate_declared {
-                    decode_value(&md, at, PALLET, RATE, values.next(at, RATE)?)?
+                    decode_value(&md, at, SUBTENSOR, RATE, values.next(at, RATE)?)?
                 } else {
                     None
                 };
