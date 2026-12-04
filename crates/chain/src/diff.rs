@@ -75,6 +75,7 @@ enum Fields {
 enum Part {
     Type(Shape),
     Index(u8, u8),
+    Default(Option<Vec<u8>>),
 }
 
 type Parts = Vec<(String, Part)>;
@@ -90,7 +91,12 @@ fn parts(md: &Metadata, item: Item) -> Option<Parts> {
             });
             let keys: Parts = keys.collect();
             let value = ("value".to_owned(), resolver.part(entry.value_ty()));
-            Some(keys.into_iter().chain(iter::once(value)).collect())
+            let default = Part::Default(entry.default_value().map(<[u8]>::to_vec));
+            Some(
+                keys.into_iter()
+                    .chain([value, ("default".to_owned(), default)])
+                    .collect(),
+            )
         }
         Item::Api(api, method) => {
             let method = md.runtime_api_trait_by_name(api)?.method_by_name(method)?;
@@ -267,6 +273,8 @@ impl fmt::Display for Part {
         match self {
             Part::Type(shape) => write!(f, "{shape}"),
             Part::Index(pallet, variant) => write!(f, "{pallet}/{variant}"),
+            Part::Default(Some(bytes)) => write!(f, "0x{}", hex::encode(bytes)),
+            Part::Default(None) => f.write_str("none"),
         }
     }
 }
@@ -350,6 +358,15 @@ mod tests {
         assert_eq!(
             change(424, 432, item).as_deref(),
             Some("value: u16 -> PerU16(u16)")
+        );
+    }
+
+    #[test]
+    fn a_storage_default_that_changes_is_a_change() {
+        let item = Item::Storage("SubtensorModule", "Tempo");
+        assert_eq!(
+            change(233, 244, item).as_deref(),
+            Some("default: 0x6300 -> 0x6801")
         );
     }
 

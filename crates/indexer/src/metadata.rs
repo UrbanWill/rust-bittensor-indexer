@@ -29,8 +29,8 @@ pub async fn diff(url: Option<&str>) -> anyhow::Result<()> {
     writeln!(
         out,
         "Each spec in `fixtures/specs.csv` where an item we read or decode changed from the spec \
-         before it: a type, compared by field names and primitive types, or an event's \
-         `pallet/variant` index. `cargo run -p bt-indexer -- metadata diff > docs/shape-changes.md` writes this file.\n"
+         before it: a type, compared by field names and primitive types, a storage entry's \
+         default value, or an event's `pallet/variant` index. `cargo run -p bt-indexer -- metadata diff > docs/shape-changes.md` writes this file.\n"
     )?;
     writeln!(out, "| spec | item | change |")?;
     writeln!(out, "|---|---|---|")?;

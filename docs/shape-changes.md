@@ -1,6 +1,6 @@
 # Shape changes since spec 219
 
-Each spec in `fixtures/specs.csv` where an item we read or decode changed from the spec before it: a type, compared by field names and primitive types, or an event's `pallet/variant` index. `cargo run -p bt-indexer -- metadata diff > docs/shape-changes.md` writes this file.
+Each spec in `fixtures/specs.csv` where an item we read or decode changed from the spec before it: a type, compared by field names and primitive types, a storage entry's default value, or an event's `pallet/variant` index. `cargo run -p bt-indexer -- metadata diff > docs/shape-changes.md` writes this file.
 
 | spec | item | change |
 |---|---|---|
