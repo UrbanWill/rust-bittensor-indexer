@@ -11,11 +11,14 @@ mod jobs;
 mod runtime_api;
 mod runtimes;
 mod source;
+mod upgrades;
+mod versions;
 pub use error::{ChainError, DecodeError, DecodeKind};
 pub use items::{Item, declares};
 pub use jobs::prices::price_source;
 pub use runtimes::{Decodes, Runtimes};
 pub use source::{BlockSource, RuntimeCall, StoragePage, StorageQuery, SubxtSource};
+pub use versions::{SpecsError, VersionTable};
 
 /// The default bound on one node call, `chain.rpc_timeout` (D23).
 pub const DEFAULT_RPC_TIMEOUT: Duration = Duration::from_secs(90);
@@ -92,6 +95,18 @@ impl<S: BlockSource> Chain<S> {
         .await
     }
 
+    /// Returns the hash of the runtime code in the state of block `n`.
+    async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
+        self.call("state_getStorageHash", n, || self.source.code_hash(n))
+            .await
+    }
+
+    /// Returns the spec that the state of block `n` reports.
+    pub async fn spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
+        self.call("state_getRuntimeVersion", n, || self.source.spec(n))
+            .await
+    }
+
     /// Reads raw storage at `at`.
     pub async fn storage(&self, at: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
         let method = match q {
@@ -150,6 +165,14 @@ mod tests {
         }
 
         async fn runtime_api(&self, _: BlockRef, _: RuntimeCall) -> Result<Vec<u8>, ChainError> {
+            std::future::pending().await
+        }
+
+        async fn code_hash(&self, _: BlockNumber) -> Result<[u8; 32], ChainError> {
+            std::future::pending().await
+        }
+
+        async fn spec(&self, _: BlockNumber) -> Result<SpecVersion, ChainError> {
             std::future::pending().await
         }
     }

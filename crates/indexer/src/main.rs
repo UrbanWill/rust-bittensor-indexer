@@ -1,5 +1,6 @@
 //! The `bt-indexer` binary.
 
+mod specs;
 mod status;
 
 use bt_chain::{BlockSource, Chain, Decodes, Item, declares};
@@ -91,6 +92,15 @@ enum ChainCmd {
         /// The block number. Omit it to use the finalized head.
         #[arg(long)]
         block: Option<BlockNumber>,
+    },
+    /// Print `spec,first_block` for the spec at a block and every runtime upgrade after it.
+    Specs {
+        /// The archive node's WebSocket URL.
+        #[arg(long, env = "BT_CHAIN__URLS")]
+        url: String,
+        /// The block to start from. It gives the first row.
+        #[arg(long)]
+        from: BlockNumber,
     },
 }
 
@@ -187,6 +197,9 @@ async fn main() -> anyhow::Result<()> {
                 );
             }
         }
+        Cmd::Chain {
+            cmd: ChainCmd::Specs { url, from },
+        } => specs::run(&Chain::connect(&url).await?, from).await?,
         Cmd::Migrate { database_url } => {
             let report = Store::migrate(&database_url).await?;
             if report.applied.is_empty() {
