@@ -5,6 +5,7 @@ mod column;
 mod error;
 mod prices;
 mod progress;
+mod runtime_version;
 
 pub use checkpoint::{CheckpointUpdate, commit_checkpoint};
 pub use error::StoreError;
@@ -38,6 +39,17 @@ impl PoolSettings {
             statement_timeout: Duration::from_secs(60),
         }
     }
+
+    /// The settings of the API process, with `max_connections` from `api.db_max_connections`.
+    /// The acquire timeout is shorter than the request timeout, so a pool that cannot serve
+    /// answers quickly.
+    pub const fn api(max_connections: u32) -> Self {
+        Self {
+            max_connections,
+            acquire_timeout: Duration::from_secs(2),
+            statement_timeout: Duration::from_secs(5),
+        }
+    }
 }
 
 /// The migrations one `Store::migrate` run applied.
@@ -57,22 +69,15 @@ pub struct Store {
 impl Store {
     /// Opens a pool that sets `statement_timeout` on every connection.
     pub async fn connect(url: &str, settings: PoolSettings) -> Result<Store, StoreError> {
-        let statement_timeout_ms = settings.statement_timeout.as_millis().to_string();
-        let pool = PgPoolOptions::new()
-            .max_connections(settings.max_connections)
-            .acquire_timeout(settings.acquire_timeout)
-            .after_connect(move |conn, _| {
-                let statement_timeout_ms = statement_timeout_ms.clone();
-                Box::pin(async move {
-                    sqlx::query("SELECT set_config('statement_timeout', $1, false)")
-                        .bind(statement_timeout_ms)
-                        .execute(conn)
-                        .await?;
-                    Ok(())
-                })
-            })
-            .connect(url)
-            .await?;
+        let pool = pool_options(settings).connect(url).await?;
+
+        Ok(Store { pool })
+    }
+
+    /// Opens the pool of `connect` without connecting. A database that cannot be reached fails
+    /// the first query instead of this call.
+    pub fn connect_lazy(url: &str, settings: PoolSettings) -> Result<Store, StoreError> {
+        let pool = pool_options(settings).connect_lazy(url)?;
 
         Ok(Store { pool })
     }
@@ -104,6 +109,23 @@ impl Store {
 
         verify(&applied).map_err(StoreError::Version)
     }
+}
+
+fn pool_options(settings: PoolSettings) -> PgPoolOptions {
+    let statement_timeout_ms = settings.statement_timeout.as_millis().to_string();
+    PgPoolOptions::new()
+        .max_connections(settings.max_connections)
+        .acquire_timeout(settings.acquire_timeout)
+        .after_connect(move |conn, _| {
+            let statement_timeout_ms = statement_timeout_ms.clone();
+            Box::pin(async move {
+                sqlx::query("SELECT set_config('statement_timeout', $1, false)")
+                    .bind(statement_timeout_ms)
+                    .execute(conn)
+                    .await?;
+                Ok(())
+            })
+        })
 }
 
 async fn apply(conn: &mut PgConnection) -> Result<MigrateReport, StoreError> {

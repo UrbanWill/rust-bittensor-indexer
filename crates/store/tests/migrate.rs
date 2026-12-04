@@ -2,7 +2,7 @@
 
 mod support;
 
-use bt_domain::Disposition;
+use bt_domain::{Disposition, HasDisposition};
 use bt_store::{MigrateReport, PoolSettings, Store, StoreError};
 use sqlx::migrate::MigrateError;
 use sqlx::{Connection, PgConnection};

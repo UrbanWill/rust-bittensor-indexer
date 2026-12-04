@@ -1,0 +1,257 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
+//! A migrated database of its own for each test, helpers that read and move a job's tables, and
+//! a job over synthetic blocks.
+
+#[path = "../../../store/tests/support/mod.rs"]
+mod db;
+
+use bt_chain::{
+    BlockSource, Chain, ChainError, FixtureSource, RetryPolicy, RpcLimits, StorageQuery,
+    TokenBucket,
+};
+use bt_domain::{BlockNumber, BlockRef, Head, History, Schedule, Timestamp};
+use bt_ingest::Job;
+use bt_store::{Store, StoreError};
+use chrono::{TimeZone, Utc};
+use metrics_util::CompositeKey;
+use metrics_util::debugging::DebugValue;
+use sqlx::{PgTransaction, Row};
+use std::collections::BTreeMap;
+use std::future::{self, Future};
+use std::num::NonZeroU32;
+use std::ops::RangeInclusive;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
+
+const VOLATILE: [(&str, &str); 3] = [
+    ("checkpoint", "updated_at"),
+    ("checkpoint", "blocks_per_sec"),
+    ("runtime_version", "fetched_at"),
+];
+
+pub async fn test_db() -> Store {
+    db::migrated().await.0
+}
+
+/// Every table in `public`, each as its rows in primary key order, a row as the JSON text of
+/// its columns without the `VOLATILE` ones. A table the migrations add later is in the dump with
+/// no change here, and a table without a primary key fails the dump.
+pub async fn dump_tables(store: &Store) -> BTreeMap<String, Vec<String>> {
+    let mut tx = store.begin().await.unwrap();
+    let tables = sqlx::query(
+        "SELECT c.relname::text AS name, quote_ident(c.relname) AS ident, \
+             string_agg(quote_ident(a.attname), ', ' ORDER BY array_position(i.indkey::int2[], a.attnum)) AS key \
+         FROM pg_class c \
+         JOIN pg_namespace n ON n.oid = c.relnamespace \
+         LEFT JOIN pg_index i ON i.indrelid = c.oid AND i.indisprimary \
+         LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = ANY(i.indkey) \
+         WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') \
+         GROUP BY c.relname",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+
+    let mut dump = BTreeMap::new();
+    for table in tables {
+        let name: String = table.get("name");
+        let ident: String = table.get("ident");
+        let key: Option<String> = table.get("key");
+        let key = key
+            .ok_or_else(|| format!("{name} has no primary key to order its rows by"))
+            .unwrap();
+        let volatile: Vec<&str> = VOLATILE
+            .iter()
+            .filter(|(t, _)| *t == name)
+            .map(|(_, column)| *column)
+            .collect();
+        let rows = sqlx::query_scalar(&format!(
+            "SELECT (to_jsonb(t) - $1::text[])::text FROM {ident} t ORDER BY {key}"
+        ))
+        .bind(volatile)
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+        dump.insert(name, rows);
+    }
+
+    dump
+}
+
+/// Moves `worker`'s checkpoint back so that its next block is the one after `to`.
+pub async fn rewind(store: &Store, worker: &str, to: BlockNumber) {
+    let mut tx = store.begin().await.unwrap();
+    let moved = sqlx::query("UPDATE checkpoint SET last_block = $2 WHERE worker = $1")
+        .bind(worker)
+        .bind(i32::try_from(to.get()).unwrap())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(moved.rows_affected(), 1, "{worker} has no checkpoint");
+    tx.commit().await.unwrap();
+}
+
+/// The longest a test waits for one step of a healthy run, which takes milliseconds.
+pub const LIMIT: Duration = Duration::from_secs(10);
+
+/// Runs `step`, and fails the test when it takes longer than `LIMIT`, so a step that hangs ends
+/// the test.
+pub async fn within<T>(step: impl Future<Output = T>) -> T {
+    tokio::time::timeout(LIMIT, step)
+        .await
+        .expect("the step took longer than a healthy run")
+}
+
+/// A retry policy whose waits a test on real time does not notice: a first wait of 1 ms.
+pub fn quick_retry() -> RetryPolicy {
+    RetryPolicy {
+        first: Duration::from_millis(1),
+        ..RetryPolicy::default()
+    }
+}
+
+/// A chain over `source` whose limits do not slow a test on real time: a cap on calls a second
+/// that no test reaches, and `quick_retry`. Nothing cancels its calls.
+pub fn chain<S: BlockSource>(source: S) -> Chain<S> {
+    let limits = RpcLimits {
+        rate: Arc::new(TokenBucket::new(NonZeroU32::MAX)),
+        retry: quick_retry(),
+        ..RpcLimits::default()
+    };
+    Chain::new(source, limits, CancellationToken::new())
+}
+
+/// The number that block `at` of a `FixtureSource::synthetic` holds under its one key.
+pub async fn synthetic_number<S: BlockSource>(
+    chain: &Chain<S>,
+    at: BlockRef,
+) -> Result<BlockNumber, ChainError> {
+    let key = FixtureSource::SYNTHETIC_KEY.to_vec();
+    let page = chain.storage(at, StorageQuery::Keys(vec![key])).await?;
+    let (_, value) = page.entries.first().unwrap();
+    let stored = u32::from_le_bytes(value.as_deref().unwrap().try_into().unwrap());
+
+    Ok(BlockNumber::new(stored))
+}
+
+/// The worker name of `Recorder`.
+pub const WORKER: &str = "test";
+
+/// The time `Recorder` gives block `n`.
+pub fn block_ts(n: BlockNumber) -> Timestamp {
+    Timestamp(
+        Utc.timestamp_opt(1_700_000_000 + 12 * i64::from(n.get()), 0)
+            .unwrap(),
+    )
+}
+
+pub fn blocks(numbers: RangeInclusive<u32>) -> RangeInclusive<BlockNumber> {
+    BlockNumber::new(*numbers.start())..=BlockNumber::new(*numbers.end())
+}
+
+/// Block `n` as the head a `watch` holds.
+pub fn head(n: u32) -> Option<Head> {
+    let number = BlockNumber::new(n);
+    Some(Head {
+        number,
+        ts: block_ts(number),
+    })
+}
+
+/// A job over `FixtureSource::synthetic` blocks. Its rows are the block number that the block's
+/// one key holds, and it writes no table.
+pub struct Recorder {
+    pub schedule: Schedule,
+    /// The block whose write fails.
+    pub fail_at: Option<BlockNumber>,
+    /// The block whose write never returns.
+    pub stall_at: Option<BlockNumber>,
+    /// The blocks read so far, in the order their reads ended.
+    pub reads: watch::Sender<Vec<u32>>,
+    /// The blocks `write` was given so far, in order.
+    pub writes: watch::Sender<Vec<u32>>,
+}
+
+impl Recorder {
+    pub fn new(schedule: Schedule) -> Self {
+        Self {
+            schedule,
+            fail_at: None,
+            stall_at: None,
+            reads: watch::Sender::new(Vec::new()),
+            writes: watch::Sender::new(Vec::new()),
+        }
+    }
+}
+
+impl Job for Recorder {
+    const NAME: &'static str = WORKER;
+    type Rows = BlockNumber;
+
+    fn schedule(&self) -> Schedule {
+        self.schedule
+    }
+
+    fn history(&self) -> History {
+        History::Latest
+    }
+
+    async fn read<S: BlockSource>(
+        &self,
+        chain: &Chain<S>,
+        at: BlockRef,
+    ) -> Result<BlockNumber, ChainError> {
+        let stored = synthetic_number(chain, at).await?;
+        self.reads.send_modify(|reads| reads.push(stored.get()));
+        Ok(stored)
+    }
+
+    fn block_ts(rows: &BlockNumber) -> Timestamp {
+        block_ts(*rows)
+    }
+
+    async fn write(
+        &self,
+        _: &mut PgTransaction<'_>,
+        batch: &[BlockNumber],
+    ) -> Result<(), StoreError> {
+        self.writes
+            .send_modify(|writes| writes.extend(batch.iter().map(|n| n.get())));
+        if batch.iter().any(|&n| Some(n) == self.stall_at) {
+            return future::pending().await;
+        }
+        match batch.iter().find(|&&n| Some(n) == self.fail_at) {
+            Some(n) => Err(StoreError::Overflow {
+                column: "test",
+                value: i128::from(n.get()),
+            }),
+            None => Ok(()),
+        }
+    }
+}
+
+/// What a `DebuggingRecorder` snapshot holds for each metric.
+pub type Recorded = [(
+    CompositeKey,
+    Option<metrics::Unit>,
+    Option<metrics::SharedString>,
+    DebugValue,
+)];
+
+/// The value of the metric `name` with exactly the labels `labels`.
+pub fn recorded<'a>(
+    metrics: &'a Recorded,
+    name: &str,
+    labels: &[(&str, &str)],
+) -> Option<&'a DebugValue> {
+    let mut wanted = labels.to_vec();
+    wanted.sort();
+    metrics.iter().find_map(|(key, _, _, value)| {
+        let key = key.key();
+        let mut held: Vec<_> = key.labels().map(|l| (l.key(), l.value())).collect();
+        held.sort();
+        (key.name() == name && held == wanted).then_some(value)
+    })
+}

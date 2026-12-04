@@ -6,13 +6,18 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+axum.workspace = true
+bt-api.workspace = true
 bt-chain.workspace = true
 bt-domain.workspace = true
 bt-ingest.workspace = true
 bt-store.workspace = true
+bt-telemetry.workspace = true
 chrono.workspace = true
 clap.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
 
 [lints]
 workspace = true

@@ -1,8 +1,7 @@
 //! `chain validators`: read the validator snapshot inputs at one block and count what they cost.
 
-use bt_chain::{
-    BlockSource, Chain, ChainError, Decodes, RuntimeCall, StoragePage, StorageQuery, SubxtSource,
-};
+use crate::node;
+use bt_chain::{BlockSource, ChainError, Decodes, RuntimeCall, StoragePage, StorageQuery};
 use bt_domain::{BlockNumber, BlockRef, SpecVersion};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -14,7 +13,7 @@ use std::time::Instant;
 /// queries (`state_queryStorageAt`), which is every node request the read makes. The block
 /// lookup and the metadata fetch run before the count and the clock start, so neither is in them.
 pub async fn run(url: &str, block: BlockNumber) -> anyhow::Result<()> {
-    let chain = Chain::new(Counted::new(SubxtSource::connect(url).await?));
+    let chain = node::chain_over(url, Counted::new).await?;
     let at = chain.block_ref(block).await?;
     chain.metadata(at, Decodes::Storage).await?;
 

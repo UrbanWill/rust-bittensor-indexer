@@ -1,6 +1,6 @@
 //! The `status` subcommand.
 
-use bt_domain::{BlockNumber, Checkpoint, Head, progress, schedule_of};
+use bt_domain::{BlockNumber, Checkpoint, Head, progress_of};
 use bt_store::{PoolSettings, Store};
 use chrono::{DateTime, Utc};
 use std::pin::pin;
@@ -70,8 +70,7 @@ fn render(checkpoints: &[Checkpoint], head: Option<Head>, now: DateTime<Utc>) ->
 
 /// A job whose worker the schedule table lacks has no lag, percent done, or ETA.
 fn row(cp: &Checkpoint, head: BlockNumber, now: DateTime<Utc>) -> Row {
-    let measured = schedule_of(&cp.worker).map(|schedule| progress(cp, schedule, head));
-    let [lag, done, eta] = match measured {
+    let [lag, done, eta] = match progress_of(cp, head) {
         Some(p) => [
             thousands(p.lag),
             format!("{:.1}%", p.percent_done),

@@ -1,5 +1,6 @@
 //! `metadata diff`: list each spec where an item we read or decode changed type.
 
+use crate::node;
 use anyhow::{Context, bail};
 use bt_chain::{Chain, EVENTS, READS, SubxtSource, VersionTable, changes, decode_metadata};
 use bt_domain::{BlockNumber, SpecVersion};
@@ -64,7 +65,7 @@ async fn metadata_bytes(
                              so pass --url or set BT_CHAIN__URLS"
                         );
                     };
-                    Ok(Chain::connect(url).await?)
+                    Ok(node::chain(url).await?)
                 })
                 .await?;
             let at = chain.block_ref(first_block).await?;

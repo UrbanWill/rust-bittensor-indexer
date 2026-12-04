@@ -1,0 +1,5 @@
+---
+source: crates/api/tests/status.rs
+expression: redacted
+---
+{"chain":{"finalized_block":9491345,"finalized_time":"2026-11-12T16:10:12Z"},"workers":[{"worker":"newer-job","mode":"backfill","start_block":9260462,"last_block":9450000,"last_block_time":"2026-11-06T22:21:36Z","target_block":9491345,"lag_blocks":null,"percent_done":null,"blocks_per_sec":21.9,"eta_seconds":null,"last_commit_time":"2026-11-12T16:10:11Z","last_commit_age_seconds":"[age]"},{"worker":"prices","mode":"live","start_block":9469262,"last_block":9491343,"last_block_time":"2026-11-12T16:09:48Z","target_block":9491345,"lag_blocks":2,"percent_done":100.0,"blocks_per_sec":0.1,"eta_seconds":null,"last_commit_time":"2026-11-12T16:10:08Z","last_commit_age_seconds":"[age]"}]}
