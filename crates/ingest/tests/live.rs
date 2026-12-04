@@ -1,6 +1,5 @@
 //! The sequential live loop against a real database and a fake chain.
 
-#[path = "../../store/tests/support/mod.rs"]
 mod support;
 
 use bt_chain::{BlockSource, Chain, ChainError, RuntimeCall, StoragePage, StorageQuery};
@@ -173,7 +172,7 @@ async fn committed(store: &Store, n: u32) {
 
 #[tokio::test]
 async fn the_first_run_starts_at_the_head_and_follows_it() {
-    let (store, _) = support::migrated().await;
+    let store = support::test_db().await;
     let job = Recorder::new(Schedule::EveryBlock);
     let reads = Arc::clone(&job.reads);
 
@@ -190,7 +189,7 @@ async fn the_first_run_starts_at_the_head_and_follows_it() {
 
 #[tokio::test]
 async fn a_restart_reads_only_the_blocks_after_its_checkpoint() {
-    let (store, _) = support::migrated().await;
+    let store = support::test_db().await;
     run(Recorder::new(Schedule::EveryBlock), &store, &[100, 103])
         .await
         .unwrap()
@@ -208,7 +207,7 @@ async fn a_restart_reads_only_the_blocks_after_its_checkpoint() {
 
 #[tokio::test]
 async fn a_job_every_two_blocks_reads_only_even_blocks() {
-    let (store, _) = support::migrated().await;
+    let store = support::test_db().await;
     store
         .create_checkpoint(WORKER, Mode::Live, BlockNumber::new(101))
         .await
@@ -227,7 +226,7 @@ async fn a_job_every_two_blocks_reads_only_even_blocks() {
 
 #[tokio::test]
 async fn a_failed_write_stops_the_loop_and_leaves_the_checkpoint() {
-    let (store, _) = support::migrated().await;
+    let store = support::test_db().await;
     store
         .create_checkpoint(WORKER, Mode::Live, BlockNumber::new(100))
         .await
@@ -253,7 +252,7 @@ async fn a_failed_write_stops_the_loop_and_leaves_the_checkpoint() {
 
 #[tokio::test]
 async fn the_loop_ends_when_the_sender_is_gone_before_any_head() {
-    let (store, _) = support::migrated().await;
+    let store = support::test_db().await;
     let (tx, rx) = watch::channel(None);
     drop(tx);
 
@@ -272,7 +271,7 @@ async fn the_loop_ends_when_the_sender_is_gone_before_any_head() {
 
 #[tokio::test]
 async fn a_head_the_receiver_has_already_seen_still_starts_the_job() {
-    let (store, _) = support::migrated().await;
+    let store = support::test_db().await;
     let (tx, _) = watch::channel(None);
     tx.send_replace(head(100));
     let rx = tx.subscribe();

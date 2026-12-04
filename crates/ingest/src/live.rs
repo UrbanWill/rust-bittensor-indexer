@@ -1,10 +1,10 @@
 //! The sequential live loop.
 
+use crate::runner::index_through;
 use crate::{Job, RunnerError};
 use bt_chain::{BlockSource, Chain};
 use bt_domain::{BlockNumber, Head, Mode};
-use bt_store::{CheckpointUpdate, Store, StoreError, commit_checkpoint};
-use std::slice;
+use bt_store::Store;
 use std::sync::Arc;
 use tokio::sync::watch;
 
@@ -23,44 +23,12 @@ pub async fn run_live<J: Job, S: BlockSource>(
     store.create_checkpoint(J::NAME, Mode::Live, head).await?;
     let mut last = store.checkpoint(J::NAME).await?.last_block;
     loop {
-        while let Some(n) = last.next().filter(|&n| n <= head) {
-            if job.schedule().selects(n) {
-                index_block(&job, &chain, &store, n, head).await?;
-            }
-            last = n;
-        }
+        last = index_through(&job, &chain, &store, last, head).await?;
         let Some(newer) = head_above(&mut heads, Some(head)).await else {
             return Ok(());
         };
         head = newer;
     }
-}
-
-/// Reads block `n` from the node, then commits its rows and the checkpoint in one transaction.
-/// `head` is the head the loop is working toward.
-async fn index_block<J: Job, S: BlockSource>(
-    job: &J,
-    chain: &Chain<S>,
-    store: &Store,
-    n: BlockNumber,
-    head: BlockNumber,
-) -> Result<(), RunnerError> {
-    let at = chain.block_ref(n).await?;
-    let rows = job.read(chain, at).await?;
-
-    let mut tx = store.begin().await?;
-    job.write(&mut tx, slice::from_ref(&rows)).await?;
-    let cp = CheckpointUpdate {
-        worker: J::NAME,
-        last_block: n,
-        last_block_ts: J::block_ts(&rows),
-        target_block: head,
-        blocks_per_sec: 0.0,
-    };
-    commit_checkpoint(&mut tx, cp).await?;
-    tx.commit().await.map_err(StoreError::from)?;
-
-    Ok(())
 }
 
 /// Waits until `heads` holds a head above `seen`, or any head when `seen` is `None`. `None` once
