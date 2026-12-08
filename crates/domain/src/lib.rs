@@ -38,4 +38,7 @@ pub use runtime::NewRuntime;
 pub use schedule::{History, PRICES, Schedule, newest_scheduled, schedule_of, schedules};
 pub use text::chain_text;
 pub use time::Timestamp;
-pub use validators::ValidatorInputs;
+pub use validators::{
+    MathError, ValidatorInputs, ValidatorRow, ValidatorSnapshot, ValidatorSubnetRow,
+    validator_snapshot,
+};
