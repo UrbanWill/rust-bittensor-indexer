@@ -36,9 +36,13 @@ pub const EPOCHS: (&str, Schedule) = ("epochs", Schedule::EveryBlock);
 /// The `baskets` job: every block whose number is a multiple of 500.
 pub const BASKETS: (&str, Schedule) = ("baskets", Schedule::Every(NonZeroU32::new(500).unwrap()));
 
+/// The `identities` job: every block whose number is a multiple of 100.
+pub const IDENTITIES: (&str, Schedule) =
+    ("identities", Schedule::Every(NonZeroU32::new(100).unwrap()));
+
 /// Every job's name and schedule.
 pub fn schedules() -> Vec<(&'static str, Schedule)> {
-    vec![PRICES, VALIDATORS, EPOCHS, BASKETS]
+    vec![PRICES, VALIDATORS, EPOCHS, BASKETS, IDENTITIES]
 }
 
 /// The schedule of the job named `worker`. `None` for a name the table lacks.
@@ -117,6 +121,7 @@ mod tests {
         assert_eq!(schedule_of("validators"), Some(every(100)));
         assert_eq!(schedule_of("epochs"), Some(Schedule::EveryBlock));
         assert_eq!(schedule_of("baskets"), Some(every(500)));
+        assert_eq!(schedule_of("identities"), Some(every(100)));
         assert_eq!(schedule_of("newer-job"), None);
     }
 
@@ -124,7 +129,10 @@ mod tests {
     fn schedules_name_each_job_once() {
         let names: Vec<&str> = schedules().into_iter().map(|(name, _)| name).collect();
 
-        assert_eq!(names, ["prices", "validators", "epochs", "baskets"]);
+        assert_eq!(
+            names,
+            ["prices", "validators", "epochs", "baskets", "identities"]
+        );
     }
 
     #[test]

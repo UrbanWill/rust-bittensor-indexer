@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM subnet_identity WHERE netuid = ANY($1::integer[])",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e14c150bc43f707a3c1d6ba2171004ae9593bce0d04ca20082f0933d5ea55595"
+}

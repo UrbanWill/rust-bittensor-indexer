@@ -12,7 +12,7 @@ mod writer;
 pub use error::RunnerError;
 pub use head::{learn_specs, load_specs};
 pub use job::{Job, ToWriter};
-pub use jobs::{BasketsJob, EpochsJob, PricesJob, ValidatorsJob, basket_floor};
+pub use jobs::{BasketsJob, EpochsJob, IdentitiesJob, PricesJob, ValidatorsJob, basket_floor};
 pub use read::{ReadPlan, read_stage, spawn_read};
 pub use runner::{DEFAULT_CHANNEL_CAPACITY, JobModes, ModeSettings, open_checkpoint, run_range};
 pub use supervisor::{DEFAULT_SHUTDOWN_TIMEOUT, RunnerDeps, Supervisor};

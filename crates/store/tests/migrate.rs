@@ -23,7 +23,8 @@ async fn migrate_applies_once_then_reports_up_to_date() {
                 "0002_subnet_price".to_owned(),
                 "0003_validators".to_owned(),
                 "0004_epoch_dividend".to_owned(),
-                "0005_basket_snapshot".to_owned()
+                "0005_basket_snapshot".to_owned(),
+                "0006_subnet_identity".to_owned()
             ]
         }
     );
