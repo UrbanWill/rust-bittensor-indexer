@@ -6,6 +6,7 @@ use bigdecimal::BigDecimal;
 use bt_domain::Prices;
 use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;
+use std::time::Duration;
 
 const BLOCK_NUMBER: &str = "subnet_price.block_number";
 const PRICE: &str = "subnet_price.price";
@@ -40,6 +41,22 @@ pub async fn insert_prices(tx: &mut PgTransaction<'_>, batch: &[Prices]) -> Resu
 }
 
 impl Store {
+    /// The age past which the retention policy of `subnet_price` drops a row. `None` when the
+    /// table has no policy.
+    pub async fn price_retention(&self) -> Result<Option<Duration>, StoreError> {
+        let secs = sqlx::query_scalar!(
+            "SELECT EXTRACT(EPOCH FROM (config->>'drop_after')::interval)::bigint \
+             FROM timescaledb_information.jobs \
+             WHERE proc_name = 'policy_retention' AND hypertable_name = 'subnet_price'",
+        )
+        .fetch_optional(&self.pool)
+        .await?
+        .flatten();
+
+        secs.map(|secs| fit("subnet_price retention", secs).map(Duration::from_secs))
+            .transpose()
+    }
+
     /// Counts the blocks from the oldest block in `subnet_price` to the `prices` checkpoint's
     /// `last_block` that have no row. 0 when the table holds no row at or below `last_block`, or
     /// the job has no checkpoint, because the range to check is then empty.

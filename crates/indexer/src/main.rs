@@ -11,13 +11,14 @@ mod validators;
 use anyhow::Context;
 use bt_api::AppState;
 use bt_chain::{BlockSource, Chain, Decodes, Item, RetryPolicy, VersionTable, declares};
-use bt_domain::{BlockNumber, BlockRef, Head, next_range};
+use bt_domain::{BlockNumber, BlockRef, Head, next_range, retention_covers};
 use bt_ingest::{
     BasketsJob, EpochsJob, GAP_CHECK_INTERVAL, IdentitiesJob, Job, JobModes, ReadPlan, RunnerDeps,
     Supervisor, ValidatorsJob, basket_floor, learn_specs, load_specs, open_checkpoint,
 };
 use bt_store::{PoolSettings, Store};
 use clap::{Parser, Subcommand};
+use humantime_serde::re::humantime;
 use std::num::NonZeroUsize;
 use std::process::ExitCode;
 use std::sync::{Arc, RwLock};
@@ -170,6 +171,15 @@ async fn start_ingest(
 ) -> anyhow::Result<Supervisor> {
     let store = Store::connect(config.database.exposed_url(), config.ingest.pool()).await?;
     store.check_version().await?;
+    let prices = config.jobs.prices();
+    if let Some(kept) = store.price_retention().await? {
+        anyhow::ensure!(
+            retention_covers(prices.history(), Some(kept)),
+            "jobs.prices.history asks for more history than subnet_price keeps. Its retention \
+             policy drops rows older than {}. Change the policy in a migration first.",
+            humantime::format_duration(kept),
+        );
+    }
     let (table, runtimes) = load_specs(&store).await?;
     let baskets_floor = basket_floor(&table);
     let table = Arc::new(RwLock::new(table));
@@ -195,8 +205,7 @@ async fn start_ingest(
     let modes = config.ingest.modes();
     let basket_modes = modes.capped(config.jobs.basket_reads());
     let mut supervisor = Supervisor::new(token.clone());
-    jobs.start(&mut supervisor, config.jobs.prices(), modes, None)
-        .await?;
+    jobs.start(&mut supervisor, prices, modes, None).await?;
     jobs.start(&mut supervisor, ValidatorsJob, modes, None)
         .await?;
     jobs.start(&mut supervisor, EpochsJob, modes, None).await?;

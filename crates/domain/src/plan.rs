@@ -73,6 +73,16 @@ pub fn next_range(
     (first <= head).then_some(first..=head)
 }
 
+/// Whether a table keeps every block that `history` asks for. `kept` is the age past which the
+/// table's retention policy drops a row, and `None` is a table with no policy.
+pub fn retention_covers(history: History, kept: Option<Duration>) -> bool {
+    match (history, kept) {
+        (_, None) | (History::Latest, _) => true,
+        (History::Window(window), Some(kept)) => kept >= window,
+        (History::Full, Some(_)) => false,
+    }
+}
+
 impl Mode {
     /// The mode of a job whose last block is `last_block` when the finalized head is `head`.
     ///
@@ -145,6 +155,20 @@ mod tests {
 
     fn every(k: u32) -> Schedule {
         Schedule::Every(NonZeroU32::new(k).unwrap())
+    }
+
+    #[test]
+    fn a_retention_policy_covers_a_window_no_longer_than_it() {
+        let day = Duration::from_secs(24 * 60 * 60);
+        let window = |n| History::Window(day * n);
+
+        assert!(retention_covers(window(2), Some(day * 4)));
+        assert!(retention_covers(window(4), Some(day * 4)));
+        assert!(!retention_covers(window(7), Some(day * 4)));
+        assert!(!retention_covers(History::Full, Some(day * 4)));
+        assert!(retention_covers(History::Full, None));
+        assert!(retention_covers(window(7), None));
+        assert!(retention_covers(History::Latest, Some(day)));
     }
 
     fn days(n: u32) -> History {

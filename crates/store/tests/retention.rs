@@ -5,6 +5,7 @@ mod support;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use sqlx::{Connection, PgConnection};
+use std::time::Duration;
 
 struct Windowed {
     table: &'static str,
@@ -170,4 +171,19 @@ async fn interval(conn: &mut PgConnection, text: &str) -> TimeDelta {
             .unwrap();
 
     TimeDelta::microseconds(micros)
+}
+
+#[tokio::test]
+async fn price_retention_reads_the_policy_and_none_without_one() {
+    let (store, url) = support::migrated().await;
+
+    let kept = store.price_retention().await.unwrap();
+    assert_eq!(kept, Some(Duration::from_secs(4 * 24 * 60 * 60)));
+
+    let mut conn = PgConnection::connect(&url).await.unwrap();
+    sqlx::query("SELECT remove_retention_policy('subnet_price')")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(store.price_retention().await.unwrap(), None);
 }

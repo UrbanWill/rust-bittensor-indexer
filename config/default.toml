@@ -47,6 +47,8 @@ batch_blocks = 1
 [jobs.prices]
 # How far back `prices` starts on its first run: a length of chain time, or "full" for every
 # block from the first dTAO block. A later run never moves the start.
+# `subnet_price` keeps rows for 4 days. `ingest` refuses a longer history until a migration
+# changes that retention policy.
 history = "2d"
 
 [jobs.baskets]
