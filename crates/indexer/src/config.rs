@@ -367,7 +367,10 @@ pub struct Serve {
     pub telemetry: TelemetryConfig,
 }
 
+const SECRETS: [&str; 2] = ["chain.urls", "database.url"];
+
 /// Loads the sections `T` reads, and fails with the key's name for a missing or invalid value.
+/// A secret in a file is an error, because secrets come only from the environment.
 pub fn load<T: DeserializeOwned>() -> Result<T, Box<figment::Error>> {
     extract(Figment::new(), DEFAULT_FILE)
 }
@@ -392,6 +395,11 @@ fn extract<T: DeserializeOwned>(
             return Err(Box::new(figment::Error::from(message)));
         }
         layers = layers.merge(Toml::file(path));
+    }
+    if let Some(key) = SECRETS.iter().find(|key| layers.contains(key)) {
+        let message =
+            format!("{key} is a secret, so no file may hold it. Set it in the environment");
+        return Err(Box::new(figment::Error::from(message)));
     }
     layers
         .merge(Env::prefixed("BT_").split("__").ignore(&["config"]))
@@ -442,12 +450,8 @@ mod tests {
             );
             Ok(())
         });
-        with_env(&[], |jail| {
-            jail.create_file(
-                "chain.toml",
-                r#"chain.urls = ["wss://a.invalid", "wss://b.invalid"]"#,
-            )?;
-            jail.set_env("BT_CONFIG", "chain.toml");
+        let list = r#"["wss://a.invalid", "wss://b.invalid"]"#;
+        with_env(&[("BT_CHAIN__URLS", list)], |_| {
             let node = load::<Node>().unwrap();
             assert_eq!(
                 node.chain.exposed_urls(),
@@ -455,6 +459,32 @@ mod tests {
             );
             Ok(())
         });
+    }
+
+    #[test]
+    fn config_file_must_not_hold_a_secret() {
+        let files = [
+            (
+                r#"chain.urls = ["wss://a.invalid/?apikey=s3cr3t"]"#,
+                "chain.urls",
+            ),
+            (
+                r#"database.url = "postgres://bt:s3cr3t@db.invalid/bt""#,
+                "database.url",
+            ),
+        ];
+        for (file, key) in files {
+            let vars = [("BT_DATABASE__URL", DATABASE), ("BT_CHAIN__URLS", NODE)];
+            with_env(&vars, |jail| {
+                jail.create_file("secret.toml", file)?;
+                jail.set_env("BT_CONFIG", "secret.toml");
+                let err = load::<Ingest>().unwrap_err().to_string();
+                assert!(err.contains(key), "{err}");
+                assert!(err.contains("environment"), "{err}");
+                assert!(!err.contains("s3cr3t"), "{err}");
+                Ok(())
+            });
+        }
     }
 
     #[test]
