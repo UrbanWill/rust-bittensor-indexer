@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO basket_snapshot (ts, block_number, hotkey, rate_bits, shares, nav_tao) SELECT * FROM UNNEST( $1::timestamptz[], $2::integer[], $3::bytea[], $4::numeric[], $5::numeric[], $6::bigint[]) ON CONFLICT (hotkey, ts) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TimestamptzArray",
+        "Int4Array",
+        "ByteaArray",
+        "NumericArray",
+        "NumericArray",
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "68019d20fb6767124fcd590935ef2e7be09dfddbbc36fb59a93e72af483904e2"
+}

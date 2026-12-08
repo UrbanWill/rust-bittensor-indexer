@@ -22,7 +22,8 @@ async fn migrate_applies_once_then_reports_up_to_date() {
                 "0001_pipeline_state".to_owned(),
                 "0002_subnet_price".to_owned(),
                 "0003_validators".to_owned(),
-                "0004_epoch_dividend".to_owned()
+                "0004_epoch_dividend".to_owned(),
+                "0005_basket_snapshot".to_owned()
             ]
         }
     );
@@ -60,32 +61,39 @@ async fn migrate_makes_the_windowed_tables_hypertables() {
     .await
     .unwrap();
 
-    assert_eq!(hypertables, ["epoch_dividend", "subnet_price"]);
+    assert_eq!(
+        hypertables,
+        ["basket_snapshot", "epoch_dividend", "subnet_price"]
+    );
 }
 
 #[tokio::test]
-async fn migrate_gives_epoch_dividend_7_day_chunks_and_a_33_day_retention() {
+async fn migrate_gives_the_31_day_tables_7_day_chunks_and_a_33_day_retention() {
     let url = support::empty().await;
     Store::migrate(&url).await.unwrap();
 
     let mut conn = PgConnection::connect(&url).await.unwrap();
-    let chunk: String = sqlx::query_scalar(
-        "SELECT time_interval::text FROM timescaledb_information.dimensions \
-         WHERE hypertable_name = 'epoch_dividend'",
-    )
-    .fetch_one(&mut conn)
-    .await
-    .unwrap();
-    let drop_after: Vec<String> = sqlx::query_scalar(
-        "SELECT config->>'drop_after' FROM timescaledb_information.jobs \
-         WHERE proc_name = 'policy_retention' AND hypertable_name = 'epoch_dividend'",
-    )
-    .fetch_all(&mut conn)
-    .await
-    .unwrap();
+    for table in ["epoch_dividend", "basket_snapshot"] {
+        let chunk: String = sqlx::query_scalar(
+            "SELECT time_interval::text FROM timescaledb_information.dimensions \
+             WHERE hypertable_name = $1",
+        )
+        .bind(table)
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+        let drop_after: Vec<String> = sqlx::query_scalar(
+            "SELECT config->>'drop_after' FROM timescaledb_information.jobs \
+             WHERE proc_name = 'policy_retention' AND hypertable_name = $1",
+        )
+        .bind(table)
+        .fetch_all(&mut conn)
+        .await
+        .unwrap();
 
-    assert_eq!(chunk, "7 days");
-    assert_eq!(drop_after, ["33 days"]);
+        assert_eq!(chunk, "7 days", "{table}");
+        assert_eq!(drop_after, ["33 days"], "{table}");
+    }
 }
 
 #[tokio::test]

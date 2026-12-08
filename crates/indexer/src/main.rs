@@ -13,8 +13,8 @@ use bt_api::AppState;
 use bt_chain::{BlockSource, Chain, Decodes, Item, RetryPolicy, VersionTable, declares};
 use bt_domain::{BlockNumber, BlockRef, Head, next_range};
 use bt_ingest::{
-    EpochsJob, Job, JobModes, ReadPlan, RunnerDeps, Supervisor, ValidatorsJob, learn_specs,
-    load_specs, open_checkpoint,
+    BasketsJob, EpochsJob, Job, JobModes, ReadPlan, RunnerDeps, Supervisor, ValidatorsJob,
+    basket_floor, learn_specs, load_specs, open_checkpoint,
 };
 use bt_store::{PoolSettings, Store};
 use clap::{Parser, Subcommand};
@@ -171,6 +171,7 @@ async fn start_ingest(
     let store = Store::connect(config.database.exposed_url(), config.ingest.pool()).await?;
     store.check_version().await?;
     let (table, runtimes) = load_specs(&store).await?;
+    let baskets_floor = basket_floor(&table);
     let table = Arc::new(RwLock::new(table));
     let limits = config.chain.limits();
     let retry = limits.retry.clone();
@@ -197,6 +198,8 @@ async fn start_ingest(
         .await?;
     jobs.start(&mut supervisor, ValidatorsJob, None).await?;
     jobs.start(&mut supervisor, EpochsJob, None).await?;
+    jobs.start(&mut supervisor, BasketsJob, baskets_floor)
+        .await?;
     supervisor.spawn_head(tracker, store, table, tx);
 
     Ok(supervisor)

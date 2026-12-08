@@ -1,5 +1,6 @@
 //! The PostgreSQL store: migrations, the connection pool, and the queries of each job.
 
+mod baskets;
 mod checkpoint;
 mod column;
 mod epochs;
@@ -9,6 +10,7 @@ mod progress;
 mod runtime_version;
 mod validators;
 
+pub use baskets::insert_basket_snapshots;
 pub use checkpoint::{CheckpointUpdate, commit_checkpoint};
 pub use epochs::insert_epoch_dividends;
 pub use error::StoreError;
