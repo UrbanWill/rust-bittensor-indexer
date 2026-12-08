@@ -8,8 +8,6 @@ use bt_domain::BlockNumber;
 use bt_ingest::{BasketsJob, Job, basket_floor, open_checkpoint, run_range};
 use bt_store::Store;
 use serde_json::Value;
-use std::fs;
-use std::path::{Path, PathBuf};
 
 const HEAD: u32 = 9_490_000;
 const MEASURED_HEAD: BlockNumber = BlockNumber::new(9_490_862);
@@ -17,58 +15,6 @@ const MEASURED_HEAD: BlockNumber = BlockNumber::new(9_490_862);
 const SUBTENSOR_PREFIX: &str = "0x658faa385070e074c85bf6b568cf0555";
 
 type Row = (i32, Vec<u8>, String, String, i64);
-
-fn recorded() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
-}
-
-fn chain(case: &str) -> Chain<FixtureSource> {
-    support::chain(FixtureSource::load(&recorded(), &[case]).unwrap())
-}
-
-struct Unstored {
-    dir: PathBuf,
-    hotkey: Vec<u8>,
-}
-
-impl Unstored {
-    fn new(case: &str) -> Unstored {
-        let dir = std::env::temp_dir().join(format!(
-            "bt-ingest-baskets-{case}-unstored-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("state")).unwrap();
-        std::os::unix::fs::symlink(recorded().join("metadata"), dir.join("metadata")).unwrap();
-        let state = format!("state/{case}.json");
-        let mut fixture: Value =
-            serde_json::from_slice(&fs::read(recorded().join(&state)).unwrap()).unwrap();
-        let entry = fixture["storage"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .find(|e| {
-                e["key"].as_str().unwrap().starts_with(SUBTENSOR_PREFIX)
-                    && e["value"] != "0x00000000000000000000000000000000"
-            })
-            .unwrap();
-        let key = hex(entry["key"].as_str().unwrap());
-        entry["value"] = Value::Null;
-        fs::write(dir.join(&state), serde_json::to_vec(&fixture).unwrap()).unwrap();
-        let hotkey = key[key.len() - 32..].to_vec();
-        Unstored { dir, hotkey }
-    }
-
-    fn chain(&self, case: &str) -> Chain<FixtureSource> {
-        support::chain(FixtureSource::load(&self.dir, &[case]).unwrap())
-    }
-}
-
-impl Drop for Unstored {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
-    }
-}
 
 fn hex(s: &str) -> Vec<u8> {
     let s = s.trim_start_matches("0x");
@@ -122,10 +68,10 @@ async fn run(chain: Chain<FixtureSource>, store: &Store) {
 
 #[tokio::test]
 async fn the_job_stores_one_row_per_basket_of_its_block() {
-    let want = expected(&chain("baskets_head"), HEAD).await;
+    let want = expected(&support::recorded_chain("baskets_head"), HEAD).await;
     let store = support::test_db().await;
 
-    run(chain("baskets_head"), &store).await;
+    run(support::recorded_chain("baskets_head"), &store).await;
 
     let rows = stored(&store).await;
     assert_eq!(rows.len(), 191);
@@ -136,23 +82,38 @@ async fn the_job_stores_one_row_per_basket_of_its_block() {
 
 #[tokio::test]
 async fn a_basket_with_no_stored_rate_stores_the_metadata_default_of_0() {
-    let fixture = Unstored::new("baskets_head");
-    let recorded = expected(&chain("baskets_head"), HEAD).await;
+    let fixture = support::EditedFixtures::new("baskets-baskets_head-unstored");
+    let mut hotkey = Vec::new();
+    fixture.edit("baskets_head", |state| {
+        let entry = state["storage"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|e| {
+                e["key"].as_str().unwrap().starts_with(SUBTENSOR_PREFIX)
+                    && e["value"] != "0x00000000000000000000000000000000"
+            })
+            .unwrap();
+        let key = hex(entry["key"].as_str().unwrap());
+        entry["value"] = Value::Null;
+        hotkey = key[key.len() - 32..].to_vec();
+    });
+    let recorded = expected(&support::recorded_chain("baskets_head"), HEAD).await;
     let store = support::test_db().await;
 
-    run(fixture.chain("baskets_head"), &store).await;
+    run(fixture.chain(&["baskets_head"]), &store).await;
 
     let rows = stored(&store).await;
     assert_eq!(rows.len(), 191);
     for (row, was) in rows.iter().zip(&recorded) {
-        if row.1 == fixture.hotkey {
+        if row.1 == hotkey {
             assert_ne!(was.2, "0");
             assert_eq!(row.2, "0");
         } else {
             assert_eq!(row, was);
         }
     }
-    assert!(rows.iter().any(|row| row.1 == fixture.hotkey));
+    assert!(rows.iter().any(|row| row.1 == hotkey));
 }
 
 #[tokio::test]

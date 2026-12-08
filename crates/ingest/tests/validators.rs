@@ -10,10 +10,7 @@ use bt_domain::{
 };
 use bt_ingest::{Job, ValidatorsJob, run_range};
 use bt_store::Store;
-use serde_json::Value;
 use std::collections::BTreeSet;
-use std::fs;
-use std::path::{Path, PathBuf};
 
 /// The storage key of `Timestamp.Now`.
 const NOW_KEY: &str = "0xf0c365c3cf59d671eb72da0e7a4113c49f1f0515f462cdcf84e0f1d6045dfcbb";
@@ -38,27 +35,14 @@ const BEFORE_432: Case = Case {
 
 const DELEGATE_AT_HEAD: &str = "0x1066c2fab2f2dd0b95856f7e42c9ad69fc294f28c6337dd722174d3e449f2f76";
 
-struct Fixtures(PathBuf);
-
-impl Fixtures {
-    fn new(name: &str, cases: &[Case]) -> Fixtures {
-        let recorded = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
-        let dir = Fixtures(std::env::temp_dir().join(format!(
-            "bt-ingest-validators-{name}-{}",
-            std::process::id()
-        )));
-        let _ = fs::remove_dir_all(&dir.0);
-        fs::create_dir_all(dir.0.join("state")).unwrap();
-        std::os::unix::fs::symlink(recorded.join("metadata"), dir.0.join("metadata")).unwrap();
-
-        let read = |case: &str| -> Value {
-            let path = recorded.join(format!("state/{case}.json"));
-            serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
-        };
-        for case in cases {
-            let mut fixture = read(case.validators);
-            let other = read(case.now_from);
-            assert_eq!(fixture["block"], other["block"], "{}", case.now_from);
+/// A folder with each case's validators state, moved to the case's block and given the
+/// `Timestamp.Now` that `now_from` records at that block.
+fn fixtures(tag: &str, cases: &[Case]) -> support::EditedFixtures {
+    let dir = support::EditedFixtures::new(&format!("validators-{tag}"));
+    for case in cases {
+        dir.edit(case.validators, |state| {
+            let other = support::recorded_state(case.now_from);
+            assert_eq!(state["block"], other["block"], "{}", case.now_from);
             let now = other["storage"]
                 .as_array()
                 .unwrap()
@@ -66,24 +50,16 @@ impl Fixtures {
                 .find(|entry| entry["key"] == NOW_KEY)
                 .unwrap()
                 .clone();
-            fixture["storage"].as_array_mut().unwrap().push(now);
-            fixture["block"] = case.block.into();
-            let path = dir.0.join(format!("state/{}.json", case.validators));
-            fs::write(path, serde_json::to_vec(&fixture).unwrap()).unwrap();
-        }
-        dir
+            state["storage"].as_array_mut().unwrap().push(now);
+            state["block"] = case.block.into();
+        });
     }
-
-    fn chain(&self, cases: &[Case]) -> Chain<FixtureSource> {
-        let names: Vec<&str> = cases.iter().map(|case| case.validators).collect();
-        support::chain(FixtureSource::load(&self.0, &names).unwrap())
-    }
+    dir
 }
 
-impl Drop for Fixtures {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn chain(dir: &support::EditedFixtures, cases: &[Case]) -> Chain<FixtureSource> {
+    let names: Vec<&str> = cases.iter().map(|case| case.validators).collect();
+    dir.chain(&names)
 }
 
 async fn expected(chain: &Chain<FixtureSource>, case: &Case) -> ValidatorSnapshot {
@@ -110,8 +86,8 @@ fn hotkeys(s: &ValidatorSnapshot) -> BTreeSet<Hotkey> {
 
 #[tokio::test]
 async fn the_job_stores_the_snapshot_of_its_block() {
-    let dir = Fixtures::new("head", &[HEAD]);
-    let chain = dir.chain(&[HEAD]);
+    let dir = fixtures("head", &[HEAD]);
+    let chain = chain(&dir, &[HEAD]);
     let snapshot = expected(&chain, &HEAD).await;
     let store = support::test_db().await;
 
@@ -140,8 +116,8 @@ async fn the_job_stores_the_snapshot_of_its_block() {
 
 #[tokio::test]
 async fn a_later_snapshot_replaces_the_earlier_one() {
-    let dir = Fixtures::new("replace", &[BEFORE_432, HEAD]);
-    let chain = || dir.chain(&[BEFORE_432, HEAD]);
+    let dir = fixtures("replace", &[BEFORE_432, HEAD]);
+    let chain = || chain(&dir, &[BEFORE_432, HEAD]);
     let earlier = expected(&chain(), &BEFORE_432).await;
     let later = expected(&chain(), &HEAD).await;
     let store = support::test_db().await;

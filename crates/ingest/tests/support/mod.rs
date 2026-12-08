@@ -15,12 +15,15 @@ use bt_store::{Store, StoreError};
 use chrono::{TimeZone, Utc};
 use metrics_util::CompositeKey;
 use metrics_util::debugging::DebugValue;
+use serde_json::Value;
 use sqlx::{PgTransaction, Row};
 use std::collections::BTreeMap;
 use std::fmt::{self, Write};
+use std::fs;
 use std::future::{self, Future};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::ops::RangeInclusive;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::watch;
@@ -124,6 +127,58 @@ pub fn chain<S: BlockSource>(source: S) -> Chain<S> {
         ..RpcLimits::default()
     };
     Chain::new(source, limits, CancellationToken::new())
+}
+
+/// The folder of the recorded fixtures.
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
+}
+
+/// The recorded state of `case`, as JSON.
+pub fn recorded_state(case: &str) -> Value {
+    let path = fixtures().join(format!("state/{case}.json"));
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+
+/// A chain over the recorded `case`, as it was recorded.
+pub fn recorded_chain(case: &str) -> Chain<FixtureSource> {
+    chain(FixtureSource::load(&fixtures(), &[case]).unwrap())
+}
+
+/// A temporary fixture folder with the recorded metadata and edited copies of recorded states.
+/// Its name holds `tag` and the process id, so give each test its own tag. Dropping it removes
+/// the folder.
+pub struct EditedFixtures(PathBuf);
+
+impl EditedFixtures {
+    pub fn new(tag: &str) -> EditedFixtures {
+        let dir = EditedFixtures(
+            std::env::temp_dir().join(format!("bt-ingest-{tag}-{}", std::process::id())),
+        );
+        let _ = fs::remove_dir_all(&dir.0);
+        fs::create_dir_all(dir.0.join("state")).unwrap();
+        std::os::unix::fs::symlink(fixtures().join("metadata"), dir.0.join("metadata")).unwrap();
+        dir
+    }
+
+    /// Writes the recorded state of `case` into the folder after `edit` changes it.
+    pub fn edit(&self, case: &str, edit: impl FnOnce(&mut Value)) {
+        let mut state = recorded_state(case);
+        edit(&mut state);
+        let path = self.0.join(format!("state/{case}.json"));
+        fs::write(path, serde_json::to_vec(&state).unwrap()).unwrap();
+    }
+
+    /// A chain over the edited `cases`.
+    pub fn chain(&self, cases: &[&str]) -> Chain<FixtureSource> {
+        chain(FixtureSource::load(&self.0, cases).unwrap())
+    }
+}
+
+impl Drop for EditedFixtures {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 /// The number that block `at` of a `FixtureSource::synthetic` holds under its one key.

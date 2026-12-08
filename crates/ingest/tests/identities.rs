@@ -11,49 +11,13 @@ use bt_domain::{
 use bt_ingest::{IdentitiesJob, Job, run_range};
 use bt_store::Store;
 use chrono::DateTime;
-use serde_json::Value;
-use std::fs;
-use std::path::{Path, PathBuf};
 
 const HEAD: u32 = 9_490_000;
 const NEXT: u32 = 9_490_100;
 const CASE: &str = "identities_head";
 
-fn recorded() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
-}
-
 fn chain() -> Chain<FixtureSource> {
-    support::chain(FixtureSource::load(&recorded(), &[CASE]).unwrap())
-}
-
-struct Later(PathBuf);
-
-impl Later {
-    fn new() -> Later {
-        let dir = Later(
-            std::env::temp_dir().join(format!("bt-ingest-identities-later-{}", std::process::id())),
-        );
-        let _ = fs::remove_dir_all(&dir.0);
-        fs::create_dir_all(dir.0.join("state")).unwrap();
-        std::os::unix::fs::symlink(recorded().join("metadata"), dir.0.join("metadata")).unwrap();
-        let state = format!("state/{CASE}.json");
-        let mut fixture: Value =
-            serde_json::from_slice(&fs::read(recorded().join(&state)).unwrap()).unwrap();
-        fixture["block"] = NEXT.into();
-        fs::write(dir.0.join(&state), serde_json::to_vec(&fixture).unwrap()).unwrap();
-        dir
-    }
-
-    fn chain(&self) -> Chain<FixtureSource> {
-        support::chain(FixtureSource::load(&self.0, &[CASE]).unwrap())
-    }
-}
-
-impl Drop for Later {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+    support::recorded_chain(CASE)
 }
 
 async fn decoded(chain: &Chain<FixtureSource>, block: u32) -> Vec<SubnetIdentity> {
@@ -101,12 +65,13 @@ async fn the_job_stores_the_identities_of_its_block() {
 
 #[tokio::test]
 async fn a_later_run_with_the_same_identities_keeps_each_updated_block() {
-    let later = Later::new();
+    let later = support::EditedFixtures::new("identities-later");
+    later.edit(CASE, |state| state["block"] = NEXT.into());
     let want = decoded(&chain(), HEAD).await;
     let store = support::test_db().await;
     run(chain(), &store, HEAD).await;
 
-    run(later.chain(), &store, NEXT).await;
+    run(later.chain(&[CASE]), &store, NEXT).await;
 
     assert_eq!(stored(&store).await, at_block(HEAD, &want));
     let cp = store.checkpoint(IdentitiesJob::NAME).await.unwrap();
