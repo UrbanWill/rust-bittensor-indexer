@@ -4,10 +4,10 @@
 mod support;
 
 use bt_chain::{Chain, FixtureError, FixtureSource, RetryPolicy, RpcLimits, VersionTable};
-use bt_domain::{BlockNumber, Mode, Schedule};
+use bt_domain::{BlockNumber, Checkpoint, History, Schedule};
 use bt_ingest::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, PricesJob, ReadPlan, RunnerDeps, RunnerError,
-    Supervisor, next_block, read_stage,
+    Supervisor, open_checkpoint, read_stage,
 };
 use std::num::NonZeroUsize;
 use std::path::Path;
@@ -40,9 +40,9 @@ fn recorded() -> Result<FixtureSource, FixtureError> {
     FixtureSource::load(&fixtures, &CASES)
 }
 
-fn follow_from(next: BlockNumber) -> ReadPlan {
+fn follow(from: Checkpoint) -> ReadPlan {
     ReadPlan {
-        next,
+        from,
         until: None,
         concurrency: CONCURRENCY,
     }
@@ -82,9 +82,7 @@ async fn shutdown_while_waiting() {
     let job = Recorder::new(Schedule::EveryBlock);
     let mut reads = job.reads.subscribe();
     let (_heads, head) = watch::channel(support::head(4));
-    let next = next_block::<Recorder>(&store, Mode::Live, BlockNumber::new(1))
-        .await
-        .unwrap();
+    let from = support::checkpoint_at(&store, BlockNumber::new(1)).await;
     let token = CancellationToken::new();
     let mut supervisor = Supervisor::new(token.clone());
     let deps = RunnerDeps {
@@ -95,7 +93,7 @@ async fn shutdown_while_waiting() {
     supervisor.spawn_job(
         job,
         deps,
-        follow_from(next),
+        follow(from),
         HELD,
         CAPACITY,
         RetryPolicy::default(),
@@ -125,12 +123,9 @@ async fn shutdown_failed_job_cancels_the_rest() {
     let slow = recorded().unwrap().with_latency(HOUR..=HOUR);
     let slow = Arc::new(support::chain(slow));
     let broken = FixtureSource::synthetic(HEAD..=HEAD).panic_at(HEAD);
-    let prices_from = next_block::<PricesJob>(&store, Mode::Live, HEAD)
-        .await
-        .unwrap();
-    let failing_from = next_block::<Recorder>(&store, Mode::Live, HEAD)
-        .await
-        .unwrap();
+    let prices = PricesJob::new(History::Latest);
+    let prices_from = open_checkpoint(&store, &prices, HEAD, None).await.unwrap();
+    let failing_from = support::checkpoint_at(&store, HEAD).await;
     let token = CancellationToken::new();
     let mut supervisor = Supervisor::new(token.clone());
     let (heads, head) = watch::channel(None);
@@ -146,9 +141,9 @@ async fn shutdown_failed_job_cancels_the_rest() {
         head: head.clone(),
     };
     supervisor.spawn_job(
-        PricesJob,
+        prices,
         deps,
-        follow_from(prices_from),
+        follow(prices_from),
         BatchSettings::LIVE,
         CAPACITY,
         RetryPolicy::default(),
@@ -163,7 +158,7 @@ async fn shutdown_failed_job_cancels_the_rest() {
     supervisor.spawn_job(
         Recorder::new(Schedule::EveryBlock),
         deps,
-        follow_from(failing_from),
+        follow(failing_from),
         BatchSettings::LIVE,
         CAPACITY,
         RetryPolicy::default(),
@@ -200,9 +195,7 @@ async fn shutdown_stuck_task_is_aborted_at_timeout() {
     };
     let mut writes = job.writes.subscribe();
     let (_heads, head) = watch::channel(support::head(1));
-    let next = next_block::<Recorder>(&store, Mode::Live, first)
-        .await
-        .unwrap();
+    let from = support::checkpoint_at(&store, first).await;
     let token = CancellationToken::new();
     let mut supervisor = Supervisor::new(token.clone());
     let deps = RunnerDeps {
@@ -213,7 +206,7 @@ async fn shutdown_stuck_task_is_aborted_at_timeout() {
     supervisor.spawn_job(
         job,
         deps,
-        follow_from(next),
+        follow(from),
         BatchSettings::LIVE,
         CAPACITY,
         RetryPolicy::default(),
@@ -271,7 +264,7 @@ async fn shutdown_during_a_read_retry_wait_is_ok() {
             Arc::new(Recorder::new(Schedule::EveryBlock)),
             Arc::clone(&chain),
             head,
-            follow_from(first),
+            follow(support::checkpoint_before(first)),
             tx,
             token.clone(),
         ));

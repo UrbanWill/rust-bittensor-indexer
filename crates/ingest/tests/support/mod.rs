@@ -9,8 +9,8 @@ use bt_chain::{
     BlockSource, Chain, ChainError, FixtureSource, RetryPolicy, RpcLimits, StorageQuery,
     TokenBucket,
 };
-use bt_domain::{BlockNumber, BlockRef, Head, History, Schedule, Timestamp};
-use bt_ingest::Job;
+use bt_domain::{BlockNumber, BlockRef, Checkpoint, Head, History, Mode, Schedule, Timestamp};
+use bt_ingest::{Job, open_checkpoint};
 use bt_store::{Store, StoreError};
 use chrono::{TimeZone, Utc};
 use metrics_util::CompositeKey;
@@ -160,10 +160,38 @@ pub fn head(n: u32) -> Option<Head> {
     })
 }
 
+/// A checkpoint of `WORKER` that no database holds, in live mode, whose next block is `next`.
+pub fn checkpoint_before(next: BlockNumber) -> Checkpoint {
+    let last_block = next.prev().unwrap();
+    Checkpoint {
+        worker: WORKER.to_owned(),
+        mode: Mode::Live,
+        start_block: next,
+        last_block,
+        last_block_ts: Timestamp(Default::default()),
+        target_block: last_block,
+        blocks_per_sec: 0.0,
+        updated_at: Timestamp(Default::default()),
+    }
+}
+
+/// The checkpoint of the job named `WORKER`. Its first run creates the row in live mode with
+/// `start` as its first block, whatever the job's history.
+pub async fn checkpoint_at(store: &Store, start: BlockNumber) -> Checkpoint {
+    store
+        .create_checkpoint(WORKER, Mode::Live, start)
+        .await
+        .unwrap();
+    open_checkpoint(store, &Recorder::new(Schedule::EveryBlock), start, None)
+        .await
+        .unwrap()
+}
+
 /// A job over `FixtureSource::synthetic` blocks. Its rows are the block number that the block's
 /// one key holds, and it writes no table.
 pub struct Recorder {
     pub schedule: Schedule,
+    pub history: History,
     /// The block whose write fails.
     pub fail_at: Option<BlockNumber>,
     /// The block whose write never returns.
@@ -178,6 +206,7 @@ impl Recorder {
     pub fn new(schedule: Schedule) -> Self {
         Self {
             schedule,
+            history: History::Full,
             fail_at: None,
             stall_at: None,
             reads: watch::Sender::new(Vec::new()),
@@ -195,7 +224,7 @@ impl Job for Recorder {
     }
 
     fn history(&self) -> History {
-        History::Latest
+        self.history
     }
 
     async fn read<S: BlockSource>(

@@ -4,10 +4,10 @@
 mod support;
 
 use bt_chain::{BlockSource, Chain, ChainError, FixtureSource, RetryPolicy};
-use bt_domain::{BlockNumber, BlockRef, History, Mode, Schedule, Timestamp};
+use bt_domain::{BlockNumber, BlockRef, History, Schedule, Timestamp};
 use bt_ingest::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, Job, ReadPlan, RunnerDeps, RunnerError, Supervisor,
-    next_block, run_range,
+    run_range,
 };
 use bt_store::{Store, StoreError};
 use sqlx::PgTransaction;
@@ -47,7 +47,7 @@ impl Job for Numbers {
     }
 
     fn history(&self) -> History {
-        History::Latest
+        History::Full
     }
 
     async fn read<S: BlockSource>(
@@ -112,7 +112,7 @@ async fn follow(
 ) -> Result<Supervisor, StoreError> {
     let first = BlockNumber::new(1);
     let plan = ReadPlan {
-        next: next_block::<Numbers>(store, Mode::Live, first).await?,
+        from: support::checkpoint_at(store, first).await,
         until: Some(first),
         concurrency: NonZeroUsize::MIN,
     };

@@ -11,10 +11,10 @@ mod validators;
 use anyhow::Context;
 use bt_api::AppState;
 use bt_chain::{BlockSource, Chain, Decodes, Item, declares};
-use bt_domain::{BlockNumber, BlockRef, Mode};
+use bt_domain::{BlockNumber, BlockRef, next_range};
 use bt_ingest::{
     BatchSettings, Job, PricesJob, ReadPlan, RunnerDeps, Supervisor, learn_specs, load_specs,
-    next_block,
+    open_checkpoint,
 };
 use bt_store::{PoolSettings, Store};
 use clap::{Parser, Subcommand};
@@ -177,10 +177,13 @@ async fn start_ingest(
     let prices = Arc::new(chain.for_worker(PricesJob::NAME));
 
     let head = tracker.finalized_head().await?.number;
-    let next = next_block::<PricesJob>(&store, Mode::Live, head).await?;
-    learn_specs(&tracker, &store, &table, next..=head).await?;
+    let job = config.jobs.prices();
+    let from = open_checkpoint(&store, &job, head, None).await?;
+    if let Some(range) = next_range(&from, job.history(), job.schedule(), head) {
+        learn_specs(&tracker, &store, &table, range).await?;
+    }
     let plan = ReadPlan {
-        next,
+        from,
         until: None,
         concurrency: config.ingest.concurrency(),
     };
@@ -194,7 +197,7 @@ async fn start_ingest(
         head,
     };
     supervisor.spawn_job(
-        PricesJob,
+        job,
         deps,
         plan,
         BatchSettings::LIVE,

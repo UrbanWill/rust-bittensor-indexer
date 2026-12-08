@@ -31,6 +31,11 @@ channel_capacity = 256
 # Blocks a job reads at once.
 concurrency = 8
 
+[jobs.prices]
+# How far back `prices` starts on its first run: a length of chain time, or "full" for every
+# block from the first dTAO block. A later run never moves the start.
+history = "2d"
+
 [api]
 # Address where `serve` binds the API.
 listen_addr = "0.0.0.0:8080"

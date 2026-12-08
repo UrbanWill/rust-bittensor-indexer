@@ -14,6 +14,6 @@ pub use head::{learn_specs, load_specs};
 pub use job::{Job, ToWriter};
 pub use jobs::PricesJob;
 pub use read::{ReadPlan, read_stage, spawn_read};
-pub use runner::{DEFAULT_CHANNEL_CAPACITY, DEFAULT_CONCURRENCY, next_block, run_range};
+pub use runner::{DEFAULT_CHANNEL_CAPACITY, DEFAULT_CONCURRENCY, open_checkpoint, run_range};
 pub use supervisor::{DEFAULT_SHUTDOWN_TIMEOUT, RunnerDeps, Supervisor};
 pub use writer::{BatchSettings, write_stage};

@@ -24,7 +24,7 @@ async fn read_keeps_block_order() {
     let ended = job.reads.subscribe();
     let (_heads, head) = watch::channel(support::head(200));
     let plan = ReadPlan {
-        next: BlockNumber::new(1),
+        from: support::checkpoint_before(BlockNumber::new(1)),
         until: Some(BlockNumber::new(200)),
         concurrency: NonZeroUsize::new(8).unwrap(),
     };

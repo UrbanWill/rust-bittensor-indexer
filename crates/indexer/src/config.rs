@@ -9,7 +9,10 @@
 
 use bt_api::ApiConfig;
 use bt_chain::{DEFAULT_IN_FLIGHT, DEFAULT_PER_SECOND, DEFAULT_TIMEOUT, RetryPolicy, RpcLimits};
-use bt_ingest::{DEFAULT_CHANNEL_CAPACITY, DEFAULT_CONCURRENCY, DEFAULT_SHUTDOWN_TIMEOUT};
+use bt_domain::History;
+use bt_ingest::{
+    DEFAULT_CHANNEL_CAPACITY, DEFAULT_CONCURRENCY, DEFAULT_SHUTDOWN_TIMEOUT, Job, PricesJob,
+};
 use bt_store::PoolSettings;
 use bt_telemetry::TelemetryConfig;
 use figment::Figment;
@@ -228,6 +231,49 @@ impl IngestConfig {
     }
 }
 
+/// The `jobs.*` settings.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct JobsConfig {
+    /// `jobs.prices.*`.
+    prices: PricesConfig,
+}
+
+/// The `jobs.prices.*` settings.
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+struct PricesConfig {
+    /// `jobs.prices.history`.
+    #[serde(deserialize_with = "history")]
+    history: History,
+}
+
+impl Default for PricesConfig {
+    fn default() -> Self {
+        PricesConfig {
+            history: PricesJob::default().history(),
+        }
+    }
+}
+
+/// Reads `full`, or the length of a window such as `2d`.
+fn history<'de, D: Deserializer<'de>>(deserializer: D) -> Result<History, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    if text == "full" {
+        return Ok(History::Full);
+    }
+    humantime_serde::re::humantime::parse_duration(&text)
+        .map(History::Window)
+        .map_err(|_| de::Error::custom("is not `full` or a duration such as `2d`"))
+}
+
+impl JobsConfig {
+    /// The `prices` job, with its history.
+    pub fn prices(&self) -> PricesJob {
+        PricesJob::new(self.prices.history)
+    }
+}
+
 /// What a command that only calls the node reads.
 #[derive(Debug, Deserialize)]
 pub struct Node {
@@ -252,6 +298,9 @@ pub struct Ingest {
     /// The pool, the channel, and the reads.
     #[serde(default)]
     pub ingest: IngestConfig,
+    /// What each job indexes.
+    #[serde(default)]
+    pub jobs: JobsConfig,
     /// Logs, spans, and metrics.
     #[serde(default)]
     pub telemetry: TelemetryConfig,
@@ -493,6 +542,28 @@ mod tests {
                 Ok(())
             },
         );
+    }
+
+    #[test]
+    fn config_prices_history_is_a_window_or_full() {
+        let vars = [("BT_DATABASE__URL", DATABASE), ("BT_CHAIN__URLS", NODE)];
+        let history = || load::<Ingest>().map(|ingest| ingest.jobs.prices().history());
+        with_env(&vars, |jail| {
+            let two_days = Duration::from_secs(2 * 24 * 60 * 60);
+            assert_eq!(history().unwrap(), History::Window(two_days));
+
+            jail.set_env("BT_JOBS__PRICES__HISTORY", "full");
+            assert_eq!(history().unwrap(), History::Full);
+
+            jail.set_env("BT_JOBS__PRICES__HISTORY", "36h");
+            let a_day_and_a_half = Duration::from_secs(36 * 60 * 60);
+            assert_eq!(history().unwrap(), History::Window(a_day_and_a_half));
+
+            jail.set_env("BT_JOBS__PRICES__HISTORY", "latest");
+            let err = history().unwrap_err().to_string();
+            assert!(err.contains("JOBS.PRICES.HISTORY"), "{err}");
+            Ok(())
+        });
     }
 
     #[test]

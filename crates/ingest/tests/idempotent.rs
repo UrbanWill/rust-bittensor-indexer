@@ -24,12 +24,12 @@ fn chain() -> Result<Chain<FixtureSource>, FixtureError> {
 async fn same_blocks_twice_give_identical_tables() {
     let store = support::test_db().await;
 
-    run_range(PricesJob, chain().unwrap(), &store, FIRST..=LAST)
+    run_range(PricesJob::default(), chain().unwrap(), &store, FIRST..=LAST)
         .await
         .unwrap();
     let first = support::dump_tables(&store).await;
     support::rewind(&store, PricesJob::NAME, FIRST.prev().unwrap()).await;
-    run_range(PricesJob, chain().unwrap(), &store, FIRST..=LAST)
+    run_range(PricesJob::default(), chain().unwrap(), &store, FIRST..=LAST)
         .await
         .unwrap();
 

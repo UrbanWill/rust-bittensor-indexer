@@ -9,9 +9,24 @@ use std::time::Duration;
 
 const TWO_DAYS: Duration = Duration::from_secs(2 * 24 * 60 * 60);
 
-/// Every subnet's price and reserves at every block, kept for two days.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct PricesJob;
+/// Every subnet's price and reserves at every block.
+#[derive(Clone, Copy, Debug)]
+pub struct PricesJob {
+    history: History,
+}
+
+impl PricesJob {
+    /// The job with the history that `jobs.prices.history` gives.
+    pub fn new(history: History) -> Self {
+        PricesJob { history }
+    }
+}
+
+impl Default for PricesJob {
+    fn default() -> Self {
+        PricesJob::new(History::Window(TWO_DAYS))
+    }
+}
 
 impl Job for PricesJob {
     const NAME: &'static str = PRICES.0;
@@ -22,7 +37,7 @@ impl Job for PricesJob {
     }
 
     fn history(&self) -> History {
-        History::Window(TWO_DAYS)
+        self.history
     }
 
     async fn read<S: BlockSource>(
@@ -49,6 +64,6 @@ mod tests {
 
     #[test]
     fn the_schedule_table_lists_the_job() {
-        assert!(schedules().contains(&(PricesJob::NAME, PricesJob.schedule())));
+        assert!(schedules().contains(&(PricesJob::NAME, PricesJob::default().schedule())));
     }
 }

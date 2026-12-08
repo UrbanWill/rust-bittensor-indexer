@@ -5,7 +5,7 @@ mod support;
 
 use bt_chain::RetryPolicy;
 use bt_domain::{BlockNumber, Mode, Schedule, progress};
-use bt_ingest::{BatchSettings, ToWriter, next_block, write_stage};
+use bt_ingest::{BatchSettings, ToWriter, write_stage};
 use chrono::{TimeZone, Utc};
 use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 use std::num::NonZeroU32;
@@ -20,9 +20,7 @@ async fn progress_gauges_match_progress_between_scheduled_blocks() {
     let snapshotter = recorder.snapshotter();
     let _local = metrics::set_default_local_recorder(&recorder);
     let store = support::test_db().await;
-    next_block::<Recorder>(&store, Mode::Live, BlockNumber::new(100))
-        .await
-        .unwrap();
+    support::checkpoint_at(&store, BlockNumber::new(100)).await;
     let schedule = Schedule::Every(NonZeroU32::new(100).unwrap());
     let job = Arc::new(Recorder::new(schedule));
     let (tx, rx) = mpsc::channel(4);
@@ -100,9 +98,7 @@ async fn progress_commit_age_starts_from_the_stored_updated_at() {
         .unwrap();
     tx.commit().await.unwrap();
 
-    next_block::<Recorder>(&store, Mode::Live, BlockNumber::new(500))
-        .await
-        .unwrap();
+    support::checkpoint_at(&store, BlockNumber::new(500)).await;
 
     let metrics = snapshotter.snapshot().into_vec();
     let worker = [("worker", WORKER)];
