@@ -15,6 +15,8 @@ const TARGET_BLOCK: &str = "checkpoint.target_block";
 pub struct CheckpointUpdate {
     /// The job's name.
     pub worker: &'static str,
+    /// The job's mode once the commit is made.
+    pub mode: Mode,
     /// The last block of the commit.
     pub last_block: BlockNumber,
     /// The chain time of `last_block`.
@@ -34,13 +36,14 @@ pub async fn commit_checkpoint(
     sqlx::query!(
         "UPDATE checkpoint SET \
              last_block = $2, last_block_ts = $3, target_block = $4, blocks_per_sec = $5, \
-             updated_at = now() \
+             mode = $6, updated_at = now() \
          WHERE worker = $1 AND last_block < $2",
         cp.worker,
         block_to_column(LAST_BLOCK, cp.last_block)?,
         cp.last_block_ts.0,
         block_to_column(TARGET_BLOCK, cp.target_block)?,
         cp.blocks_per_sec,
+        cp.mode.as_str(),
     )
     .execute(&mut **tx)
     .await?;

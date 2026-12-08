@@ -1,5 +1,4 @@
 //! Where a job starts on its first run, and which blocks a `Latest` job reads.
-
 mod support;
 
 use bt_chain::{Chain, FixtureSource, RetryPolicy};
@@ -120,7 +119,6 @@ async fn a_latest_job_that_follows_the_head_reads_each_newest_scheduled_block_on
     let plan = ReadPlan {
         from,
         until: Some(BlockNumber::new(9_491_612)),
-        concurrency: NonZeroUsize::MIN,
     };
     let deps = RunnerDeps {
         chain: Arc::new(chain(9_491_300..=9_491_612)),
@@ -132,7 +130,7 @@ async fn a_latest_job_that_follows_the_head_reads_each_newest_scheduled_block_on
         job,
         deps,
         plan,
-        BatchSettings::LIVE,
+        support::in_every_mode(NonZeroUsize::MIN, BatchSettings::LIVE),
         NonZeroUsize::MIN,
         RetryPolicy::default(),
     );

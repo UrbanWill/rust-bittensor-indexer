@@ -5,7 +5,7 @@ mod support;
 
 use bt_chain::FixtureSource;
 use bt_domain::{BlockNumber, Schedule};
-use bt_ingest::{ReadPlan, RunnerError, ToWriter, read_stage, run_range};
+use bt_ingest::{BatchSettings, ReadPlan, RunnerError, ToWriter, read_stage, run_range};
 use std::num::NonZeroUsize;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -26,14 +26,15 @@ async fn read_keeps_block_order() {
     let plan = ReadPlan {
         from: support::checkpoint_before(BlockNumber::new(1)),
         until: Some(BlockNumber::new(200)),
-        concurrency: NonZeroUsize::new(8).unwrap(),
     };
+    let eight_at_once = NonZeroUsize::new(8).unwrap();
     let (tx, mut rx) = mpsc::channel(4);
     let stage = tokio::spawn(read_stage(
         Arc::new(job),
         Arc::clone(&chain),
         head,
         plan,
+        support::in_every_mode(eight_at_once, BatchSettings::LIVE),
         tx,
         CancellationToken::new(),
     ));

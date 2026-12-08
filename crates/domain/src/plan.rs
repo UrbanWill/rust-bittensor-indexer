@@ -1,16 +1,16 @@
-//! Where a job starts, and which blocks it reads next.
+//! Where a job starts, which blocks it reads next, which mode it is in, and how fast it goes.
 
-use crate::{BlockNumber, Checkpoint, History, Schedule, newest_scheduled};
+use crate::{BlockNumber, Checkpoint, History, Mode, Schedule, newest_scheduled};
 use std::ops::RangeInclusive;
+use std::time::Duration;
 
 /// The first dTAO block, where `History::Full` starts. No job starts below it.
 pub const FIRST_DTAO_BLOCK: BlockNumber = BlockNumber::new(4_920_350);
 
-/// The block time that turns a window of chain time into blocks.
 const BLOCK_SECS: u64 = 12;
 
-/// One day of blocks. A window starts this much earlier, because the measured block time is a
-/// little over 12 s and the API filters by timestamp.
+/// One day of blocks. A window starts this much earlier, which covers the drift of the real
+/// block time from 12 s, because the API filters by timestamp.
 const WINDOW_MARGIN_BLOCKS: u32 = 7_200;
 
 /// The block a job starts at on its first run, when the finalized head is `head`.
@@ -41,8 +41,6 @@ pub fn start_block(
     first_scheduled(s, from_history.max(FIRST_DTAO_BLOCK).max(floor))
 }
 
-/// The oldest block at or above `n` that `schedule` selects. Where `u32` ends before one, the
-/// newest below `n`.
 fn first_scheduled(schedule: Schedule, n: BlockNumber) -> BlockNumber {
     match schedule {
         Schedule::EveryBlock => n,
@@ -75,12 +73,72 @@ pub fn next_range(
     (first <= head).then_some(first..=head)
 }
 
+impl Mode {
+    /// The mode of a job whose last block is `last_block` when the finalized head is `head`.
+    ///
+    /// The job is behind, and in `Backfill`, while `last_block` is below the newest block
+    /// `schedule` selects at or below `head - live_threshold`. Otherwise it is `Live`. So a job
+    /// every 100 blocks is not behind when the head reaches its next block, only when that block
+    /// is `live_threshold` blocks old and still not its last. The same test switches a job both
+    /// ways, so the mode it is in does not change the answer.
+    pub fn next(
+        self,
+        schedule: Schedule,
+        last_block: BlockNumber,
+        head: BlockNumber,
+        live_threshold: u32,
+    ) -> Mode {
+        let due = BlockNumber::new(head.get().saturating_sub(live_threshold));
+        if last_block < newest_scheduled(schedule, due) {
+            Mode::Backfill
+        } else {
+            Mode::Live
+        }
+    }
+}
+
+/// A rate in blocks a second, averaged over about the last `window`.
+#[derive(Clone, Copy, Debug)]
+pub struct Ewma {
+    per_sec: f32,
+    window: Duration,
+}
+
+impl Ewma {
+    /// A rate of 0 that averages over `window`.
+    pub fn new(window: Duration) -> Ewma {
+        Ewma {
+            per_sec: 0.0,
+            window,
+        }
+    }
+
+    /// Counts `blocks` covered in `elapsed`, and returns the new rate.
+    ///
+    /// From a rate of 0 the blocks set the rate. After that a stretch as long as the window
+    /// moves the rate 63% of the way to its own, and a shorter one moves it less. A stretch of
+    /// no time leaves the rate as it is.
+    pub fn record(&mut self, blocks: u32, elapsed: Duration) -> f32 {
+        let secs = elapsed.as_secs_f64();
+        if secs > 0.0 {
+            let was = f64::from(self.per_sec);
+            let weight = if was > 0.0 {
+                1.0 - (-secs / self.window.as_secs_f64()).exp()
+            } else {
+                1.0
+            };
+            self.per_sec = (was + weight * (f64::from(blocks) / secs - was)) as f32;
+        }
+
+        self.per_sec
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Mode, Timestamp, progress};
+    use crate::{Timestamp, progress};
     use std::num::NonZeroU32;
-    use std::time::Duration;
 
     const MEASURED_HEAD: BlockNumber = BlockNumber::new(9_490_862);
     const BASKET_FLOOR: BlockNumber = BlockNumber::new(8_765_684);
@@ -255,5 +313,96 @@ mod tests {
             ),
             None
         );
+    }
+
+    fn mode_at(schedule: Schedule, last: u32, head: u32) -> Mode {
+        Mode::Live.next(schedule, block(last), block(head), 20)
+    }
+
+    #[test]
+    fn a_job_far_below_the_head_is_in_backfill() {
+        let epochs = mode_at(Schedule::EveryBlock, 9_450_000, 9_491_345);
+        let baskets = mode_at(every(500), 9_440_000, 9_491_345);
+
+        assert_eq!((epochs, baskets), (Mode::Backfill, Mode::Backfill));
+    }
+
+    #[test]
+    fn a_job_within_the_threshold_of_the_head_is_live() {
+        let prices = mode_at(Schedule::EveryBlock, 9_491_343, 9_491_345);
+        let validators = mode_at(every(100), 9_491_300, 9_491_345);
+
+        assert_eq!((prices, validators), (Mode::Live, Mode::Live));
+        assert_eq!(
+            mode_at(Schedule::EveryBlock, 9_491_325, 9_491_345),
+            Mode::Live
+        );
+        assert_eq!(
+            mode_at(Schedule::EveryBlock, 9_491_324, 9_491_345),
+            Mode::Backfill
+        );
+    }
+
+    #[test]
+    fn a_job_every_100_blocks_stays_live_when_the_head_reaches_its_next_block() {
+        for head in [9_491_399, 9_491_400, 9_491_419] {
+            assert_eq!(mode_at(every(100), 9_491_300, head), Mode::Live, "{head}");
+        }
+        assert_eq!(mode_at(every(100), 9_491_300, 9_491_420), Mode::Backfill);
+        assert_eq!(mode_at(every(100), 9_491_400, 9_491_420), Mode::Live);
+    }
+
+    #[test]
+    fn the_mode_does_not_depend_on_the_mode_before() {
+        for from in [Mode::Backfill, Mode::Live] {
+            let behind = from.next(Schedule::EveryBlock, block(100), block(200), 20);
+            let caught_up = from.next(Schedule::EveryBlock, block(180), block(200), 20);
+            assert_eq!((behind, caught_up), (Mode::Backfill, Mode::Live), "{from}");
+        }
+    }
+
+    #[test]
+    fn a_threshold_above_the_head_subtracts_to_block_0() {
+        assert_eq!(mode_at(Schedule::EveryBlock, 0, 5), Mode::Live);
+        assert_eq!(mode_at(every(100), 0, 119), Mode::Live);
+    }
+
+    const MINUTE: Duration = Duration::from_secs(60);
+
+    #[test]
+    fn the_first_blocks_set_the_rate() {
+        let mut rate = Ewma::new(MINUTE);
+
+        assert_eq!(rate.record(500, Duration::from_secs(40)), 12.5);
+    }
+
+    #[test]
+    fn a_steady_rate_stays() {
+        let mut rate = Ewma::new(MINUTE);
+
+        let rates: Vec<f32> = (0..5).map(|_| rate.record(100, MINUTE)).collect();
+
+        assert_eq!(rates, [100.0 / 60.0; 5]);
+    }
+
+    #[test]
+    fn a_window_at_a_new_rate_moves_the_rate_63_percent_of_the_way() {
+        let mut rate = Ewma::new(MINUTE);
+        rate.record(600, MINUTE);
+
+        let after_a_window = rate.record(1_200, MINUTE);
+        let after_a_second = rate.record(20, Duration::from_secs(1));
+
+        assert!((after_a_window - 16.32).abs() < 0.01, "{after_a_window}");
+        assert!((after_a_second - 16.38).abs() < 0.01, "{after_a_second}");
+    }
+
+    #[test]
+    fn a_stretch_of_no_time_leaves_the_rate() {
+        let mut rate = Ewma::new(MINUTE);
+        rate.record(600, MINUTE);
+
+        assert_eq!(rate.record(500, Duration::ZERO), 10.0);
+        assert_eq!(Ewma::new(MINUTE).record(500, Duration::ZERO), 0.0);
     }
 }

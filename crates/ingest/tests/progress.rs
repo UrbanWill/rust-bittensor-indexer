@@ -8,7 +8,7 @@ use bt_domain::{BlockNumber, Mode, Schedule, progress};
 use bt_ingest::{BatchSettings, ToWriter, write_stage};
 use chrono::{TimeZone, Utc};
 use metrics_util::debugging::{DebugValue, DebuggingRecorder};
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::Arc;
 use support::{Recorder, WORKER, recorded};
 use tokio::sync::{mpsc, watch};
@@ -35,7 +35,7 @@ async fn progress_gauges_match_progress_between_scheduled_blocks() {
         store.clone(),
         rx,
         head,
-        BatchSettings::LIVE,
+        support::in_every_mode(NonZeroUsize::MIN, BatchSettings::LIVE),
         RetryPolicy::default(),
         CancellationToken::new(),
     )

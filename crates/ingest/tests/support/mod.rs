@@ -10,20 +10,23 @@ use bt_chain::{
     TokenBucket,
 };
 use bt_domain::{BlockNumber, BlockRef, Checkpoint, Head, History, Mode, Schedule, Timestamp};
-use bt_ingest::{Job, open_checkpoint};
+use bt_ingest::{BatchSettings, Job, JobModes, ModeSettings, open_checkpoint};
 use bt_store::{Store, StoreError};
 use chrono::{TimeZone, Utc};
 use metrics_util::CompositeKey;
 use metrics_util::debugging::DebugValue;
 use sqlx::{PgTransaction, Row};
 use std::collections::BTreeMap;
+use std::fmt::{self, Write};
 use std::future::{self, Future};
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::ops::RangeInclusive;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
+use tracing::field::{Field, Visit};
+use tracing::span;
 
 const VOLATILE: [(&str, &str); 3] = [
     ("checkpoint", "updated_at"),
@@ -160,6 +163,17 @@ pub fn head(n: u32) -> Option<Head> {
     })
 }
 
+/// The same settings in both modes, for a test whose reads and commits do not depend on the
+/// mode: `concurrency` blocks read at once, and commits that `batch` bounds.
+pub fn in_every_mode(concurrency: NonZeroUsize, batch: BatchSettings) -> JobModes {
+    let settings = ModeSettings { concurrency, batch };
+    JobModes {
+        backfill: settings,
+        live: settings,
+        ..JobModes::default()
+    }
+}
+
 /// A checkpoint of `WORKER` that no database holds, in live mode, whose next block is `next`.
 pub fn checkpoint_before(next: BlockNumber) -> Checkpoint {
     let last_block = next.prev().unwrap();
@@ -200,6 +214,8 @@ pub struct Recorder {
     pub reads: watch::Sender<Vec<u32>>,
     /// The blocks `write` was given so far, in order.
     pub writes: watch::Sender<Vec<u32>>,
+    /// How many blocks each batch `write` was given held.
+    pub batches: watch::Sender<Vec<usize>>,
 }
 
 impl Recorder {
@@ -211,6 +227,7 @@ impl Recorder {
             stall_at: None,
             reads: watch::Sender::new(Vec::new()),
             writes: watch::Sender::new(Vec::new()),
+            batches: watch::Sender::new(Vec::new()),
         }
     }
 }
@@ -248,6 +265,8 @@ impl Job for Recorder {
     ) -> Result<(), StoreError> {
         self.writes
             .send_modify(|writes| writes.extend(batch.iter().map(|n| n.get())));
+        self.batches
+            .send_modify(|batches| batches.push(batch.len()));
         if batch.iter().any(|&n| Some(n) == self.stall_at) {
             return future::pending().await;
         }
@@ -258,6 +277,62 @@ impl Job for Recorder {
             }),
             None => Ok(()),
         }
+    }
+}
+
+/// The log events of the thread it is the default subscriber of, each as `name=value` fields
+/// with a space after each. An event's text is its `message` field.
+#[derive(Clone, Default)]
+pub struct Events(Arc<Mutex<Vec<String>>>);
+
+impl Events {
+    /// Records the events of this thread until the guard is dropped.
+    pub fn record() -> (Events, tracing::subscriber::DefaultGuard) {
+        let events = Events::default();
+        let guard = tracing::subscriber::set_default(events.clone());
+        (events, guard)
+    }
+
+    /// The events recorded so far whose fields contain `text`.
+    pub fn with(&self, text: &str) -> Vec<String> {
+        let events = self.0.lock().unwrap();
+        events
+            .iter()
+            .filter(|event| event.contains(text))
+            .cloned()
+            .collect()
+    }
+}
+
+impl tracing::Subscriber for Events {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+        span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+
+    fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        let mut fields = Fields(String::new());
+        event.record(&mut fields);
+        self.0.lock().unwrap().push(fields.0);
+    }
+
+    fn enter(&self, _: &span::Id) {}
+
+    fn exit(&self, _: &span::Id) {}
+}
+
+struct Fields(String);
+
+impl Visit for Fields {
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        write!(self.0, "{}={value:?} ", field.name()).unwrap();
     }
 }
 

@@ -13,13 +13,63 @@ use std::sync::Arc;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-/// The default number of blocks a job reads at once, `ingest.backfill.concurrency`. Step 33 adds
-/// the live setting, and until then a job reads at this one in both modes.
-pub const DEFAULT_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(8).unwrap();
-
 /// The default number of blocks in the channel from a job's reads to its writer,
 /// `ingest.channel_capacity`.
 pub const DEFAULT_CHANNEL_CAPACITY: NonZeroUsize = NonZeroUsize::new(256).unwrap();
+
+/// What a job reads and commits with in one mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModeSettings {
+    /// The blocks the job reads at once.
+    pub concurrency: NonZeroUsize,
+    /// When the job's writer commits.
+    pub batch: BatchSettings,
+}
+
+impl ModeSettings {
+    /// The defaults of `ingest.backfill.*`.
+    pub const BACKFILL: ModeSettings = ModeSettings {
+        concurrency: NonZeroUsize::new(8).unwrap(),
+        batch: BatchSettings::BACKFILL,
+    };
+
+    /// The defaults of `ingest.live.*`.
+    pub const LIVE: ModeSettings = ModeSettings {
+        concurrency: NonZeroUsize::new(4).unwrap(),
+        batch: BatchSettings::LIVE,
+    };
+}
+
+/// A job's settings in each mode, and how far below the head it still counts as live.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JobModes {
+    /// The settings of a job that is behind, `ingest.backfill.*`.
+    pub backfill: ModeSettings,
+    /// The settings of a job that follows the head, `ingest.live.*`.
+    pub live: ModeSettings,
+    /// The blocks `Mode::next` subtracts from the head, `ingest.live_threshold`.
+    pub live_threshold: u32,
+}
+
+impl JobModes {
+    /// The settings of `mode`.
+    pub fn settings(&self, mode: Mode) -> ModeSettings {
+        match mode {
+            Mode::Backfill => self.backfill,
+            Mode::Live => self.live,
+        }
+    }
+}
+
+impl Default for JobModes {
+    fn default() -> Self {
+        JobModes {
+            backfill: ModeSettings::BACKFILL,
+            live: ModeSettings::LIVE,
+            live_threshold: 20,
+        }
+    }
+}
 
 /// Returns `job`'s checkpoint, which its reads go on from. On the job's first run it creates the
 /// row, with the `start_block` that the job's history and schedule give at the finalized head
@@ -46,10 +96,11 @@ async fn open<J: Job>(store: &Store, start: BlockNumber) -> Result<Checkpoint, S
     Ok(cp)
 }
 
-/// Indexes `job` over `range`, in order, and returns once the last block is committed, in
-/// batches of the backfill settings. A job with a history reads each block its schedule selects
-/// in the range, and a `Latest` job only the newest one. On its first run the job starts at the
-/// range's first block. A later run continues from the job's checkpoint.
+/// Indexes `job` over `range`, in order, with the default settings of each mode, and returns
+/// once the last block is committed. The range's last block stands for the head. A job with a
+/// history reads each block its schedule selects in the range, and a `Latest` job only the
+/// newest one. On its first run the job starts at the range's first block. A later run
+/// continues from the job's checkpoint.
 pub async fn run_range<J: Job, S: BlockSource>(
     job: J,
     chain: Chain<S>,
@@ -60,7 +111,6 @@ pub async fn run_range<J: Job, S: BlockSource>(
     let plan = ReadPlan {
         from: open::<J>(store, first).await?,
         until: Some(last),
-        concurrency: DEFAULT_CONCURRENCY,
     };
     let head = Head {
         number: last,
@@ -78,7 +128,7 @@ pub async fn run_range<J: Job, S: BlockSource>(
         job,
         deps,
         plan,
-        BatchSettings::BACKFILL,
+        JobModes::default(),
         DEFAULT_CHANNEL_CAPACITY,
         RetryPolicy::default(),
     );

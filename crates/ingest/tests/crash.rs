@@ -114,7 +114,6 @@ async fn follow(
     let plan = ReadPlan {
         from: support::checkpoint_at(store, first).await,
         until: Some(first),
-        concurrency: NonZeroUsize::MIN,
     };
     let (_, head) = watch::channel(support::head(1));
     let deps = RunnerDeps {
@@ -127,7 +126,7 @@ async fn follow(
         job,
         deps,
         plan,
-        BatchSettings::LIVE,
+        support::in_every_mode(NonZeroUsize::MIN, BatchSettings::LIVE),
         NonZeroUsize::MIN,
         retry,
     );

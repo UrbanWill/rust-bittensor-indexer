@@ -2,7 +2,7 @@
 //! job, and the one token that stops them.
 
 use crate::head::track_head;
-use crate::{BatchSettings, Job, ReadPlan, RunnerError, read_stage, write_stage};
+use crate::{Job, JobModes, ReadPlan, RunnerError, read_stage, write_stage};
 use bt_chain::{BlockSource, Chain, RetryPolicy, VersionTable};
 use bt_domain::Head;
 use bt_store::Store;
@@ -56,15 +56,15 @@ impl Supervisor {
             .spawn(track_head(chain, store, table, tx, self.token.clone()));
     }
 
-    /// Starts `job`'s read stage and its writer, with `channel_capacity` blocks between them,
-    /// the writer's commits bounded by `batch`, and a commit that fails with a retryable error
-    /// made again as `retry` says.
+    /// Starts `job`'s read stage and its writer, with `channel_capacity` blocks between them.
+    /// Each stage takes the settings of the job's mode from `modes`, and a commit that fails
+    /// with a retryable error is made again as `retry` says.
     pub fn spawn_job<J: Job, S: BlockSource>(
         &mut self,
         job: J,
         deps: RunnerDeps<S>,
         plan: ReadPlan,
-        batch: BatchSettings,
+        modes: JobModes,
         channel_capacity: NonZeroUsize,
         retry: RetryPolicy,
     ) {
@@ -75,6 +75,7 @@ impl Supervisor {
             deps.chain,
             deps.head.clone(),
             plan,
+            modes,
             tx,
             self.token.clone(),
         );
@@ -84,7 +85,7 @@ impl Supervisor {
             deps.store,
             rx,
             deps.head,
-            batch,
+            modes,
             retry,
             self.token.clone(),
         );

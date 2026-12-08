@@ -26,10 +26,23 @@ acquire_timeout = "5s"
 statement_timeout = "60s"
 # Blocks in the channel from a job's reads to its writer.
 channel_capacity = 256
+# Blocks subtracted from the head in the mode test. A job uses the live settings once its last
+# block is not below the newest block its schedule selects at or below the head minus this.
+live_threshold = 20
 
 [ingest.backfill]
-# Blocks a job reads at once.
+# Blocks a job reads at once in backfill.
 concurrency = 8
+# Blocks per transaction in backfill.
+batch_blocks = 500
+# Longest time a backfill batch waits before it commits.
+batch_max_wait = "5s"
+
+[ingest.live]
+# Blocks a job reads at once in live mode.
+concurrency = 4
+# Blocks per transaction in live mode. A live batch never waits.
+batch_blocks = 1
 
 [jobs.prices]
 # How far back `prices` starts on its first run: a length of chain time, or "full" for every

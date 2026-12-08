@@ -99,7 +99,7 @@ async fn batch_commits_rows_and_checkpoint_together() {
         store.clone(),
         rx,
         watch::channel(None).1,
-        settings,
+        support::in_every_mode(NonZeroUsize::MIN, settings),
         RetryPolicy::default(),
         CancellationToken::new(),
     )

@@ -1,11 +1,10 @@
 //! The read stage: spawned block reads, returned in block order.
 
 use crate::error::stopped_by_cancel;
-use crate::{Job, RunnerError, ToWriter};
+use crate::{Job, JobModes, RunnerError, ToWriter};
 use bt_chain::{BlockSource, Chain, ChainError};
 use bt_domain::{BlockNumber, Checkpoint, Head, next_range};
 use futures::{StreamExt, future, stream};
-use std::num::NonZeroUsize;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
@@ -20,8 +19,6 @@ pub struct ReadPlan {
     pub from: Checkpoint,
     /// The last block to read. `None` follows the head with no end.
     pub until: Option<BlockNumber>,
-    /// The blocks read at once.
-    pub concurrency: NonZeroUsize,
 }
 
 /// Reads block `n` on a task of its own, so the read runs to its end even while nothing polls
@@ -47,11 +44,14 @@ pub fn spawn_read<J: Job, S: BlockSource>(
 }
 
 /// Reads the blocks that `next_range` gives `job` after `plan.from`, range after range, each
-/// built from the newest head on `head` when the range before it is read. So a job with a
-/// history reads every block it schedules, and a `Latest` job skips to the newest one. It reads
-/// `plan.concurrency` blocks at once, never past the head, and sends the rows on `tx` in block
-/// order. After the last block of a plan with an `until` it sends `ToWriter::End` and returns
-/// `Ok`.
+/// built from the newest head on `head` once the range before it is read. So a job with a
+/// history reads every block it schedules, and a `Latest` job skips to the newest one. It never
+/// reads past the head, and sends the rows on `tx` in block order. After the last block of a
+/// plan with an `until` it sends `ToWriter::End` and returns `Ok`.
+///
+/// Each range is read with the `concurrency` that `modes` gives the mode the stage is in when
+/// it builds the range. That mode comes from the last block the stage went through and the head
+/// alone, so the stage shares no mode with the writer.
 ///
 /// A failed read returns its error, and a read that panicked is `RunnerError::ReadPanicked` at
 /// its block. Both drop `tx` with no `End`. So do the three ways the stage stops early with `Ok`:
@@ -62,6 +62,7 @@ pub async fn read_stage<J: Job, S: BlockSource>(
     chain: Arc<Chain<S>>,
     mut head: watch::Receiver<Option<Head>>,
     plan: ReadPlan,
+    modes: JobModes,
     tx: mpsc::Sender<ToWriter<J::Rows>>,
     token: CancellationToken,
 ) -> Result<(), RunnerError> {
@@ -72,13 +73,17 @@ pub async fn read_stage<J: Job, S: BlockSource>(
             let target = plan.until.map_or(newest, |until| until.min(newest));
             next_range(&cp, history, schedule, target)
         };
-        let Some(Some(range)) = token
+        let Some(Some((newest, range))) = token
             .run_until_cancelled(range_at(&mut head, planned))
             .await
         else {
             return Ok(());
         };
         let (first, target) = range.into_inner();
+        cp.mode = cp
+            .mode
+            .next(schedule, cp.last_block, newest, modes.live_threshold);
+        let concurrency = modes.settings(cp.mode).concurrency;
 
         let mut reads = stream::iter(first.get()..=target.get())
             .map(BlockNumber::new)
@@ -87,7 +92,7 @@ pub async fn read_stage<J: Job, S: BlockSource>(
                 let read = spawn_read(Arc::clone(&job), Arc::clone(&chain), n);
                 async move { (n, read.await) }
             })
-            .buffered(plan.concurrency.get());
+            .buffered(concurrency.get());
         loop {
             let Some(read) = token.run_until_cancelled(reads.next()).await else {
                 return Ok(());
@@ -114,16 +119,15 @@ pub async fn read_stage<J: Job, S: BlockSource>(
     Ok(())
 }
 
-/// Waits for a head that `planned` gives a range for, and returns that range. `None` when the
-/// sender of `head` is gone.
 async fn range_at(
     head: &mut watch::Receiver<Option<Head>>,
     planned: impl Fn(BlockNumber) -> Option<RangeInclusive<BlockNumber>>,
-) -> Option<RangeInclusive<BlockNumber>> {
+) -> Option<(BlockNumber, RangeInclusive<BlockNumber>)> {
     let seen = head
         .wait_for(|head| head.is_some_and(|head| planned(head.number).is_some()))
         .await
         .ok()?;
+    let newest = (*seen)?.number;
 
-    seen.and_then(|head| planned(head.number))
+    planned(newest).map(|range| (newest, range))
 }

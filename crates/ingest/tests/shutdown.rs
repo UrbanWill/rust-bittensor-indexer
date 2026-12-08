@@ -41,11 +41,7 @@ fn recorded() -> Result<FixtureSource, FixtureError> {
 }
 
 fn follow(from: Checkpoint) -> ReadPlan {
-    ReadPlan {
-        from,
-        until: None,
-        concurrency: CONCURRENCY,
-    }
+    ReadPlan { from, until: None }
 }
 
 async fn until(ready: impl Fn() -> bool) {
@@ -94,7 +90,7 @@ async fn shutdown_while_waiting() {
         job,
         deps,
         follow(from),
-        HELD,
+        support::in_every_mode(CONCURRENCY, HELD),
         CAPACITY,
         RetryPolicy::default(),
     );
@@ -144,7 +140,7 @@ async fn shutdown_failed_job_cancels_the_rest() {
         prices,
         deps,
         follow(prices_from),
-        BatchSettings::LIVE,
+        support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
         CAPACITY,
         RetryPolicy::default(),
     );
@@ -159,7 +155,7 @@ async fn shutdown_failed_job_cancels_the_rest() {
         Recorder::new(Schedule::EveryBlock),
         deps,
         follow(failing_from),
-        BatchSettings::LIVE,
+        support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
         CAPACITY,
         RetryPolicy::default(),
     );
@@ -207,7 +203,7 @@ async fn shutdown_stuck_task_is_aborted_at_timeout() {
         job,
         deps,
         follow(from),
-        BatchSettings::LIVE,
+        support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
         CAPACITY,
         RetryPolicy::default(),
     );
@@ -265,6 +261,7 @@ async fn shutdown_during_a_read_retry_wait_is_ok() {
             Arc::clone(&chain),
             head,
             follow(support::checkpoint_before(first)),
+            support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
             tx,
             token.clone(),
         ));

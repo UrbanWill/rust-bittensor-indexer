@@ -13,8 +13,7 @@ use bt_api::AppState;
 use bt_chain::{BlockSource, Chain, Decodes, Item, declares};
 use bt_domain::{BlockNumber, BlockRef, next_range};
 use bt_ingest::{
-    BatchSettings, Job, PricesJob, ReadPlan, RunnerDeps, Supervisor, learn_specs, load_specs,
-    open_checkpoint,
+    Job, PricesJob, ReadPlan, RunnerDeps, Supervisor, learn_specs, load_specs, open_checkpoint,
 };
 use bt_store::{PoolSettings, Store};
 use clap::{Parser, Subcommand};
@@ -182,11 +181,7 @@ async fn start_ingest(
     if let Some(range) = next_range(&from, job.history(), job.schedule(), head) {
         learn_specs(&tracker, &store, &table, range).await?;
     }
-    let plan = ReadPlan {
-        from,
-        until: None,
-        concurrency: config.ingest.concurrency(),
-    };
+    let plan = ReadPlan { from, until: None };
 
     let mut supervisor = Supervisor::new(token.clone());
     let (tx, head) = watch::channel(None);
@@ -200,7 +195,7 @@ async fn start_ingest(
         job,
         deps,
         plan,
-        BatchSettings::LIVE,
+        config.ingest.modes(),
         config.ingest.channel_capacity(),
         retry,
     );

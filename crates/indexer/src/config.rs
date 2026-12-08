@@ -11,7 +11,8 @@ use bt_api::ApiConfig;
 use bt_chain::{DEFAULT_IN_FLIGHT, DEFAULT_PER_SECOND, DEFAULT_TIMEOUT, RetryPolicy, RpcLimits};
 use bt_domain::History;
 use bt_ingest::{
-    DEFAULT_CHANNEL_CAPACITY, DEFAULT_CONCURRENCY, DEFAULT_SHUTDOWN_TIMEOUT, Job, PricesJob,
+    BatchSettings, DEFAULT_CHANNEL_CAPACITY, DEFAULT_SHUTDOWN_TIMEOUT, Job, JobModes, ModeSettings,
+    PricesJob,
 };
 use bt_store::PoolSettings;
 use bt_telemetry::TelemetryConfig;
@@ -27,28 +28,20 @@ use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 use url::Url;
 
-/// `config/default.toml`, embedded so the binary needs no file next to it.
 const DEFAULT_FILE: &str = include_str!("../../../config/default.toml");
 
-/// The default of `telemetry.metrics_addr` for `serve`, which runs beside `ingest`.
 const SERVE_METRICS_ADDR: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 9101);
 
 /// The `chain.*` settings.
 #[derive(Debug, Deserialize)]
 pub struct ChainConfig {
-    /// The archive node URLs, `chain.urls`. Each carries the node's key. The client uses the
-    /// first one.
     urls: Urls,
-    /// `chain.rpc_max_per_second`.
     #[serde(default = "default_per_second")]
     rpc_max_per_second: NonZeroU32,
-    /// `chain.rpc_max_in_flight`.
     #[serde(default = "default_in_flight")]
     rpc_max_in_flight: NonZeroUsize,
-    /// `chain.rpc_timeout`.
     #[serde(with = "humantime_serde", default = "default_timeout")]
     rpc_timeout: Duration,
-    /// `chain.rpc_max_retries`.
     #[serde(default = "default_retries")]
     rpc_max_retries: NonZeroU32,
 }
@@ -94,12 +87,10 @@ impl ChainConfig {
     }
 }
 
-/// The node URLs. At least one, each a valid `Url`, kept as a secret.
 #[derive(Debug)]
 struct Urls(Vec<SecretString>);
 
 impl<'de> Deserialize<'de> for Urls {
-    /// Reads one string, split on commas, or a list of strings.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct UrlsVisitor;
 
@@ -127,7 +118,6 @@ impl<'de> Deserialize<'de> for Urls {
     }
 }
 
-/// Validates each item as a `Url`. An error names the item's place and never its text.
 fn urls<'a, E: de::Error>(items: impl Iterator<Item = &'a str>) -> Result<Urls, E> {
     let mut valid = Vec::new();
     for (place, item) in items.map(str::trim).filter(|s| !s.is_empty()).enumerate() {
@@ -144,7 +134,6 @@ fn urls<'a, E: de::Error>(items: impl Iterator<Item = &'a str>) -> Result<Urls, 
 /// The `database.*` settings.
 #[derive(Debug, Deserialize)]
 pub struct DatabaseConfig {
-    /// The PostgreSQL URL, `database.url`. It carries the password.
     #[serde(deserialize_with = "database_url")]
     url: SecretString,
 }
@@ -167,32 +156,50 @@ impl DatabaseConfig {
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct IngestConfig {
-    /// `ingest.db_max_connections`.
     db_max_connections: NonZeroU32,
-    /// `ingest.acquire_timeout`.
     #[serde(with = "humantime_serde")]
     acquire_timeout: Duration,
-    /// `ingest.statement_timeout`.
     #[serde(with = "humantime_serde")]
     statement_timeout: Duration,
-    /// `ingest.channel_capacity`.
     channel_capacity: NonZeroUsize,
-    /// `ingest.backfill.*`.
+    live_threshold: u32,
     backfill: BackfillConfig,
+    live: LiveConfig,
 }
 
-/// The `ingest.backfill.*` settings.
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 struct BackfillConfig {
-    /// `ingest.backfill.concurrency`.
     concurrency: NonZeroUsize,
+    batch_blocks: NonZeroUsize,
+    #[serde(with = "humantime_serde")]
+    batch_max_wait: Duration,
 }
 
 impl Default for BackfillConfig {
     fn default() -> Self {
+        let ModeSettings { concurrency, batch } = ModeSettings::BACKFILL;
         BackfillConfig {
-            concurrency: DEFAULT_CONCURRENCY,
+            concurrency,
+            batch_blocks: batch.blocks,
+            batch_max_wait: batch.max_wait,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+struct LiveConfig {
+    concurrency: NonZeroUsize,
+    batch_blocks: NonZeroUsize,
+}
+
+impl Default for LiveConfig {
+    fn default() -> Self {
+        let ModeSettings { concurrency, batch } = ModeSettings::LIVE;
+        LiveConfig {
+            concurrency,
+            batch_blocks: batch.blocks,
         }
     }
 }
@@ -205,7 +212,9 @@ impl Default for IngestConfig {
             acquire_timeout: pool.acquire_timeout,
             statement_timeout: pool.statement_timeout,
             channel_capacity: DEFAULT_CHANNEL_CAPACITY,
+            live_threshold: JobModes::default().live_threshold,
             backfill: BackfillConfig::default(),
+            live: LiveConfig::default(),
         }
     }
 }
@@ -225,9 +234,25 @@ impl IngestConfig {
         self.channel_capacity
     }
 
-    /// Blocks a job reads at once.
-    pub fn concurrency(&self) -> NonZeroUsize {
-        self.backfill.concurrency
+    /// What every job reads and commits with in each mode.
+    pub fn modes(&self) -> JobModes {
+        JobModes {
+            backfill: ModeSettings {
+                concurrency: self.backfill.concurrency,
+                batch: BatchSettings {
+                    blocks: self.backfill.batch_blocks,
+                    max_wait: self.backfill.batch_max_wait,
+                },
+            },
+            live: ModeSettings {
+                concurrency: self.live.concurrency,
+                batch: BatchSettings {
+                    blocks: self.live.batch_blocks,
+                    ..BatchSettings::LIVE
+                },
+            },
+            live_threshold: self.live_threshold,
+        }
     }
 }
 
@@ -235,15 +260,12 @@ impl IngestConfig {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct JobsConfig {
-    /// `jobs.prices.*`.
     prices: PricesConfig,
 }
 
-/// The `jobs.prices.*` settings.
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 struct PricesConfig {
-    /// `jobs.prices.history`.
     #[serde(deserialize_with = "history")]
     history: History,
 }
@@ -256,7 +278,6 @@ impl Default for PricesConfig {
     }
 }
 
-/// Reads `full`, or the length of a window such as `2d`.
 fn history<'de, D: Deserializer<'de>>(deserializer: D) -> Result<History, D::Error> {
     let text = String::deserialize(deserializer)?;
     if text == "full" {
@@ -542,6 +563,42 @@ mod tests {
                 Ok(())
             },
         );
+    }
+
+    #[test]
+    fn config_modes_come_from_the_ingest_keys() {
+        let vars = [("BT_DATABASE__URL", DATABASE), ("BT_CHAIN__URLS", NODE)];
+        let modes = || load::<Ingest>().unwrap().ingest.modes();
+        with_env(&vars, |jail| {
+            assert_eq!(modes(), JobModes::default());
+
+            jail.set_env("BT_INGEST__LIVE_THRESHOLD", "7");
+            jail.set_env("BT_INGEST__BACKFILL__CONCURRENCY", "6");
+            jail.set_env("BT_INGEST__BACKFILL__BATCH_BLOCKS", "50");
+            jail.set_env("BT_INGEST__BACKFILL__BATCH_MAX_WAIT", "2s");
+            jail.set_env("BT_INGEST__LIVE__CONCURRENCY", "3");
+            jail.set_env("BT_INGEST__LIVE__BATCH_BLOCKS", "2");
+            let count = |n| NonZeroUsize::new(n).unwrap();
+            let set = JobModes {
+                backfill: ModeSettings {
+                    concurrency: count(6),
+                    batch: BatchSettings {
+                        blocks: count(50),
+                        max_wait: Duration::from_secs(2),
+                    },
+                },
+                live: ModeSettings {
+                    concurrency: count(3),
+                    batch: BatchSettings {
+                        blocks: count(2),
+                        max_wait: Duration::ZERO,
+                    },
+                },
+                live_threshold: 7,
+            };
+            assert_eq!(modes(), set);
+            Ok(())
+        });
     }
 
     #[test]
