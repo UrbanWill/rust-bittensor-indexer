@@ -1,6 +1,7 @@
 //! The supervisor: the one set of tasks that holds the head tracker and both stages of every
 //! job, and the one token that stops them.
 
+use crate::gap::check_gaps;
 use crate::head::track_head;
 use crate::{Job, JobModes, ReadPlan, RunnerError, read_stage, write_stage};
 use bt_chain::{BlockSource, Chain, RetryPolicy, VersionTable};
@@ -54,6 +55,15 @@ impl Supervisor {
     ) {
         self.tasks
             .spawn(track_head(chain, store, table, tx, self.token.clone()));
+    }
+
+    /// Starts the gap check, which counts the blocks missing below the `prices` checkpoint at
+    /// once and then `every` interval, sets `bt_gap_blocks{worker="prices"}` to the count, and
+    /// logs an error when it is above 0. A check that fails with a retryable error logs a warning
+    /// and waits for the next one. Any other error stops the run.
+    pub fn spawn_gap_check(&mut self, store: Store, every: Duration) {
+        self.tasks
+            .spawn(check_gaps(store, every, self.token.clone()));
     }
 
     /// Starts `job`'s read stage and its writer, with `channel_capacity` blocks between them.

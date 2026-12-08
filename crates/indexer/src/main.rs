@@ -13,8 +13,8 @@ use bt_api::AppState;
 use bt_chain::{BlockSource, Chain, Decodes, Item, RetryPolicy, VersionTable, declares};
 use bt_domain::{BlockNumber, BlockRef, Head, next_range};
 use bt_ingest::{
-    BasketsJob, EpochsJob, IdentitiesJob, Job, JobModes, ReadPlan, RunnerDeps, Supervisor,
-    ValidatorsJob, basket_floor, learn_specs, load_specs, open_checkpoint,
+    BasketsJob, EpochsJob, GAP_CHECK_INTERVAL, IdentitiesJob, Job, JobModes, ReadPlan, RunnerDeps,
+    Supervisor, ValidatorsJob, basket_floor, learn_specs, load_specs, open_checkpoint,
 };
 use bt_store::{PoolSettings, Store};
 use clap::{Parser, Subcommand};
@@ -201,13 +201,12 @@ async fn start_ingest(
     jobs.start(&mut supervisor, BasketsJob, baskets_floor)
         .await?;
     jobs.start(&mut supervisor, IdentitiesJob, None).await?;
+    supervisor.spawn_gap_check(store.clone(), GAP_CHECK_INTERVAL);
     supervisor.spawn_head(tracker, store, table, tx);
 
     Ok(supervisor)
 }
 
-/// What every job of `ingest` starts from: the finalized head at the start, the store, the spec
-/// table, and the chain each job's reads go through under its own worker name.
 struct JobStarter<S: BlockSource> {
     head: BlockNumber,
     store: Store,
@@ -221,8 +220,6 @@ struct JobStarter<S: BlockSource> {
 }
 
 impl<S: BlockSource> JobStarter<S> {
-    /// Opens `job`'s checkpoint, which starts no lower than `spec_floor` on the job's first run,
-    /// learns the specs of the job's first range, and spawns its stages on `supervisor`.
     async fn start<J: Job>(
         &self,
         supervisor: &mut Supervisor,

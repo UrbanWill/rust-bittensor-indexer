@@ -1,7 +1,7 @@
 //! The `subnet_price` rows.
 
-use crate::StoreError;
-use crate::column::{amount_to_column, block_to_column};
+use crate::column::{amount_to_column, block_to_column, fit};
+use crate::{Store, StoreError};
 use bigdecimal::BigDecimal;
 use bt_domain::Prices;
 use chrono::{DateTime, Utc};
@@ -37,6 +37,24 @@ pub async fn insert_prices(tx: &mut PgTransaction<'_>, batch: &[Prices]) -> Resu
     .await?;
 
     Ok(())
+}
+
+impl Store {
+    /// Counts the blocks from the oldest block in `subnet_price` to the `prices` checkpoint's
+    /// `last_block` that have no row. 0 when the table holds no row at or below `last_block`, or
+    /// the job has no checkpoint, because the range to check is then empty.
+    pub async fn missing_price_blocks(&self) -> Result<u64, StoreError> {
+        // A `SELECT DISTINCT` subquery hashes. `count(DISTINCT block_number)` sorts on disk.
+        let missing = sqlx::query_scalar!(
+            "SELECT (max(cp.last_block) - min(d.b) + 1 - count(*))::bigint \
+             FROM (SELECT DISTINCT block_number AS b FROM subnet_price) d, checkpoint cp \
+             WHERE cp.worker = 'prices' AND d.b <= cp.last_block",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        missing.map_or(Ok(0), |n| fit("missing price blocks", n))
+    }
 }
 
 #[derive(Default)]
