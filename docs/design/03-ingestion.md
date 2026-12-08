@@ -342,14 +342,23 @@ The per-job costs below were measured on the keyed archive node over HTTP, on 20
 | `identities` | 8 | 605 KB | 1.6 s at 1 in flight, 1.2 s at 8 | The measurement also ran an `IdentitiesV2` scan that the job does not make. The job makes 3 calls, one key page, one query, and the block hash |
 | `events` (release 2) | about 2 per block, an estimate | | | The block hash, and one `state_queryStorageAt` for `System.Events` and `Timestamp.Now`. The indexer stores no extrinsics, so it does not fetch block bodies |
 
-**Release 1.** The windows start from the head of 9,490,862, measured on 2026-11-12 (`spikes/crates/chain-specs`, `P29`). The `prices` and `epochs` times use their rates at 8 in flight from the table (`spikes/crates/chain-decode`, `rates-range`).
+**Release 1, measured.** The first full backfill ran on 2026-12-08 from an empty database, with the default configuration, from the head of 9,676,554. The [README](../../README.md#measured-backfill) holds the full record. All five jobs ran at the same time and shared 16 permits and the cap of 120 calls a second.
 
-- `prices` reads 21,600 blocks × 3 = 64,800 calls. That takes 28 min at 12.97 blocks a second and 32 min at 11.29.
-- `epochs` reads 230,400 blocks × 3.0 = 691,200 calls. This is an upper end, because 3.0 calls per block was measured near the head and 2.53 at 9,260,000 (`spikes/crates/chain-decode`, `backfill-r1`). That takes 2 h 55 min at 21.95 blocks a second and 4 h 17 min at 14.96.
-- `baskets` reads 461 snapshots × 3 = 1,383 calls. At the mean call of 24 s, measured at up to 4 in flight, that takes about 46 min.
-- `validators` reads one snapshot of 286 calls, which takes 2 to 8 minutes, and `identities` one of 3 calls.
+| Job | Read | Time to live | Rate | Node calls |
+|---|---|---|---|---|
+| `identities` | 1 snapshot | 1 min 44 s | | 3 |
+| `validators` | 1 snapshot | 7 min 18 s | | 155 |
+| `baskets` | 461 snapshots | 1 h 12 min 2 s | one snapshot every 9.4 s | 1,383 |
+| `prices` | 21,998 blocks | 1 h 21 min 13 s | 4.5 blocks a second | 88,184 |
+| `epochs` | 232,849 blocks | 8 h 12 min 34 s | 7.9 blocks a second | 861,040 |
 
-The release 1 backfill is about 757,672 calls and about 6.8 GB. The time is an estimate between two bounds, about 1 h 30 min and 5 h 35 min. The jobs share one rate cap and run at the same time, so the real time lies between them. The low end is the rate cap. At 120 calls a second, 757,672 calls take about 1 h 45 min, and about 1 h 30 min if `epochs` costs 2.53 calls per block across the window. The high end runs `epochs`, `prices`, and `baskets` one after another at their slower rates. The estimate assumes that every job keeps the rate it had alone over HTTP while all five share 16 permits, and that the node has no slow windows. The range does not cover slow windows, or historic `state_call` latency, which varied from 0.3 s to 19 s for one call.
+The release 1 backfill is about 950,765 calls and takes about 8 h 15 min on the keyed node. The estimate before this run was 757,672 calls and 1 h 30 min to 5 h 35 min, from each job's rate alone. Three things differ from it.
+
+- `epochs` costs 3.70 calls a block, not 3.0, and `prices` costs 4, not 3.
+- The node sets the rate, not the indexer. An `epochs` call took 0.21 s on average and waited 12 ms for a permit. All jobs together made about 32 calls a second against the cap of 120.
+- The jobs slow each other through the node. `prices` ran at 4.5 blocks a second beside the other jobs, and at 13 in an earlier run with no other job in backfill. `epochs` ran at 4 to 5 blocks a second until `baskets` and `prices` were live, then at 7 to 8 for five and a half hours, and at 10 to 14 in the last hour.
+
+`baskets` reads at most 2 snapshots at once (`jobs.baskets.concurrency`). With 2 in flight a `get_all_validator_baskets` call took 17.3 s on average and 21.7 s at most, and none was retried. With 8 in flight a call took 84 to 90 s, reached `chain.rpc_timeout`, and stalled every job.
 
 **Release 2.** About 4.57 million blocks lie between block 4,920,350 and the head of 9,490,862. The `events` and reconcile counts are estimates.
 
@@ -360,7 +369,7 @@ The release 1 backfill is about 757,672 calls and about 6.8 GB. The time is an e
 
 Without the per-subnet price era, release 2 needs about 26 million calls, about 2.5 days at 120 calls a second. With it, release 2 needs about 261 million calls, about 25 days at that rate, also a floor. The per-subnet price era dominates the cost. Decide how to price specs 290 to 390 for candles before starting the release 2 backfill.
 
-The public archive node is too slow for a backfill. On 2026-11-12 it ran at about 9 calls a second at 4 in flight with no rate-limit error, and a heavier mix of 47 `state_getKeysPaged` and `state_call` calls drew no limit either ([D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight), `spikes/crates/chain-errors`, `P32`). Latency, not a limit, sets that rate. No call has returned `-32004`, a rate-limit code that no source documents (`spikes/crates/chain-errors`, `node-error-codes`). Release 1's 757,672 calls would take about 23 hours on it, which is why the overview requires our own node or a keyed endpoint.
+The public archive node is too slow for a backfill. On 2026-11-12 it ran at about 9 calls a second at 4 in flight with no rate-limit error, and a heavier mix of 47 `state_getKeysPaged` and `state_call` calls drew no limit either ([D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight), `spikes/crates/chain-errors`, `P32`). Latency, not a limit, sets that rate. No call has returned `-32004`, a rate-limit code that no source documents (`spikes/crates/chain-errors`, `node-error-codes`). Release 1's 950,765 calls would take about 29 hours on it, which is why the overview requires our own node or a keyed endpoint.
 
 ## Correct positions from chain state
 
