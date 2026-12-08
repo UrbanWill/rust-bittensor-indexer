@@ -26,9 +26,13 @@ impl Schedule {
 /// The `prices` job: every block.
 pub const PRICES: (&str, Schedule) = ("prices", Schedule::EveryBlock);
 
+/// The `validators` job: every block whose number is a multiple of 100.
+pub const VALIDATORS: (&str, Schedule) =
+    ("validators", Schedule::Every(NonZeroU32::new(100).unwrap()));
+
 /// Every job's name and schedule.
 pub fn schedules() -> Vec<(&'static str, Schedule)> {
-    vec![PRICES]
+    vec![PRICES, VALIDATORS]
 }
 
 /// The schedule of the job named `worker`. `None` for a name the table lacks.
@@ -104,6 +108,7 @@ mod tests {
     #[test]
     fn schedule_of_finds_a_job_by_its_worker_name() {
         assert_eq!(schedule_of("prices"), Some(Schedule::EveryBlock));
+        assert_eq!(schedule_of("validators"), Some(every(100)));
         assert_eq!(schedule_of("newer-job"), None);
     }
 
@@ -111,7 +116,7 @@ mod tests {
     fn schedules_name_each_job_once() {
         let names: Vec<&str> = schedules().into_iter().map(|(name, _)| name).collect();
 
-        assert_eq!(names, ["prices"]);
+        assert_eq!(names, ["prices", "validators"]);
     }
 
     #[test]

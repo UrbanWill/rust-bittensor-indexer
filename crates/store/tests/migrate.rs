@@ -20,7 +20,8 @@ async fn migrate_applies_once_then_reports_up_to_date() {
         MigrateReport {
             applied: vec![
                 "0001_pipeline_state".to_owned(),
-                "0002_subnet_price".to_owned()
+                "0002_subnet_price".to_owned(),
+                "0003_validators".to_owned()
             ]
         }
     );
@@ -110,7 +111,7 @@ async fn check_version_reports_a_database_ahead_of_the_binary() {
     execute(
         &url,
         "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \
-         VALUES (3, 'from the future', TRUE, '\\x00', 0)",
+         VALUES (999, 'from the future', TRUE, '\\x00', 0)",
     )
     .await
     .unwrap();
@@ -119,7 +120,7 @@ async fn check_version_reports_a_database_ahead_of_the_binary() {
 
     assert!(matches!(
         err,
-        StoreError::Version(MigrateError::VersionMissing(3))
+        StoreError::Version(MigrateError::VersionMissing(999))
     ));
 }
 

@@ -885,6 +885,7 @@ dependencies = [
  "futures",
  "metrics",
  "metrics-util",
+ "serde_json",
  "sqlx",
  "testcontainers-modules",
  "thiserror 2.0.21",

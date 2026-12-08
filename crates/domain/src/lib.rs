@@ -33,9 +33,11 @@ pub use netuid::NetUid;
 pub use plan::{Ewma, FIRST_DTAO_BLOCK, next_range, start_block};
 pub use price::{PricePoint, PriceSource, storage_price};
 pub use progress::{Checkpoint, Mode, Progress, UnknownMode, progress, progress_of};
-pub use rows::{Baskets, BlockState, Epochs, Identities, Prices};
+pub use rows::{Baskets, BlockState, Epochs, Identities, Prices, Validators};
 pub use runtime::NewRuntime;
-pub use schedule::{History, PRICES, Schedule, newest_scheduled, schedule_of, schedules};
+pub use schedule::{
+    History, PRICES, Schedule, VALIDATORS, newest_scheduled, schedule_of, schedules,
+};
 pub use text::chain_text;
 pub use time::Timestamp;
 pub use validators::{

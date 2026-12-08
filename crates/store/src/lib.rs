@@ -6,10 +6,12 @@ mod error;
 mod prices;
 mod progress;
 mod runtime_version;
+mod validators;
 
 pub use checkpoint::{CheckpointUpdate, commit_checkpoint};
 pub use error::StoreError;
 pub use prices::insert_prices;
+pub use validators::replace_validators;
 
 use sqlx::migrate::{AppliedMigration, Migrate, MigrateError, Migration, Migrator};
 use sqlx::postgres::PgPoolOptions;

@@ -10,13 +10,15 @@ mod validators;
 
 use anyhow::Context;
 use bt_api::AppState;
-use bt_chain::{BlockSource, Chain, Decodes, Item, declares};
-use bt_domain::{BlockNumber, BlockRef, next_range};
+use bt_chain::{BlockSource, Chain, Decodes, Item, RetryPolicy, VersionTable, declares};
+use bt_domain::{BlockNumber, BlockRef, Head, next_range};
 use bt_ingest::{
-    Job, PricesJob, ReadPlan, RunnerDeps, Supervisor, learn_specs, load_specs, open_checkpoint,
+    Job, JobModes, ReadPlan, RunnerDeps, Supervisor, ValidatorsJob, learn_specs, load_specs,
+    open_checkpoint,
 };
 use bt_store::{PoolSettings, Store};
 use clap::{Parser, Subcommand};
+use std::num::NonZeroUsize;
 use std::process::ExitCode;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -51,7 +53,7 @@ enum Cmd {
     },
     /// Apply the database migrations.
     Migrate,
-    /// Follow the finalized head and index prices until interrupted.
+    /// Follow the finalized head and run every job until interrupted.
     Ingest,
     /// Serve the HTTP API until interrupted.
     Serve,
@@ -104,6 +106,10 @@ enum ChainCmd {
         /// The block number.
         #[arg(long)]
         block: BlockNumber,
+        /// Print `hotkey global_weighted_stake` for the 20 largest validators instead, recomputed
+        /// from the block's storage. The counts go to stderr.
+        #[arg(long)]
+        stake: bool,
     },
 }
 
@@ -173,34 +179,72 @@ async fn start_ingest(
         .with_specs(Arc::clone(&table));
     let chain = Chain::new(source, limits, token.clone()).with_runtimes(runtimes);
     let tracker = Arc::new(chain.for_worker("head"));
-    let prices = Arc::new(chain.for_worker(PricesJob::NAME));
-
-    let head = tracker.finalized_head().await?.number;
-    let job = config.jobs.prices();
-    let from = open_checkpoint(&store, &job, head, None).await?;
-    if let Some(range) = next_range(&from, job.history(), job.schedule(), head) {
-        learn_specs(&tracker, &store, &table, range).await?;
-    }
-    let plan = ReadPlan { from, until: None };
+    let (tx, heads) = watch::channel(None);
+    let jobs = JobStarter {
+        head: tracker.finalized_head().await?.number,
+        store: store.clone(),
+        table: Arc::clone(&table),
+        tracker: Arc::clone(&tracker),
+        chain,
+        heads,
+        modes: config.ingest.modes(),
+        channel_capacity: config.ingest.channel_capacity(),
+        retry,
+    };
 
     let mut supervisor = Supervisor::new(token.clone());
-    let (tx, head) = watch::channel(None);
-    supervisor.spawn_head(tracker, store.clone(), table, tx);
-    let deps = RunnerDeps {
-        chain: prices,
-        store,
-        head,
-    };
-    supervisor.spawn_job(
-        job,
-        deps,
-        plan,
-        config.ingest.modes(),
-        config.ingest.channel_capacity(),
-        retry,
-    );
+    jobs.start(&mut supervisor, config.jobs.prices(), None)
+        .await?;
+    jobs.start(&mut supervisor, ValidatorsJob, None).await?;
+    supervisor.spawn_head(tracker, store, table, tx);
 
     Ok(supervisor)
+}
+
+/// What every job of `ingest` starts from: the finalized head at the start, the store, the spec
+/// table, and the chain each job's reads go through under its own worker name.
+struct JobStarter<S: BlockSource> {
+    head: BlockNumber,
+    store: Store,
+    table: Arc<RwLock<VersionTable>>,
+    tracker: Arc<Chain<S>>,
+    chain: Chain<S>,
+    heads: watch::Receiver<Option<Head>>,
+    modes: JobModes,
+    channel_capacity: NonZeroUsize,
+    retry: RetryPolicy,
+}
+
+impl<S: BlockSource> JobStarter<S> {
+    /// Opens `job`'s checkpoint, which starts no lower than `spec_floor` on the job's first run,
+    /// learns the specs of the job's first range, and spawns its stages on `supervisor`.
+    async fn start<J: Job>(
+        &self,
+        supervisor: &mut Supervisor,
+        job: J,
+        spec_floor: Option<BlockNumber>,
+    ) -> anyhow::Result<()> {
+        let from = open_checkpoint(&self.store, &job, self.head, spec_floor).await?;
+        if let Some(range) = next_range(&from, job.history(), job.schedule(), self.head) {
+            learn_specs(&self.tracker, &self.store, &self.table, range).await?;
+        }
+        let deps = RunnerDeps {
+            chain: Arc::new(self.chain.for_worker(J::NAME)),
+            store: self.store.clone(),
+            head: self.heads.clone(),
+        };
+        let plan = ReadPlan { from, until: None };
+        supervisor.spawn_job(
+            job,
+            deps,
+            plan,
+            self.modes,
+            self.channel_capacity,
+            self.retry.clone(),
+        );
+
+        Ok(())
+    }
 }
 
 async fn serve(config: config::Serve) -> anyhow::Result<()> {
@@ -357,8 +401,8 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
             specs::run(&chain, from).await?
         }
         Cmd::Chain {
-            cmd: ChainCmd::Validators { block },
-        } => validators::run(&config::load::<config::Node>()?.chain, block).await?,
+            cmd: ChainCmd::Validators { block, stake },
+        } => validators::run(&config::load::<config::Node>()?.chain, block, stake).await?,
         Cmd::Fixture {
             cmd: FixtureCmd::Record { block, case, read },
         } => fixture::record(&config::load::<config::Node>()?.chain, block, &case, read).await?,

@@ -1,0 +1,249 @@
+#![allow(clippy::unwrap_used)]
+//! The `validator` and `validator_subnet` replace against a real database.
+
+mod support;
+
+use bt_domain::{
+    BlockHash, BlockNumber, BlockRef, BlockState, Coldkey, Hotkey, NetUid, SpecAt, SpecVersion,
+    Timestamp, ValidatorRow, ValidatorSnapshot, ValidatorSubnetRow, Validators,
+};
+use bt_store::{Store, StoreError, replace_validators};
+use chrono::DateTime;
+use sqlx::{Connection, PgConnection};
+
+fn validators(block: u32, rows: Vec<ValidatorRow>, subnets: Vec<ValidatorSubnetRow>) -> Validators {
+    Validators {
+        state: BlockState {
+            at: BlockRef {
+                number: BlockNumber::new(block),
+                hash: BlockHash([7; 32]),
+                spec: SpecAt {
+                    executed_by: SpecVersion::new(490),
+                    state: SpecVersion::new(490),
+                },
+            },
+            ts: Timestamp(DateTime::from_timestamp(1_762_000_000, 0).unwrap()),
+        },
+        snapshot: ValidatorSnapshot { rows, subnets },
+    }
+}
+
+fn row(hotkey: u8, n: u32) -> ValidatorRow {
+    ValidatorRow {
+        hotkey: Hotkey::new([hotkey; 32]),
+        owner: Some(Coldkey::new([hotkey + 100; 32])),
+        name: Some(format!("validator {hotkey}")),
+        take: u16::try_from(n + 1).unwrap(),
+        global_weighted_stake: u128::from(n + 2),
+        global_nominators: n + 3,
+        active_subnets: n + 4,
+    }
+}
+
+fn subnet(hotkey: u8, netuid: u16, alpha_stake: u64) -> ValidatorSubnetRow {
+    ValidatorSubnetRow {
+        hotkey: Hotkey::new([hotkey; 32]),
+        netuid: NetUid::new(netuid),
+        alpha_stake,
+    }
+}
+
+fn edges() -> Validators {
+    let rows = vec![
+        ValidatorRow {
+            hotkey: Hotkey::new([1; 32]),
+            owner: Some(Coldkey::new([2; 32])),
+            name: Some("Ωmega ✓ 検証者".to_owned()),
+            take: u16::MAX,
+            global_weighted_stake: u128::MAX,
+            global_nominators: u32::try_from(i32::MAX).unwrap(),
+            active_subnets: 65_536,
+        },
+        ValidatorRow {
+            hotkey: Hotkey::new([3; 32]),
+            owner: None,
+            name: None,
+            take: 0,
+            global_weighted_stake: 0,
+            global_nominators: 0,
+            active_subnets: 1,
+        },
+        ValidatorRow {
+            hotkey: Hotkey::new([4; 32]),
+            owner: Some(Coldkey::new([5; 32])),
+            name: None,
+            take: 11_796,
+            global_weighted_stake: u128::from(u64::MAX) + 1,
+            global_nominators: 7,
+            active_subnets: 8,
+        },
+    ];
+    let subnets = vec![
+        subnet(1, 0, u64::try_from(i64::MAX).unwrap()),
+        subnet(1, 65_535, 9),
+        subnet(3, 12, 0),
+        subnet(4, 64, 10),
+    ];
+    validators(4_294_967, rows, subnets)
+}
+
+async fn replace(store: &Store, v: &Validators) -> Result<(), StoreError> {
+    let mut tx = store.begin().await?;
+    replace_validators(&mut tx, v).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn stored(store: &Store) -> (Vec<BlockNumber>, ValidatorSnapshot) {
+    let (mut blocks, rows): (Vec<_>, Vec<_>) =
+        store.validators().await.unwrap().into_iter().unzip();
+    let (subnet_blocks, subnets): (Vec<_>, Vec<_>) =
+        store.validator_subnets().await.unwrap().into_iter().unzip();
+    blocks.extend(subnet_blocks);
+    blocks.dedup();
+    (blocks, ValidatorSnapshot { rows, subnets })
+}
+
+#[tokio::test]
+async fn a_snapshot_reads_back_column_for_column() {
+    let (store, _) = support::migrated().await;
+    let v = edges();
+
+    replace(&store, &v).await.unwrap();
+
+    assert_eq!(
+        stored(&store).await,
+        (vec![BlockNumber::new(4_294_967)], v.snapshot)
+    );
+}
+
+#[tokio::test]
+async fn a_replace_leaves_only_the_new_snapshot() {
+    let (store, _) = support::migrated().await;
+    let old = validators(
+        9_490_000,
+        vec![row(1, 10), row(2, 20)],
+        vec![subnet(1, 1, 100), subnet(2, 1, 200), subnet(2, 2, 201)],
+    );
+    let new = validators(
+        9_490_100,
+        vec![row(2, 30), row(3, 40)],
+        vec![subnet(2, 1, 300), subnet(3, 5, 400)],
+    );
+    replace(&store, &old).await.unwrap();
+
+    replace(&store, &new).await.unwrap();
+
+    assert_eq!(
+        stored(&store).await,
+        (vec![BlockNumber::new(9_490_100)], new.snapshot)
+    );
+}
+
+#[tokio::test]
+async fn a_failed_replace_leaves_the_old_snapshot() {
+    let (store, _) = support::migrated().await;
+    let old = validators(9_490_000, vec![row(1, 10)], vec![subnet(1, 1, 100)]);
+    let duplicate_subnet = validators(
+        9_490_100,
+        vec![row(2, 20)],
+        vec![subnet(2, 1, 200), subnet(2, 1, 201)],
+    );
+    replace(&store, &old).await.unwrap();
+
+    let err = replace(&store, &duplicate_subnet).await.unwrap_err();
+
+    assert!(matches!(err, StoreError::Db(_)), "{err:?}");
+    assert_eq!(
+        stored(&store).await,
+        (vec![BlockNumber::new(9_490_000)], old.snapshot)
+    );
+}
+
+#[tokio::test]
+async fn an_empty_snapshot_empties_both_tables() {
+    let (store, _) = support::migrated().await;
+    replace(&store, &edges()).await.unwrap();
+
+    replace(&store, &validators(9_490_100, vec![], vec![]))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        stored(&store).await,
+        (
+            vec![],
+            ValidatorSnapshot {
+                rows: vec![],
+                subnets: vec![]
+            }
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_value_beyond_its_column_is_an_overflow_that_names_the_column() {
+    type Setter = fn(&mut Validators) -> i128;
+    let cases: [(&str, Setter); 3] = [
+        ("validator_subnet.alpha_stake", |v| {
+            v.snapshot.subnets[1].alpha_stake = u64::MAX;
+            i128::from(u64::MAX)
+        }),
+        ("validator.global_nominators", |v| {
+            v.snapshot.rows[1].global_nominators = u32::MAX;
+            i128::from(u32::MAX)
+        }),
+        ("validator.active_subnets", |v| {
+            v.snapshot.rows[2].active_subnets = u32::try_from(i32::MAX).unwrap() + 1;
+            i128::from(i32::MAX) + 1
+        }),
+    ];
+    let (store, _) = support::migrated().await;
+    let old = validators(9_490_000, vec![row(9, 1)], vec![subnet(9, 1, 1)]);
+    replace(&store, &old).await.unwrap();
+
+    for (column, set) in cases {
+        let mut bad = edges();
+        let too_big = set(&mut bad);
+
+        let err = replace(&store, &bad).await.unwrap_err();
+
+        assert!(
+            matches!(err, StoreError::Overflow { column: c, value } if c == column && value == too_big),
+            "{column}: {err:?}"
+        );
+        assert_eq!(
+            stored(&store).await,
+            (vec![BlockNumber::new(9_490_000)], old.snapshot.clone()),
+            "{column}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_stored_stake_beyond_u128_is_an_overflow_on_the_way_out() {
+    let (store, url) = support::migrated().await;
+    let mut conn = PgConnection::connect(&url).await.unwrap();
+    sqlx::query(
+        "INSERT INTO validator (hotkey, take, global_weighted_stake, global_nominators, \
+             active_subnets, snapshot_block) \
+         VALUES ($1, 0, 10::numeric ^ 39 - 1, 0, 0, 9490000)",
+    )
+    .bind(vec![1_u8; 32])
+    .execute(&mut conn)
+    .await
+    .unwrap();
+
+    let err = store.validators().await.unwrap_err();
+
+    assert!(
+        matches!(
+            err,
+            StoreError::Overflow {
+                column: "validator.global_weighted_stake",
+                value: i128::MAX
+            }
+        ),
+        "{err:?}"
+    );
+}

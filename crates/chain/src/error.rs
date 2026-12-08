@@ -1,6 +1,6 @@
 //! Errors from the node and from decoding chain data.
 
-use bt_domain::{BlockNumber, BlockRef, Disposition, HasDisposition, SpecVersion};
+use bt_domain::{BlockNumber, BlockRef, Disposition, HasDisposition, MathError, SpecVersion};
 use std::time::Duration;
 
 use crate::Decodes;
@@ -33,6 +33,10 @@ pub enum ChainError {
     /// A value did not decode with the metadata picked for it.
     #[error(transparent)]
     Decode(#[from] DecodeError),
+    /// A figure computed from decoded values, such as a validator's weighted stake, does not fit
+    /// its integer type.
+    #[error(transparent)]
+    Math(#[from] MathError),
     /// Any node error that `classify` does not recognize.
     #[error("unclassified node error")]
     Unknown(#[source] Box<subxt::Error>),
@@ -60,7 +64,7 @@ impl HasDisposition for ChainError {
                 kind: DecodeKind::Event,
                 ..
             }) => Disposition::StopProcess,
-            Self::MetadataMissing(_) | Self::Unknown(_) => Disposition::StopProcess,
+            Self::MetadataMissing(_) | Self::Math(_) | Self::Unknown(_) => Disposition::StopProcess,
         }
     }
 }
@@ -123,4 +127,19 @@ pub enum DecodeKind {
     State,
     /// An event.
     Event,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_figure_that_overflows_stops_the_process() {
+        let err = ChainError::from(MathError::Overflow {
+            what: "global_weighted_stake",
+        });
+
+        assert_eq!(err.disposition(), Disposition::StopProcess);
+        assert_eq!(err.to_string(), "global_weighted_stake overflowed");
+    }
 }

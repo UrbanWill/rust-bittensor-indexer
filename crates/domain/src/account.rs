@@ -10,8 +10,8 @@ use crate::block::write_hex;
 pub struct Hotkey([u8; 32]);
 
 impl Hotkey {
-    #[cfg(test)]
-    pub(crate) const fn new(bytes: [u8; 32]) -> Self {
+    /// The account with the public key `bytes`.
+    pub const fn new(bytes: [u8; 32]) -> Self {
         Self(bytes)
     }
 
@@ -32,8 +32,8 @@ impl fmt::Debug for Hotkey {
 pub struct Coldkey([u8; 32]);
 
 impl Coldkey {
-    #[cfg(test)]
-    pub(crate) const fn new(bytes: [u8; 32]) -> Self {
+    /// The account with the public key `bytes`.
+    pub const fn new(bytes: [u8; 32]) -> Self {
         Self(bytes)
     }
 
