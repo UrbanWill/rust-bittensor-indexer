@@ -1,0 +1,212 @@
+//! Sets up the process's logs, spans, and metrics. Only the binary calls `init`. Library crates
+//! write through the `tracing` and `metrics` macros and install nothing.
+
+use metrics_exporter_prometheus::{BuildError, PrometheusBuilder};
+use opentelemetry::trace::TracerProvider as _;
+use opentelemetry_otlp::{ExporterBuildError, SpanExporter, WithExportConfig};
+use opentelemetry_sdk::Resource;
+use opentelemetry_sdk::trace::SdkTracerProvider;
+use std::env;
+use std::error::Error;
+use std::net::{Ipv4Addr, SocketAddr};
+use tracing_subscriber::filter::{LevelFilter, Targets};
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+use tracing_subscriber::{EnvFilter, Layer, fmt};
+
+/// The filter when `RUST_LOG` is not set: `debug` for the workspace's crates, whose targets all
+/// start with `bt_`, and `info` for the rest.
+const DEFAULT_FILTER: &str = "info,bt_=debug";
+
+/// The log targets of the libraries that connect to the node. At `debug` the first two write the
+/// node URL, which carries the node's key, and `rustls` writes the node's host.
+const NODE_CLIENT_TARGETS: [&str; 3] = [
+    "subxt-reconnecting-rpc-client",
+    "jsonrpsee-client",
+    "rustls",
+];
+
+const SERVICE: &str = "bt-indexer";
+
+/// How log lines are written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LogFormat {
+    /// Readable, colored lines, for development.
+    Pretty,
+    /// One JSON object per line with one key per field, for production.
+    #[default]
+    Json,
+}
+
+/// The `telemetry.*` settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TelemetryConfig {
+    /// How log lines are written, `telemetry.log_format`.
+    pub log_format: LogFormat,
+    /// The OpenTelemetry collector that receives spans over OTLP/gRPC, `telemetry.otlp_endpoint`.
+    /// With none, spans appear only in the logs.
+    pub otlp_endpoint: Option<String>,
+    /// Where `/metrics` is served, `telemetry.metrics_addr`.
+    pub metrics_addr: SocketAddr,
+}
+
+impl Default for TelemetryConfig {
+    /// JSON lines, no span export, and metrics on `0.0.0.0:9100`.
+    fn default() -> Self {
+        TelemetryConfig {
+            log_format: LogFormat::Json,
+            otlp_endpoint: None,
+            metrics_addr: SocketAddr::from((Ipv4Addr::UNSPECIFIED, 9100)),
+        }
+    }
+}
+
+/// Why `init` failed.
+#[derive(Debug, thiserror::Error)]
+pub enum TelemetryError {
+    /// The log filter or the subscriber could not be set up, such as for a `RUST_LOG` that does
+    /// not parse, or a subscriber that is already installed.
+    #[error("cannot set up the logs")]
+    Subscriber(#[source] Box<dyn Error + Send + Sync>),
+    /// The metrics exporter could not listen on its address, such as one another process holds.
+    #[error("cannot serve metrics on {addr}")]
+    Exporter {
+        /// The address it tried.
+        addr: SocketAddr,
+        /// Why it failed.
+        #[source]
+        source: BuildError,
+    },
+    /// The OTLP span exporter could not be built.
+    #[error("cannot set up the OTLP span export")]
+    Otlp(#[source] ExporterBuildError),
+}
+
+/// Keeps the span export running. Dropping it sends the spans still buffered and stops the
+/// export, so the binary holds it until it exits.
+#[must_use = "dropping the guard stops the span export"]
+pub struct Guard {
+    provider: Option<SdkTracerProvider>,
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        if let Some(provider) = self.provider.take()
+            && let Err(err) = provider.shutdown()
+        {
+            tracing::warn!(%err, "the span export did not flush");
+        }
+    }
+}
+
+/// Serves the metrics on `config.metrics_addr`, and installs the subscriber that writes logs in
+/// `config.log_format`, filtered by `RUST_LOG`, and sends spans to `config.otlp_endpoint` when it
+/// is set. No `RUST_LOG` turns on the `debug` lines of the libraries that connect to the node,
+/// because they carry the node URL or its host. Call it once, at the start of a subcommand that runs, from within the Tokio runtime.
+///
+/// The metrics listener is bound first, so a taken port fails before anything is installed.
+pub fn init(config: &TelemetryConfig) -> Result<Guard, TelemetryError> {
+    PrometheusBuilder::new()
+        .with_http_listener(config.metrics_addr)
+        .install()
+        .map_err(|source| TelemetryError::Exporter {
+            addr: config.metrics_addr,
+            source,
+        })?;
+
+    let filter = match env::var("RUST_LOG") {
+        Ok(directives) => EnvFilter::try_new(directives)
+            .map_err(|err| TelemetryError::Subscriber(Box::new(err)))?,
+        Err(_) => EnvFilter::new(DEFAULT_FILTER),
+    };
+    let provider = config
+        .otlp_endpoint
+        .as_deref()
+        .map(tracer_provider)
+        .transpose()?;
+    let spans = provider
+        .as_ref()
+        .map(|provider| tracing_opentelemetry::layer().with_tracer(provider.tracer(SERVICE)));
+    let lines = match config.log_format {
+        LogFormat::Pretty => fmt::layer().boxed(),
+        LogFormat::Json => fmt::layer().json().flatten_event(true).boxed(),
+    };
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(node_client_cap())
+        .with(spans)
+        .with(lines)
+        .try_init()
+        .map_err(|err| TelemetryError::Subscriber(Box::new(err)))?;
+
+    Ok(Guard { provider })
+}
+
+/// Holds `NODE_CLIENT_TARGETS` at `info` and lets every other line through. It is a filter of its
+/// own, beside the one from `RUST_LOG`, because a line is written only when both allow it, and
+/// so no directive in `RUST_LOG` can turn those lines back on.
+fn node_client_cap() -> Targets {
+    NODE_CLIENT_TARGETS.into_iter().fold(
+        Targets::new().with_default(LevelFilter::TRACE),
+        |cap, target| cap.with_target(target, LevelFilter::INFO),
+    )
+}
+
+fn tracer_provider(endpoint: &str) -> Result<SdkTracerProvider, TelemetryError> {
+    let exporter = SpanExporter::builder()
+        .with_tonic()
+        .with_endpoint(endpoint)
+        .build()
+        .map_err(TelemetryError::Otlp)?;
+
+    Ok(SdkTracerProvider::builder()
+        .with_batch_exporter(exporter)
+        .with_resource(Resource::builder().with_service_name(SERVICE).build())
+        .build())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use tracing::{Event, Level, Subscriber};
+    use tracing_subscriber::layer::Context;
+
+    #[derive(Clone, Default)]
+    struct Written(Arc<Mutex<Vec<(String, Level)>>>);
+
+    impl<S: Subscriber> Layer<S> for Written {
+        fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+            let meta = event.metadata();
+            let mut written = self.0.lock().unwrap();
+            written.push((meta.target().to_owned(), *meta.level()));
+        }
+    }
+
+    #[test]
+    fn rust_log_cannot_turn_on_the_lines_that_carry_the_node_url() {
+        let written = Written::default();
+        let rust_log = "trace,jsonrpsee-client=trace,jsonrpsee-client[{message}]=debug";
+        let subscriber = tracing_subscriber::registry()
+            .with(EnvFilter::try_new(rust_log).unwrap())
+            .with(node_client_cap())
+            .with(written.clone());
+
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::debug!(target: "subxt-reconnecting-rpc-client", "Connection to wss://node/key was closed");
+            tracing::debug!(target: "jsonrpsee-client", "Connecting to target: wss://node/key");
+            tracing::debug!(target: "rustls::client::hs", "No cached session for node");
+            tracing::warn!(target: "jsonrpsee-client", "set nodelay failed");
+            tracing::trace!(target: "bt_chain", "a line of ours");
+        });
+
+        let written = written.0.lock().unwrap();
+        assert_eq!(
+            *written,
+            [
+                ("jsonrpsee-client".to_owned(), Level::WARN),
+                ("bt_chain".to_owned(), Level::TRACE)
+            ]
+        );
+    }
+}

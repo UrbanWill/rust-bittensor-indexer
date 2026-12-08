@@ -1,6 +1,6 @@
 //! Where each job is.
 
-use crate::{BlockNumber, Schedule, Timestamp, newest_scheduled};
+use crate::{BlockNumber, Schedule, Timestamp, newest_scheduled, schedule_of};
 use std::fmt;
 use std::str::FromStr;
 use std::time::Duration;
@@ -27,6 +27,13 @@ impl Mode {
 impl fmt::Display for Mode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+impl serde::Serialize for Mode {
+    /// Writes the column name, `"backfill"` or `"live"`.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
     }
 }
 
@@ -116,6 +123,12 @@ pub fn progress(cp: &Checkpoint, schedule: Schedule, head: BlockNumber) -> Progr
         percent_done: percent_done(cp, newest),
         eta,
     }
+}
+
+/// Where the job behind `cp` stands, measured with the schedule that `schedule_of` gives its
+/// worker. `None` for a worker the table lacks.
+pub fn progress_of(cp: &Checkpoint, head: BlockNumber) -> Option<Progress> {
+    schedule_of(&cp.worker).map(|schedule| progress(cp, schedule, head))
 }
 
 fn percent_done(cp: &Checkpoint, newest: BlockNumber) -> f64 {
@@ -237,6 +250,21 @@ mod tests {
         let p = at(Schedule::EveryBlock, &cp, 9_491_300);
 
         assert_eq!((p.lag, p.percent_done), (0, 100.0));
+    }
+
+    #[test]
+    fn progress_of_measures_with_the_schedule_of_the_worker_and_skips_an_unknown_one() {
+        let mut row = cp(Mode::Backfill, 9_260_462, 9_450_000, 21.9);
+        let head = BlockNumber::new(9_491_345);
+
+        row.worker = "prices".to_owned();
+        assert_eq!(
+            progress_of(&row, head),
+            Some(progress(&row, Schedule::EveryBlock, head))
+        );
+
+        row.worker = "newer-job".to_owned();
+        assert_eq!(progress_of(&row, head), None);
     }
 
     #[test]

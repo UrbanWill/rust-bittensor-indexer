@@ -8,13 +8,19 @@ publish.workspace = true
 bt-chain.workspace = true
 bt-domain.workspace = true
 bt-store.workspace = true
+futures.workspace = true
+metrics.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 chrono.workspace = true
+metrics-util.workspace = true
 testcontainers-modules.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

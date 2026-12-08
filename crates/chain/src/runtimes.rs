@@ -1,8 +1,8 @@
 //! Fetches and caches runtime metadata per spec.
 
 use crate::RuntimeCall;
-use crate::{BlockSource, Chain, ChainError, DecodeError};
-use bt_domain::{BlockRef, SpecVersion};
+use crate::{BlockSource, Chain, ChainError, DecodeError, DecodeKind};
+use bt_domain::{BlockRef, NewRuntime, SpecVersion};
 use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, RwLock};
 use subxt::ArcMetadata;
@@ -26,12 +26,32 @@ pub struct Runtimes {
 }
 
 impl Runtimes {
-    fn get(&self, spec: SpecVersion) -> Option<ArcMetadata> {
+    /// Decodes the metadata of each stored runtime, as `Store::runtimes` returns them.
+    pub fn load(rows: Vec<NewRuntime>) -> Result<Runtimes, ChainError> {
+        let metadata = rows
+            .into_iter()
+            .map(|rt| {
+                let md = decode_metadata(&rt.metadata).map_err(|e| DecodeError {
+                    kind: DecodeKind::State,
+                    block: rt.first_block,
+                    spec: rt.spec,
+                    item: "runtime_version.metadata",
+                    reason: Box::new(e),
+                })?;
+                Ok((rt.spec, md.arc()))
+            })
+            .collect::<Result<_, ChainError>>()?;
+        Ok(Runtimes {
+            metadata: Arc::new(RwLock::new(metadata)),
+        })
+    }
+
+    pub(crate) fn get(&self, spec: SpecVersion) -> Option<ArcMetadata> {
         let cache = self.metadata.read().unwrap_or_else(PoisonError::into_inner);
         cache.get(&spec).cloned()
     }
 
-    fn insert(&self, spec: SpecVersion, md: ArcMetadata) {
+    pub(crate) fn insert(&self, spec: SpecVersion, md: ArcMetadata) {
         let mut cache = self
             .metadata
             .write()
@@ -83,12 +103,20 @@ impl<S: BlockSource> Chain<S> {
             Decodes::RuntimeApi => at,
         };
 
-        let bytes = self.metadata_bytes(fetch_at).await?;
-        let md = decode_metadata(&bytes)
-            .map_err(|e| DecodeError::state(fetch_at, Decodes::RuntimeApi, METADATA_AT_VERSION, e))?
-            .arc();
+        let (_, md) = self.fetch_metadata(fetch_at).await?;
         self.runtimes.insert(spec, md.clone());
         Ok((spec, md))
+    }
+
+    pub(crate) async fn fetch_metadata(
+        &self,
+        at: BlockRef,
+    ) -> Result<(Vec<u8>, ArcMetadata), ChainError> {
+        let bytes = self.metadata_bytes(at).await?;
+        let md = decode_metadata(&bytes)
+            .map_err(|e| DecodeError::state(at, Decodes::RuntimeApi, METADATA_AT_VERSION, e))?
+            .arc();
+        Ok((bytes, md))
     }
 
     /// Fetches the highest stable metadata version of the runtime in `at`'s state, through
@@ -127,9 +155,10 @@ impl<S: BlockSource> Chain<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{StoragePage, StorageQuery};
+    use crate::{RpcLimits, StoragePage, StorageQuery};
     use bt_domain::{BlockHash, BlockNumber, SpecAt};
     use std::sync::Mutex;
+    use tokio_util::sync::CancellationToken;
 
     struct Versions {
         versions: Vec<u32>,
@@ -170,10 +199,11 @@ mod tests {
     }
 
     async fn asked_version(versions: &[u32]) -> Vec<u8> {
-        let chain = Chain::new(Versions {
+        let source = Versions {
             versions: versions.to_vec(),
             asked: Mutex::default(),
-        });
+        };
+        let chain = Chain::new(source, RpcLimits::default(), CancellationToken::new());
         let spec = SpecVersion::new(290);
         let at = BlockRef {
             number: BlockNumber::new(5_947_549),

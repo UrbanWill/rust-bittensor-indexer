@@ -10,3 +10,9 @@ pub enum Disposition {
     /// Stop the whole process.
     StopProcess,
 }
+
+/// An error that says what the runner does after it.
+pub trait HasDisposition {
+    /// What the runner does after this error.
+    fn disposition(&self) -> Disposition;
+}

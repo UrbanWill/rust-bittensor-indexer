@@ -1,7 +1,8 @@
 //! `fixture record`: run one `Chain` read against a live node and save what it fetched.
 
+use crate::node;
 use anyhow::Context;
-use bt_chain::{Chain, Decodes, Recorder, SubxtSource};
+use bt_chain::{Decodes, Recorder};
 use bt_domain::BlockNumber;
 use clap::ValueEnum;
 use std::path::Path;
@@ -31,7 +32,7 @@ pub enum Read {
 /// Records `read` at `block` into `fixtures/state/<case>.json`, and the metadata of both of the
 /// block's specs into `fixtures/metadata/<spec>.scale` where that file is missing.
 pub async fn record(url: &str, block: BlockNumber, case: &str, read: Read) -> anyhow::Result<()> {
-    let chain = Chain::new(Recorder::new(SubxtSource::connect(url).await?, block));
+    let chain = node::chain_over(url, |node| Recorder::new(node, block)).await?;
     let at = chain.block_ref(block).await?;
     chain.metadata(at, Decodes::Storage).await?;
     chain.metadata(at, Decodes::RuntimeApi).await?;
