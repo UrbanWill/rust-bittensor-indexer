@@ -1,0 +1,49 @@
+# The defaults of every key, which the binary embeds. A file named by BT_CONFIG and BT_ variables
+# override them. A test fails when a value here differs from the default compiled into the code.
+#
+# BT_CHAIN__URLS (chain.urls) and BT_DATABASE__URL (database.url) have no default. They carry
+# secrets, so set them only in the environment.
+
+# Time to wait for tasks to finish when the process stops.
+shutdown_timeout = "30s"
+
+[chain]
+# Node calls started per second across all jobs.
+rpc_max_per_second = 120
+# Node calls in flight across all jobs.
+rpc_max_in_flight = 16
+# Time limit for one node call, not counting the wait for a permit and a token.
+rpc_timeout = "90s"
+# Attempts before a node call fails.
+rpc_max_retries = 8
+
+[ingest]
+# Connections in the ingest pool.
+db_max_connections = 10
+# Time to wait for an ingest connection.
+acquire_timeout = "5s"
+# statement_timeout on each ingest connection.
+statement_timeout = "60s"
+# Blocks in the channel from a job's reads to its writer.
+channel_capacity = 256
+
+[ingest.backfill]
+# Blocks a job reads at once.
+concurrency = 8
+
+[api]
+# Address where `serve` binds the API.
+listen_addr = "0.0.0.0:8080"
+# Connections in the API pool.
+db_max_connections = 20
+# Compat requests running at once before the next one is shed with 503.
+max_concurrent_requests = 64
+# Lag in blocks, against the schedule, above which /readyz reports a job behind.
+max_lag_blocks = 50
+
+[telemetry]
+# "json" in production, "pretty" in development.
+log_format = "json"
+# The address of /metrics. `serve` defaults to 0.0.0.0:9101 instead.
+metrics_addr = "0.0.0.0:9100"
+# otlp_endpoint has no default. Unset, spans appear only in the logs.

@@ -1,5 +1,6 @@
 //! `chain validators`: read the validator snapshot inputs at one block and count what they cost.
 
+use crate::config::ChainConfig;
 use crate::node;
 use bt_chain::{BlockSource, ChainError, Decodes, RuntimeCall, StoragePage, StorageQuery};
 use bt_domain::{BlockNumber, BlockRef, SpecVersion};
@@ -12,8 +13,8 @@ use std::time::Instant;
 /// `pages` counts the key pages (`state_getKeysPaged`). `calls` counts those plus the value
 /// queries (`state_queryStorageAt`), which is every node request the read makes. The block
 /// lookup and the metadata fetch run before the count and the clock start, so neither is in them.
-pub async fn run(url: &str, block: BlockNumber) -> anyhow::Result<()> {
-    let chain = node::chain_over(url, Counted::new).await?;
+pub async fn run(config: &ChainConfig, block: BlockNumber) -> anyhow::Result<()> {
+    let chain = node::chain_over(config, Counted::new).await?;
     let at = chain.block_ref(block).await?;
     chain.metadata(at, Decodes::Storage).await?;
 

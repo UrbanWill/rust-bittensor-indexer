@@ -2,7 +2,7 @@
 //! timeout, and the retry policy that one process shares.
 
 use crate::RetryPolicy;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::{AcquireError, Semaphore, SemaphorePermit};
@@ -99,18 +99,42 @@ impl RpcLimits {
     }
 }
 
+impl RpcLimits {
+    /// Limits of `per_second` calls started each second, `in_flight` calls at once, `timeout`
+    /// for one call, and `retry`.
+    pub fn new(
+        per_second: NonZeroU32,
+        in_flight: NonZeroUsize,
+        timeout: Duration,
+        retry: RetryPolicy,
+    ) -> RpcLimits {
+        RpcLimits {
+            rate: Arc::new(TokenBucket::new(per_second)),
+            permits: Arc::new(Semaphore::new(in_flight.get())),
+            timeout,
+            retry,
+        }
+    }
+}
+
+/// The default of `chain.rpc_max_per_second`.
+pub const DEFAULT_PER_SECOND: NonZeroU32 = NonZeroU32::new(120).unwrap();
+
+/// The default of `chain.rpc_max_in_flight`.
+pub const DEFAULT_IN_FLIGHT: NonZeroUsize = NonZeroUsize::new(16).unwrap();
+
+/// The default of `chain.rpc_timeout`.
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(90);
+
 impl Default for RpcLimits {
     /// 120 calls a second, 16 calls in flight, 90 s for a call, and the default retry policy.
     fn default() -> Self {
-        const PER_SECOND: NonZeroU32 = NonZeroU32::new(120).unwrap();
-        const IN_FLIGHT: usize = 16;
-
-        RpcLimits {
-            rate: Arc::new(TokenBucket::new(PER_SECOND)),
-            permits: Arc::new(Semaphore::new(IN_FLIGHT)),
-            timeout: Duration::from_secs(90),
-            retry: RetryPolicy::default(),
-        }
+        RpcLimits::new(
+            DEFAULT_PER_SECOND,
+            DEFAULT_IN_FLIGHT,
+            DEFAULT_TIMEOUT,
+            RetryPolicy::default(),
+        )
     }
 }
 
