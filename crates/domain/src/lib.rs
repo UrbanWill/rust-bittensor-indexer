@@ -36,7 +36,7 @@ pub use progress::{Checkpoint, Mode, Progress, UnknownMode, progress, progress_o
 pub use rows::{Baskets, BlockState, Epochs, Identities, Prices, Validators};
 pub use runtime::NewRuntime;
 pub use schedule::{
-    History, PRICES, Schedule, VALIDATORS, newest_scheduled, schedule_of, schedules,
+    EPOCHS, History, PRICES, Schedule, VALIDATORS, newest_scheduled, schedule_of, schedules,
 };
 pub use text::chain_text;
 pub use time::Timestamp;

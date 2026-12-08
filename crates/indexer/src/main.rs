@@ -13,8 +13,8 @@ use bt_api::AppState;
 use bt_chain::{BlockSource, Chain, Decodes, Item, RetryPolicy, VersionTable, declares};
 use bt_domain::{BlockNumber, BlockRef, Head, next_range};
 use bt_ingest::{
-    Job, JobModes, ReadPlan, RunnerDeps, Supervisor, ValidatorsJob, learn_specs, load_specs,
-    open_checkpoint,
+    EpochsJob, Job, JobModes, ReadPlan, RunnerDeps, Supervisor, ValidatorsJob, learn_specs,
+    load_specs, open_checkpoint,
 };
 use bt_store::{PoolSettings, Store};
 use clap::{Parser, Subcommand};
@@ -196,6 +196,7 @@ async fn start_ingest(
     jobs.start(&mut supervisor, config.jobs.prices(), None)
         .await?;
     jobs.start(&mut supervisor, ValidatorsJob, None).await?;
+    jobs.start(&mut supervisor, EpochsJob, None).await?;
     supervisor.spawn_head(tracker, store, table, tx);
 
     Ok(supervisor)
