@@ -11,8 +11,8 @@ use bt_api::ApiConfig;
 use bt_chain::{DEFAULT_IN_FLIGHT, DEFAULT_PER_SECOND, DEFAULT_TIMEOUT, RetryPolicy, RpcLimits};
 use bt_domain::History;
 use bt_ingest::{
-    BatchSettings, DEFAULT_CHANNEL_CAPACITY, DEFAULT_SHUTDOWN_TIMEOUT, Job, JobModes, ModeSettings,
-    PricesJob,
+    BasketsJob, BatchSettings, DEFAULT_CHANNEL_CAPACITY, DEFAULT_SHUTDOWN_TIMEOUT, Job, JobModes,
+    ModeSettings, PricesJob,
 };
 use bt_store::PoolSettings;
 use bt_telemetry::TelemetryConfig;
@@ -261,6 +261,21 @@ impl IngestConfig {
 #[serde(default)]
 pub struct JobsConfig {
     prices: PricesConfig,
+    baskets: BasketsConfig,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+struct BasketsConfig {
+    concurrency: NonZeroUsize,
+}
+
+impl Default for BasketsConfig {
+    fn default() -> Self {
+        BasketsConfig {
+            concurrency: BasketsJob::DEFAULT_CONCURRENCY,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -292,6 +307,11 @@ impl JobsConfig {
     /// The `prices` job, with its history.
     pub fn prices(&self) -> PricesJob {
         PricesJob::new(self.prices.history)
+    }
+
+    /// The most snapshots the `baskets` job reads at once, `jobs.baskets.concurrency`.
+    pub fn basket_reads(&self) -> NonZeroUsize {
+        self.baskets.concurrency
     }
 }
 
@@ -597,6 +617,23 @@ mod tests {
                 live_threshold: 7,
             };
             assert_eq!(modes(), set);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn config_baskets_concurrency_caps_the_snapshots_read_at_once() {
+        let vars = [("BT_DATABASE__URL", DATABASE), ("BT_CHAIN__URLS", NODE)];
+        let reads = || load::<Ingest>().map(|ingest| ingest.jobs.basket_reads().get());
+        with_env(&vars, |jail| {
+            assert_eq!(reads().unwrap(), 2);
+
+            jail.set_env("BT_JOBS__BASKETS__CONCURRENCY", "1");
+            assert_eq!(reads().unwrap(), 1);
+
+            jail.set_env("BT_JOBS__BASKETS__CONCURRENCY", "0");
+            let err = reads().unwrap_err().to_string();
+            assert!(err.contains("JOBS.BASKETS.CONCURRENCY"), "{err}");
             Ok(())
         });
     }

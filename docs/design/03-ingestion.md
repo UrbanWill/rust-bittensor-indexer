@@ -464,6 +464,7 @@ These settings control ingestion. [Quality](09-quality.md#configuration) describ
 | `ingest.live.batch_blocks` | 1 | Blocks per transaction in live mode |
 | `ingest.channel_capacity` | 256 | Blocks in the channel from a job's reads to its writer |
 | `jobs.prices.history` | `2d` | History window for `prices`. Release 2 sets `full` |
+| `jobs.baskets.concurrency` | 2 | Snapshots `baskets` reads at once, in either mode, when the mode's own concurrency is higher. One snapshot is one `get_all_validator_baskets` call. With 8 in flight each call took 84 to 90 s and reached `chain.rpc_timeout`, and every other job fell below 1 block a second. With 2 in flight a call took 13 to 17 s |
 | `reconcile.interval_blocks` | 7200 | Blocks between full reconciles (release 2) |
 | `reconcile.coldkeys_per_call` | 64 | Coldkeys per `get_stake_info_for_coldkeys` call (release 2) |
 | `reconcile.concurrency` | 4 | Reconcile calls in flight (release 2) |

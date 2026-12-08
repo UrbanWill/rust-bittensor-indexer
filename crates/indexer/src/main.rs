@@ -188,19 +188,22 @@ async fn start_ingest(
         tracker: Arc::clone(&tracker),
         chain,
         heads,
-        modes: config.ingest.modes(),
         channel_capacity: config.ingest.channel_capacity(),
         retry,
     };
 
+    let modes = config.ingest.modes();
+    let basket_modes = modes.capped(config.jobs.basket_reads());
     let mut supervisor = Supervisor::new(token.clone());
-    jobs.start(&mut supervisor, config.jobs.prices(), None)
+    jobs.start(&mut supervisor, config.jobs.prices(), modes, None)
         .await?;
-    jobs.start(&mut supervisor, ValidatorsJob, None).await?;
-    jobs.start(&mut supervisor, EpochsJob, None).await?;
-    jobs.start(&mut supervisor, BasketsJob, baskets_floor)
+    jobs.start(&mut supervisor, ValidatorsJob, modes, None)
         .await?;
-    jobs.start(&mut supervisor, IdentitiesJob, None).await?;
+    jobs.start(&mut supervisor, EpochsJob, modes, None).await?;
+    jobs.start(&mut supervisor, BasketsJob, basket_modes, baskets_floor)
+        .await?;
+    jobs.start(&mut supervisor, IdentitiesJob, modes, None)
+        .await?;
     supervisor.spawn_gap_check(store.clone(), GAP_CHECK_INTERVAL);
     supervisor.spawn_head(tracker, store, table, tx);
 
@@ -214,7 +217,6 @@ struct JobStarter<S: BlockSource> {
     tracker: Arc<Chain<S>>,
     chain: Chain<S>,
     heads: watch::Receiver<Option<Head>>,
-    modes: JobModes,
     channel_capacity: NonZeroUsize,
     retry: RetryPolicy,
 }
@@ -224,6 +226,7 @@ impl<S: BlockSource> JobStarter<S> {
         &self,
         supervisor: &mut Supervisor,
         job: J,
+        modes: JobModes,
         spec_floor: Option<BlockNumber>,
     ) -> anyhow::Result<()> {
         let from = open_checkpoint(&self.store, &job, self.head, spec_floor).await?;
@@ -240,7 +243,7 @@ impl<S: BlockSource> JobStarter<S> {
             job,
             deps,
             plan,
-            self.modes,
+            modes,
             self.channel_capacity,
             self.retry.clone(),
         );

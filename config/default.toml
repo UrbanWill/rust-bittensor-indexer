@@ -49,6 +49,11 @@ batch_blocks = 1
 # block from the first dTAO block. A later run never moves the start.
 history = "2d"
 
+[jobs.baskets]
+# Snapshots `baskets` reads at once, in either mode, when the mode's own concurrency is higher.
+# One snapshot is one heavy runtime call, and a node that runs many at once slows every call.
+concurrency = 2
+
 [api]
 # Address where `serve` binds the API.
 listen_addr = "0.0.0.0:8080"

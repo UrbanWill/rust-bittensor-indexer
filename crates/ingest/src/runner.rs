@@ -59,6 +59,13 @@ impl JobModes {
             Mode::Live => self.live,
         }
     }
+
+    /// These settings with at most `reads` blocks read at once in either mode.
+    pub fn capped(mut self, reads: NonZeroUsize) -> JobModes {
+        self.backfill.concurrency = self.backfill.concurrency.min(reads);
+        self.live.concurrency = self.live.concurrency.min(reads);
+        self
+    }
 }
 
 impl Default for JobModes {
@@ -133,4 +140,37 @@ pub async fn run_range<J: Job, S: BlockSource>(
         RetryPolicy::default(),
     );
     supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reads(modes: JobModes) -> (usize, usize) {
+        (
+            modes.backfill.concurrency.get(),
+            modes.live.concurrency.get(),
+        )
+    }
+
+    #[test]
+    fn a_cap_lowers_the_reads_at_once_of_each_mode_above_it() {
+        let modes = JobModes::default();
+        let cap = |n| modes.capped(NonZeroUsize::new(n).unwrap());
+
+        assert_eq!(reads(modes), (8, 4));
+        assert_eq!(reads(cap(2)), (2, 2));
+        assert_eq!(reads(cap(6)), (6, 4));
+        assert_eq!(reads(cap(16)), (8, 4));
+    }
+
+    #[test]
+    fn a_cap_changes_only_the_reads_at_once() {
+        let modes = JobModes::default();
+        let capped = modes.capped(NonZeroUsize::MIN);
+
+        assert_eq!(capped.backfill.batch, modes.backfill.batch);
+        assert_eq!(capped.live.batch, modes.live.batch);
+        assert_eq!(capped.live_threshold, modes.live_threshold);
+    }
 }

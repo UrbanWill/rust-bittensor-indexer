@@ -7,6 +7,7 @@ use bt_domain::{
 };
 use bt_store::{StoreError, insert_basket_snapshots};
 use sqlx::PgTransaction;
+use std::num::NonZeroUsize;
 use std::time::Duration;
 
 const WINDOW: Duration = Duration::from_secs(31 * 24 * 60 * 60);
@@ -18,6 +19,13 @@ const FIRST_BASKET_SPEC: SpecVersion = SpecVersion::new(441);
 /// last 31 days.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BasketsJob;
+
+impl BasketsJob {
+    /// The default of `jobs.baskets.concurrency`. One snapshot is one
+    /// `get_all_validator_baskets` call, and a node that runs many of them at once slows every
+    /// call it serves.
+    pub const DEFAULT_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(2).unwrap();
+}
 
 impl Job for BasketsJob {
     const NAME: &'static str = BASKETS.0;
