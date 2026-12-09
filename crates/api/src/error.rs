@@ -62,7 +62,7 @@ impl IntoResponse for ApiError {
             Self::Overloaded => StatusCode::SERVICE_UNAVAILABLE,
             Self::Timeout => StatusCode::GATEWAY_TIMEOUT,
             Self::Unavailable(source) => {
-                tracing::warn!(error = ?source, "a request failed: {self}");
+                tracing::error!(error = ?source, "a request failed: {self}");
                 StatusCode::SERVICE_UNAVAILABLE
             }
             Self::Internal(source) => {

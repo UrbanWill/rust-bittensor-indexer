@@ -157,8 +157,8 @@ impl Answer {
     }
 }
 
-/// The log events of the thread it is the default subscriber of, each as `name=value` fields
-/// with a space after each. An event's text is its `message` field.
+/// The log events of the thread it is the default subscriber of, each as its level and then its
+/// `name=value` fields, with a space after each. An event's text is its `message` field.
 #[derive(Clone, Default)]
 struct Events(Arc<Mutex<Vec<String>>>);
 
@@ -195,7 +195,7 @@ impl tracing::Subscriber for Events {
     fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
 
     fn event(&self, event: &tracing::Event<'_>) {
-        let mut fields = Fields(String::new());
+        let mut fields = Fields(format!("{} ", event.metadata().level()));
         event.record(&mut fields);
         self.0.lock().unwrap().push(fields.0);
     }
@@ -290,6 +290,7 @@ async fn a_panic_answers_500_frees_its_slot_and_only_the_log_holds_its_message()
     }
     let logged = events.with("a request failed: internal error");
     assert_eq!(logged.len(), 2, "{logged:?}");
+    assert!(logged[0].starts_with("ERROR "), "{logged:?}");
     assert!(
         logged[0].contains("handler panicked: the test handler panics"),
         "{logged:?}"
@@ -341,6 +342,7 @@ async fn a_query_cut_by_statement_timeout_answers_503_and_only_the_log_holds_its
     assert_eq!(answer.header("retry-after"), Some("1"));
     let logged = events.with("a request failed: database unavailable");
     assert_eq!(logged.len(), 1, "{logged:?}");
+    assert!(logged[0].starts_with("ERROR "), "{logged:?}");
     for cause in [
         r#"code: "57014""#,
         "canceling statement due to statement timeout",
