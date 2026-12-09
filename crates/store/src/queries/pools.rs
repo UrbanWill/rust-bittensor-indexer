@@ -50,7 +50,12 @@ impl Store {
     /// fall between them. The day-ago window ends at the tip's time, not at the clock.
     pub async fn pools_at_tip(&self) -> Result<Option<PoolsAtTip>, StoreError> {
         // `DISTINCT ON (netuid)` over the window reads and sorts every row of those two hours.
-        // The lateral subquery reads one row per subnet through the primary key.
+        // The `d` subquery reads one row per subnet through the primary key.
+        //
+        // `c` is a lateral subquery too, and its `ORDER BY` keeps the planner from flattening it
+        // into a join. A compressed chunk has no index on `ts`, so a join cannot probe it with
+        // the tip's time, and reads every row of every chunk instead. As a subquery, `c` skips
+        // the chunks that end before that time.
         let rows = sqlx::query!(
             r#"WITH tip AS (
                    SELECT ts, block_number FROM subnet_price ORDER BY ts DESC LIMIT 1
@@ -62,8 +67,14 @@ impl Store {
                    d.alpha_reserve AS "old_alpha_reserve?", d.alpha_out AS "old_alpha_out?",
                    d.lifetime_volume AS "old_lifetime_volume?"
                FROM tip
-               JOIN subnet_price c
-                   ON c.ts >= tip.ts - INTERVAL '1 minute' AND c.block_number = tip.block_number
+               CROSS JOIN LATERAL (
+                   SELECT s.netuid, s.price, s.tao_reserve, s.alpha_reserve, s.alpha_out,
+                       s.lifetime_volume
+                   FROM subnet_price s
+                   WHERE s.ts >= tip.ts - INTERVAL '1 minute'
+                       AND s.block_number = tip.block_number
+                   ORDER BY s.netuid
+               ) c
                LEFT JOIN LATERAL (
                    SELECT p.price, p.tao_reserve, p.alpha_reserve, p.alpha_out, p.lifetime_volume
                    FROM subnet_price p

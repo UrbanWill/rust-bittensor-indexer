@@ -116,6 +116,27 @@ async fn connect_sets_the_statement_timeout_on_every_connection() {
 }
 
 #[tokio::test]
+async fn the_api_pool_cuts_a_statement_at_5_s_and_the_ingest_pool_at_60_s() {
+    let url = support::empty().await;
+    let api = Store::connect(&url, PoolSettings::api(2)).await.unwrap();
+    let ingest = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
+    let mut first = api.begin().await.unwrap();
+    let mut second = api.begin().await.unwrap();
+    let mut writer = ingest.begin().await.unwrap();
+
+    let mut timeouts = Vec::new();
+    for tx in [&mut first, &mut second, &mut writer] {
+        let timeout: String = sqlx::query_scalar("SHOW statement_timeout")
+            .fetch_one(&mut **tx)
+            .await
+            .unwrap();
+        timeouts.push(timeout);
+    }
+
+    assert_eq!(timeouts, ["5s", "5s", "1min"]);
+}
+
+#[tokio::test]
 async fn check_version_passes_on_a_migrated_database() {
     let (store, _) = support::migrated().await;
 

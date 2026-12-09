@@ -137,11 +137,7 @@ async fn pools_answers_an_empty_array_for_an_empty_table() {
 #[tokio::test]
 async fn pools_reads_each_day_ago_row_through_the_primary_key() {
     let (_, url) = db::migrated().await;
-    let one_connection = PoolSettings {
-        max_connections: 1,
-        ..PoolSettings::ingest()
-    };
-    let store = Store::connect(&url, one_connection).await.unwrap();
+    let store = Store::connect(&url, one_connection()).await.unwrap();
     let mut tx = store.begin().await.unwrap();
     sqlx::query(
         "INSERT INTO subnet_price \
@@ -168,19 +164,7 @@ async fn pools_reads_each_day_ago_row_through_the_primary_key() {
     let (_, day_ago) = pools.rows.first().unwrap();
     assert_eq!(day_ago.unwrap().price, 1000 + 7200);
 
-    // The pool has one connection, so the statement the store prepared is on this one.
-    let mut tx = store.begin().await.unwrap();
-    let prepared: Vec<String> =
-        sqlx::query_scalar("SELECT name FROM pg_prepared_statements WHERE statement LIKE $1")
-            .bind("%LEFT JOIN LATERAL%")
-            .fetch_all(&mut *tx)
-            .await
-            .unwrap();
-    assert_eq!(prepared.len(), 1, "{prepared:?}");
-    let explain = format!("EXPLAIN (ANALYZE) EXECUTE {}", prepared.first().unwrap());
-    let lines = sqlx::raw_sql(&explain).fetch_all(&mut *tx).await.unwrap();
-    let plan: Vec<String> = lines.iter().map(|line| line.get(0)).collect();
-    let plan = plan.join("\n");
+    let plan = prepared_plan(&store).await;
 
     let lateral_start = plan
         .lines()
@@ -194,4 +178,78 @@ async fn pools_reads_each_day_ago_row_through_the_primary_key() {
     assert!(lateral.contains("subnet_price_pkey"), "{plan}");
     assert!(!lateral.contains("Seq Scan"), "{plan}");
     assert!(!lateral.contains("Sort"), "{plan}");
+}
+
+/// A compressed chunk has no index on `ts`. A plain join from the tip to the rows at the tip
+/// block then has no way to probe it, and reads every row of every chunk.
+#[tokio::test]
+async fn pools_reads_no_chunk_the_policy_compressed() {
+    let (_, url) = db::migrated().await;
+    let store = Store::connect(&url, one_connection()).await.unwrap();
+    let mut tx = store.begin().await.unwrap();
+    for row in [
+        (1, 0, TIP_BLOCK, 5, 1, 1, 1, "9"),
+        (2, 0, TIP_BLOCK, 6, 1, 1, 1, "9"),
+        (1, 25 * HOUR, 0, 4, 1, 1, 1, "2"),
+        (1, 72 * HOUR, 0, 3, 1, 1, 1, "1"),
+        (2, 72 * HOUR, 0, 3, 1, 1, 1, "1"),
+    ] {
+        price(&mut tx, row).await;
+    }
+    let compressed: Vec<String> = sqlx::query_scalar(
+        "SELECT compress_chunk(chunk)::text FROM show_chunks('subnet_price', older_than => $1) chunk",
+    )
+    .bind(tip() - TimeDelta::hours(48))
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(compressed.len(), 1, "{compressed:?}");
+    sqlx::query("ANALYZE subnet_price")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let pools = store.pools_at_tip().await.unwrap().unwrap();
+    let prices: Vec<(u64, Option<u64>)> = pools
+        .rows
+        .iter()
+        .map(|(cur, day_ago)| (cur.price, day_ago.map(|row| row.price)))
+        .collect();
+    assert_eq!(prices, [(5, Some(4)), (6, None)]);
+
+    let plan = prepared_plan(&store).await;
+    let compressed_scans: Vec<&str> = plan
+        .lines()
+        .filter(|line| line.contains("ColumnarScan"))
+        .collect();
+    assert!(!compressed_scans.is_empty(), "{plan}");
+    for scan in compressed_scans {
+        assert!(scan.contains("never executed"), "{plan}");
+    }
+}
+
+fn one_connection() -> PoolSettings {
+    PoolSettings {
+        max_connections: 1,
+        ..PoolSettings::ingest()
+    }
+}
+
+/// Runs the `/pools` statement the store prepared again, and returns its plan with what each
+/// node did. The pool must have one connection, so that the statement is on this one.
+async fn prepared_plan(store: &Store) -> String {
+    let mut tx = store.begin().await.unwrap();
+    let prepared: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM pg_prepared_statements WHERE statement LIKE $1")
+            .bind("%LEFT JOIN LATERAL%")
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(prepared.len(), 1, "{prepared:?}");
+    let explain = format!("EXPLAIN (ANALYZE) EXECUTE {}", prepared.first().unwrap());
+    let lines = sqlx::raw_sql(&explain).fetch_all(&mut *tx).await.unwrap();
+    let plan: Vec<String> = lines.iter().map(|line| line.get(0)).collect();
+
+    plan.join("\n")
 }

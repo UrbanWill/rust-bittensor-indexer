@@ -74,3 +74,105 @@ The whole database is 1,588 MB. `validator` holds 3,761 rows, `validator_subnet`
 These numbers replace the estimates in
 [Estimate the backfill time](docs/design/03-ingestion.md#estimate-the-backfill-time) and
 [Size the database](docs/design/04-storage.md#size-the-database).
+
+## Load test on generated rows
+
+`scripts/load.sh` sends 200 requests a second to each compat route for 60 s. It then sets
+`api.max_concurrent_requests` to 2 and sends 400 a second to one route. The numbers below are not
+the run that closes M3. They come from generated rows on an Apple M1 Pro, not from the indexed
+database on the machine above. That run is still to be done.
+
+Both runs are from 2026-12-09, with a release build (`cargo build --release`, the default release
+profile) of the commit that added the script, whose parent is `3e523dd`. `scripts/load.sh seed`
+filled the database `bt_load` from `scripts/load-seed.sql` with the row counts of
+[Sizes](#sizes). The server, `oha` 1.17.0, and the database ran on one machine. To repeat the
+runs, call `scripts/load.sh seed`, then `scripts/load.sh`, then `scripts/load.sh drop`.
+`LOAD_DB=bt scripts/load.sh` reads the indexed database instead.
+
+Each latency cell holds run 1, then run 2, in milliseconds.
+
+| Route | p50 | p95 | p99 | 200 | 503 | Body |
+|---|---|---|---|---|---|---|
+| `/pools` | 6.8, 6.7 | 10.0, 33.9 | 12.5, 70.4 | 12,000, 12,000 | 0, 0 | 29,010 bytes, 134 pools |
+| `/validators` | 432.9, 432.1 | 493.8, 486.8 | 522.5, 514.5 | 8,828, 8,865 | 3,172, 3,135 | 649,524 bytes, 3,761 validators |
+| `/subnets/1/validators` | 0.3, 0.3 | 2,091, 2,044 | 2,184, 2,152 | 1,924, 1,970 | 10,076, 10,030 | 31,691 bytes, 211 stakes |
+| `/subnets/0/validators` | 0.3, 0.3 | 3,929, 3,834 | 4,514, 4,331 | 870, 939 | 11,130, 11,061 | 29,314 bytes, 193 stakes |
+| `/validators/{hotkey}/subnets` | 0.4, 0.4 | 2,009, 2,003 | 2,115, 2,117 | 1,997, 2,013 | 10,003, 9,987 | 15,164 bytes, 129 stakes |
+| `/v1/subnet-identities` | 3.6, 3.7 | 17.5, 6.3 | 43.1, 8.6 | 12,000, 12,000 | 0, 0 | 58,196 bytes, 131 identities |
+
+`/pools` and `/v1/subnet-identities` hold the rate below 100 ms. The other four do not.
+
+- **Latencies** count from the moment the rate schedules a request to its last byte, over every
+  answer (`oha -q 200 -z 60s -c 200 --latency-correction -w`). A 503 from the concurrency limit
+  takes 0.3 ms, so the p50 of a route that sheds most requests is that low. For netuid 1 and the
+  hotkey, p95 and p99 sit just above 2 s, which matches the pool's `acquire_timeout`.
+- **A queue shows** in these latencies. With one connection against a route that takes 41 ms,
+  the same flags gave a p50 of 4.5 s and a p99 of 8.8 s over 10 s. Without
+  `--latency-correction` they gave 41 ms and 57 ms.
+- **Each route** first took 5 s of the same load, which is not counted. No request went without
+  an answer.
+- **Body** is the JSON of one request before the load, uncompressed. `oha` asks for gzip, so the
+  server compressed every answer.
+- **The stake routes** were measured where they read the most rows. Netuid 1 is the largest
+  subnet, where an epoch pays 119 hotkeys, and one request reads 71,162 `epoch_dividend` rows.
+  Root reads 83,376 `basket_snapshot` rows, 432 snapshots of 193 validators. The hotkey is the
+  validator of rank 1, with stake on root and on 128 subnets, and one request reads 76,584
+  `epoch_dividend` rows.
+- **Machine.** Apple M1 Pro, 8 cores, 32 GB of memory, macOS. The server and `oha` ran on the
+  host. The database is TimescaleDB 2.31.0 on PostgreSQL 17 in Docker Desktop, with 6 cores and
+  11.7 GB. It fits in the 2,987 MB of `shared_buffers`, and the plans showed buffer hits only.
+  Before the runs the load average was 2.4 to 3.8, from a desktop session and other containers.
+
+### What limits each number
+
+- **`/pools` and `/v1/subnet-identities`** have the same p50 in both runs. Their p99 moved
+  between 8.6 and 70.4 ms, so the tail is noise from the rest of the machine.
+- **`/pools` before this commit** took 210 to 240 ms for one request. Once the compression
+  policy had compressed a `subnet_price` chunk, the join from the tip to the rows at the tip
+  block read all 3,226,216 rows. The read now skips the chunks that end before the tip, and one
+  request takes about 5 ms.
+- **`/validators`** is bound by the server's CPU, which used 3.9 cores. In a profile, 57% of its
+  busy samples were gzip of the 650 KB body and 21% the base58 encoding of 3,761 hotkeys. Without
+  gzip, one 12 s run held the rate at a p99 of 71 ms.
+- **The stake routes** are bound by the rows one request reads. In `EXPLAIN ANALYZE`, PostgreSQL
+  alone takes 22 ms for netuid 1, 44 ms for root, and 111 ms for the hotkey. At 200 requests a
+  second that is 4.4, 8.8, and 22 cores. A covering index brought the hotkey's read from 94 to
+  31 ms and root's from 44 to 29 ms in one trial each, which is still 6 cores. No migration
+  adds one.
+- **On this machine** the stake routes stop earlier, at the port that Docker Desktop forwards
+  from its VM. Its process used 3.2 cores, more than the database or the server. By the answers
+  it let through, it carried about 160 MB of rows a second on two subnets of different size. The
+  machine above runs Docker on Linux, where no VM sits between the server and the database.
+- **Smaller reads** did better in one 12 s run each. A subnet of median size, with 37,000 rows a
+  request, answered 66 of 200 requests a second. A validator with stake on root and on 16 subnets
+  held the rate at a p99 of 29 ms.
+
+### Overload
+
+With a limit of 2, 400 requests a second went to `/subnets/1/validators` for 20 s.
+
+| Run | 200 | 503 | Other | p99 | `/healthz` |
+|---|---|---|---|---|---|
+| 1 | 491 | 7,509 | 0 | 85.9 ms | 283 of 283 polls answered 200 |
+| 2 | 551 | 7,449 | 0 | 84.9 ms | 294 of 294 polls answered 200 |
+
+A 503 carried `Retry-After: 1` and the detail `server overloaded`. The p99 is about the time of
+one request that runs, so nothing queued. A request whose query waited on a table lock answered
+503 with `Retry-After: 1` after 5.01 s, when `statement_timeout` cut it.
+
+### How the generated rows differ from indexed ones
+
+- **Counts and sizes.** Every table holds the row count of [Sizes](#sizes). `epoch_dividend`
+  took 1,120 MB and `basket_snapshot` 18 MB. `subnet_price` took 335 MB, because the policy had
+  compressed 2 of its 5 chunks. Rows went in by block, as the jobs write them.
+- **Subnet sizes are invented.** The generated subnets hold 56 to 211 stakes, and an epoch pays 51
+  to 119 hotkeys, 63.2 on average against the 63.3 of the first backfill. A real subnet that pays
+  more hotkeys reads more rows in proportion, and one that pays fewer reads fewer. The stake
+  numbers can therefore be off in either direction.
+- **The validator of rank 1** has stake on every subnet that runs epochs. If the real one has
+  stake on fewer, its route is faster in proportion.
+- **`/pools`, `/validators`, and `/v1/subnet-identities`** read as many rows as the indexed
+  database gives them. The names and identity texts are generated, so the body sizes differ.
+- **Nothing wrote** to the database during the runs, and every epoch fell exactly 361 blocks
+  after the one before. Both should make the generated database slightly easier to read. That
+  was not measured.
