@@ -56,6 +56,8 @@ enum Cmd {
     Migrate,
     /// Follow the finalized head and run every job until interrupted.
     Ingest,
+    /// Print the OpenAPI document of the HTTP API.
+    Openapi,
     /// Serve the HTTP API until interrupted.
     Serve,
     /// Show where each job is, from the database alone.
@@ -436,6 +438,7 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
             }
         }
         Cmd::Ingest => ingest(config::load()?).await?,
+        Cmd::Openapi => print!("{}", bt_api::openapi_json()),
         Cmd::Serve => serve(config::load_serve()?).await?,
         Cmd::Status { watch } => {
             let db = config::load::<config::Db>()?;

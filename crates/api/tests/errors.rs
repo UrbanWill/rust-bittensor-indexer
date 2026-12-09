@@ -18,6 +18,7 @@ use std::time::Duration;
 use tower::ServiceExt;
 use tracing::field::{Field, Visit};
 use tracing::span;
+use utoipa_axum::router::OpenApiRouter;
 
 const HOUR: Duration = Duration::from_secs(3600);
 
@@ -33,7 +34,7 @@ impl Failing {
         let slow = Arc::new(AtomicUsize::new(0));
         let entered = Arc::clone(&slow);
         let db = store.clone();
-        let compat = Router::new()
+        let compat = OpenApiRouter::new()
             .route(
                 "/test/slow",
                 get(move || async move {
@@ -353,6 +354,8 @@ async fn the_ops_routes_and_the_fallback_answer_while_the_limit_is_held() {
     let health = app.get("/healthz").await;
     let readyz = app.get("/readyz").await;
     let status = app.get("/status").await;
+    let docs = app.get("/docs/").await;
+    let openapi = app.get("/openapi.json").await;
     let unknown = app.get("/nope").await;
 
     assert_eq!(shed.status, StatusCode::SERVICE_UNAVAILABLE);
@@ -363,6 +366,13 @@ async fn the_ops_routes_and_the_fallback_answer_while_the_limit_is_held() {
         status.body.contains(r#""ready":true,"not_ready":[]"#),
         "{}",
         status.body
+    );
+    assert_eq!(docs.status, StatusCode::OK);
+    assert_eq!(openapi.status, StatusCode::OK);
+    assert!(
+        openapi.body.starts_with(r#"{"openapi":"3.1.0""#),
+        "{}",
+        openapi.body
     );
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
 }

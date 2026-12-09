@@ -1,6 +1,8 @@
 //! Amounts in a response body.
 
 use serde::{Serialize, Serializer};
+use utoipa::openapi::RefOr;
+use utoipa::openapi::schema::{ObjectBuilder, Schema, Type};
 
 /// An integer amount that serializes as a JSON string, such as `"1000"`. tao-data-api's schemas
 /// want a string, and a JSON number loses precision above 2^53 in JavaScript.
@@ -18,6 +20,19 @@ impl Serialize for AmountString {
         s.collect_str(&self.0)
     }
 }
+
+impl utoipa::PartialSchema for AmountString {
+    /// A string of decimal digits, which a derive cannot see through the hand-written `Serialize`.
+    fn schema() -> RefOr<Schema> {
+        ObjectBuilder::new()
+            .schema_type(Type::String)
+            .pattern(Some("^[0-9]+$"))
+            .description(Some("An integer amount as a string of decimal digits"))
+            .into()
+    }
+}
+
+impl utoipa::ToSchema for AmountString {}
 
 #[cfg(test)]
 mod tests {

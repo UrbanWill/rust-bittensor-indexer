@@ -7,6 +7,7 @@ use axum::response::{IntoResponse, Response};
 use bt_domain::{Disposition, HasDisposition};
 use bt_store::StoreError;
 use serde::Serialize;
+use utoipa::ToSchema;
 
 /// Why a request failed. The response carries only the message, never the source.
 #[derive(Debug, thiserror::Error)]
@@ -81,11 +82,15 @@ impl IntoResponse for ApiError {
 }
 
 /// An RFC 9457 problem body.
-#[derive(Serialize)]
-struct Problem<'a> {
+#[derive(Serialize, ToSchema)]
+pub(crate) struct Problem<'a> {
+    /// What went wrong, such as `"database unavailable"`.
     detail: &'a str,
+    /// The HTTP status.
     status: u16,
+    /// The status's reason phrase, such as `"Service Unavailable"`.
     title: &'static str,
+    /// Always `"about:blank"`.
     r#type: &'static str,
 }
 

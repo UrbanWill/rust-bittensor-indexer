@@ -9,20 +9,20 @@ mod validators;
 mod yields;
 
 use crate::AppState;
-use axum::Router;
 use axum::http::HeaderValue;
 use axum::http::header::CACHE_CONTROL;
 use axum::response::Response;
-use axum::routing::get;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
 /// The compat routes, each answering a success with `Cache-Control: public, max-age=12`.
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/pools", get(pools::list))
-        .route("/subnets/{netuid}/validators", get(subnet_validators::list))
-        .route("/validators", get(validators::list))
-        .route("/validators/{hotkey}/subnets", get(validator_subnets::list))
-        .route("/v1/subnet-identities", get(subnet_identities::list))
+pub fn routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(pools::list))
+        .routes(routes!(subnet_validators::list))
+        .routes(routes!(validators::list))
+        .routes(routes!(validator_subnets::list))
+        .routes(routes!(subnet_identities::list))
         .layer(axum::middleware::map_response(cache_control_on_success))
 }
 

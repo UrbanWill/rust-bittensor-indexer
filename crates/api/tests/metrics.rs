@@ -1,7 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! The HTTP metrics that the router records for each request.
 
-use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request};
 use axum::routing::get;
@@ -9,6 +8,7 @@ use bt_api::{ApiConfig, AppState, router_with};
 use bt_store::{PoolSettings, Store};
 use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 use tower::ServiceExt;
+use utoipa_axum::router::OpenApiRouter;
 
 fn series<N>(text: &str, n: N) -> (String, N) {
     (text.to_owned(), n)
@@ -21,7 +21,7 @@ async fn requests_are_recorded_by_route_template_method_and_status() {
     let _local = metrics::set_default_local_recorder(&recorder);
     let store =
         Store::connect_lazy("postgres://bt:secret@127.0.0.1:1/bt", PoolSettings::api(1)).unwrap();
-    let compat = Router::new().route("/subnets/{netuid}/validators", get(|| async {}));
+    let compat = OpenApiRouter::new().route("/subnets/{netuid}/validators", get(|| async {}));
     let app = router_with(compat, AppState::new(store, ApiConfig::default(), None));
 
     for (method, path) in [

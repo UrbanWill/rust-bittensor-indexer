@@ -1,18 +1,22 @@
 //! `GET /status`: where each job is, from the `checkpoint` and `chain_head` tables.
 
 use super::ready::jobs_ready;
+use crate::error::Problem;
 use crate::{ApiError, AppState};
 use axum::Json;
 use axum::extract::State;
 use bt_domain::{BlockNumber, Checkpoint, Head, Mode, Timestamp, progress_of};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
+use utoipa::ToSchema;
+use utoipa::openapi::schema::{Object, ObjectBuilder, Type};
 
 /// The body of `GET /status`. Every key is always present. A value that cannot be measured is
 /// `null`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct StatusDto {
     /// The head the tracker last wrote. `null` before its first write.
+    #[schema(required = true)]
     pub chain: Option<ChainDto>,
     /// Whether `/readyz` would find every compat job ready.
     pub ready: bool,
@@ -24,45 +28,67 @@ pub struct StatusDto {
 }
 
 /// The `chain_head` row.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct ChainDto {
     /// The newest finalized block.
+    #[schema(value_type = u32)]
     pub finalized_block: BlockNumber,
     /// Its chain time, such as `"2026-11-12T16:10:12Z"`.
+    #[schema(value_type = String, format = DateTime)]
     pub finalized_time: Timestamp,
 }
 
 /// One job's `checkpoint` row, with its progress measured against its schedule.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct WorkerDto {
     /// The job's name, such as `"prices"`.
     pub worker: String,
     /// `"backfill"` or `"live"`.
+    #[schema(schema_with = mode_schema)]
     pub mode: Mode,
     /// Where the job's history starts.
+    #[schema(value_type = u32)]
     pub start_block: BlockNumber,
     /// The last block committed.
+    #[schema(value_type = u32)]
     pub last_block: BlockNumber,
     /// The chain time of `last_block`.
+    #[schema(value_type = String, format = DateTime)]
     pub last_block_time: Timestamp,
     /// The finalized head when `last_block` was committed.
+    #[schema(value_type = u32)]
     pub target_block: BlockNumber,
     /// Blocks from `last_block` to the newest block the schedule selects at or below the head.
     /// `null` without a head, or for a worker the schedule table lacks.
+    #[schema(required = true)]
     pub lag_blocks: Option<u32>,
     /// The share of the job's range committed, to one decimal. `null` when `lag_blocks` is.
+    #[schema(required = true)]
     pub percent_done: Option<f64>,
     /// Blocks of chain covered per second.
     pub blocks_per_sec: f32,
     /// Seconds the backfill needs at its current rate. `null` in live mode, at rate 0, and when
     /// `lag_blocks` is `null`.
+    #[schema(required = true)]
     pub eta_seconds: Option<u64>,
     /// When the last commit happened.
+    #[schema(value_type = String, format = DateTime)]
     pub last_commit_time: Timestamp,
     /// Whole seconds since the last commit, 0 for a commit ahead of this server's clock.
     pub last_commit_age_seconds: u64,
 }
 
+/// Where each job is, and whether `/readyz` would answer 200.
+#[utoipa::path(
+    get,
+    path = "/status",
+    tag = "ops",
+    responses(
+        (status = 200, description = "Every job's checkpoint and the chain head", body = StatusDto),
+        (status = 503, description = "The database is unavailable. Carries `Retry-After: 1`",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
 pub(super) async fn status(State(s): State<AppState>) -> Result<Json<StatusDto>, ApiError> {
     let head = s.db.chain_head().await?;
     let checkpoints = s.db.checkpoints().await?;
@@ -74,6 +100,14 @@ pub(super) async fn status(State(s): State<AppState>) -> Result<Json<StatusDto>,
         not_ready,
         Utc::now(),
     )))
+}
+
+/// `Mode` as it serializes.
+fn mode_schema() -> Object {
+    ObjectBuilder::new()
+        .schema_type(Type::String)
+        .enum_values(Some(["backfill", "live"]))
+        .build()
 }
 
 impl StatusDto {

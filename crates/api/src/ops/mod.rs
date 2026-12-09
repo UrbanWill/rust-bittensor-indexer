@@ -7,13 +7,13 @@ mod status;
 pub use ready::refresh_ready_gauge;
 
 use crate::AppState;
-use axum::Router;
-use axum::routing::get;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
 /// `/status`, `/healthz`, and `/readyz`.
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/status", get(status::status))
-        .route("/healthz", get(health::healthz))
-        .route("/readyz", get(ready::readyz))
+pub fn routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(status::status))
+        .routes(routes!(health::healthz))
+        .routes(routes!(ready::readyz))
 }

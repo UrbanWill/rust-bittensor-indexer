@@ -1,13 +1,15 @@
 //! `GET /v1/subnet-identities`: the owner-set identity of every subnet, from `subnet_identity`.
 
+use crate::error::Problem;
 use crate::{ApiError, AppState};
 use axum::Json;
 use axum::extract::State;
 use bt_domain::{BlockNumber, NetUid, SubnetIdentity};
 use serde::Serialize;
+use utoipa::ToSchema;
 
 /// The body of `GET /v1/subnet-identities`, an object and not a bare array.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct SubnetIdentitiesBody {
     /// One entry per subnet with an identity, ordered by netuid.
     pub subnets: Vec<SubnetIdentityDto>,
@@ -15,31 +17,55 @@ pub struct SubnetIdentitiesBody {
 
 /// One subnet's identity. Every key is always present, because tao-data-api's schema fails on a
 /// missing key. A field the owner left empty is `null`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SubnetIdentityDto {
     /// The subnet.
+    #[schema(value_type = u16)]
     pub netuid: NetUid,
     /// The subnet's name.
+    #[schema(required = true)]
     pub name: Option<String>,
     /// What the subnet does.
+    #[schema(required = true)]
     pub description: Option<String>,
     /// The subnet's website.
+    #[schema(required = true)]
     pub url: Option<String>,
     /// The repository link, `githubRepo`.
+    #[schema(required = true)]
     pub github_repo: Option<String>,
     /// The Discord link.
+    #[schema(required = true)]
     pub discord: Option<String>,
     /// The owner's contact.
+    #[schema(required = true)]
     pub contact: Option<String>,
     /// The logo image link, `logoUrl`.
+    #[schema(required = true)]
     pub logo_url: Option<String>,
     /// Anything else the owner added.
+    #[schema(required = true)]
     pub additional: Option<String>,
     /// The block at which the identity last changed. tao-data-api drops it.
+    #[schema(value_type = u32)]
     pub updated_at_block: BlockNumber,
 }
 
+/// The owner-set identity of every subnet that has one.
+#[utoipa::path(
+    get,
+    path = "/v1/subnet-identities",
+    tag = "compat",
+    operation_id = "subnet_identities",
+    responses(
+        (status = 200, description = "One identity per subnet that has one", body = SubnetIdentitiesBody),
+        (status = 503, description = "The database is unavailable, or the server is overloaded. \
+            Carries `Retry-After: 1`", body = Problem, content_type = "application/problem+json"),
+        (status = 504, description = "The request ran past 10 seconds", body = Problem,
+            content_type = "application/problem+json"),
+    ),
+)]
 pub(super) async fn list(
     State(s): State<AppState>,
 ) -> Result<Json<SubnetIdentitiesBody>, ApiError> {

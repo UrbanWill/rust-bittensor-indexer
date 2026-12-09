@@ -1,19 +1,23 @@
 //! `GET /validators`: every validator with stake, ranked by its `global_weighted_stake`.
 
 use crate::amount::AmountString;
+use crate::error::Problem;
 use crate::{ApiError, AppState};
 use axum::Json;
 use axum::extract::State;
 use bt_domain::{Hotkey, ValidatorRow};
 use serde::Serialize;
+use utoipa::ToSchema;
 
 /// One validator. Every key is always present.
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, ToSchema)]
 pub struct ValidatorDto {
     /// The hotkey, as an SS58 address with prefix 42.
+    #[schema(value_type = String)]
     pub hotkey: Hotkey,
     /// The identity name of the hotkey's owner. `null` with no owner, no identity, or an empty
     /// name.
+    #[schema(required = true)]
     pub name: Option<String>,
     /// The TAO value of the hotkey's stake over every subnet, in rao.
     pub global_weighted_stake: AmountString,
@@ -46,6 +50,20 @@ fn rank(mut rows: Vec<ValidatorRow>) -> Vec<ValidatorDto> {
         .collect()
 }
 
+/// Every validator with stake, ranked by its `global_weighted_stake`.
+#[utoipa::path(
+    get,
+    path = "/validators",
+    tag = "compat",
+    operation_id = "validators",
+    responses(
+        (status = 200, description = "One row per validator with stake, by rank", body = Vec<ValidatorDto>),
+        (status = 503, description = "The database is unavailable, or the server is overloaded. \
+            Carries `Retry-After: 1`", body = Problem, content_type = "application/problem+json"),
+        (status = 504, description = "The request ran past 10 seconds", body = Problem,
+            content_type = "application/problem+json"),
+    ),
+)]
 pub(super) async fn list(State(s): State<AppState>) -> Result<Json<Vec<ValidatorDto>>, ApiError> {
     let rows = s.db.staked_validators().await?;
 

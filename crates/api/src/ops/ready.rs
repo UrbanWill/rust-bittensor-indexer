@@ -1,7 +1,7 @@
 //! `GET /readyz`, and the `bt_api_ready` gauge that follows it.
 
 use crate::AppState;
-use crate::error::problem;
+use crate::error::{Problem, problem};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -17,6 +17,17 @@ const GAUGE_PERIOD: Duration = Duration::from_secs(10);
 
 /// 200 when the database answers and every compat job is ready. Otherwise 503, whose problem
 /// `detail` lists each failure, separated by `; `.
+#[utoipa::path(
+    get,
+    path = "/readyz",
+    tag = "ops",
+    responses(
+        (status = 200, description = "The database answers and every compat job is ready"),
+        (status = 503, description = "The database does not answer, or a compat job is not \
+            ready. `detail` lists each failure, separated by `; `", body = Problem,
+            content_type = "application/problem+json"),
+    ),
+)]
 pub(super) async fn readyz(State(s): State<AppState>) -> Response {
     match check(&s).await {
         Ok(()) => StatusCode::OK.into_response(),
