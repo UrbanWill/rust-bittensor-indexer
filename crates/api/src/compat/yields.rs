@@ -2,7 +2,7 @@
 
 use crate::ApiError;
 use bt_domain::{
-    Apy, BASKETS, BasketPoint, Checkpoint, EPOCHS, EpochSums, EpochWindow, Hotkey, NetUid,
+    Apy, BASKETS, Checkpoint, EPOCHS, EpochSums, EpochWindow, Hotkey, NetUid, RootWindow,
     Timestamp, epoch_apy, root_apr, window_secs,
 };
 use bt_store::{EpochSpan, Stake, Store, StoreError};
@@ -22,8 +22,8 @@ pub(super) enum StakesOf {
 pub(super) struct Yields {
     /// `None` when no row needs an epoch, and when the `epochs` job has never run.
     epochs: Option<Epochs>,
-    /// Each validator's snapshots in the 30 days before the `baskets` checkpoint, oldest first.
-    baskets: HashMap<Hotkey, Vec<BasketPoint>>,
+    /// The sums over each validator's snapshots in the 30 days before the `baskets` checkpoint.
+    baskets: HashMap<Hotkey, RootWindow>,
 }
 
 struct Epochs {
@@ -68,9 +68,8 @@ impl Yields {
     /// and gross is always `None`.
     pub(super) fn apy(&self, stake: &Stake) -> Apy {
         if stake.netuid == NetUid::ROOT {
-            let points = self.baskets.get(&stake.hotkey);
             return Apy {
-                net: root_apr(points.map_or(&[], Vec::as_slice)),
+                net: self.baskets.get(&stake.hotkey).and_then(root_apr),
                 gross: None,
             };
         }
@@ -126,23 +125,22 @@ impl Epochs {
     }
 }
 
-/// Reads the snapshots of the validators of `stakes`, all of which are on the root subnet, up to
-/// `anchor`, the `baskets` checkpoint. Empty when there is no stake, and when the job has never
-/// run.
+/// Reads the sums over the snapshots of each validator of `stakes`, all of which are on the root
+/// subnet, up to `anchor`, the `baskets` checkpoint. Empty when there is no stake, and when the
+/// job has never run.
 async fn baskets(
     db: &Store,
     anchor: Option<&Checkpoint>,
     stakes: &[Stake],
-) -> Result<HashMap<Hotkey, Vec<BasketPoint>>, StoreError> {
+) -> Result<HashMap<Hotkey, RootWindow>, StoreError> {
     let (Some(anchor), false) = (anchor, stakes.is_empty()) else {
         return Ok(HashMap::new());
     };
     let hotkeys: Vec<Hotkey> = stakes.iter().map(|stake| stake.hotkey).collect();
 
-    let mut baskets: HashMap<_, Vec<_>> = HashMap::new();
-    for (hotkey, point) in db.basket_points(&hotkeys, anchor).await? {
-        baskets.entry(hotkey).or_default().push(point);
-    }
-
-    Ok(baskets)
+    Ok(db
+        .root_windows(&hotkeys, anchor)
+        .await?
+        .into_iter()
+        .collect())
 }

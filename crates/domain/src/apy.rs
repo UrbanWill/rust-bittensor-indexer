@@ -167,48 +167,91 @@ pub struct BasketPoint {
     pub rate_bits: i128,
 }
 
-/// Returns the simple annual rate a validator's root stakers earned, as a fraction, or `None`
-/// when the snapshots cannot give one.
+/// The sums over a validator's basket snapshots in the 30 days before the `baskets` checkpoint.
+/// A snapshot is priced when it has shares and a NAV above 0. Its share price is then
+/// `nav_tao / shares`.
 ///
-/// `points` are the validator's snapshots in the 30 days before the `baskets` checkpoint,
-/// ordered by `ts`. Each interval's new shares per rao, the change of `rate_bits` over 2^32, are
-/// valued at the share price of the snapshot that ends the interval. The sum is annualized over
-/// the time from the first snapshot to the last.
-///
-/// The result is `None` with fewer than 10 snapshots, with a snapshot that has no shares or no
-/// NAV, with a share price that more than doubles or halves between two snapshots, and when the
-/// first and the last snapshot share one time.
-pub fn root_apr(points: &[BasketPoint]) -> Option<f64> {
-    if (points.len() as u64) < MIN_POINTS {
-        return None;
-    }
-    let (first, last) = (points.first()?, points.last()?);
-    let span_ms = last
-        .ts
-        .0
-        .signed_duration_since(first.ts.0)
-        .num_milliseconds();
-    if span_ms <= 0 {
-        return None;
-    }
+/// The store computes them in SQL, so that a request reads one row and not every snapshot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RootWindow {
+    /// How many snapshots the window holds.
+    pub snapshots: u64,
+    /// How many of them are priced.
+    pub priced: u64,
+    /// The largest step of the share price from one snapshot to the next, as the larger price
+    /// over the smaller. It counts the steps between two priced snapshots, and is 1 when the
+    /// window has none.
+    pub max_price_step: f64,
+    /// The seconds from the first snapshot to the last.
+    pub span_secs: f64,
+    /// `Σ rate_delta × price` over the priced snapshots after the first. `rate_delta` is the
+    /// change of `rate_bits` since the snapshot before, over 2^32, which is the interval's new
+    /// shares per rao. `price` is the share price of the snapshot that ends the interval.
+    pub window_yield: f64,
+}
 
-    let mut window_yield = 0.0;
-    for (prev, point) in points.iter().zip(points.iter().skip(1)) {
-        let (prev_price, price) = (share_price(prev)?, share_price(point)?);
-        if (price / prev_price).max(prev_price / price) > MAX_PRICE_STEP {
-            return None;
+impl RootWindow {
+    /// Sums `points` as the store's SQL does, for a test that has the rows. `points` are ordered
+    /// by `ts`.
+    ///
+    /// `None` when `rate_bits` changes between two snapshots by more than an `i128` holds. The
+    /// SQL takes the difference in `numeric`, which has no such limit.
+    pub fn of(points: &[BasketPoint]) -> Option<RootWindow> {
+        let mut max_price_step: f64 = 1.0;
+        let mut window_yield = 0.0;
+        for (prev, point) in points.iter().zip(points.iter().skip(1)) {
+            // The difference is taken in `i128` because an `f64` holds only 53 of the 128 bits.
+            let rate_delta = point.rate_bits.checked_sub(prev.rate_bits)? as f64 / I96F32_ONE;
+            let Some(price) = share_price(point) else {
+                continue;
+            };
+            window_yield += rate_delta * price;
+            if let Some(prev_price) = share_price(prev) {
+                max_price_step = max_price_step
+                    .max(price / prev_price)
+                    .max(prev_price / price);
+            }
         }
-        // The difference is taken in `i128` because an `f64` holds only 53 of the 128 bits.
-        let rate_delta = point.rate_bits.checked_sub(prev.rate_bits)? as f64 / I96F32_ONE;
-        window_yield += rate_delta * price;
-    }
+        let span_ms = match (points.first(), points.last()) {
+            (Some(first), Some(last)) => last
+                .ts
+                .0
+                .signed_duration_since(first.ts.0)
+                .num_milliseconds(),
+            _ => 0,
+        };
 
-    let apr = window_yield * YEAR_SECS / (span_ms as f64 / 1_000.0);
-    apr.is_finite().then_some(apr)
+        Some(RootWindow {
+            snapshots: points.len() as u64,
+            priced: points.iter().filter_map(share_price).count() as u64,
+            max_price_step,
+            span_secs: span_ms as f64 / 1_000.0,
+            window_yield,
+        })
+    }
 }
 
 fn share_price(point: &BasketPoint) -> Option<f64> {
     (point.shares > 0 && point.nav_tao > 0).then(|| point.nav_tao as f64 / point.shares as f64)
+}
+
+/// Returns the simple annual rate a validator's root stakers earned, as a fraction, or `None`
+/// when the snapshots cannot give one.
+///
+/// Each interval's new shares per rao are valued at the share price of the snapshot that ends
+/// the interval. The sum is annualized over the time from the first snapshot to the last.
+///
+/// The result is `None` with fewer than 10 snapshots, with a snapshot that has no shares or no
+/// NAV, with a share price that more than doubles or halves between two snapshots, and when the
+/// first and the last snapshot share one time.
+pub fn root_apr(w: &RootWindow) -> Option<f64> {
+    let measured = w.snapshots >= MIN_POINTS
+        && w.priced == w.snapshots
+        && w.max_price_step <= MAX_PRICE_STEP
+        && w.span_secs > 0.0;
+    let apr = w.window_yield * YEAR_SECS / w.span_secs;
+
+    (measured && apr.is_finite()).then_some(apr)
 }
 
 #[cfg(test)]
@@ -240,6 +283,10 @@ mod tests {
             measurable,
             window_secs,
         })
+    }
+
+    fn apr_of(points: &[BasketPoint]) -> Option<f64> {
+        root_apr(&RootWindow::of(points)?)
     }
 
     /// Ten epochs with a different dividend and stake each.
@@ -464,12 +511,12 @@ mod tests {
         // A rate difference taken in `f64` loses the `+ 1` next to 2^70 and gives 1.2751647949.
         // The whole accrual valued at the last price gives 0.9808962300.
         let falling_price = squid_fund(falling_prices());
-        assert_ten_places(root_apr(&falling_price), 1.275_165_098_944_853_5);
+        assert_ten_places(apr_of(&falling_price), 1.275_165_098_944_853_5);
 
-        assert_ten_places(root_apr(&steady(12)), STEADY_APR);
+        assert_ten_places(apr_of(&steady(12)), STEADY_APR);
 
         let falling_rate = basket(6_000, (0..10).map(|i| (ALPHA, ALPHA, -300_000 * i)));
-        assert_ten_places(root_apr(&falling_rate), -0.367_378_816_008_567_8);
+        assert_ten_places(apr_of(&falling_rate), -0.367_378_816_008_567_8);
     }
 
     #[test]
@@ -484,45 +531,45 @@ mod tests {
         for price in dust_redemption.iter_mut().skip(8) {
             *price *= 50.0;
         }
-        assert_eq!(root_apr(&squid_fund(dust_redemption)), None);
+        assert_eq!(apr_of(&squid_fund(dust_redemption)), None);
 
         let mut emptied_mid_window = squid_fund(falling_prices());
         emptied_mid_window[5].shares = 0;
         emptied_mid_window[5].nav_tao = 0;
-        assert_eq!(root_apr(&emptied_mid_window), None);
+        assert_eq!(apr_of(&emptied_mid_window), None);
 
         let mut zero_nav_mid_window = falling_prices();
         zero_nav_mid_window[5] = 0.0;
-        assert_eq!(root_apr(&squid_fund(zero_nav_mid_window)), None);
+        assert_eq!(apr_of(&squid_fund(zero_nav_mid_window)), None);
 
-        assert_eq!(root_apr(&[]), None);
-        assert_eq!(root_apr(&steady(9)), None);
-        assert_ten_places(root_apr(&steady(10)), STEADY_APR);
+        assert_eq!(apr_of(&[]), None);
+        assert_eq!(apr_of(&steady(9)), None);
+        assert_ten_places(apr_of(&steady(10)), STEADY_APR);
 
         for i in [0, 5, 11] {
-            assert_eq!(root_apr(&with(i, |p| p.shares = 0)), None, "row {i}");
-            assert_eq!(root_apr(&with(i, |p| p.nav_tao = 0)), None, "row {i}");
+            assert_eq!(apr_of(&with(i, |p| p.shares = 0)), None, "row {i}");
+            assert_eq!(apr_of(&with(i, |p| p.nav_tao = 0)), None, "row {i}");
         }
 
         let price_triples = with(5, |p| p.nav_tao *= 3);
-        assert_eq!(root_apr(&price_triples), None);
+        assert_eq!(apr_of(&price_triples), None);
         let price_drops_to_a_third = with(5, |p| p.shares *= 3);
-        assert_eq!(root_apr(&price_drops_to_a_third), None);
+        assert_eq!(apr_of(&price_drops_to_a_third), None);
         let price_just_over_doubles = with(11, |p| p.nav_tao = p.nav_tao * 2 + 1);
-        assert_eq!(root_apr(&price_just_over_doubles), None);
+        assert_eq!(apr_of(&price_just_over_doubles), None);
         // The last interval is then valued at 2.5, so the yield is `(10 × 1.25 + 2.5) / 11` of
         // the steady one.
         let price_doubles = with(11, |p| p.nav_tao *= 2);
-        assert_ten_places(root_apr(&price_doubles), STEADY_APR * 15.0 / 13.75);
+        assert_ten_places(apr_of(&price_doubles), STEADY_APR * 15.0 / 13.75);
 
         let mut one_instant = steady(12);
         for point in &mut one_instant {
             point.ts = at(1_762_000_000);
         }
-        assert_eq!(root_apr(&one_instant), None);
+        assert_eq!(apr_of(&one_instant), None);
 
         let rate_delta_overflows = with(5, |p| p.rate_bits = i128::MIN);
-        assert_eq!(root_apr(&rate_delta_overflows), None);
+        assert_eq!(apr_of(&rate_delta_overflows), None);
     }
 
     proptest! {
@@ -559,7 +606,7 @@ mod tests {
                     BasketPoint { ts: at(secs), nav_tao, shares: ALPHA, rate_bits }
                 })
                 .collect();
-            let apr = root_apr(&points);
+            let apr = apr_of(&points);
             prop_assert!(apr.is_none_or(f64::is_finite), "{apr:?}");
         }
     }

@@ -4,7 +4,10 @@
 use crate::support::{one_connection, prepared_plan};
 use crate::{assert_tda_schema, db, get};
 use axum::http::StatusCode;
-use bt_domain::{Apy, EpochSums, EpochWindow, EpochYield, Hotkey, NetUid, epoch_apy};
+use bt_domain::{
+    Apy, BasketPoint, EpochSums, EpochWindow, EpochYield, Hotkey, NetUid, RootWindow, Timestamp,
+    epoch_apy, root_apr,
+};
 use bt_store::{Stake, Store};
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use serde::Deserialize;
@@ -774,6 +777,29 @@ async fn epochs_in_the_window(store: &Store, hotkey: Hotkey) -> Vec<EpochYield> 
         .collect()
 }
 
+/// The snapshots of `fund` in the 30 days up to the head, as rows, oldest first.
+async fn snapshots_in_the_window(store: &Store, fund: Hotkey) -> Vec<BasketPoint> {
+    let mut tx = store.begin().await.unwrap();
+    let rows: Vec<(DateTime<Utc>, i64, String, String)> = sqlx::query_as(
+        "SELECT ts, nav_tao, shares::text, rate_bits::text FROM basket_snapshot \
+         WHERE hotkey = $1 AND ts > $2 AND block_number <= 100000 ORDER BY ts",
+    )
+    .bind(fund.bytes().as_slice())
+    .bind(head() - TimeDelta::days(30))
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+
+    rows.into_iter()
+        .map(|(ts, nav_tao, shares, rate_bits)| BasketPoint {
+            ts: Timestamp(ts),
+            nav_tao: nav_tao.try_into().unwrap(),
+            shares: shares.parse().unwrap(),
+            rate_bits: rate_bits.parse().unwrap(),
+        })
+        .collect()
+}
+
 /// Whether an APY is the case of the APY table that a hotkey of the seed stands for.
 type Case = fn(Apy) -> bool;
 
@@ -838,4 +864,23 @@ async fn stake_apys_equal_the_domain_values_of_the_same_rows() {
             .iter()
             .any(|epoch| epoch.stake_at_epoch == 0)
     );
+
+    let on_root = rows::<String>(&get(store.clone(), "/subnets/0/validators").await.body);
+    for (fund, has_an_apr) in [
+        (ROOT_FALLING_PRICE, true),
+        (ROOT_DUST_REDEMPTION, false),
+        (ROOT_EMPTIED_MID_WINDOW, false),
+        (ROOT_ZERO_NAV_MID_WINDOW, false),
+    ] {
+        let snapshots = snapshots_in_the_window(&store, fund).await;
+        assert_eq!(snapshots.len(), 11, "{fund:?}");
+        let want = RootWindow::of(&snapshots).and_then(|window| root_apr(&window));
+        assert_eq!(want.is_some(), has_an_apr, "{fund:?}: {want:?}");
+
+        let of_fund = rows::<i32>(&get(store.clone(), &subnets_of(fund)).await.body);
+        for (net, gross) in [apy_of(&on_root, fund), apy_at(&of_fund, &ROOT)] {
+            assert_same(net, want);
+            assert_eq!(gross, None);
+        }
+    }
 }

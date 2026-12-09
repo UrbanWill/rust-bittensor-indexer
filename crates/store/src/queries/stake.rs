@@ -1,11 +1,9 @@
-//! The rows of the two stake routes: the stakes themselves, the sums over the epochs their APYs
-//! are computed from, and the basket rows of the root APR.
+//! The rows of the two stake routes: the stakes themselves, and the sums over the epochs and the
+//! basket snapshots their APYs are computed from.
 
-use crate::column::{
-    account_from_column, amount_from_column, block_to_column, fit, i128_from_column,
-};
+use crate::column::{account_from_column, amount_from_column, block_to_column, fit};
 use crate::{Store, StoreError};
-use bt_domain::{BasketPoint, Checkpoint, EpochSums, Hotkey, NetUid, Timestamp, window_start};
+use bt_domain::{Checkpoint, EpochSums, Hotkey, NetUid, RootWindow, Timestamp, window_start};
 use chrono::{DateTime, Utc};
 use std::num::NonZeroU64;
 
@@ -17,9 +15,7 @@ const EPOCH_NETUID: &str = "epoch_dividend.netuid";
 const EPOCH_HOTKEY: &str = "epoch_dividend.hotkey";
 const EARNING_EPOCHS: &str = "epoch_dividend.count";
 const BASKET_HOTKEY: &str = "basket_snapshot.hotkey";
-const RATE_BITS: &str = "basket_snapshot.rate_bits";
-const SHARES: &str = "basket_snapshot.shares";
-const NAV_TAO: &str = "basket_snapshot.nav_tao";
+const SNAPSHOTS: &str = "basket_snapshot.count";
 const LAST_BLOCK: &str = "checkpoint.last_block";
 
 /// One hotkey's stake on one subnet, with the take of its validator.
@@ -257,19 +253,53 @@ impl Store {
             .collect()
     }
 
-    /// Reads the basket snapshots of `hotkeys` in the 30 days that end at `anchor`, sorted by
-    /// hotkey, then by time. `anchor` is the `baskets` checkpoint.
-    pub async fn basket_points(
+    /// Sums the basket snapshots of each of `hotkeys` in the 30 days that end at `anchor`, in no
+    /// order. `anchor` is the `baskets` checkpoint. A hotkey with no snapshot gets a window of 0
+    /// snapshots.
+    ///
+    /// Each hotkey's snapshots are read through the primary key and sorted by time alone. One
+    /// window over every hotkey's snapshots sorts them by hotkey first, and took a quarter
+    /// longer on the 83,376 rows of the load test.
+    ///
+    /// The change of `rate_bits` is exact in `numeric` before it becomes a `float8`, because a
+    /// `float8` holds only 53 of the 128 bits. `shares` goes through `bigint` where it fits.
+    /// PostgreSQL converts a `numeric` to a `float8` through its text, and on those rows that
+    /// took as long as the rest of the statement.
+    pub async fn root_windows(
         &self,
         hotkeys: &[Hotkey],
         anchor: &Checkpoint,
-    ) -> Result<Vec<(Hotkey, BasketPoint)>, StoreError> {
+    ) -> Result<Vec<(Hotkey, RootWindow)>, StoreError> {
         let hotkeys: Vec<Vec<u8>> = hotkeys.iter().map(|h| h.bytes().to_vec()).collect();
         let (since, last_block) = window(anchor)?;
         let rows = sqlx::query!(
-            "SELECT hotkey, ts, nav_tao, shares, rate_bits FROM basket_snapshot \
-             WHERE hotkey = ANY($1) AND ts > $2 AND block_number <= $3 \
-             ORDER BY hotkey, ts",
+            r#"SELECT h.hotkey AS "hotkey!", w.snapshots AS "snapshots!", w.priced AS "priced!",
+                   w.max_price_step AS "max_price_step!", w.span_secs AS "span_secs!",
+                   w.window_yield AS "window_yield!"
+               FROM UNNEST($1::bytea[]) AS h(hotkey)
+               CROSS JOIN LATERAL (
+                   SELECT count(*) AS snapshots, count(price) AS priced,
+                       COALESCE(max(GREATEST(price / prev_price, prev_price / price)), 1)
+                           AS max_price_step,
+                       COALESCE(EXTRACT(EPOCH FROM max(ts) - min(ts))::float8, 0) AS span_secs,
+                       COALESCE(sum(rate_delta * price), 0) AS window_yield
+                   FROM (
+                       SELECT ts, price, LAG(price) OVER by_ts AS prev_price,
+                           (rate_bits - LAG(rate_bits) OVER by_ts)::float8 / 4294967296
+                               AS rate_delta
+                       FROM (
+                           SELECT s.ts, s.rate_bits,
+                               NULLIF(s.nav_tao, 0)::float8 / NULLIF(
+                                   CASE WHEN s.shares < 9223372036854775808
+                                       THEN s.shares::bigint::float8
+                                       ELSE s.shares::float8 END,
+                                   0) AS price
+                           FROM basket_snapshot s
+                           WHERE s.hotkey = h.hotkey AND s.ts > $2 AND s.block_number <= $3
+                       ) snapshot
+                       WINDOW by_ts AS (ORDER BY ts)
+                   ) step
+               ) w"#,
             &hotkeys,
             since,
             last_block,
@@ -279,15 +309,16 @@ impl Store {
 
         rows.into_iter()
             .map(|r| {
-                let point = BasketPoint {
-                    ts: Timestamp(r.ts),
-                    nav_tao: amount_from_column(NAV_TAO, r.nav_tao)?,
-                    shares: fit(SHARES, i128_from_column(SHARES, &r.shares)?)?,
-                    rate_bits: i128_from_column(RATE_BITS, &r.rate_bits)?,
+                let window = RootWindow {
+                    snapshots: fit(SNAPSHOTS, r.snapshots)?,
+                    priced: fit(SNAPSHOTS, r.priced)?,
+                    max_price_step: r.max_price_step,
+                    span_secs: r.span_secs,
+                    window_yield: r.window_yield,
                 };
                 Ok((
                     Hotkey::new(account_from_column(BASKET_HOTKEY, &r.hotkey)?),
-                    point,
+                    window,
                 ))
             })
             .collect()
