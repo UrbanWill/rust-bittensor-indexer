@@ -1,6 +1,7 @@
 //! The HTTP API that `bt-indexer serve` runs. It reads the database and never the node.
 
 mod error;
+mod middleware;
 mod ops;
 mod state;
 
@@ -11,5 +12,17 @@ use axum::Router;
 
 /// Every route, with `state` attached.
 pub fn router(state: AppState) -> Router {
-    ops::routes().with_state(state)
+    router_with(Router::new(), state)
+}
+
+/// The routes of `router`, with `compat` in the place of the compat routes. `compat` sheds load
+/// and times out, and the ops routes do not. A test passes routes that fail on purpose.
+pub fn router_with(compat: Router<AppState>, state: AppState) -> Router {
+    compat
+        .layer(middleware::shed(&state.config))
+        .merge(ops::routes())
+        .fallback(|| async { ApiError::NotFound { resource: "route" } })
+        .method_not_allowed_fallback(|| async { ApiError::MethodNotAllowed })
+        .layer(middleware::common())
+        .with_state(state)
 }

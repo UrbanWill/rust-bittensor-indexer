@@ -9,17 +9,20 @@ axum.workspace = true
 bt-domain.workspace = true
 bt-store.workspace = true
 chrono.workspace = true
+metrics.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+tower.workspace = true
+tower-http.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
+metrics-util.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 testcontainers-modules.workspace = true
-tokio.workspace = true
-tower.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

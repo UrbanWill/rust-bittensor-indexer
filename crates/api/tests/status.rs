@@ -6,7 +6,7 @@ mod db;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use bt_api::{AppState, router};
+use bt_api::{ApiConfig, AppState, router};
 use bt_domain::{BlockNumber, Head, Timestamp};
 use bt_store::{PoolSettings, Store};
 use chrono::{DateTime, Utc};
@@ -16,7 +16,7 @@ use std::time::Duration;
 use tower::ServiceExt;
 
 fn app(store: Store) -> axum::Router {
-    router(AppState::new(store))
+    router(AppState::new(store, ApiConfig::default()))
 }
 
 async fn get(store: Store, path: &str) -> (StatusCode, String) {
@@ -157,5 +157,8 @@ async fn healthz_answers_while_the_database_is_down_and_status_does_not() {
 
     assert_eq!(health, StatusCode::OK);
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(body, "database unavailable");
+    assert_eq!(
+        body,
+        r#"{"detail":"database unavailable","status":503,"title":"Service Unavailable","type":"about:blank"}"#
+    );
 }

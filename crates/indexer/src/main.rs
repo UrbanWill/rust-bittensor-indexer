@@ -282,7 +282,7 @@ async fn run_serve(config: config::Serve, token: CancellationToken) -> anyhow::R
         return Ok(());
     };
 
-    let app = bt_api::router(AppState::new(store?));
+    let app = bt_api::router(AppState::new(store?, config.api));
     tracing::info!(addr = %listen_addr, "serving the API");
     axum::serve(listener, app)
         .with_graceful_shutdown(token.cancelled_owned())

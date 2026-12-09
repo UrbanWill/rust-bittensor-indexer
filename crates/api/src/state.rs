@@ -3,6 +3,7 @@
 use bt_store::Store;
 use serde::Deserialize;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::Arc;
 
 /// The `api.*` settings. A key that is missing takes its default.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -31,15 +32,19 @@ impl Default for ApiConfig {
     }
 }
 
-/// The state every handler shares. Cloning shares the pool.
+/// The state every handler shares. Cloning shares the pool and the settings.
 #[derive(Clone)]
 pub struct AppState {
     pub(crate) db: Store,
+    pub(crate) config: Arc<ApiConfig>,
 }
 
 impl AppState {
-    /// The state over the API's own pool.
-    pub fn new(db: Store) -> AppState {
-        AppState { db }
+    /// The state over the API's own pool and the `api.*` settings.
+    pub fn new(db: Store, config: ApiConfig) -> AppState {
+        AppState {
+            db,
+            config: Arc::new(config),
+        }
     }
 }
