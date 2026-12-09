@@ -7,7 +7,7 @@ const RATIO_SCALE: u128 = 1_000_000_000_000_000_000;
 /// Prints `value / 10^SCALE` with at most `SCALE` fraction digits, trailing zeros removed.
 ///
 /// A whole value has no decimal point, and zero is `"0"`. A `SCALE` above 38 fails the build.
-pub fn fmt_scaled<const SCALE: u32>(value: u128) -> String {
+fn fmt_scaled<const SCALE: u32>(value: u128) -> String {
     let divisor = const { NonZeroU128::new(10u128.pow(SCALE)).unwrap() };
     let fraction = value % divisor;
     let whole = value / divisor;

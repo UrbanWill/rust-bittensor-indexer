@@ -15,7 +15,7 @@ const MONTH_BLOCKS: u32 = 223_200;
 
 /// The history a compat job holds before its routes can answer from it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HistoryNeed {
+enum HistoryNeed {
     /// `start_block` at least this many blocks before the head.
     Blocks(u32),
     /// One committed block, the current snapshot.
@@ -32,7 +32,7 @@ pub enum HistoryNeed {
 
 /// The history the job named `worker` needs. `basket_floor` is the first block `baskets` can
 /// read. `None` for a job no compat route reads.
-pub fn history_need(worker: &str, basket_floor: Option<BlockNumber>) -> Option<HistoryNeed> {
+fn history_need(worker: &str, basket_floor: Option<BlockNumber>) -> Option<HistoryNeed> {
     match worker {
         w if w == PRICES.0 => Some(HistoryNeed::Blocks(PRICES_BLOCKS)),
         w if w == EPOCHS.0 => Some(HistoryNeed::Blocks(MONTH_BLOCKS)),

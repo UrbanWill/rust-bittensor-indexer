@@ -21,13 +21,18 @@ use utoipa_swagger_ui::SwaggerUi;
 
 /// Every route, with `state` attached.
 pub fn router(state: AppState) -> Router {
-    router_with(compat::routes(), state)
+    around(compat::routes(), state)
 }
 
-/// The routes of `router`, with `compat` in the place of the compat routes. `compat` sheds load
-/// and times out, and the ops routes, `/docs` and `/openapi.json` do not. A test passes routes
-/// that fail on purpose.
-pub fn router_with(compat: OpenApiRouter<AppState>, state: AppState) -> Router {
+/// The routes of `router`, with `compat` in the place of the compat routes and out of the
+/// document. A test passes routes that fail on purpose.
+#[doc(hidden)]
+pub fn router_with(compat: Router<AppState>, state: AppState) -> Router {
+    around(compat.into(), state)
+}
+
+/// `compat` sheds load and times out, and the ops routes, `/docs` and `/openapi.json` do not.
+fn around(compat: OpenApiRouter<AppState>, state: AppState) -> Router {
     let (routes, doc) = documented(compat, &state.config).split_for_parts();
 
     routes

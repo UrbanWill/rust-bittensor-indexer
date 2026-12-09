@@ -18,7 +18,6 @@ use std::time::Duration;
 use tower::ServiceExt;
 use tracing::field::{Field, Visit};
 use tracing::span;
-use utoipa_axum::router::OpenApiRouter;
 
 const HOUR: Duration = Duration::from_secs(3600);
 
@@ -34,7 +33,7 @@ impl Failing {
         let slow = Arc::new(AtomicUsize::new(0));
         let entered = Arc::clone(&slow);
         let db = store.clone();
-        let compat = OpenApiRouter::new()
+        let compat = Router::new()
             .route(
                 "/test/slow",
                 get(move || async move {
@@ -382,6 +381,7 @@ async fn the_ops_routes_and_the_fallback_answer_while_the_limit_is_held() {
         "{}",
         openapi.body
     );
+    assert!(!openapi.body.contains("/test/"), "{}", openapi.body);
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
 }
 
