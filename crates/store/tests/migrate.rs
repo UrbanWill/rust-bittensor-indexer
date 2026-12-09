@@ -137,6 +137,34 @@ async fn the_api_pool_cuts_a_statement_at_5_s_and_the_ingest_pool_at_60_s() {
 }
 
 #[tokio::test]
+async fn the_api_pool_runs_no_parallel_workers_and_the_ingest_pool_as_many_as_the_server_allows() {
+    let url = support::empty().await;
+    let api = Store::connect(&url, PoolSettings::api(1)).await.unwrap();
+    let ingest = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
+    let mut reader = api.begin().await.unwrap();
+    let mut writer = ingest.begin().await.unwrap();
+    let mut outside_any_pool = PgConnection::connect(&url).await.unwrap();
+
+    let show = "SHOW max_parallel_workers_per_gather";
+    let of_the_api: String = sqlx::query_scalar(show)
+        .fetch_one(&mut *reader)
+        .await
+        .unwrap();
+    let of_ingest: String = sqlx::query_scalar(show)
+        .fetch_one(&mut *writer)
+        .await
+        .unwrap();
+    let of_the_server: String = sqlx::query_scalar(show)
+        .fetch_one(&mut outside_any_pool)
+        .await
+        .unwrap();
+
+    assert_eq!(of_the_api, "0");
+    assert_ne!(of_the_server, "0");
+    assert_eq!(of_ingest, of_the_server);
+}
+
+#[tokio::test]
 async fn check_version_passes_on_a_migrated_database() {
     let (store, _) = support::migrated().await;
 

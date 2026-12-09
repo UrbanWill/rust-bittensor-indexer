@@ -39,6 +39,8 @@ pub struct PoolSettings {
     pub acquire_timeout: Duration,
     /// How long one statement runs before the server cancels it.
     pub statement_timeout: Duration,
+    /// Whether a statement may run on parallel workers.
+    pub parallel_query: bool,
 }
 
 impl PoolSettings {
@@ -48,17 +50,26 @@ impl PoolSettings {
             max_connections: 10,
             acquire_timeout: Duration::from_secs(5),
             statement_timeout: Duration::from_secs(60),
+            parallel_query: true,
         }
     }
 
     /// The settings of the API process, with `max_connections` from `api.db_max_connections`.
     /// The acquire timeout is shorter than the request timeout, so a pool that cannot serve
     /// answers quickly.
+    ///
+    /// Its statements run without parallel workers. PostgreSQL plans the sums of the stake
+    /// routes in parallel on a connection's first runs, and each such statement takes dynamic
+    /// shared memory. With 20 of them at once on the load test, in a container with the default
+    /// 64 MB of `/dev/shm`, 54 requests failed with `could not resize shared memory segment`.
+    /// The workers share the cores the other requests need, so they answer no more requests a
+    /// second.
     pub const fn api(max_connections: u32) -> Self {
         Self {
             max_connections,
             acquire_timeout: Duration::from_secs(2),
             statement_timeout: Duration::from_secs(5),
+            parallel_query: false,
         }
     }
 }
@@ -78,7 +89,8 @@ pub struct Store {
 }
 
 impl Store {
-    /// Opens a pool that sets `statement_timeout` on every connection.
+    /// Opens a pool that sets `statement_timeout` on every connection, and turns parallel query
+    /// off on each unless `settings.parallel_query` allows it.
     pub async fn connect(url: &str, settings: PoolSettings) -> Result<Store, StoreError> {
         let pool = pool_options(settings).connect(url).await?;
 
@@ -139,8 +151,13 @@ fn pool_options(settings: PoolSettings) -> PgPoolOptions {
             Box::pin(async move {
                 sqlx::query("SELECT set_config('statement_timeout', $1, false)")
                     .bind(statement_timeout_ms)
-                    .execute(conn)
+                    .execute(&mut *conn)
                     .await?;
+                if !settings.parallel_query {
+                    sqlx::query("SET max_parallel_workers_per_gather = 0")
+                        .execute(conn)
+                        .await?;
+                }
                 Ok(())
             })
         })
