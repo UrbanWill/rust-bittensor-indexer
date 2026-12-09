@@ -482,6 +482,49 @@ async fn validators_head() -> TestResult {
     Ok(())
 }
 
+/// The storage key of `SubtensorModule.TaoWeight`.
+const TAO_WEIGHT_KEY: &str = "0x658faa385070e074c85bf6b568cf05556b2684762c3b1e22ffb4a92939298741";
+
+fn fixtures_unstored(case: &str, key: &str) -> Result<TempDir, Box<dyn Error>> {
+    let dir = TempDir(std::env::temp_dir().join(format!(
+        "bt-chain-{case}-unstored-{key}-{}",
+        std::process::id()
+    )));
+    fs::create_dir_all(dir.0.join("state"))?;
+    std::os::unix::fs::symlink(fixtures().join("metadata"), dir.0.join("metadata"))?;
+    let state = format!("state/{case}.json");
+    let mut fixture: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixtures().join(&state))?)?;
+    let entry = fixture
+        .get_mut("storage")
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or("the fixture has no storage")?
+        .iter_mut()
+        .find(|entry| entry.get("key").is_some_and(|k| k == key))
+        .ok_or("the fixture does not record the key")?;
+    *entry
+        .get_mut("value")
+        .ok_or("the entry has no value field")? = serde_json::Value::Null;
+    fs::write(dir.0.join(&state), serde_json::to_vec(&fixture)?)?;
+    Ok(dir)
+}
+
+#[tokio::test]
+async fn tao_weight_with_no_stored_value_reads_its_metadata_default() -> TestResult {
+    const CASE: &str = "validators_head";
+    let block = BlockNumber::new(9_490_000);
+    let dir = fixtures_unstored(CASE, TAO_WEIGHT_KEY)?;
+    let chain = chain_in(&dir.0, &[CASE])?;
+    let at = chain.block_ref(block).await?;
+
+    let unstored = chain.validator_inputs(at).await?.tao_weight;
+
+    let stored = validator_inputs(CASE, block.get()).await?.tao_weight;
+    assert_eq!(stored, 3_320_413_933_267_719_290);
+    assert_eq!(unstored, 971_718_665_099_567_868);
+    Ok(())
+}
+
 async fn read_delegates(
     case: &str,
     block: u32,

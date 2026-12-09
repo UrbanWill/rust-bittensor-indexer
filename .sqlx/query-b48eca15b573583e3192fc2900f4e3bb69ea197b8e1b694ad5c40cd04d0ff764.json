@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO subnet_identity (netuid, name, description, url, github_repo, discord, contact, logo_url, additional, updated_block) SELECT *, $10 FROM UNNEST( $1::integer[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[]) ON CONFLICT (netuid) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, url = EXCLUDED.url, github_repo = EXCLUDED.github_repo, discord = EXCLUDED.discord, contact = EXCLUDED.contact, logo_url = EXCLUDED.logo_url, additional = EXCLUDED.additional, updated_block = EXCLUDED.updated_block",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4Array",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b48eca15b573583e3192fc2900f4e3bb69ea197b8e1b694ad5c40cd04d0ff764"
+}

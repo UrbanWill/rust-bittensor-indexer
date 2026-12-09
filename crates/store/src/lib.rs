@@ -1,15 +1,23 @@
 //! The PostgreSQL store: migrations, the connection pool, and the queries of each job.
 
+mod baskets;
 mod checkpoint;
 mod column;
+mod epochs;
 mod error;
+mod identities;
 mod prices;
 mod progress;
 mod runtime_version;
+mod validators;
 
+pub use baskets::insert_basket_snapshots;
 pub use checkpoint::{CheckpointUpdate, commit_checkpoint};
+pub use epochs::insert_epoch_dividends;
 pub use error::StoreError;
+pub use identities::{IdentityChanges, identity_changes, sync_identities};
 pub use prices::insert_prices;
+pub use validators::replace_validators;
 
 use sqlx::migrate::{AppliedMigration, Migrate, MigrateError, Migration, Migrator};
 use sqlx::postgres::PgPoolOptions;

@@ -11,6 +11,7 @@ mod epoch;
 mod head;
 mod identity;
 mod netuid;
+mod plan;
 mod price;
 mod progress;
 mod rows;
@@ -29,11 +30,18 @@ pub use epoch::{EpochDividend, epoch_netuids};
 pub use head::Head;
 pub use identity::SubnetIdentity;
 pub use netuid::NetUid;
+pub use plan::{Ewma, FIRST_DTAO_BLOCK, next_range, retention_covers, start_block};
 pub use price::{PricePoint, PriceSource, storage_price};
 pub use progress::{Checkpoint, Mode, Progress, UnknownMode, progress, progress_of};
-pub use rows::{Baskets, BlockState, Epochs, Identities, Prices};
+pub use rows::{Baskets, BlockState, Epochs, Identities, Prices, Validators};
 pub use runtime::NewRuntime;
-pub use schedule::{History, PRICES, Schedule, newest_scheduled, schedule_of, schedules};
+pub use schedule::{
+    BASKETS, EPOCHS, History, IDENTITIES, PRICES, Schedule, VALIDATORS, newest_scheduled,
+    schedule_of, schedules,
+};
 pub use text::chain_text;
 pub use time::Timestamp;
-pub use validators::ValidatorInputs;
+pub use validators::{
+    MathError, ValidatorInputs, ValidatorRow, ValidatorSnapshot, ValidatorSubnetRow,
+    validator_snapshot,
+};

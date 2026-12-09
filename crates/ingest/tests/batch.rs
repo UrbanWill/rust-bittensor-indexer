@@ -5,7 +5,7 @@ mod support;
 
 use bt_chain::{BlockSource, Chain, ChainError, RetryPolicy};
 use bt_domain::{BlockNumber, BlockRef, History, Mode, Schedule, Timestamp};
-use bt_ingest::{BatchSettings, Job, RunnerError, ToWriter, next_block, write_stage};
+use bt_ingest::{BatchSettings, Job, RunnerError, ToWriter, write_stage};
 use bt_store::StoreError;
 use sqlx::PgTransaction;
 use std::num::NonZeroUsize;
@@ -76,7 +76,8 @@ async fn batch_commits_rows_and_checkpoint_together() {
         .await
         .unwrap();
     schema.commit().await.unwrap();
-    next_block::<TableJob>(&store, Mode::Backfill, BlockNumber::new(1))
+    store
+        .create_checkpoint(WORKER, Mode::Backfill, BlockNumber::new(1))
         .await
         .unwrap();
     let job = Arc::new(TableJob {
@@ -98,7 +99,7 @@ async fn batch_commits_rows_and_checkpoint_together() {
         store.clone(),
         rx,
         watch::channel(None).1,
-        settings,
+        support::in_every_mode(NonZeroUsize::MIN, settings),
         RetryPolicy::default(),
         CancellationToken::new(),
     )

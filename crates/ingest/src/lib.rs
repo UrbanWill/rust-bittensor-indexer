@@ -1,6 +1,7 @@
 //! Runs the indexing jobs: the head tracker, and each job's read stage and writer.
 
 mod error;
+mod gap;
 mod head;
 mod job;
 mod jobs;
@@ -10,10 +11,11 @@ mod supervisor;
 mod writer;
 
 pub use error::RunnerError;
+pub use gap::GAP_CHECK_INTERVAL;
 pub use head::{learn_specs, load_specs};
 pub use job::{Job, ToWriter};
-pub use jobs::PricesJob;
+pub use jobs::{BasketsJob, EpochsJob, IdentitiesJob, PricesJob, ValidatorsJob, basket_floor};
 pub use read::{ReadPlan, read_stage, spawn_read};
-pub use runner::{DEFAULT_CHANNEL_CAPACITY, DEFAULT_CONCURRENCY, next_block, run_range};
+pub use runner::{DEFAULT_CHANNEL_CAPACITY, JobModes, ModeSettings, open_checkpoint, run_range};
 pub use supervisor::{DEFAULT_SHUTDOWN_TIMEOUT, RunnerDeps, Supervisor};
 pub use writer::{BatchSettings, write_stage};

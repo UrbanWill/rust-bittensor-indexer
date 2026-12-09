@@ -1,6 +1,6 @@
 //! Errors from the database.
 
-use bt_domain::{Disposition, HasDisposition};
+use bt_domain::{BlockNumber, Disposition, HasDisposition};
 use sqlx::migrate::MigrateError;
 
 const RETRY_SQLSTATES: [&str; 6] = [
@@ -25,6 +25,14 @@ pub enum StoreError {
         column: &'static str,
         /// The value that did not fit.
         value: i128,
+    },
+    /// A row of a block has no value for a `NOT NULL` column.
+    #[error("block {block} has no value for column {column}")]
+    Missing {
+        /// The column that needs the value.
+        column: &'static str,
+        /// The block the row came from.
+        block: BlockNumber,
     },
     /// The applied migrations differ from the ones this binary embeds.
     #[error("database migrations do not match this binary")]
@@ -55,7 +63,9 @@ impl From<MigrateError> for StoreError {
 impl HasDisposition for StoreError {
     fn disposition(&self) -> Disposition {
         match self {
-            Self::NotFound | Self::Overflow { .. } | Self::Version(_) => Disposition::StopProcess,
+            Self::NotFound | Self::Overflow { .. } | Self::Missing { .. } | Self::Version(_) => {
+                Disposition::StopProcess
+            }
             Self::Db(err) => db_disposition(err),
         }
     }

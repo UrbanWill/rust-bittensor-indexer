@@ -6,6 +6,7 @@ use bt_domain::{
 use std::future::Future;
 use std::num::NonZeroU32;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::time::{self, Instant};
 use tokio_util::sync::CancellationToken;
 
@@ -32,7 +33,7 @@ pub use events::{StakeAdded, stake_added_at};
 pub use fixture::{Fixture, FixtureError, FixtureSource, Recorder};
 pub use items::{EVENTS, Item, READS, declares};
 pub use jobs::prices::price_source;
-pub use rate::{RpcLimits, TokenBucket};
+pub use rate::{DEFAULT_IN_FLIGHT, DEFAULT_PER_SECOND, DEFAULT_TIMEOUT, RpcLimits, TokenBucket};
 pub use retry::{RetryPolicy, retry_with_backoff};
 pub use runtimes::{Decodes, Runtimes, decode_metadata};
 pub use source::{
@@ -50,6 +51,7 @@ pub struct Chain<S: BlockSource> {
     token: CancellationToken,
     page: NonZeroU32,
     worker: &'static str,
+    calls: Arc<AtomicU64>,
 }
 
 impl<S: BlockSource> Chain<S> {
@@ -65,11 +67,12 @@ impl<S: BlockSource> Chain<S> {
             token,
             page: paging::PAGE,
             worker: UNNAMED_WORKER,
+            calls: Arc::default(),
         }
     }
 
     /// A chain whose calls carry the `worker` label `worker`, a job's name or `head`. It shares
-    /// this chain's source, metadata cache, limits, and token.
+    /// this chain's source, metadata cache, limits, and token, and counts its own `calls`.
     pub fn for_worker(&self, worker: &'static str) -> Chain<S> {
         Chain {
             source: Arc::clone(&self.source),
@@ -78,7 +81,14 @@ impl<S: BlockSource> Chain<S> {
             token: self.token.clone(),
             page: self.page,
             worker,
+            calls: Arc::default(),
         }
+    }
+
+    /// The node requests this chain has sent, retries included, since `new` or `for_worker`
+    /// made it.
+    pub fn calls(&self) -> u64 {
+        self.calls.load(Ordering::Relaxed)
     }
 
     /// Reads with `runtimes` as the metadata cache, such as the one `Runtimes::load` fills from
@@ -120,6 +130,7 @@ impl<S: BlockSource> Chain<S> {
                     .map_err(|_closed| ChainError::other("the node call permits are closed"))?;
 
                 let _in_flight = InFlight::start(worker);
+                self.calls.fetch_add(1, Ordering::Relaxed);
                 let started = Instant::now();
                 let result = match time::timeout(self.limits.timeout, attempt).await {
                     Ok(result) => result,
@@ -448,6 +459,21 @@ mod tests {
         assert_eq!(waits.len(), 2);
         assert_eq!(waits[0], 0.0);
         assert!((waits[1] - 1.0).abs() < 0.01, "{waits:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn calls_count_each_attempt_of_one_worker_only() {
+        let source = FixtureSource::synthetic(blocks(1..=2)).fail_at(BlockNumber::new(1));
+        let chain = Chain::new(source, RpcLimits::default(), CancellationToken::new());
+        let prices = chain.for_worker("prices");
+
+        prices.block_ref(BlockNumber::new(1)).await.unwrap_err();
+        prices.block_ref(BlockNumber::new(2)).await.unwrap();
+        chain.block_ref(BlockNumber::new(2)).await.unwrap();
+
+        assert_eq!(prices.calls(), 9);
+        assert_eq!(chain.calls(), 1);
+        assert_eq!(chain.for_worker("prices").calls(), 0);
     }
 
     #[tokio::test(start_paused = true)]

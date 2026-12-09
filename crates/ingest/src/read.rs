@@ -1,11 +1,11 @@
 //! The read stage: spawned block reads, returned in block order.
 
 use crate::error::stopped_by_cancel;
-use crate::{Job, RunnerError, ToWriter};
+use crate::{Job, JobModes, RunnerError, ToWriter};
 use bt_chain::{BlockSource, Chain, ChainError};
-use bt_domain::{BlockNumber, Head};
+use bt_domain::{BlockNumber, Checkpoint, Head, next_range};
 use futures::{StreamExt, future, stream};
-use std::num::NonZeroUsize;
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
@@ -13,14 +13,12 @@ use tokio_util::task::AbortOnDropHandle;
 use tracing::{Instrument, Span, field};
 
 /// The blocks a read stage reads.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ReadPlan {
-    /// The first block to read, the one after the job's checkpoint.
-    pub next: BlockNumber,
+    /// The job's checkpoint. The stage goes on from the block after it.
+    pub from: Checkpoint,
     /// The last block to read. `None` follows the head with no end.
     pub until: Option<BlockNumber>,
-    /// The blocks read at once.
-    pub concurrency: NonZeroUsize,
 }
 
 /// Reads block `n` on a task of its own, so the read runs to its end even while nothing polls
@@ -45,9 +43,15 @@ pub fn spawn_read<J: Job, S: BlockSource>(
     AbortOnDropHandle::new(tokio::spawn(read.instrument(span)))
 }
 
-/// Reads each block that `job` schedules from `plan.next` on, `plan.concurrency` at once, never
-/// past the newest head on `head`, and sends the rows on `tx` in block order. After the last
-/// block of a plan with an `until` it sends `ToWriter::End` and returns `Ok`.
+/// Reads the blocks that `next_range` gives `job` after `plan.from`, range after range, each
+/// built from the newest head on `head` once the range before it is read. So a job with a
+/// history reads every block it schedules, and a `Latest` job skips to the newest one. It never
+/// reads past the head, and sends the rows on `tx` in block order. After the last block of a
+/// plan with an `until` it sends `ToWriter::End` and returns `Ok`.
+///
+/// Each range is read with the `concurrency` that `modes` gives the mode the stage is in when
+/// it builds the range. That mode comes from the last block the stage went through and the head
+/// alone, so the stage shares no mode with the writer.
 ///
 /// A failed read returns its error, and a read that panicked is `RunnerError::ReadPanicked` at
 /// its block. Both drop `tx` with no `End`. So do the three ways the stage stops early with `Ok`:
@@ -58,25 +62,37 @@ pub async fn read_stage<J: Job, S: BlockSource>(
     chain: Arc<Chain<S>>,
     mut head: watch::Receiver<Option<Head>>,
     plan: ReadPlan,
+    modes: JobModes,
     tx: mpsc::Sender<ToWriter<J::Rows>>,
     token: CancellationToken,
 ) -> Result<(), RunnerError> {
-    let schedule = job.schedule();
-    let mut next = Some(plan.next);
-    while let Some(from) = next.filter(|&n| plan.until.is_none_or(|until| n <= until)) {
-        let Some(Some(newest)) = token.run_until_cancelled(head_from(&mut head, from)).await else {
+    let (history, schedule) = (job.history(), job.schedule());
+    let mut cp = plan.from;
+    while plan.until.is_none_or(|until| cp.last_block < until) {
+        let planned = |newest: BlockNumber| {
+            let target = plan.until.map_or(newest, |until| until.min(newest));
+            next_range(&cp, history, schedule, target)
+        };
+        let Some(Some((newest, range))) = token
+            .run_until_cancelled(range_at(&mut head, planned))
+            .await
+        else {
             return Ok(());
         };
-        let target = plan.until.map_or(newest, |until| until.min(newest));
+        let (first, target) = range.into_inner();
+        cp.mode = cp
+            .mode
+            .next(schedule, cp.last_block, newest, modes.live_threshold);
+        let concurrency = modes.settings(cp.mode).concurrency;
 
-        let mut reads = stream::iter(from.get()..=target.get())
+        let mut reads = stream::iter(first.get()..=target.get())
             .map(BlockNumber::new)
             .filter(|&n| future::ready(schedule.selects(n)))
             .map(|n| {
                 let read = spawn_read(Arc::clone(&job), Arc::clone(&chain), n);
                 async move { (n, read.await) }
             })
-            .buffered(plan.concurrency.get());
+            .buffered(concurrency.get());
         loop {
             let Some(read) = token.run_until_cancelled(reads.next()).await else {
                 return Ok(());
@@ -96,21 +112,22 @@ pub async fn read_stage<J: Job, S: BlockSource>(
                 None | Some(Err(_)) => return Ok(()),
             }
         }
-        next = target.next();
+        cp.last_block = target;
     }
 
     let _ = token.run_until_cancelled(tx.send(ToWriter::End)).await;
     Ok(())
 }
 
-async fn head_from(
+async fn range_at(
     head: &mut watch::Receiver<Option<Head>>,
-    from: BlockNumber,
-) -> Option<BlockNumber> {
+    planned: impl Fn(BlockNumber) -> Option<RangeInclusive<BlockNumber>>,
+) -> Option<(BlockNumber, RangeInclusive<BlockNumber>)> {
     let seen = head
-        .wait_for(|head| head.is_some_and(|head| head.number >= from))
+        .wait_for(|head| head.is_some_and(|head| planned(head.number).is_some()))
         .await
         .ok()?;
+    let newest = (*seen)?.number;
 
-    seen.map(|head| head.number)
+    planned(newest).map(|range| (newest, range))
 }

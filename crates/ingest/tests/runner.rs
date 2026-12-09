@@ -6,7 +6,7 @@ use bt_chain::{Chain, ChainError, FixtureSource, RetryPolicy};
 use bt_domain::{BlockNumber, Head, Mode, Schedule};
 use bt_ingest::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, ReadPlan, RunnerDeps, RunnerError, Supervisor,
-    ToWriter, next_block, run_range, write_stage,
+    ToWriter, run_range, write_stage,
 };
 use bt_store::{Store, StoreError};
 use std::num::{NonZeroU32, NonZeroUsize};
@@ -47,7 +47,7 @@ fn supervise(
         job,
         deps,
         plan,
-        BatchSettings::LIVE,
+        support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
         CAPACITY,
         RetryPolicy::default(),
     );
@@ -62,11 +62,8 @@ async fn the_first_run_starts_at_the_head_and_follows_it() {
     let (heads, head) = watch::channel(support::head(100));
     let start = BlockNumber::new(100);
     let plan = ReadPlan {
-        next: next_block::<Recorder>(&store, Mode::Live, start)
-            .await
-            .unwrap(),
+        from: support::checkpoint_at(&store, start).await,
         until: Some(BlockNumber::new(103)),
-        concurrency: CONCURRENCY,
     };
     let supervisor = supervise(job, chain(100..=103), &store, head, plan);
 
@@ -184,11 +181,8 @@ async fn a_head_the_receiver_has_already_seen_still_starts_the_job() {
     drop(heads);
     let start = BlockNumber::new(100);
     let plan = ReadPlan {
-        next: next_block::<Recorder>(&store, Mode::Live, start)
-            .await
-            .unwrap(),
+        from: support::checkpoint_at(&store, start).await,
         until: Some(start),
-        concurrency: CONCURRENCY,
     };
     let job = Recorder::new(Schedule::EveryBlock);
 
@@ -210,11 +204,8 @@ async fn a_run_with_no_end_fails_once_the_head_sender_is_gone() {
     drop(heads);
     let start = BlockNumber::new(100);
     let plan = ReadPlan {
-        next: next_block::<Recorder>(&store, Mode::Live, start)
-            .await
-            .unwrap(),
+        from: support::checkpoint_at(&store, start).await,
         until: None,
-        concurrency: CONCURRENCY,
     };
     let job = Recorder::new(Schedule::EveryBlock);
 
@@ -233,9 +224,7 @@ async fn a_run_with_no_end_fails_once_the_head_sender_is_gone() {
 #[tokio::test]
 async fn the_writer_takes_the_block_from_the_message_and_its_time_from_the_rows() {
     let store = support::test_db().await;
-    next_block::<Recorder>(&store, Mode::Live, BlockNumber::new(5))
-        .await
-        .unwrap();
+    support::checkpoint_at(&store, BlockNumber::new(5)).await;
     let job = Arc::new(Recorder::new(Schedule::EveryBlock));
     let (tx, rx) = mpsc::channel(CAPACITY.get());
     let rows = BlockNumber::new(50);
@@ -249,7 +238,7 @@ async fn the_writer_takes_the_block_from_the_message_and_its_time_from_the_rows(
         store.clone(),
         rx,
         no_head(),
-        BatchSettings::LIVE,
+        support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
         RetryPolicy::default(),
         CancellationToken::new(),
     )
@@ -264,9 +253,7 @@ async fn the_writer_takes_the_block_from_the_message_and_its_time_from_the_rows(
 #[tokio::test]
 async fn the_checkpoint_target_is_the_head_at_the_commit() {
     let store = support::test_db().await;
-    next_block::<Recorder>(&store, Mode::Live, BlockNumber::new(5))
-        .await
-        .unwrap();
+    support::checkpoint_at(&store, BlockNumber::new(5)).await;
     let job = Arc::new(Recorder::new(Schedule::EveryBlock));
     let (tx, rx) = mpsc::channel(CAPACITY.get());
     let n = BlockNumber::new(5);
@@ -279,7 +266,7 @@ async fn the_checkpoint_target_is_the_head_at_the_commit() {
         store.clone(),
         rx,
         head,
-        BatchSettings::LIVE,
+        support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
         RetryPolicy::default(),
         CancellationToken::new(),
     )
@@ -294,9 +281,7 @@ async fn the_checkpoint_target_is_the_head_at_the_commit() {
 #[tokio::test]
 async fn a_channel_that_closes_before_end_is_an_error_after_its_rows_are_committed() {
     let store = support::test_db().await;
-    next_block::<Recorder>(&store, Mode::Live, BlockNumber::new(1))
-        .await
-        .unwrap();
+    support::checkpoint_at(&store, BlockNumber::new(1)).await;
     let job = Arc::new(Recorder::new(Schedule::EveryBlock));
     let (tx, rx) = mpsc::channel(CAPACITY.get());
     for n in [1, 2, 3].map(BlockNumber::new) {
@@ -309,7 +294,7 @@ async fn a_channel_that_closes_before_end_is_an_error_after_its_rows_are_committ
         store.clone(),
         rx,
         no_head(),
-        BatchSettings::BACKFILL,
+        support::in_every_mode(CONCURRENCY, BatchSettings::BACKFILL),
         RetryPolicy::default(),
         CancellationToken::new(),
     )
@@ -341,11 +326,8 @@ async fn a_stalled_writer_stops_the_reads_at_the_batch_the_channel_and_the_concu
     let chain = Arc::new(chain(1..=100));
     let (_heads, head) = watch::channel(support::head(100));
     let plan = ReadPlan {
-        next: next_block::<Recorder>(&store, Mode::Live, first)
-            .await
-            .unwrap(),
+        from: support::checkpoint_at(&store, first).await,
         until: None,
-        concurrency: CONCURRENCY,
     };
     let mut supervisor = Supervisor::new(CancellationToken::new());
     let deps = RunnerDeps {
@@ -353,7 +335,8 @@ async fn a_stalled_writer_stops_the_reads_at_the_batch_the_channel_and_the_concu
         store: store.clone(),
         head,
     };
-    supervisor.spawn_job(job, deps, plan, batch, CAPACITY, RetryPolicy::default());
+    let modes = support::in_every_mode(CONCURRENCY, batch);
+    supervisor.spawn_job(job, deps, plan, modes, CAPACITY, RetryPolicy::default());
 
     let stalled = within(writes.wait_for(|writes| !writes.is_empty()));
     let stalled = stalled.await.unwrap().clone();

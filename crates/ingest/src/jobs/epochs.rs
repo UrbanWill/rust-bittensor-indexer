@@ -1,0 +1,54 @@
+//! The `epochs` job.
+
+use crate::Job;
+use bt_chain::{BlockSource, Chain, ChainError};
+use bt_domain::{BlockRef, EPOCHS, Epochs, History, Schedule, Timestamp};
+use bt_store::{StoreError, insert_epoch_dividends};
+use sqlx::PgTransaction;
+use std::time::Duration;
+
+const WINDOW: Duration = Duration::from_secs(31 * 24 * 60 * 60);
+
+/// The nonzero dividends of every subnet epoch over the last 31 days.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EpochsJob;
+
+impl Job for EpochsJob {
+    const NAME: &'static str = EPOCHS.0;
+    type Rows = Epochs;
+
+    fn schedule(&self) -> Schedule {
+        EPOCHS.1
+    }
+
+    fn history(&self) -> History {
+        History::Window(WINDOW)
+    }
+
+    async fn read<S: BlockSource>(
+        &self,
+        chain: &Chain<S>,
+        at: BlockRef,
+    ) -> Result<Epochs, ChainError> {
+        chain.epochs(at).await
+    }
+
+    fn block_ts(rows: &Epochs) -> Timestamp {
+        rows.state.ts
+    }
+
+    async fn write(&self, tx: &mut PgTransaction<'_>, batch: &[Epochs]) -> Result<(), StoreError> {
+        insert_epoch_dividends(tx, batch).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bt_domain::schedules;
+
+    #[test]
+    fn the_schedule_table_lists_the_job() {
+        assert!(schedules().contains(&(EpochsJob::NAME, EpochsJob.schedule())));
+    }
+}

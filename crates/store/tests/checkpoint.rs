@@ -17,6 +17,7 @@ fn ts(secs: i64) -> Timestamp {
 fn update(last_block: u32, secs: i64, target_block: u32) -> CheckpointUpdate {
     CheckpointUpdate {
         worker: "prices",
+        mode: Mode::Live,
         last_block: BlockNumber::new(last_block),
         last_block_ts: ts(secs),
         target_block: BlockNumber::new(target_block),
@@ -133,6 +134,28 @@ async fn a_commit_advances_the_row_and_never_moves_it_back() {
         (Mode::Live, 100, 103, ts(1_739_482_872), 105, 1.5)
     );
     assert_eq!(store.checkpoint("prices").await.unwrap(), advanced);
+}
+
+#[tokio::test]
+async fn a_commit_writes_the_mode_of_the_job() {
+    let (store, _) = support::migrated().await;
+    store
+        .create_checkpoint("prices", Mode::Backfill, BlockNumber::new(100))
+        .await
+        .unwrap();
+
+    let behind = CheckpointUpdate {
+        mode: Mode::Backfill,
+        ..update(100, 1_739_482_836, 200)
+    };
+    commit(&store, behind).await.unwrap();
+    let after_the_first = store.checkpoint("prices").await.unwrap().mode;
+    commit(&store, update(200, 1_739_484_036, 200))
+        .await
+        .unwrap();
+
+    assert_eq!(after_the_first, Mode::Backfill);
+    assert_eq!(store.checkpoint("prices").await.unwrap().mode, Mode::Live);
 }
 
 #[tokio::test]

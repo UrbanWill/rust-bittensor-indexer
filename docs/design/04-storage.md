@@ -501,7 +501,7 @@ A second run of `migrate` applies nothing. Migrations move forward only. To undo
 
 ## Size the database
 
-Row counts below come from chain measurements on 2026-11-12 where they say so. Sizes per row come from synthetic rows loaded at release 1 counts (`spikes/crates/store`, `reads-data`, `sizes`). Synthetic values compress better than chain data, so the sizes below are estimates. After the first backfill, replace them with `hypertable_detailed_size` output. The chain produces about 7,197 blocks a day at the measured 12.0 s block time.
+Row counts below come from chain measurements on 2026-11-12 where they say so. Sizes per row come from synthetic rows loaded at release 1 counts (`spikes/crates/store`, `reads-data`, `sizes`). Synthetic values compress better than chain data, so the sizes below are estimates. The measured sizes of the first backfill follow the estimates. The chain produces about 7,197 blocks a day at the measured 12.0 s block time.
 
 ### Release 1
 
@@ -510,6 +510,16 @@ Row counts below come from chain measurements on 2026-11-12 where they say so. S
 - **`basket_snapshot`** has one row per validator with a basket every 500 blocks, about 14 per day. A snapshot holds about 190 baskets (191 in one measured snapshot), so 40 days hold about 109,000 rows. The synthetic 28,000 rows took 6.5 MB, so this is about 25 MB.
 - **`validator`**, **`validator_subnet`**, and **`subnet_identity`** hold the current set only. At 9,490,000 the chain had 2,738 validator rows and 121 subnet identities against 128 subnets.
 - **`runtime_version`** holds at most about 0.45 MB of metadata per spec. Release 1 reads only specs 475 to 490, which are 11 specs and about 5 MB ([D3](../decisions.md#d3-set-the-milestone-scope-by-what-release-1-reads)).
+
+**Measured.** After the first backfill on 2026-12-08, `hypertable_detailed_size` gave the sizes below, with no chunk compressed yet. The whole database was 1,588 MB. `validator` held 3,761 rows, `validator_subnet` 13,449, and `subnet_identity` 131 for 135 subnets. `runtime_version` held 9 specs, 488 to 498, in 2 MB.
+
+| Table | Rows | Total | Table | Indexes |
+|---|---|---|---|---|
+| `subnet_price` | 3,226,216 | 456 MB | 287 MB | 169 MB |
+| `epoch_dividend` | 5,216,204 | 1,095 MB | 503 MB | 591 MB |
+| `basket_snapshot` | 89,006 | 18 MB | 9 MB | 9 MB |
+
+An epoch paid 63.3 validators on average, against the 50 of the estimate, so `epoch_dividend` reached the estimated 5.2 million rows in 32 days. `subnet_price` held 3.3 days of rows and grows to 4 to 5 days.
 
 Release 1 needs about 2 GB. Plan for 10 GB of disk.
 

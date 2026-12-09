@@ -1,10 +1,12 @@
 //! What every handler can read.
 
 use bt_store::Store;
+use serde::Deserialize;
 use std::net::{Ipv4Addr, SocketAddr};
 
-/// The `api.*` settings.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The `api.*` settings. A key that is missing takes its default.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default)]
 pub struct ApiConfig {
     /// Where `serve` binds, `api.listen_addr`.
     pub listen_addr: SocketAddr,

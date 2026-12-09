@@ -2,6 +2,7 @@
 
 use crate::{
     BasketSnapshot, BlockRef, EpochDividend, PricePoint, PriceSource, SubnetIdentity, Timestamp,
+    ValidatorSnapshot,
 };
 
 /// The state every job records for a block.
@@ -32,6 +33,15 @@ pub struct Epochs {
     /// The nonzero dividends of every subnet that ran an epoch at the block, sorted by netuid and
     /// then hotkey. Empty when no subnet ran one.
     pub dividends: Vec<EpochDividend>,
+}
+
+/// The `validators` job's rows for one block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Validators {
+    /// The block and its timestamp.
+    pub state: BlockState,
+    /// The `validator` and `validator_subnet` rows of the block.
+    pub snapshot: ValidatorSnapshot,
 }
 
 /// The `baskets` job's rows for one block.

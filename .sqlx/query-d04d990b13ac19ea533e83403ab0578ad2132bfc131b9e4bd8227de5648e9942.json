@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT hotkey, netuid, alpha_stake, snapshot_block FROM validator_subnet ORDER BY hotkey, netuid",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "hotkey",
+        "type_info": "Bytea"
+      },
+      {
+        "ordinal": 1,
+        "name": "netuid",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 2,
+        "name": "alpha_stake",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "snapshot_block",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d04d990b13ac19ea533e83403ab0578ad2132bfc131b9e4bd8227de5648e9942"
+}

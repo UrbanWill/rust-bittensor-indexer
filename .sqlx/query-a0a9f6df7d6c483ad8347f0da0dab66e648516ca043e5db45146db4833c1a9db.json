@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO validator (hotkey, owner_coldkey, name, take, global_weighted_stake, global_nominators, active_subnets, snapshot_block) SELECT *, $8 FROM UNNEST( $1::bytea[], $2::bytea[], $3::text[], $4::integer[], $5::numeric[], $6::integer[], $7::integer[])",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "ByteaArray",
+        "ByteaArray",
+        "TextArray",
+        "Int4Array",
+        "NumericArray",
+        "Int4Array",
+        "Int4Array",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a0a9f6df7d6c483ad8347f0da0dab66e648516ca043e5db45146db4833c1a9db"
+}

@@ -9,21 +9,27 @@ use bt_chain::{
     BlockSource, Chain, ChainError, FixtureSource, RetryPolicy, RpcLimits, StorageQuery,
     TokenBucket,
 };
-use bt_domain::{BlockNumber, BlockRef, Head, History, Schedule, Timestamp};
-use bt_ingest::Job;
+use bt_domain::{BlockNumber, BlockRef, Checkpoint, Head, History, Mode, Schedule, Timestamp};
+use bt_ingest::{BatchSettings, Job, JobModes, ModeSettings, open_checkpoint};
 use bt_store::{Store, StoreError};
 use chrono::{TimeZone, Utc};
 use metrics_util::CompositeKey;
 use metrics_util::debugging::DebugValue;
+use serde_json::Value;
 use sqlx::{PgTransaction, Row};
 use std::collections::BTreeMap;
+use std::fmt::{self, Write};
+use std::fs;
 use std::future::{self, Future};
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::ops::RangeInclusive;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
+use tracing::field::{Field, Visit};
+use tracing::span;
 
 const VOLATILE: [(&str, &str); 3] = [
     ("checkpoint", "updated_at"),
@@ -123,6 +129,58 @@ pub fn chain<S: BlockSource>(source: S) -> Chain<S> {
     Chain::new(source, limits, CancellationToken::new())
 }
 
+/// The folder of the recorded fixtures.
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
+}
+
+/// The recorded state of `case`, as JSON.
+pub fn recorded_state(case: &str) -> Value {
+    let path = fixtures().join(format!("state/{case}.json"));
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+
+/// A chain over the recorded `case`, as it was recorded.
+pub fn recorded_chain(case: &str) -> Chain<FixtureSource> {
+    chain(FixtureSource::load(&fixtures(), &[case]).unwrap())
+}
+
+/// A temporary fixture folder with the recorded metadata and edited copies of recorded states.
+/// Its name holds `tag` and the process id, so give each test its own tag. Dropping it removes
+/// the folder.
+pub struct EditedFixtures(PathBuf);
+
+impl EditedFixtures {
+    pub fn new(tag: &str) -> EditedFixtures {
+        let dir = EditedFixtures(
+            std::env::temp_dir().join(format!("bt-ingest-{tag}-{}", std::process::id())),
+        );
+        let _ = fs::remove_dir_all(&dir.0);
+        fs::create_dir_all(dir.0.join("state")).unwrap();
+        std::os::unix::fs::symlink(fixtures().join("metadata"), dir.0.join("metadata")).unwrap();
+        dir
+    }
+
+    /// Writes the recorded state of `case` into the folder after `edit` changes it.
+    pub fn edit(&self, case: &str, edit: impl FnOnce(&mut Value)) {
+        let mut state = recorded_state(case);
+        edit(&mut state);
+        let path = self.0.join(format!("state/{case}.json"));
+        fs::write(path, serde_json::to_vec(&state).unwrap()).unwrap();
+    }
+
+    /// A chain over the edited `cases`.
+    pub fn chain(&self, cases: &[&str]) -> Chain<FixtureSource> {
+        chain(FixtureSource::load(&self.0, cases).unwrap())
+    }
+}
+
+impl Drop for EditedFixtures {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 /// The number that block `at` of a `FixtureSource::synthetic` holds under its one key.
 pub async fn synthetic_number<S: BlockSource>(
     chain: &Chain<S>,
@@ -160,10 +218,49 @@ pub fn head(n: u32) -> Option<Head> {
     })
 }
 
+/// The same settings in both modes, for a test whose reads and commits do not depend on the
+/// mode: `concurrency` blocks read at once, and commits that `batch` bounds.
+pub fn in_every_mode(concurrency: NonZeroUsize, batch: BatchSettings) -> JobModes {
+    let settings = ModeSettings { concurrency, batch };
+    JobModes {
+        backfill: settings,
+        live: settings,
+        ..JobModes::default()
+    }
+}
+
+/// A checkpoint of `WORKER` that no database holds, in live mode, whose next block is `next`.
+pub fn checkpoint_before(next: BlockNumber) -> Checkpoint {
+    let last_block = next.prev().unwrap();
+    Checkpoint {
+        worker: WORKER.to_owned(),
+        mode: Mode::Live,
+        start_block: next,
+        last_block,
+        last_block_ts: Timestamp(Default::default()),
+        target_block: last_block,
+        blocks_per_sec: 0.0,
+        updated_at: Timestamp(Default::default()),
+    }
+}
+
+/// The checkpoint of the job named `WORKER`. Its first run creates the row in live mode with
+/// `start` as its first block, whatever the job's history.
+pub async fn checkpoint_at(store: &Store, start: BlockNumber) -> Checkpoint {
+    store
+        .create_checkpoint(WORKER, Mode::Live, start)
+        .await
+        .unwrap();
+    open_checkpoint(store, &Recorder::new(Schedule::EveryBlock), start, None)
+        .await
+        .unwrap()
+}
+
 /// A job over `FixtureSource::synthetic` blocks. Its rows are the block number that the block's
 /// one key holds, and it writes no table.
 pub struct Recorder {
     pub schedule: Schedule,
+    pub history: History,
     /// The block whose write fails.
     pub fail_at: Option<BlockNumber>,
     /// The block whose write never returns.
@@ -172,16 +269,20 @@ pub struct Recorder {
     pub reads: watch::Sender<Vec<u32>>,
     /// The blocks `write` was given so far, in order.
     pub writes: watch::Sender<Vec<u32>>,
+    /// How many blocks each batch `write` was given held.
+    pub batches: watch::Sender<Vec<usize>>,
 }
 
 impl Recorder {
     pub fn new(schedule: Schedule) -> Self {
         Self {
             schedule,
+            history: History::Full,
             fail_at: None,
             stall_at: None,
             reads: watch::Sender::new(Vec::new()),
             writes: watch::Sender::new(Vec::new()),
+            batches: watch::Sender::new(Vec::new()),
         }
     }
 }
@@ -195,7 +296,7 @@ impl Job for Recorder {
     }
 
     fn history(&self) -> History {
-        History::Latest
+        self.history
     }
 
     async fn read<S: BlockSource>(
@@ -219,6 +320,8 @@ impl Job for Recorder {
     ) -> Result<(), StoreError> {
         self.writes
             .send_modify(|writes| writes.extend(batch.iter().map(|n| n.get())));
+        self.batches
+            .send_modify(|batches| batches.push(batch.len()));
         if batch.iter().any(|&n| Some(n) == self.stall_at) {
             return future::pending().await;
         }
@@ -229,6 +332,62 @@ impl Job for Recorder {
             }),
             None => Ok(()),
         }
+    }
+}
+
+/// The log events of the thread it is the default subscriber of, each as `name=value` fields
+/// with a space after each. An event's text is its `message` field.
+#[derive(Clone, Default)]
+pub struct Events(Arc<Mutex<Vec<String>>>);
+
+impl Events {
+    /// Records the events of this thread until the guard is dropped.
+    pub fn record() -> (Events, tracing::subscriber::DefaultGuard) {
+        let events = Events::default();
+        let guard = tracing::subscriber::set_default(events.clone());
+        (events, guard)
+    }
+
+    /// The events recorded so far whose fields contain `text`.
+    pub fn with(&self, text: &str) -> Vec<String> {
+        let events = self.0.lock().unwrap();
+        events
+            .iter()
+            .filter(|event| event.contains(text))
+            .cloned()
+            .collect()
+    }
+}
+
+impl tracing::Subscriber for Events {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+        span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+
+    fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        let mut fields = Fields(String::new());
+        event.record(&mut fields);
+        self.0.lock().unwrap().push(fields.0);
+    }
+
+    fn enter(&self, _: &span::Id) {}
+
+    fn exit(&self, _: &span::Id) {}
+}
+
+struct Fields(String);
+
+impl Visit for Fields {
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        write!(self.0, "{}={value:?} ", field.name()).unwrap();
     }
 }
 

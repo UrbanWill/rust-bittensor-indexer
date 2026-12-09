@@ -1,11 +1,11 @@
-//! Running one job: where its reads start, and a run over a range with an end.
+//! Running one job: the checkpoint its reads go on from, and a run over a range with an end.
 
 use crate::writer::report_start;
 use crate::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, Job, ReadPlan, RunnerDeps, RunnerError, Supervisor,
 };
 use bt_chain::{BlockSource, Chain, RetryPolicy};
-use bt_domain::{BlockNumber, Head, Mode, Timestamp};
+use bt_domain::{BlockNumber, Checkpoint, Head, Mode, Timestamp, start_block};
 use bt_store::{Store, StoreError};
 use std::num::NonZeroUsize;
 use std::ops::RangeInclusive;
@@ -13,34 +13,101 @@ use std::sync::Arc;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-/// The default number of blocks a job reads at once, `ingest.backfill.concurrency`. Step 33 adds
-/// the live setting, and until then a job reads at this one in both modes.
-pub const DEFAULT_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(8).unwrap();
-
 /// The default number of blocks in the channel from a job's reads to its writer,
 /// `ingest.channel_capacity`.
 pub const DEFAULT_CHANNEL_CAPACITY: NonZeroUsize = NonZeroUsize::new(256).unwrap();
 
-/// Returns the block `J` reads next, the one after its checkpoint. On the job's first run it
-/// creates the checkpoint, so that `start` is that block. A later run keeps the stored row and
-/// ignores `mode` and `start`. Sets the job's progress metrics from the row, so the age of its
-/// last commit carries over a restart.
-pub async fn next_block<J: Job>(
-    store: &Store,
-    mode: Mode,
-    start: BlockNumber,
-) -> Result<BlockNumber, StoreError> {
-    store.create_checkpoint(J::NAME, mode, start).await?;
-    let cp = store.checkpoint(J::NAME).await?;
-    report_start(J::NAME, &cp);
-    let last = cp.last_block;
-
-    Ok(last.next().unwrap_or(last))
+/// What a job reads and commits with in one mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModeSettings {
+    /// The blocks the job reads at once.
+    pub concurrency: NonZeroUsize,
+    /// When the job's writer commits.
+    pub batch: BatchSettings,
 }
 
-/// Indexes `job` at each block its schedule selects in `range`, in order, and returns once the
-/// last block is committed, in batches of the backfill settings. On its first run the job starts
-/// at the range's first block. A later run continues from the job's checkpoint.
+impl ModeSettings {
+    /// The defaults of `ingest.backfill.*`.
+    pub const BACKFILL: ModeSettings = ModeSettings {
+        concurrency: NonZeroUsize::new(8).unwrap(),
+        batch: BatchSettings::BACKFILL,
+    };
+
+    /// The defaults of `ingest.live.*`.
+    pub const LIVE: ModeSettings = ModeSettings {
+        concurrency: NonZeroUsize::new(4).unwrap(),
+        batch: BatchSettings::LIVE,
+    };
+}
+
+/// A job's settings in each mode, and how far below the head it still counts as live.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JobModes {
+    /// The settings of a job that is behind, `ingest.backfill.*`.
+    pub backfill: ModeSettings,
+    /// The settings of a job that follows the head, `ingest.live.*`.
+    pub live: ModeSettings,
+    /// The blocks `Mode::next` subtracts from the head, `ingest.live_threshold`.
+    pub live_threshold: u32,
+}
+
+impl JobModes {
+    /// The settings of `mode`.
+    pub fn settings(&self, mode: Mode) -> ModeSettings {
+        match mode {
+            Mode::Backfill => self.backfill,
+            Mode::Live => self.live,
+        }
+    }
+
+    /// These settings with at most `reads` blocks read at once in either mode.
+    pub fn capped(mut self, reads: NonZeroUsize) -> JobModes {
+        self.backfill.concurrency = self.backfill.concurrency.min(reads);
+        self.live.concurrency = self.live.concurrency.min(reads);
+        self
+    }
+}
+
+impl Default for JobModes {
+    fn default() -> Self {
+        JobModes {
+            backfill: ModeSettings::BACKFILL,
+            live: ModeSettings::LIVE,
+            live_threshold: 20,
+        }
+    }
+}
+
+/// Returns `job`'s checkpoint, which its reads go on from. On the job's first run it creates the
+/// row, with the `start_block` that the job's history and schedule give at the finalized head
+/// `head`, and never below `spec_floor`. A later run keeps the stored row, so `start_block`
+/// never moves. Sets the job's progress metrics from the row, so the age of its last commit
+/// carries over a restart.
+pub async fn open_checkpoint<J: Job>(
+    store: &Store,
+    job: &J,
+    head: BlockNumber,
+    spec_floor: Option<BlockNumber>,
+) -> Result<Checkpoint, StoreError> {
+    let start = start_block(job.history(), job.schedule(), head, spec_floor);
+    open::<J>(store, start).await
+}
+
+async fn open<J: Job>(store: &Store, start: BlockNumber) -> Result<Checkpoint, StoreError> {
+    store
+        .create_checkpoint(J::NAME, Mode::Backfill, start)
+        .await?;
+    let cp = store.checkpoint(J::NAME).await?;
+    report_start(J::NAME, &cp);
+
+    Ok(cp)
+}
+
+/// Indexes `job` over `range`, in order, with the default settings of each mode, and returns
+/// once the last block is committed. The range's last block stands for the head. A job with a
+/// history reads each block its schedule selects in the range, and a `Latest` job only the
+/// newest one. On its first run the job starts at the range's first block. A later run
+/// continues from the job's checkpoint.
 pub async fn run_range<J: Job, S: BlockSource>(
     job: J,
     chain: Chain<S>,
@@ -49,9 +116,8 @@ pub async fn run_range<J: Job, S: BlockSource>(
 ) -> Result<(), RunnerError> {
     let (first, last) = range.into_inner();
     let plan = ReadPlan {
-        next: next_block::<J>(store, Mode::Backfill, first).await?,
+        from: open::<J>(store, first).await?,
         until: Some(last),
-        concurrency: DEFAULT_CONCURRENCY,
     };
     let head = Head {
         number: last,
@@ -69,9 +135,42 @@ pub async fn run_range<J: Job, S: BlockSource>(
         job,
         deps,
         plan,
-        BatchSettings::BACKFILL,
+        JobModes::default(),
         DEFAULT_CHANNEL_CAPACITY,
         RetryPolicy::default(),
     );
     supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reads(modes: JobModes) -> (usize, usize) {
+        (
+            modes.backfill.concurrency.get(),
+            modes.live.concurrency.get(),
+        )
+    }
+
+    #[test]
+    fn a_cap_lowers_the_reads_at_once_of_each_mode_above_it() {
+        let modes = JobModes::default();
+        let cap = |n| modes.capped(NonZeroUsize::new(n).unwrap());
+
+        assert_eq!(reads(modes), (8, 4));
+        assert_eq!(reads(cap(2)), (2, 2));
+        assert_eq!(reads(cap(6)), (6, 4));
+        assert_eq!(reads(cap(16)), (8, 4));
+    }
+
+    #[test]
+    fn a_cap_changes_only_the_reads_at_once() {
+        let modes = JobModes::default();
+        let capped = modes.capped(NonZeroUsize::MIN);
+
+        assert_eq!(capped.backfill.batch, modes.backfill.batch);
+        assert_eq!(capped.live.batch, modes.live.batch);
+        assert_eq!(capped.live_threshold, modes.live_threshold);
+    }
 }

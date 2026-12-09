@@ -1,7 +1,8 @@
 //! `metadata diff`: list each spec where an item we read or decode changed type.
 
+use crate::config::Node;
 use crate::node;
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow, bail};
 use bt_chain::{Chain, EVENTS, READS, SubxtSource, VersionTable, changes, decode_metadata};
 use bt_domain::{BlockNumber, SpecVersion};
 use std::fs;
@@ -12,13 +13,13 @@ use tokio::sync::OnceCell;
 const CACHE: &str = ".cache/metadata";
 
 /// Prints, as a Markdown table, each item of `READS` and `EVENTS` whose shape differs between
-/// consecutive rows of `fixtures/specs.csv`. It connects to `url` only for a spec whose metadata
-/// is not in the cache yet.
-pub async fn diff(url: Option<&str>) -> anyhow::Result<()> {
+/// consecutive rows of `fixtures/specs.csv`. It uses `node` only for a spec whose metadata is not
+/// in the cache yet, so an error that loading it gave is reported only then.
+pub async fn diff(node: &Result<Node, Box<figment::Error>>) -> anyhow::Result<()> {
     let chain = OnceCell::new();
     let mut specs = Vec::new();
     for (first_block, spec) in VersionTable::seed()?.rows() {
-        let bytes = metadata_bytes(&chain, url, first_block, spec).await?;
+        let bytes = metadata_bytes(&chain, node, first_block, spec).await?;
         let md = decode_metadata(&bytes)
             .with_context(|| format!("decoding the metadata of spec {spec}"))?;
         specs.push((spec, md));
@@ -49,7 +50,7 @@ pub async fn diff(url: Option<&str>) -> anyhow::Result<()> {
 
 async fn metadata_bytes(
     chain: &OnceCell<Chain<SubxtSource>>,
-    url: Option<&str>,
+    node: &Result<Node, Box<figment::Error>>,
     first_block: BlockNumber,
     spec: SpecVersion,
 ) -> anyhow::Result<Vec<u8>> {
@@ -59,13 +60,10 @@ async fn metadata_bytes(
         Err(e) if e.kind() == ErrorKind::NotFound => {
             let chain = chain
                 .get_or_try_init(|| async {
-                    let Some(url) = url else {
-                        bail!(
-                            "the metadata of spec {spec} is not in {CACHE}, \
-                             so pass --url or set BT_CHAIN__URLS"
-                        );
-                    };
-                    Ok(node::chain(url).await?)
+                    let node = node.as_ref().map_err(|err| {
+                        anyhow!("the metadata of spec {spec} is not in {CACHE}, and {err}")
+                    })?;
+                    anyhow::Ok(node::chain(&node.chain).await?)
                 })
                 .await?;
             let at = chain.block_ref(first_block).await?;

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM validator_subnet",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "fadfd27c1204fe21f24b06f07f0f3ae665ca4683f481a7b79aa4d343d87f616f"
+}

@@ -6,6 +6,7 @@ use opentelemetry::trace::TracerProvider as _;
 use opentelemetry_otlp::{ExporterBuildError, SpanExporter, WithExportConfig};
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::trace::SdkTracerProvider;
+use serde::Deserialize;
 use std::env;
 use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -29,7 +30,8 @@ const NODE_CLIENT_TARGETS: [&str; 3] = [
 const SERVICE: &str = "bt-indexer";
 
 /// How log lines are written.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum LogFormat {
     /// Readable, colored lines, for development.
     Pretty,
@@ -38,8 +40,9 @@ pub enum LogFormat {
     Json,
 }
 
-/// The `telemetry.*` settings.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The `telemetry.*` settings. A key that is missing takes its default.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default)]
 pub struct TelemetryConfig {
     /// How log lines are written, `telemetry.log_format`.
     pub log_format: LogFormat,
