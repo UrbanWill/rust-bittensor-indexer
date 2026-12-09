@@ -17,11 +17,10 @@ impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for ApiPath
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
         match Path::<T>::from_request_parts(parts, state).await {
             Ok(Path(value)) => Ok(ApiPath(value)),
-            // Any other status means the route's template and `T` disagree, which no client
-            // can cause.
             Err(rejection) if rejection.status().is_client_error() => {
                 Err(ApiError::BadRequest(rejection.body_text()))
             }
+            // The route's template and `T` disagree, which no client can cause.
             Err(rejection) => Err(ApiError::Internal(Box::new(rejection))),
         }
     }

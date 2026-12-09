@@ -1,4 +1,4 @@
-//! `GET /pools`. The squid has no test of this route, so these fixtures are new.
+//! `GET /pools`. The squid has no test of this route.
 
 use crate::support::{one_connection, prepared_plan};
 use crate::{assert_tda_schema, db, get};

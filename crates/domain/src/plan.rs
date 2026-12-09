@@ -7,7 +7,7 @@ use std::time::Duration;
 /// The first dTAO block, where `History::Full` starts. No job starts below it.
 pub const FIRST_DTAO_BLOCK: BlockNumber = BlockNumber::new(4_920_350);
 
-const BLOCK_SECS: u64 = 12;
+pub(crate) const BLOCK_SECS: u64 = 12;
 
 /// One day of blocks. A window starts this much earlier, which covers the drift of the real
 /// block time from 12 s, because the API filters by timestamp.

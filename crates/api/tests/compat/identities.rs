@@ -1,4 +1,4 @@
-//! `GET /v1/subnet-identities`.
+//! `GET /v1/subnet-identities`. The squid's lines are cited at its commit 9e1ac38.
 
 use crate::support::no_database;
 use crate::{assert_tda_schema, db, get};

@@ -1,4 +1,4 @@
-//! `GET /validators`. The squid has no test of this route, so these fixtures are new.
+//! `GET /validators`. The squid has no test of this route.
 
 use crate::{assert_tda_schema, db, get};
 use axum::http::StatusCode;

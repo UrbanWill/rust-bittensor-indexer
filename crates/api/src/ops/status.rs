@@ -102,11 +102,10 @@ pub(super) async fn status(State(s): State<AppState>) -> Result<Json<StatusDto>,
     )))
 }
 
-/// `Mode` as it serializes.
 fn mode_schema() -> Object {
     ObjectBuilder::new()
         .schema_type(Type::String)
-        .enum_values(Some(["backfill", "live"]))
+        .enum_values(Some(Mode::ALL.map(Mode::as_str)))
         .build()
 }
 

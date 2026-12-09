@@ -17,7 +17,10 @@ use axum::response::Response;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-/// The compat routes, each answering a success with `Cache-Control: public, max-age=12`.
+/// The `Cache-Control` of a success, which a client may cache for one block time.
+const CACHE_FOR_ONE_BLOCK: &str = "public, max-age=12";
+
+/// The compat routes, each answering a success with `CACHE_FOR_ONE_BLOCK`.
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(pools::list))
@@ -28,14 +31,13 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .layer(axum::middleware::map_response(cache_control_on_success))
 }
 
-/// Lets a client cache a success for one block time. An error is never cacheable, so that a
-/// client does not serve a 503 for 12 seconds after the database is back.
+/// An error is never cacheable, so that a client does not serve a 503 after the database is
+/// back.
 async fn cache_control_on_success(mut response: Response) -> Response {
     if response.status().is_success() {
-        response.headers_mut().insert(
-            CACHE_CONTROL,
-            HeaderValue::from_static("public, max-age=12"),
-        );
+        response
+            .headers_mut()
+            .insert(CACHE_CONTROL, HeaderValue::from_static(CACHE_FOR_ONE_BLOCK));
     }
     response
 }

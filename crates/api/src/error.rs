@@ -39,8 +39,6 @@ pub enum ApiError {
 }
 
 impl From<StoreError> for ApiError {
-    /// A missing row is `NotFound`, and a failure the store would retry is `Unavailable`.
-    /// Everything else is `Internal`.
     fn from(err: StoreError) -> Self {
         match (&err, err.disposition()) {
             (StoreError::NotFound, _) => Self::NotFound { resource: "row" },
@@ -51,9 +49,6 @@ impl From<StoreError> for ApiError {
 }
 
 impl IntoResponse for ApiError {
-    /// The problem body for the variant's status, with `Retry-After: 1` on a 503. The source of
-    /// an `Unavailable` or an `Internal` goes to the log, where the operator finds why the
-    /// request failed.
     fn into_response(self) -> Response {
         let status = match &self {
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,

@@ -1,5 +1,5 @@
 //! `GET /subnets/{netuid}/validators` and `GET /validators/{hotkey}/subnets`, on the rows that
-//! `validators.test.ts` seeds in the squid.
+//! `validators.test.ts` seeds in the squid (commit 9e1ac38).
 
 use crate::support::{one_connection, prepared_plan};
 use crate::{assert_tda_schema, db, get};
@@ -557,7 +557,7 @@ async fn stake_hotkey_epochs_use_the_primary_key_on_each_of_seven_runs() {
     let store = Store::connect(&url, one_connection()).await.unwrap();
     let mut tx = store.begin().await.unwrap();
     checkpoints(&mut tx).await;
-    // 60,928 rows in the order the `epochs` job writes them, by time.
+    // The order the `epochs` job writes them in, by time.
     sqlx::query(
         "INSERT INTO epoch_dividend (ts, block_number, netuid, hotkey, dividend, stake_at_epoch) \
          SELECT $1 - e * INTERVAL '6 hours', 100000 - e, n, \

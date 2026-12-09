@@ -49,8 +49,7 @@ pub fn shed(
         ))
 }
 
-/// The layers of every route: the request ID, the request span, the HTTP metrics, CORS for any
-/// origin, a 500 for a handler that panics, and compression.
+/// The layers of every route.
 pub fn common() -> impl Layer<
     Route,
     Service: Service<Request, Response = Response, Error = Infallible, Future: Send + 'static>

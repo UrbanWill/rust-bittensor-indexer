@@ -32,7 +32,7 @@ pub struct SubnetIdentityDto {
     /// The subnet's website.
     #[schema(required = true)]
     pub url: Option<String>,
-    /// The repository link, `githubRepo`.
+    /// The repository link.
     #[schema(required = true)]
     pub github_repo: Option<String>,
     /// The Discord link.
@@ -41,7 +41,7 @@ pub struct SubnetIdentityDto {
     /// The owner's contact.
     #[schema(required = true)]
     pub contact: Option<String>,
-    /// The logo image link, `logoUrl`.
+    /// The logo image link.
     #[schema(required = true)]
     pub logo_url: Option<String>,
     /// Anything else the owner added.

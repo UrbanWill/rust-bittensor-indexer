@@ -29,7 +29,6 @@ pub struct ValidatorDto {
     pub rank: u32,
 }
 
-/// Sorts `rows` by stake, largest first, and equal stakes by hotkey, then numbers them from 1.
 fn rank(mut rows: Vec<ValidatorRow>) -> Vec<ValidatorDto> {
     rows.sort_by(|a, b| {
         b.global_weighted_stake

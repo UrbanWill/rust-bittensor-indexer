@@ -542,14 +542,14 @@
               "string",
               "null"
             ],
-            "description": "The repository link, `githubRepo`."
+            "description": "The repository link."
           },
           "logoUrl": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The logo image link, `logoUrl`."
+            "description": "The logo image link."
           },
           "name": {
             "type": [

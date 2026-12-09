@@ -26,8 +26,9 @@ struct ChainIdentity {
 }
 
 /// Decodes `TotalHotkeyAlpha` entries, each a full storage key with its SCALE value as a paged
-/// read returns them, into `(hotkey, netuid, alpha)` in the order given. `validator_inputs` decodes
-/// its read with this. It is public so that a benchmark can time one recorded page.
+/// read returns them, into `(hotkey, netuid, alpha)` in the order given. Public for the benchmark
+/// that times one recorded page.
+#[doc(hidden)]
 pub fn decode_total_hotkey_alpha(
     md: &Metadata,
     at: BlockRef,

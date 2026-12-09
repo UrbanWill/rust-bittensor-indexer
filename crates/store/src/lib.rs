@@ -93,7 +93,7 @@ impl Store {
         Ok(Store { pool })
     }
 
-    /// Runs `SELECT 1`, which succeeds once the database answers.
+    /// Succeeds once the database answers.
     pub async fn ping(&self) -> Result<(), StoreError> {
         sqlx::query("SELECT 1").execute(&self.pool).await?;
 

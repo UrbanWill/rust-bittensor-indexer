@@ -35,8 +35,8 @@ pub(super) async fn readyz(State(s): State<AppState>) -> Response {
     }
 }
 
-/// Sets `bt_api_ready` to 1 when `/readyz` would answer 200 and to 0 otherwise, every 10 s, until
-/// `token` is cancelled.
+/// Sets `bt_api_ready` to 1 when `/readyz` would answer 200 and to 0 otherwise, every
+/// `GAUGE_PERIOD`, until `token` is cancelled.
 pub async fn refresh_ready_gauge(state: AppState, token: CancellationToken) {
     let mut every = tokio::time::interval(GAUGE_PERIOD);
     every.set_missed_tick_behavior(MissedTickBehavior::Delay);

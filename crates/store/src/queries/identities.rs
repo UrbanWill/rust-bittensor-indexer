@@ -8,8 +8,7 @@ use sqlx::PgExecutor;
 
 const NETUID: &str = "subnet_identity.netuid";
 
-/// Every row with its `updated_block`, sorted by netuid. `sync_identities` reads them in its own
-/// transaction.
+/// Every row with its `updated_block`, sorted by netuid.
 pub(crate) async fn read_identities<'e>(
     executor: impl PgExecutor<'e>,
 ) -> Result<Vec<(BlockNumber, SubnetIdentity)>, StoreError> {

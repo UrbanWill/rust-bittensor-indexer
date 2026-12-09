@@ -1,17 +1,17 @@
 //! Whether each compat job covers the history its routes read.
 
-use crate::plan::first_scheduled;
+use crate::plan::{BLOCK_SECS, first_scheduled};
 use crate::{
     BASKETS, BlockNumber, Checkpoint, EPOCHS, IDENTITIES, PRICES, Schedule, VALIDATORS,
     newest_scheduled, progress, schedules,
 };
 use std::fmt;
 
-/// 26 hours at 12 s a block, the stretch `/pools` reads.
-const PRICES_BLOCKS: u32 = 7_800;
+/// The stretch `/pools` reads.
+const PRICES_BLOCKS: u32 = (26 * 3_600 / BLOCK_SECS) as u32;
 
-/// 31 days at 12 s a block, the stretch the APYs and the root APR read.
-const MONTH_BLOCKS: u32 = 223_200;
+/// The stretch the APYs and the root APR read.
+const MONTH_BLOCKS: u32 = (31 * 86_400 / BLOCK_SECS) as u32;
 
 /// The history a compat job holds before its routes can answer from it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,7 +58,6 @@ pub struct NotReady {
 }
 
 impl fmt::Display for NotReady {
-    /// Prints `epochs: backfill, 41345 blocks behind`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}: {}", self.worker, self.reason)
     }

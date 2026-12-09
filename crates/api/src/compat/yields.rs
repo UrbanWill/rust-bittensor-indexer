@@ -138,7 +138,6 @@ impl Epochs {
     }
 }
 
-/// Reads each hotkey's basket snapshots in the 30 days before the `baskets` checkpoint.
 async fn baskets(
     db: &Store,
     hotkeys: &[Hotkey],

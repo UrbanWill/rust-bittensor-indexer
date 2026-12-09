@@ -3,11 +3,10 @@
 use crate::Timestamp;
 use chrono::{DateTime, TimeDelta, Utc};
 
-/// The seconds in 365.25 days.
-const YEAR_SECS: f64 = 31_557_600.0;
+const YEAR_SECS: f64 = 365.25 * 86_400.0;
 
-/// The seconds in the 30 days a yield looks back.
-const THIRTY_DAYS_SECS: u64 = 2_592_000;
+/// How far back a yield looks.
+const THIRTY_DAYS_SECS: u64 = 30 * 86_400;
 
 /// The fewest earning epochs, or basket snapshots, a yield is computed from.
 const MIN_POINTS: usize = 10;
@@ -15,8 +14,8 @@ const MIN_POINTS: usize = 10;
 /// The largest share price step between two snapshots that still gives a root APR.
 const MAX_PRICE_STEP: f64 = 2.0;
 
-/// The value of one whole unit in the raw bits of an `I96F32`, 2^32.
-const I96F32_ONE: f64 = 4_294_967_296.0;
+/// One whole unit in the raw bits of an `I96F32`.
+const I96F32_ONE: f64 = (1_u64 << 32) as f64;
 
 /// One hotkey's dividend at one epoch of a subnet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,7 +89,6 @@ fn compounded(w: &EpochWindow<'_>, kept: f64) -> Option<f64> {
     }
 }
 
-/// Returns `dividend / stake_at_epoch`, or 0 for a stake of 0.
 fn epoch_yield(epoch: &EpochYield) -> f64 {
     if epoch.stake_at_epoch == 0 {
         0.0
@@ -175,7 +173,6 @@ pub fn root_apr(points: &[BasketPoint]) -> Option<f64> {
     apr.is_finite().then_some(apr)
 }
 
-/// Returns the NAV per share, or `None` for a snapshot with no shares or no NAV.
 fn share_price(point: &BasketPoint) -> Option<f64> {
     (point.shares > 0 && point.nav_tao > 0).then(|| point.nav_tao as f64 / point.shares as f64)
 }

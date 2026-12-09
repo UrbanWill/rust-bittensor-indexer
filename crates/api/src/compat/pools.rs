@@ -35,8 +35,7 @@ pub struct PoolDto {
 /// The body row of `cur`, the subnet's row at the tip block, and `day_ago`, its newest row 24 to
 /// 26 hours before the tip.
 fn pool_dto(cur: &PoolRow, day_ago: Option<&PoolRow>) -> PoolDto {
-    // Each is a `BIGINT` column, so below 2^63, and the sum fits.
-    let total_alpha = cur.alpha_reserve.saturating_add(cur.alpha_out);
+    let total_alpha = cur.alpha_reserve.strict_add(cur.alpha_out);
     let volume = tao_volume_24_hr(cur.lifetime_volume, day_ago.map(|row| row.lifetime_volume));
 
     PoolDto {
@@ -73,7 +72,8 @@ pub(super) async fn list(State(s): State<AppState>) -> Result<Json<Vec<PoolDto>>
 }
 
 /// The body of `GET /pools` for `rows`, each subnet's row at the tip block with its day-ago row.
-/// It is public so that a benchmark can time it without a database.
+/// Public for the benchmark that times it.
+#[doc(hidden)]
 pub fn pool_dtos(rows: &[(PoolRow, Option<PoolRow>)]) -> Vec<PoolDto> {
     rows.iter()
         .map(|(cur, day_ago)| pool_dto(cur, day_ago.as_ref()))
