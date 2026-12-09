@@ -1,6 +1,7 @@
 //! The routes tao-data-api calls. Their paths and bodies are a contract with it, so a change to
 //! one needs a matching change in tao-data-api first.
 
+mod pools;
 mod subnet_identities;
 mod subnet_validators;
 mod validator_subnets;
@@ -16,6 +17,7 @@ use axum::routing::get;
 /// The compat routes, each answering a success with `Cache-Control: public, max-age=12`.
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/pools", get(pools::list))
         .route("/subnets/{netuid}/validators", get(subnet_validators::list))
         .route("/validators/{hotkey}/subnets", get(validator_subnets::list))
         .route("/v1/subnet-identities", get(subnet_identities::list))

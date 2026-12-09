@@ -1,0 +1,138 @@
+//! The `subnet_price` rows of `GET /pools`: each subnet at the tip block, and a day before it.
+
+use crate::column::{amount_from_column, block_from_column, fit, u128_from_column};
+use crate::{Store, StoreError};
+use bigdecimal::BigDecimal;
+use bt_domain::{BlockNumber, NetUid, Timestamp};
+
+const BLOCK_NUMBER: &str = "subnet_price.block_number";
+const NETUID: &str = "subnet_price.netuid";
+const PRICE: &str = "subnet_price.price";
+const TAO_RESERVE: &str = "subnet_price.tao_reserve";
+const ALPHA_RESERVE: &str = "subnet_price.alpha_reserve";
+const ALPHA_OUT: &str = "subnet_price.alpha_out";
+const LIFETIME_VOLUME: &str = "subnet_price.lifetime_volume";
+
+/// One subnet's pool at one block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PoolRow {
+    /// The subnet.
+    pub netuid: NetUid,
+    /// Rao per whole alpha.
+    pub price: u64,
+    /// The TAO reserve, in rao.
+    pub tao_reserve: u64,
+    /// The alpha reserve, in the smallest alpha unit.
+    pub alpha_reserve: u64,
+    /// The alpha held outside the pool.
+    pub alpha_out: u64,
+    /// The TAO that has traded through the subnet over its life, in rao.
+    pub lifetime_volume: u128,
+}
+
+/// Every subnet's pool at the newest block in `subnet_price`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PoolsAtTip {
+    /// The block of the newest row.
+    pub tip_block: BlockNumber,
+    /// The time of the newest row.
+    pub tip_ts: Timestamp,
+    /// Each subnet with a row at the tip block, sorted by netuid, with its newest row from 26 to
+    /// 24 hours before the tip.
+    pub rows: Vec<(PoolRow, Option<PoolRow>)>,
+}
+
+impl Store {
+    /// Reads every subnet's pool at the tip block and a day before it. `None` when the table has
+    /// no row.
+    ///
+    /// One statement reads the tip and both sets of rows, so a commit of the `prices` job cannot
+    /// fall between them. The day-ago window ends at the tip's time, not at the clock.
+    pub async fn pools_at_tip(&self) -> Result<Option<PoolsAtTip>, StoreError> {
+        // `DISTINCT ON (netuid)` over the window reads and sorts every row of those two hours.
+        // The lateral subquery reads one row per subnet through the primary key.
+        let rows = sqlx::query!(
+            r#"WITH tip AS (
+                   SELECT ts, block_number FROM subnet_price ORDER BY ts DESC LIMIT 1
+               )
+               SELECT tip.ts AS "tip_ts!", tip.block_number AS "tip_block!",
+                   c.netuid, c.price, c.tao_reserve, c.alpha_reserve, c.alpha_out,
+                   c.lifetime_volume,
+                   d.price AS "old_price?", d.tao_reserve AS "old_tao_reserve?",
+                   d.alpha_reserve AS "old_alpha_reserve?", d.alpha_out AS "old_alpha_out?",
+                   d.lifetime_volume AS "old_lifetime_volume?"
+               FROM tip
+               JOIN subnet_price c
+                   ON c.ts >= tip.ts - INTERVAL '1 minute' AND c.block_number = tip.block_number
+               LEFT JOIN LATERAL (
+                   SELECT p.price, p.tao_reserve, p.alpha_reserve, p.alpha_out, p.lifetime_volume
+                   FROM subnet_price p
+                   WHERE p.netuid = c.netuid
+                       AND p.ts > tip.ts - INTERVAL '26 hours'
+                       AND p.ts <= tip.ts - INTERVAL '24 hours'
+                   ORDER BY p.ts DESC LIMIT 1
+               ) d ON true
+               ORDER BY c.netuid"#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let Some(first) = rows.first() else {
+            return Ok(None);
+        };
+        let tip_block = block_from_column(BLOCK_NUMBER, first.tip_block)?;
+        let tip_ts = Timestamp(first.tip_ts);
+
+        let rows = rows
+            .into_iter()
+            .map(|r| {
+                let netuid = NetUid::new(fit(NETUID, r.netuid)?);
+                let cur = pool_row(
+                    netuid,
+                    r.price,
+                    r.tao_reserve,
+                    r.alpha_reserve,
+                    r.alpha_out,
+                    &r.lifetime_volume,
+                )?;
+                let day_ago = match (
+                    r.old_price,
+                    r.old_tao_reserve,
+                    r.old_alpha_reserve,
+                    r.old_alpha_out,
+                    r.old_lifetime_volume,
+                ) {
+                    (Some(price), Some(tao), Some(alpha), Some(out), Some(volume)) => {
+                        Some(pool_row(netuid, price, tao, alpha, out, &volume)?)
+                    }
+                    _ => None,
+                };
+                Ok((cur, day_ago))
+            })
+            .collect::<Result<_, StoreError>>()?;
+
+        Ok(Some(PoolsAtTip {
+            tip_block,
+            tip_ts,
+            rows,
+        }))
+    }
+}
+
+fn pool_row(
+    netuid: NetUid,
+    price: i64,
+    tao_reserve: i64,
+    alpha_reserve: i64,
+    alpha_out: i64,
+    lifetime_volume: &BigDecimal,
+) -> Result<PoolRow, StoreError> {
+    Ok(PoolRow {
+        netuid,
+        price: amount_from_column(PRICE, price)?,
+        tao_reserve: amount_from_column(TAO_RESERVE, tao_reserve)?,
+        alpha_reserve: amount_from_column(ALPHA_RESERVE, alpha_reserve)?,
+        alpha_out: amount_from_column(ALPHA_OUT, alpha_out)?,
+        lifetime_volume: u128_from_column(LIFETIME_VOLUME, lifetime_volume)?,
+    })
+}
