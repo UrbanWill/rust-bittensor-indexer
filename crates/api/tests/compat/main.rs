@@ -2,50 +2,24 @@
 //! The compat routes through the router: the squid's golden tests, ported, and tao-data-api's own
 //! schemas run against each body.
 
-#[path = "../../../store/tests/support/mod.rs"]
-mod db;
 mod identities;
 mod pools;
 mod stake;
+#[path = "../support/mod.rs"]
+mod support;
 mod validators;
 
-use axum::body::Body;
-use axum::http::{HeaderMap, Request, StatusCode};
-use bt_api::{ApiConfig, AppState, router};
+use bt_api::{ApiConfig, router};
 use bt_store::Store;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use tower::ServiceExt;
-
-struct Answer {
-    status: StatusCode,
-    headers: HeaderMap,
-    body: String,
-}
-
-impl Answer {
-    fn header(&self, name: &str) -> Option<&str> {
-        self.headers.get(name).map(|value| value.to_str().unwrap())
-    }
-}
+use support::{Answer, db};
 
 async fn get(store: Store, path: &str) -> Answer {
-    let app = router(AppState::new(
-        store.clone(),
-        store,
-        ApiConfig::default(),
-        None,
-    ));
-    let request = Request::get(path).body(Body::empty()).unwrap();
-    let (parts, body) = app.oneshot(request).await.unwrap().into_parts();
-    let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+    let app = router(support::state(store, ApiConfig::default(), None));
 
-    Answer {
-        status: parts.status,
-        headers: parts.headers,
-        body: String::from_utf8(body.to_vec()).unwrap(),
-    }
+    support::get(app, path).await
 }
 
 /// Parses `body` with the schema tao-data-api parses `route`'s response with, through

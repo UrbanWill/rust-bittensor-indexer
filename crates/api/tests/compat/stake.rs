@@ -1,15 +1,16 @@
 //! `GET /subnets/{netuid}/validators` and `GET /validators/{hotkey}/subnets`, on the rows that
 //! `validators.test.ts` seeds in the squid.
 
+use crate::support::{one_connection, prepared_plan};
 use crate::{assert_tda_schema, db, get};
 use axum::http::StatusCode;
 use bt_domain::{Hotkey, NetUid};
-use bt_store::{PoolSettings, Store};
+use bt_store::Store;
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use sqlx::{PgTransaction, Row as _};
+use sqlx::PgTransaction;
 
 const EARNER: Hotkey = Hotkey::new([1; 32]);
 const IDLE: Hotkey = Hotkey::new([2; 32]);
@@ -553,11 +554,7 @@ async fn stake_validator_subnets_answers_an_empty_array_for_a_hotkey_that_is_not
 #[tokio::test]
 async fn stake_hotkey_epochs_use_the_primary_key_on_each_of_seven_runs() {
     let (_, url) = db::migrated().await;
-    let one_connection = PoolSettings {
-        max_connections: 1,
-        ..PoolSettings::ingest()
-    };
-    let store = Store::connect(&url, one_connection).await.unwrap();
+    let store = Store::connect(&url, one_connection()).await.unwrap();
     let mut tx = store.begin().await.unwrap();
     checkpoints(&mut tx).await;
     // 60,928 rows in the order the `epochs` job writes them, by time.
@@ -590,25 +587,13 @@ async fn stake_hotkey_epochs_use_the_primary_key_on_each_of_seven_runs() {
         .unwrap();
     assert_eq!(epochs.len(), 8 * 119);
 
-    // The pool has one connection, so the statement the store prepared is on this one.
-    let mut tx = store.begin().await.unwrap();
-    let prepared: Vec<String> =
-        sqlx::query_scalar("SELECT name FROM pg_prepared_statements WHERE statement LIKE $1")
-            .bind("%FROM epoch_dividend%")
-            .fetch_all(&mut *tx)
-            .await
-            .unwrap();
-    assert_eq!(prepared.len(), 1, "{prepared:?}");
-    let statement = prepared.first().unwrap();
-    let explain = format!(
-        "EXPLAIN (ANALYZE) EXECUTE {statement}('\\x{}01', '{{1,2,3,4,5,6,7,8}}', '{}', 100000)",
+    let arguments = format!(
+        "('\\x{}01', '{{1,2,3,4,5,6,7,8}}', '{}', 100000)",
         "00".repeat(31),
         (head() - TimeDelta::days(30)).to_rfc3339(),
     );
     for run in 1..=7 {
-        let lines = sqlx::raw_sql(&explain).fetch_all(&mut *tx).await.unwrap();
-        let plan: Vec<String> = lines.iter().map(|line| line.get(0)).collect();
-        let plan = plan.join("\n");
+        let plan = prepared_plan(&store, "%FROM epoch_dividend%", &arguments).await;
 
         let index_scans: Vec<&str> = plan
             .lines()

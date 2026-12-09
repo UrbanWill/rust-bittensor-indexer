@@ -1,10 +1,9 @@
 //! `GET /v1/subnet-identities`.
 
+use crate::support::no_database;
 use crate::{assert_tda_schema, db, get};
 use axum::http::StatusCode;
-use bt_store::{PoolSettings, Store};
-use std::net::TcpListener;
-use std::time::Duration;
+use bt_store::Store;
 
 /// The rows of `subnet-identities.test.ts:8-19` in the squid.
 const SQUID_ROWS: &str = "(64, 'Chutes', 'Serverless compute', 'https://chutes.ai', \
@@ -57,18 +56,7 @@ async fn identities_passes_the_zod_schema() {
 
 #[tokio::test]
 async fn identities_answers_503_without_cache_control_while_the_database_is_down() {
-    let closed = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
-    let settings = PoolSettings {
-        acquire_timeout: Duration::from_millis(200),
-        ..PoolSettings::api(1)
-    };
-    let store =
-        Store::connect_lazy(&format!("postgres://bt:secret@{closed}/bt"), settings).unwrap();
-
-    let answer = get(store, "/v1/subnet-identities").await;
+    let answer = get(no_database(), "/v1/subnet-identities").await;
 
     assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(

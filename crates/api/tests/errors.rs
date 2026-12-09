@@ -2,19 +2,19 @@
 //! Every failure through the router: its status, its problem body, its headers, and what it
 //! writes to the log.
 
-#[path = "../../store/tests/support/mod.rs"]
-mod db;
+mod support;
 
 use axum::Router;
 use axum::body::Body;
-use axum::http::{HeaderMap, Method, Request, StatusCode};
+use axum::http::{Method, Request, StatusCode};
 use axum::routing::get;
-use bt_api::{ApiConfig, ApiError, AppState, router, router_with};
-use bt_store::{PoolSettings, Store, StoreError};
+use bt_api::{ApiConfig, ApiError, router, router_with};
+use bt_store::{Store, StoreError};
 use std::fmt::{self, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use support::{Answer, caught_up, db, no_database};
 use tower::ServiceExt;
 use tracing::field::{Field, Visit};
 use tracing::span;
@@ -49,7 +49,7 @@ impl Failing {
         };
 
         Failing {
-            router: router_with(compat, AppState::new(store.clone(), store, config, None)),
+            router: router_with(compat, support::state(store, config, None)),
             slow,
         }
     }
@@ -98,51 +98,7 @@ async fn cut_by_statement_timeout(store: Store) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// Writes a head and a row for each compat job that covers its window and is caught up.
-async fn ready(store: &Store) {
-    let mut tx = store.begin().await.unwrap();
-    for statement in [
-        "INSERT INTO chain_head (id, finalized_block, finalized_ts) VALUES (1, 9491345, now())",
-        "INSERT INTO checkpoint \
-             (worker, mode, start_block, last_block, last_block_ts, target_block, blocks_per_sec) \
-         VALUES ('prices', 'live', 9260462, 9491345, now(), 9491345, 1), \
-                ('validators', 'live', 9491000, 9491300, now(), 9491345, 1), \
-                ('epochs', 'live', 9260462, 9491345, now(), 9491345, 1), \
-                ('baskets', 'live', 9260500, 9491000, now(), 9491345, 1), \
-                ('identities', 'live', 9491000, 9491300, now(), 9491345, 1)",
-    ] {
-        sqlx::query(statement).execute(&mut *tx).await.unwrap();
-    }
-    tx.commit().await.unwrap();
-}
-
-/// A store that no test may query. It connects on first use, and nothing listens at its address.
-fn no_database() -> Store {
-    Store::connect_lazy("postgres://bt:secret@127.0.0.1:1/bt", PoolSettings::api(1)).unwrap()
-}
-
-struct Answer {
-    status: StatusCode,
-    headers: HeaderMap,
-    body: String,
-}
-
 impl Answer {
-    async fn of(response: axum::response::Response) -> Answer {
-        let (parts, body) = response.into_parts();
-        let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
-
-        Answer {
-            status: parts.status,
-            headers: parts.headers,
-            body: String::from_utf8(body.to_vec()).unwrap(),
-        }
-    }
-
-    fn header(&self, name: &str) -> Option<&str> {
-        self.headers.get(name).map(|value| value.to_str().unwrap())
-    }
-
     /// Asserts the status and the body, and the headers that every failure carries.
     fn assert_problem(&self, status: StatusCode, body: &str) {
         assert_eq!(self.status, status);
@@ -226,13 +182,7 @@ async fn an_unknown_path_answers_404() {
 
 #[tokio::test]
 async fn a_netuid_that_is_not_a_u16_answers_400_before_any_query() {
-    let store = no_database();
-    let app = router(AppState::new(
-        store.clone(),
-        store,
-        ApiConfig::default(),
-        None,
-    ));
+    let app = router(support::state(no_database(), ApiConfig::default(), None));
 
     for (netuid, detail) in [
         ("70000", "Invalid URL: Cannot parse `70000` to a `u16`"),
@@ -353,7 +303,7 @@ async fn a_query_cut_by_statement_timeout_answers_503_and_only_the_log_holds_its
 #[tokio::test]
 async fn the_ops_routes_and_the_fallback_answer_while_the_limit_is_held() {
     let (store, _) = db::migrated().await;
-    ready(&store).await;
+    caught_up(&store).await;
     let app = Failing::new(store, 2);
     app.hold(2).await;
 

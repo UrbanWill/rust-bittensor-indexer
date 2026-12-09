@@ -2,11 +2,9 @@
 //! `GET /status`, `GET /healthz`, `GET /readyz`, and the `bt_api_ready` gauge, against a real
 //! database.
 
-#[path = "../../store/tests/support/mod.rs"]
-mod db;
+mod support;
 
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::StatusCode;
 use bt_api::{ApiConfig, AppState, refresh_ready_gauge, router};
 use bt_domain::{BlockNumber, Head, Timestamp};
 use bt_store::{PoolSettings, Store};
@@ -15,16 +13,14 @@ use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
 use serde_json::Value;
 use std::net::TcpListener;
 use std::time::Duration;
+use support::{caught_up, db, no_database};
 use tokio_util::sync::CancellationToken;
-use tower::ServiceExt;
 
 /// What `basket_floor` returns for the seeded version table.
 const BASKET_FLOOR: Option<BlockNumber> = Some(BlockNumber::new(8_765_684));
 
-const HEAD: u32 = 9_491_345;
-
 fn state(store: Store) -> AppState {
-    AppState::new(store.clone(), store, ApiConfig::default(), BASKET_FLOOR)
+    support::state(store, ApiConfig::default(), BASKET_FLOOR)
 }
 
 async fn get(store: Store, path: &str) -> (StatusCode, String) {
@@ -32,14 +28,9 @@ async fn get(store: Store, path: &str) -> (StatusCode, String) {
 }
 
 async fn get_from(app: axum::Router, path: &str) -> (StatusCode, String) {
-    let request = Request::get(path).body(Body::empty()).unwrap();
-    let response = app.oneshot(request).await.unwrap();
-    let status = response.status();
-    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .unwrap();
+    let answer = support::get(app, path).await;
 
-    (status, String::from_utf8(body.to_vec()).unwrap())
+    (answer.status, answer.body)
 }
 
 fn time(rfc3339: &str) -> DateTime<Utc> {
@@ -153,16 +144,7 @@ async fn status_before_the_first_head_has_no_chain_and_no_lag() {
 
 #[tokio::test]
 async fn healthz_answers_while_the_database_is_down_and_status_does_not() {
-    let closed = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
-    let url = format!("postgres://bt:secret@{closed}/bt");
-    let settings = PoolSettings {
-        acquire_timeout: Duration::from_millis(200),
-        ..PoolSettings::api(1)
-    };
-    let store = Store::connect_lazy(&url, settings).unwrap();
+    let store = no_database();
 
     let (health, _) = get(store.clone(), "/healthz").await;
     let (status, body) = get(store, "/status").await;
@@ -173,35 +155,6 @@ async fn healthz_answers_while_the_database_is_down_and_status_does_not() {
         body,
         r#"{"detail":"database unavailable","status":503,"title":"Service Unavailable","type":"about:blank"}"#
     );
-}
-
-/// Writes the head 9,491,345 and a live row for each compat job that covers its window and has
-/// committed the newest block its schedule selects.
-async fn caught_up(store: &Store) {
-    store
-        .upsert_chain_head(&Head {
-            number: BlockNumber::new(HEAD),
-            ts: Timestamp(time("2026-11-12T16:10:12Z")),
-        })
-        .await
-        .unwrap();
-    for (worker, start, last) in [
-        ("prices", 9_260_462, 9_491_345),
-        ("validators", 9_491_000, 9_491_300),
-        ("epochs", 9_260_462, 9_491_345),
-        ("baskets", 9_260_500, 9_491_000),
-        ("identities", 9_491_000, 9_491_300),
-    ] {
-        insert_checkpoint(
-            store,
-            (worker, "live"),
-            (start, last, last),
-            "2026-11-12T16:10:00Z",
-            1.0,
-            "2026-11-12T16:10:08Z",
-        )
-        .await;
-    }
 }
 
 /// `caught_up`, with `epochs` in a backfill 41,345 blocks behind.
@@ -330,18 +283,7 @@ async fn readyz_answers_503_within_a_second_when_the_database_does_not_answer() 
 
 #[tokio::test]
 async fn readyz_answers_503_when_the_database_refuses() {
-    let closed = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
-    let url = format!("postgres://bt:secret@{closed}/bt");
-    let settings = PoolSettings {
-        acquire_timeout: Duration::from_millis(200),
-        ..PoolSettings::api(1)
-    };
-    let store = Store::connect_lazy(&url, settings).unwrap();
-
-    let (ready, body) = get(store, "/readyz").await;
+    let (ready, body) = get(no_database(), "/readyz").await;
 
     assert_eq!(ready, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(

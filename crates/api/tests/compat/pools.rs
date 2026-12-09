@@ -1,10 +1,11 @@
 //! `GET /pools`. The squid has no test of this route, so these fixtures are new.
 
+use crate::support::{one_connection, prepared_plan};
 use crate::{assert_tda_schema, db, get};
 use axum::http::StatusCode;
-use bt_store::{PoolSettings, Store};
+use bt_store::Store;
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
-use sqlx::{PgTransaction, Row as _};
+use sqlx::PgTransaction;
 
 const TIP_BLOCK: i32 = 1_000;
 
@@ -164,7 +165,7 @@ async fn pools_reads_each_day_ago_row_through_the_primary_key() {
     let (_, day_ago) = pools.rows.first().unwrap();
     assert_eq!(day_ago.unwrap().price, 1000 + 7200);
 
-    let plan = prepared_plan(&store).await;
+    let plan = prepared_plan(&store, "%LEFT JOIN LATERAL%", "").await;
 
     let lateral_start = plan
         .lines()
@@ -218,7 +219,7 @@ async fn pools_reads_no_chunk_the_policy_compressed() {
         .collect();
     assert_eq!(prices, [(5, Some(4)), (6, None)]);
 
-    let plan = prepared_plan(&store).await;
+    let plan = prepared_plan(&store, "%LEFT JOIN LATERAL%", "").await;
     let compressed_scans: Vec<&str> = plan
         .lines()
         .filter(|line| line.contains("ColumnarScan"))
@@ -227,29 +228,4 @@ async fn pools_reads_no_chunk_the_policy_compressed() {
     for scan in compressed_scans {
         assert!(scan.contains("never executed"), "{plan}");
     }
-}
-
-fn one_connection() -> PoolSettings {
-    PoolSettings {
-        max_connections: 1,
-        ..PoolSettings::ingest()
-    }
-}
-
-/// Runs the `/pools` statement the store prepared again, and returns its plan with what each
-/// node did. The pool must have one connection, so that the statement is on this one.
-async fn prepared_plan(store: &Store) -> String {
-    let mut tx = store.begin().await.unwrap();
-    let prepared: Vec<String> =
-        sqlx::query_scalar("SELECT name FROM pg_prepared_statements WHERE statement LIKE $1")
-            .bind("%LEFT JOIN LATERAL%")
-            .fetch_all(&mut *tx)
-            .await
-            .unwrap();
-    assert_eq!(prepared.len(), 1, "{prepared:?}");
-    let explain = format!("EXPLAIN (ANALYZE) EXECUTE {}", prepared.first().unwrap());
-    let lines = sqlx::raw_sql(&explain).fetch_all(&mut *tx).await.unwrap();
-    let plan: Vec<String> = lines.iter().map(|line| line.get(0)).collect();
-
-    plan.join("\n")
 }
