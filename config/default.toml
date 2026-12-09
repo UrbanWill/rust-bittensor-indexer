@@ -59,7 +59,7 @@ concurrency = 2
 [api]
 # Address where `serve` binds the API.
 listen_addr = "0.0.0.0:8080"
-# Connections in the API pool.
+# Connections in the pool of the compat routes. The ops routes read through 2 more.
 db_max_connections = 20
 # Compat requests running at once before the next one is shed with 503.
 max_concurrent_requests = 64

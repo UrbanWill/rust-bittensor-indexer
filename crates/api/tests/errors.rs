@@ -50,7 +50,7 @@ impl Failing {
         };
 
         Failing {
-            router: router_with(compat, AppState::new(store, config, None)),
+            router: router_with(compat, AppState::new(store.clone(), store, config, None)),
             slow,
         }
     }
@@ -227,7 +227,13 @@ async fn an_unknown_path_answers_404() {
 
 #[tokio::test]
 async fn a_netuid_that_is_not_a_u16_answers_400_before_any_query() {
-    let app = router(AppState::new(no_database(), ApiConfig::default(), None));
+    let store = no_database();
+    let app = router(AppState::new(
+        store.clone(),
+        store,
+        ApiConfig::default(),
+        None,
+    ));
 
     for (netuid, detail) in [
         ("70000", "Invalid URL: Cannot parse `70000` to a `u16`"),

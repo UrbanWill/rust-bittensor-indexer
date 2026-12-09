@@ -90,8 +90,8 @@ pub struct WorkerDto {
     ),
 )]
 pub(super) async fn status(State(s): State<AppState>) -> Result<Json<StatusDto>, ApiError> {
-    let head = s.db.chain_head().await?;
-    let checkpoints = s.db.checkpoints().await?;
+    let head = s.ops_db.chain_head().await?;
+    let checkpoints = s.ops_db.checkpoints().await?;
     let not_ready = jobs_ready(head, &checkpoints, &s).err().unwrap_or_default();
 
     Ok(Json(StatusDto::new(

@@ -268,6 +268,10 @@ async fn serve(config: config::Serve) -> anyhow::Result<()> {
     until_signalled(token.clone(), run_serve(config, token)).await
 }
 
+/// Connections in the pool of the ops routes. `/readyz`, `/status` and the `bt_api_ready` gauge
+/// are its only readers.
+const OPS_DB_CONNECTIONS: u32 = 2;
+
 async fn run_serve(config: config::Serve, token: CancellationToken) -> anyhow::Result<()> {
     let listen_addr = config.api.listen_addr;
     let listener = TcpListener::bind(listen_addr)
@@ -275,17 +279,19 @@ async fn run_serve(config: config::Serve, token: CancellationToken) -> anyhow::R
         .with_context(|| format!("cannot listen on {listen_addr}"))?;
     let _telemetry = bt_telemetry::init(&config.telemetry)?;
     let connecting = async {
-        let pool = PoolSettings::api(config.api.db_max_connections);
-        let store = Store::connect(config.database.exposed_url(), pool).await?;
-        store.check_version().await?;
-        anyhow::Ok(store)
+        let url = config.database.exposed_url();
+        let db = Store::connect(url, PoolSettings::api(config.api.db_max_connections)).await?;
+        db.check_version().await?;
+        let ops_db = Store::connect(url, PoolSettings::api(OPS_DB_CONNECTIONS)).await?;
+        anyhow::Ok((db, ops_db))
     };
-    let Some(store) = unless_cancelled(&token, connecting).await else {
+    let Some(stores) = unless_cancelled(&token, connecting).await else {
         return Ok(());
     };
+    let (db, ops_db) = stores?;
 
     let basket_floor = basket_floor(&VersionTable::seed()?);
-    let state = AppState::new(store?, config.api, basket_floor);
+    let state = AppState::new(db, ops_db, config.api, basket_floor);
     tokio::spawn(bt_api::refresh_ready_gauge(state.clone(), token.clone()));
     tracing::info!(addr = %listen_addr, "serving the API");
     axum::serve(listener, bt_api::router(state))

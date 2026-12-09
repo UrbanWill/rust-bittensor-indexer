@@ -79,12 +79,12 @@ async fn check(s: &AppState) -> Result<(), Vec<String>> {
 }
 
 async fn read(s: &AppState) -> Result<(Option<Head>, Vec<Checkpoint>), &'static str> {
-    tokio::time::timeout(PROBE_TIMEOUT, s.db.ping())
+    tokio::time::timeout(PROBE_TIMEOUT, s.ops_db.ping())
         .await
         .map_err(|_| "no answer to SELECT 1 within 1 s")?
         .map_err(unavailable)?;
-    let head = s.db.chain_head().await.map_err(unavailable)?;
-    let checkpoints = s.db.checkpoints().await.map_err(unavailable)?;
+    let head = s.ops_db.chain_head().await.map_err(unavailable)?;
+    let checkpoints = s.ops_db.checkpoints().await.map_err(unavailable)?;
 
     Ok((head, checkpoints))
 }

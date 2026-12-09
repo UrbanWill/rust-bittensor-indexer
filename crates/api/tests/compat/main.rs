@@ -31,7 +31,12 @@ impl Answer {
 }
 
 async fn get(store: Store, path: &str) -> Answer {
-    let app = router(AppState::new(store, ApiConfig::default(), None));
+    let app = router(AppState::new(
+        store.clone(),
+        store,
+        ApiConfig::default(),
+        None,
+    ));
     let request = Request::get(path).body(Body::empty()).unwrap();
     let (parts, body) = app.oneshot(request).await.unwrap().into_parts();
     let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();

@@ -24,16 +24,16 @@ const BASKET_FLOOR: Option<BlockNumber> = Some(BlockNumber::new(8_765_684));
 const HEAD: u32 = 9_491_345;
 
 fn state(store: Store) -> AppState {
-    AppState::new(store, ApiConfig::default(), BASKET_FLOOR)
-}
-
-fn app(store: Store) -> axum::Router {
-    router(state(store))
+    AppState::new(store.clone(), store, ApiConfig::default(), BASKET_FLOOR)
 }
 
 async fn get(store: Store, path: &str) -> (StatusCode, String) {
+    get_from(router(state(store)), path).await
+}
+
+async fn get_from(app: axum::Router, path: &str) -> (StatusCode, String) {
     let request = Request::get(path).body(Body::empty()).unwrap();
-    let response = app(store).oneshot(request).await.unwrap();
+    let response = app.oneshot(request).await.unwrap();
     let status = response.status();
     let body = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
@@ -258,6 +258,32 @@ async fn readyz_answers_200_once_every_window_is_covered() {
         readiness_of(&status),
         (Value::Bool(true), serde_json::json!([]))
     );
+}
+
+#[tokio::test]
+async fn readyz_and_status_answer_200_while_compat_requests_hold_every_compat_connection() {
+    let (ops, url) = db::migrated().await;
+    caught_up(&ops).await;
+    let settings = PoolSettings {
+        acquire_timeout: Duration::from_millis(200),
+        ..PoolSettings::api(1)
+    };
+    let compat = Store::connect(&url, settings).await.unwrap();
+    let _held = compat.begin().await.unwrap();
+    let app = router(AppState::new(
+        compat,
+        ops,
+        ApiConfig::default(),
+        BASKET_FLOOR,
+    ));
+
+    let (pools, _) = get_from(app.clone(), "/pools").await;
+    let (ready, body) = get_from(app.clone(), "/readyz").await;
+    let (status, _) = get_from(app, "/status").await;
+
+    assert_eq!(pools, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!((ready, body.as_str()), (StatusCode::OK, ""));
+    assert_eq!(status, StatusCode::OK);
 }
 
 #[tokio::test]
