@@ -7,6 +7,7 @@ mod db;
 mod identities;
 mod pools;
 mod stake;
+mod validators;
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};

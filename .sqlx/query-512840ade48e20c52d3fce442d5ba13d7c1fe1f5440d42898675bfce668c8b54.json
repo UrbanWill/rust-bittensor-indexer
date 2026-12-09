@@ -1,0 +1,56 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT hotkey, owner_coldkey, name, take, global_weighted_stake, global_nominators, active_subnets FROM validator WHERE global_weighted_stake > 0 ORDER BY global_weighted_stake DESC, hotkey",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "hotkey",
+        "type_info": "Bytea"
+      },
+      {
+        "ordinal": 1,
+        "name": "owner_coldkey",
+        "type_info": "Bytea"
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "take",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 4,
+        "name": "global_weighted_stake",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 5,
+        "name": "global_nominators",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 6,
+        "name": "active_subnets",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "512840ade48e20c52d3fce442d5ba13d7c1fe1f5440d42898675bfce668c8b54"
+}
