@@ -67,18 +67,32 @@ where
 {
     let prefix = storage_key(md, at, entry, under)?;
     let entries = read_all_pages(chain, at, prefix, chain.page).await?;
-    let map = entries
-        .into_iter()
+    Ok(decode_map(md, at, entry, &entries)?)
+}
+
+/// Decodes `entries` of the map `SubtensorModule.entry`, each a full storage key with its value,
+/// into their keys and values, in the order given.
+pub(crate) fn decode_map<K, V>(
+    md: &Metadata,
+    at: BlockRef,
+    entry: &'static str,
+    entries: &[(Vec<u8>, Vec<u8>)],
+) -> Result<Vec<(K, V)>, DecodeError>
+where
+    K: IntoDecodableValues,
+    V: IntoVisitor,
+{
+    entries
+        .iter()
         .map(|(key, value)| {
-            let parts = decode_storage_key(SUBTENSOR, entry, &mut &*key, md, md.types())
+            let parts = decode_storage_key(SUBTENSOR, entry, &mut &**key, md, md.types())
                 .map_err(|e| DecodeError::state(at, Decodes::Storage, entry, e))?;
-            let key = decode_storage_key_values::<K, _>(&key, &parts, md.types())
+            let key = decode_storage_key_values::<K, _>(key, &parts, md.types())
                 .map_err(|e| DecodeError::state(at, Decodes::Storage, entry, e))?;
-            let value = decode_declared(md, at, SUBTENSOR, entry, Some(&value))?;
+            let value = decode_declared(md, at, SUBTENSOR, entry, Some(value))?;
             Ok((key, value))
         })
-        .collect::<Result<_, DecodeError>>()?;
-    Ok(map)
+        .collect()
 }
 
 pub(crate) async fn read_keys<S: BlockSource>(

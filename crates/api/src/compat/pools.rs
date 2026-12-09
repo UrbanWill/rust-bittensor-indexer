@@ -69,10 +69,13 @@ pub(super) async fn list(State(s): State<AppState>) -> Result<Json<Vec<PoolDto>>
         return Ok(Json(Vec::new()));
     };
 
-    let rows = pools
-        .rows
-        .iter()
-        .map(|(cur, day_ago)| pool_dto(cur, day_ago.as_ref()));
+    Ok(Json(pool_dtos(&pools.rows)))
+}
 
-    Ok(Json(rows.collect()))
+/// The body of `GET /pools` for `rows`, each subnet's row at the tip block with its day-ago row.
+/// It is public so that a benchmark can time it without a database.
+pub fn pool_dtos(rows: &[(PoolRow, Option<PoolRow>)]) -> Vec<PoolDto> {
+    rows.iter()
+        .map(|(cur, day_ago)| pool_dto(cur, day_ago.as_ref()))
+        .collect()
 }

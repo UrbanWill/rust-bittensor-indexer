@@ -12,8 +12,13 @@ sqlx.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+criterion.workspace = true
 testcontainers-modules.workspace = true
 tokio.workspace = true
+
+[[bench]]
+name = "prices"
+harness = false
 
 [lints]
 workspace = true

@@ -176,3 +176,25 @@ one request that runs, so nothing queued. A request whose query waited on a tabl
 - **Nothing wrote** to the database during the runs, and every epoch fell exactly 361 blocks
   after the one before. Both should make the generated database slightly easier to read. That
   was not measured.
+
+## Benchmarks of the hot paths
+
+`cargo bench --workspace` runs three `criterion` 0.8.2 benchmarks. Compare their numbers only with
+runs on the same machine. Both runs are from 2026-12-09, of the commit that added the benchmarks,
+whose parent is `4f916f0`. Each cell holds run 1, then run 2, as criterion's median estimate.
+
+| Benchmark | Work | Time | What limits it |
+|---|---|---|---|
+| `decode/total_hotkey_alpha_page` | Decode one recorded `TotalHotkeyAlpha` page, 7 entries | 11.46 µs, 11.32 µs | One core, walking the metadata's type registry for each key and value |
+| `pools_body_128_subnets` | Build and serialize the `/pools` body for 128 subnets | 87.39 µs, 85.97 µs | One core, allocating and formatting the 6 strings of each pool |
+| `store/subnet_price_500_blocks` | Commit 500 blocks of `subnet_price`, 64,000 rows | 653.1 ms, 603.1 ms | One PostgreSQL backend in the Docker VM, near 1.1 cores while the bench used under 0.1 |
+
+- **The decode page** is the one page that `fixtures/state/validators_head.json` records, which
+  holds 7 entries. The node returns pages of up to 1,000.
+- **The write** truncates `subnet_price` before each iteration, outside the timed part, so that
+  every row is inserted and none takes the `ON CONFLICT DO NOTHING` path. Each iteration then
+  checks that the table holds 64,000 rows. One run writes 3,008,000 rows over 47 iterations. The
+  first run's range was 614 to 710 ms, with 2 of 10 samples far above the rest.
+- **Machine.** Apple M1 Pro, 8 cores, 32 GB of memory, macOS. The database is TimescaleDB 2.31.0
+  on PostgreSQL 17 in Docker Desktop, with 6 cores and 11.7 GB. The load average was 4.3 to 5.0,
+  from a desktop session and other containers.

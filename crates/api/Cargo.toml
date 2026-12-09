@@ -22,12 +22,17 @@ utoipa-axum.workspace = true
 utoipa-swagger-ui.workspace = true
 
 [dev-dependencies]
+criterion.workspace = true
 insta.workspace = true
 metrics-util.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 testcontainers-modules.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+
+[[bench]]
+name = "pools"
+harness = false
 
 [lints]
 workspace = true

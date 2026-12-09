@@ -8,6 +8,8 @@ mod validator_subnets;
 mod validators;
 mod yields;
 
+pub use pools::{PoolDto, pool_dtos};
+
 use crate::AppState;
 use axum::http::HeaderValue;
 use axum::http::header::CACHE_CONTROL;
