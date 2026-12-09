@@ -675,8 +675,12 @@ async fn stake_rows_newer_than_the_checkpoints_are_not_read() {
     let root = get(store.clone(), "/subnets/0/validators").await;
     let sparse = get(store.clone(), &subnets_of(SPARSE)).await;
     let idle = get(store.clone(), &subnets_of(IDLE)).await;
+    let earner = get(store.clone(), &subnets_of(EARNER)).await;
     let falling = get(store, &subnets_of(ROOT_FALLING_PRICE)).await;
 
+    // The rows at or before the checkpoints are read, so a `None` below is not an empty read.
+    assert_close(apy_of(&rows(&measured.body), EARNER).0, EARNER_APY);
+    assert_close(apy_at(&rows(&earner.body), &MEASURED_NETUID).0, EARNER_APY);
     // With those rows, the sparse hotkey would have 10 epochs, the young subnet 10 epoch times,
     // and the fund an 11-day span.
     assert_eq!(apy_of(&rows(&measured.body), SPARSE), (None, None));
