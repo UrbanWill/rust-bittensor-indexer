@@ -5,6 +5,7 @@
 #[path = "../../../store/tests/support/mod.rs"]
 mod db;
 mod identities;
+mod stake;
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};

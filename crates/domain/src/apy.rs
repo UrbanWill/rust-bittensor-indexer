@@ -1,6 +1,7 @@
 //! The epoch APY and the root APR of a validator's stake.
 
 use crate::Timestamp;
+use chrono::{DateTime, TimeDelta, Utc};
 
 /// The seconds in 365.25 days.
 const YEAR_SECS: f64 = 31_557_600.0;
@@ -111,6 +112,16 @@ pub fn window_secs(anchor: Timestamp, first: Timestamp) -> u64 {
         .min(THIRTY_DAYS_SECS)
 }
 
+/// Returns the start of the 30 days a yield looks back from `anchor`. A row counts when its time
+/// is after it.
+pub fn window_start(anchor: Timestamp) -> Timestamp {
+    let start = anchor
+        .0
+        .checked_sub_signed(TimeDelta::days(30))
+        .unwrap_or(DateTime::<Utc>::MIN_UTC);
+    Timestamp(start)
+}
+
 /// One basket snapshot of a validator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BasketPoint {
@@ -172,7 +183,6 @@ fn share_price(point: &BasketPoint) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::DateTime;
     use proptest::prelude::*;
 
     const HALF_DAY_SECS: u64 = 43_200;
@@ -402,6 +412,18 @@ mod tests {
 
         let half_a_second_later = Timestamp(DateTime::from_timestamp_millis(500).unwrap());
         assert_eq!(window_secs(at(12), half_a_second_later), 11);
+    }
+
+    #[test]
+    fn apy_window_start_is_30_days_before_the_anchor() {
+        let anchor = at(1_762_000_000);
+
+        assert_eq!(window_start(anchor), at(1_762_000_000 - 2_592_000));
+        assert_eq!(window_secs(anchor, window_start(anchor)), 2_592_000);
+        assert_eq!(
+            window_start(Timestamp(DateTime::<Utc>::MIN_UTC)),
+            Timestamp(DateTime::<Utc>::MIN_UTC)
+        );
     }
 
     #[test]

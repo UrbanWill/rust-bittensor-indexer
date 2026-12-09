@@ -2,6 +2,8 @@
 //! one needs a matching change in tao-data-api first.
 
 mod subnet_identities;
+mod subnet_validators;
+mod yields;
 
 use crate::AppState;
 use axum::Router;
@@ -13,6 +15,7 @@ use axum::routing::get;
 /// The compat routes, each answering a success with `Cache-Control: public, max-age=12`.
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/subnets/{netuid}/validators", get(subnet_validators::list))
         .route("/v1/subnet-identities", get(subnet_identities::list))
         .layer(axum::middleware::map_response(cache_control_on_success))
 }

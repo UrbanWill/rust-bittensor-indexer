@@ -868,6 +868,7 @@ dependencies = [
  "proptest",
  "scale-decode",
  "serde",
+ "subxt-utils-accountid32",
  "thiserror 2.0.21",
 ]
 

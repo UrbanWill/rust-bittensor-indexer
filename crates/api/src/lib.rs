@@ -1,7 +1,9 @@
 //! The HTTP API that `bt-indexer serve` runs. It reads the database and never the node.
 
+mod amount;
 mod compat;
 mod error;
+mod extract;
 mod middleware;
 mod ops;
 mod state;

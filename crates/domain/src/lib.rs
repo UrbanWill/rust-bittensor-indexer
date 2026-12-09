@@ -24,7 +24,9 @@ mod validators;
 
 pub use account::{Coldkey, Hotkey};
 pub use amount::Rao;
-pub use apy::{Apy, BasketPoint, EpochWindow, EpochYield, epoch_apy, root_apr, window_secs};
+pub use apy::{
+    Apy, BasketPoint, EpochWindow, EpochYield, epoch_apy, root_apr, window_secs, window_start,
+};
 pub use basket::BasketSnapshot;
 pub use block::{BlockHash, BlockNumber, BlockNumberError, BlockRef, SpecAt, SpecVersion};
 pub use disposition::{Disposition, HasDisposition};

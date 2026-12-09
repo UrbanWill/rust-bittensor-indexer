@@ -42,17 +42,30 @@ pub(crate) fn u128_from_column(
         .is_integer()
         .then(|| value.to_u128())
         .flatten()
-        .ok_or_else(|| {
-            let clamped = if value.is_negative() {
-                i128::MIN
-            } else {
-                i128::MAX
-            };
-            StoreError::Overflow {
-                column,
-                value: value.to_i128().unwrap_or(clamped),
-            }
-        })
+        .ok_or_else(|| overflow(column, value))
+}
+
+pub(crate) fn i128_from_column(
+    column: &'static str,
+    value: &BigDecimal,
+) -> Result<i128, StoreError> {
+    value
+        .is_integer()
+        .then(|| value.to_i128())
+        .flatten()
+        .ok_or_else(|| overflow(column, value))
+}
+
+fn overflow(column: &'static str, value: &BigDecimal) -> StoreError {
+    let clamped = if value.is_negative() {
+        i128::MIN
+    } else {
+        i128::MAX
+    };
+    StoreError::Overflow {
+        column,
+        value: value.to_i128().unwrap_or(clamped),
+    }
 }
 
 pub(crate) fn account_from_column(

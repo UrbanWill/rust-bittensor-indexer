@@ -1,0 +1,48 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT hotkey, ts, nav_tao, shares, rate_bits FROM basket_snapshot WHERE hotkey = ANY($1) AND ts > $2 AND block_number <= $3 ORDER BY hotkey, ts",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "hotkey",
+        "type_info": "Bytea"
+      },
+      {
+        "ordinal": 1,
+        "name": "ts",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 2,
+        "name": "nav_tao",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "shares",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 4,
+        "name": "rate_bits",
+        "type_info": "Numeric"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "ByteaArray",
+        "Timestamptz",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "805a2487c2dccceb9b90eb3a3c5201e9d5f1a5e6d08bb394158280908240c0c4"
+}

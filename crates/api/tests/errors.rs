@@ -9,7 +9,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::routing::get;
-use bt_api::{ApiConfig, ApiError, AppState, router_with};
+use bt_api::{ApiConfig, ApiError, AppState, router, router_with};
 use bt_store::{PoolSettings, Store, StoreError};
 use std::fmt::{self, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -204,6 +204,34 @@ async fn an_unknown_path_answers_404() {
         StatusCode::NOT_FOUND,
         r#"{"detail":"route not found","status":404,"title":"Not Found","type":"about:blank"}"#,
     );
+}
+
+#[tokio::test]
+async fn a_netuid_that_is_not_a_u16_answers_400_before_any_query() {
+    let app = router(AppState::new(no_database(), ApiConfig::default()));
+
+    for (netuid, detail) in [
+        ("70000", "Invalid URL: Cannot parse `70000` to a `u16`"),
+        ("65536", "Invalid URL: Cannot parse `65536` to a `u16`"),
+        ("-1", "Invalid URL: Cannot parse `-1` to a `u16`"),
+        ("1.5", "Invalid URL: Cannot parse `1.5` to a `u16`"),
+        ("root", "Invalid URL: Cannot parse `root` to a `u16`"),
+    ] {
+        let request = Request::get(format!("/subnets/{netuid}/validators"))
+            .header("x-request-id", "from-the-client")
+            .body(Body::empty())
+            .unwrap();
+
+        let answer = Answer::of(app.clone().oneshot(request).await.unwrap()).await;
+
+        answer.assert_problem(
+            StatusCode::BAD_REQUEST,
+            &format!(
+                r#"{{"detail":"{detail}","status":400,"title":"Bad Request","type":"about:blank"}}"#
+            ),
+        );
+        assert_eq!(answer.header("cache-control"), None, "{netuid}");
+    }
 }
 
 #[tokio::test]
