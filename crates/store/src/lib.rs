@@ -8,6 +8,7 @@ mod error;
 mod identities;
 mod prices;
 mod progress;
+mod queries;
 mod runtime_version;
 mod validators;
 

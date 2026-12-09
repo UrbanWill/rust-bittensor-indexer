@@ -96,7 +96,7 @@ crates/
     telemetry/    Tracing subscriber and metrics exporter setup.
     indexer/      The bt-indexer binary. It wires the other crates together.
 tests/
-    compat/       The Node script and the pinned copy of tao-data-api's Zod schemas.
+    compat/       The Node script and tao-data-api's Zod schemas, restated and pinned to a commit.
 deploy/
     compose.yaml  PostgreSQL with TimescaleDB, Prometheus, Grafana, and the indexer.
     grafana/      Provisioned data sources and dashboards.

@@ -1,5 +1,6 @@
 //! The HTTP API that `bt-indexer serve` runs. It reads the database and never the node.
 
+mod compat;
 mod error;
 mod middleware;
 mod ops;
@@ -12,7 +13,7 @@ use axum::Router;
 
 /// Every route, with `state` attached.
 pub fn router(state: AppState) -> Router {
-    router_with(Router::new(), state)
+    router_with(compat::routes(), state)
 }
 
 /// The routes of `router`, with `compat` in the place of the compat routes. `compat` sheds load
