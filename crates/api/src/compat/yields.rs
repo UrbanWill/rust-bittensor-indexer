@@ -58,6 +58,37 @@ impl Yields {
         })
     }
 
+    /// Reads what the APYs of `stakes` need, where `stakes` are the rows of `hotkey`.
+    pub(super) async fn of_hotkey(
+        db: &Store,
+        hotkey: Hotkey,
+        stakes: &[Stake],
+    ) -> Result<Yields, ApiError> {
+        let netuids: Vec<NetUid> = stakes
+            .iter()
+            .map(|stake| stake.netuid)
+            .filter(|&netuid| netuid != NetUid::ROOT)
+            .collect();
+        let has_root_stake = netuids.len() < stakes.len();
+
+        let mut yields = Yields::default();
+        if has_root_stake {
+            yields.baskets = baskets(db, &[hotkey]).await?;
+        }
+        if !netuids.is_empty()
+            && let Some(anchor) = anchor(db, EPOCHS.0).await?
+        {
+            let spans = db.epoch_spans(&netuids, &anchor).await?;
+            let earned = db.hotkey_epochs(hotkey, &netuids, &anchor).await?;
+            let earned = earned
+                .into_iter()
+                .map(|(netuid, epoch)| ((netuid, hotkey), epoch));
+            yields.epochs = Some(Epochs::new(anchor.last_block_ts, spans, earned));
+        }
+
+        Ok(yields)
+    }
+
     /// The APY of one of the rows this was read for. On the root subnet, net is the root APR
     /// and gross is always `None`.
     pub(super) fn apy(&self, stake: &Stake) -> Apy {

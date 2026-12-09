@@ -3,7 +3,9 @@
 use crate::ApiError;
 use axum::extract::{FromRequestParts, Path};
 use axum::http::request::Parts;
+use bt_domain::Hotkey;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer};
 
 /// The path parameters, parsed into `T`. A path that does not parse answers 400 as a problem
 /// body, where axum's `Path` answers in plain text.
@@ -22,5 +24,18 @@ impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for ApiPath
             }
             Err(rejection) => Err(ApiError::Internal(Box::new(rejection))),
         }
+    }
+}
+
+/// The hotkey in the path of a compat route. A string that is not an SS58 address with prefix
+/// 42 is `None`, which the route answers with `200 []` as the squid does. A 400 there would
+/// become a 502 at tao-data-api.
+pub struct CompatHotkey(pub Option<Hotkey>);
+
+impl<'de> Deserialize<'de> for CompatHotkey {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+
+        Ok(CompatHotkey(Hotkey::from_ss58(&text)))
     }
 }

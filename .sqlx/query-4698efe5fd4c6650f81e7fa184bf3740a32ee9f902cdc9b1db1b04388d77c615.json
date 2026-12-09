@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT netuid, dividend, stake_at_epoch FROM epoch_dividend WHERE netuid = ANY($2) AND hotkey = $1 AND ts > $3 AND block_number <= $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "netuid",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "dividend",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "stake_at_epoch",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Int4Array",
+        "Timestamptz",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "4698efe5fd4c6650f81e7fa184bf3740a32ee9f902cdc9b1db1b04388d77c615"
+}

@@ -12,6 +12,7 @@ const HOTKEY: &str = "validator_subnet.hotkey";
 const NETUID: &str = "validator_subnet.netuid";
 const ALPHA_STAKE: &str = "validator_subnet.alpha_stake";
 const TAKE: &str = "validator.take";
+const EPOCH_NETUID: &str = "epoch_dividend.netuid";
 const EPOCH_HOTKEY: &str = "epoch_dividend.hotkey";
 const DIVIDEND: &str = "epoch_dividend.dividend";
 const STAKE_AT_EPOCH: &str = "epoch_dividend.stake_at_epoch";
@@ -88,6 +89,32 @@ impl Store {
             .collect()
     }
 
+    /// Reads the stakes above 0 of `hotkey`, the largest first, and equal ones by netuid.
+    ///
+    /// The stake and the take come from one statement, as in `subnet_stakes`.
+    pub async fn hotkey_stakes(&self, hotkey: Hotkey) -> Result<Vec<Stake>, StoreError> {
+        let rows = sqlx::query!(
+            r#"SELECT s.netuid, s.alpha_stake, COALESCE(v.take, 0) AS "take!"
+               FROM validator_subnet s LEFT JOIN validator v ON v.hotkey = s.hotkey
+               WHERE s.hotkey = $1 AND s.alpha_stake > 0
+               ORDER BY s.alpha_stake DESC, s.netuid"#,
+            hotkey.bytes().as_slice(),
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter()
+            .map(|r| {
+                Ok(Stake {
+                    hotkey,
+                    netuid: NetUid::new(fit(NETUID, r.netuid)?),
+                    alpha_stake: amount_from_column(ALPHA_STAKE, r.alpha_stake)?,
+                    take: fit(TAKE, r.take)?,
+                })
+            })
+            .collect()
+    }
+
     /// Reads, for each of `netuids`, whether its epochs in the 30 days that end at `anchor`
     /// make it measurable, and when its first epoch was. `anchor` is the `epochs` checkpoint.
     pub async fn epoch_spans(
@@ -152,6 +179,41 @@ impl Store {
                     stake_at_epoch: amount_from_column(STAKE_AT_EPOCH, r.stake_at_epoch)?,
                 };
                 Ok((hotkey, epoch))
+            })
+            .collect()
+    }
+
+    /// Reads the epochs of `hotkey` on each of `netuids` in the 30 days that end at `anchor`, in
+    /// no order. `anchor` is the `epochs` checkpoint.
+    ///
+    /// No index leads with `hotkey`. Naming the netuids lets the read use the primary key, where
+    /// `hotkey = $1` alone scans every chunk.
+    pub async fn hotkey_epochs(
+        &self,
+        hotkey: Hotkey,
+        netuids: &[NetUid],
+        anchor: &Checkpoint,
+    ) -> Result<Vec<(NetUid, EpochYield)>, StoreError> {
+        let netuids: Vec<i32> = netuids.iter().map(|n| i32::from(n.get())).collect();
+        let (since, last_block) = window(anchor)?;
+        let rows = sqlx::query!(
+            "SELECT netuid, dividend, stake_at_epoch FROM epoch_dividend \
+             WHERE netuid = ANY($2) AND hotkey = $1 AND ts > $3 AND block_number <= $4",
+            hotkey.bytes().as_slice(),
+            &netuids,
+            since,
+            last_block,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter()
+            .map(|r| {
+                let epoch = EpochYield {
+                    dividend: amount_from_column(DIVIDEND, r.dividend)?,
+                    stake_at_epoch: amount_from_column(STAKE_AT_EPOCH, r.stake_at_epoch)?,
+                };
+                Ok((NetUid::new(fit(EPOCH_NETUID, r.netuid)?), epoch))
             })
             .collect()
     }

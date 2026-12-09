@@ -3,6 +3,7 @@
 
 mod subnet_identities;
 mod subnet_validators;
+mod validator_subnets;
 mod yields;
 
 use crate::AppState;
@@ -16,6 +17,7 @@ use axum::routing::get;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/subnets/{netuid}/validators", get(subnet_validators::list))
+        .route("/validators/{hotkey}/subnets", get(validator_subnets::list))
         .route("/v1/subnet-identities", get(subnet_identities::list))
         .layer(axum::middleware::map_response(cache_control_on_success))
 }
