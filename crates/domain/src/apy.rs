@@ -1,0 +1,513 @@
+//! The epoch APY and the root APR of a validator's stake.
+
+use crate::Timestamp;
+
+/// The seconds in 365.25 days.
+const YEAR_SECS: f64 = 31_557_600.0;
+
+/// The seconds in the 30 days a yield looks back.
+const THIRTY_DAYS_SECS: u64 = 2_592_000;
+
+/// The fewest earning epochs, or basket snapshots, a yield is computed from.
+const MIN_POINTS: usize = 10;
+
+/// The largest share price step between two snapshots that still gives a root APR.
+const MAX_PRICE_STEP: f64 = 2.0;
+
+/// The value of one whole unit in the raw bits of an `I96F32`, 2^32.
+const I96F32_ONE: f64 = 4_294_967_296.0;
+
+/// One hotkey's dividend at one epoch of a subnet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EpochYield {
+    /// The dividend, in raw alpha.
+    pub dividend: u64,
+    /// The hotkey's alpha at the epoch.
+    pub stake_at_epoch: u64,
+}
+
+/// What the epoch APY of one hotkey on one subnet is computed from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EpochWindow<'a> {
+    /// The hotkey's epochs on the subnet in the 30 days before the anchor. An epoch with a
+    /// dividend of 0 is not counted.
+    pub yields: &'a [EpochYield],
+    /// The validator's take as a fraction of 1, or 0 when the hotkey has no validator row.
+    pub take: f64,
+    /// Whether the subnet's epochs in those 30 days, from all hotkeys, fall on at least 10
+    /// distinct times.
+    pub measurable: bool,
+    /// The seconds the yields are annualized over, from [`window_secs`].
+    pub window_secs: u64,
+}
+
+/// A hotkey's 30-day APY on one subnet, as fractions, so 0.59 means 59%.
+///
+/// `None` means there is not enough data. `Some(0.0)` means the hotkey earned nothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Apy {
+    /// The yield a nominator receives, after the validator's take.
+    pub net: Option<f64>,
+    /// The yield before the validator's take.
+    pub gross: Option<f64>,
+}
+
+/// Compounds a window's per-epoch yields and annualizes them, as the squid does.
+///
+/// With 10 or more earning epochs, net is `exp(Σ ln(1 + y))^(Y / W) − 1`, where `y` is
+/// `dividend / stake_at_epoch`, `Y` is the seconds in 365.25 days, and `W` is `window_secs`.
+/// Gross divides each `y` by `1 − take` first. With no earning epoch on a measurable subnet,
+/// both are 0, whatever the window. In every other case both are `None`.
+///
+/// A window of 0 seconds gives `None` for a hotkey with 10 or more earning epochs, as the
+/// squid's `NULLIF` does. Gross is `None` at a take of 1 or more, and a value that is not finite
+/// is `None`. For a hotkey that earned, the squid's SQL raises `division by zero` at such a take
+/// and `value out of range: overflow` for such a value.
+pub fn epoch_apy(w: &EpochWindow<'_>) -> Apy {
+    Apy {
+        net: compounded(w, 1.0),
+        gross: (w.take < 1.0)
+            .then(|| compounded(w, 1.0 - w.take))
+            .flatten(),
+    }
+}
+
+/// Returns the annualized yield of the window. `kept` is the share of a dividend that the take
+/// leaves, so `y / kept` is the yield before the take. Net passes 1.
+fn compounded(w: &EpochWindow<'_>, kept: f64) -> Option<f64> {
+    let earned = w.yields.iter().filter(|epoch| epoch.dividend > 0);
+    match earned.clone().count() {
+        0 if w.measurable => Some(0.0),
+        n if n >= MIN_POINTS && w.window_secs > 0 => {
+            let log_growth: f64 = earned
+                .map(|epoch| (1.0 + epoch_yield(epoch) / kept).ln())
+                .sum();
+            let apy = log_growth.exp().powf(YEAR_SECS / w.window_secs as f64) - 1.0;
+            apy.is_finite().then_some(apy)
+        }
+        _ => None,
+    }
+}
+
+/// Returns `dividend / stake_at_epoch`, or 0 for a stake of 0.
+fn epoch_yield(epoch: &EpochYield) -> f64 {
+    if epoch.stake_at_epoch == 0 {
+        0.0
+    } else {
+        epoch.dividend as f64 / epoch.stake_at_epoch as f64
+    }
+}
+
+/// Returns the whole seconds an epoch APY is annualized over, from the later of `first` and
+/// `anchor − 30 days` to `anchor`.
+///
+/// `anchor` is the `last_block_ts` of the `epochs` checkpoint. `first` is the time of the
+/// subnet's earliest epoch, so a new subnet is not diluted by the days before it existed. A
+/// `first` at or after `anchor` gives 0.
+pub fn window_secs(anchor: Timestamp, first: Timestamp) -> u64 {
+    let since_first = anchor.0.signed_duration_since(first.0).num_seconds();
+    u64::try_from(since_first)
+        .unwrap_or(0)
+        .min(THIRTY_DAYS_SECS)
+}
+
+/// One basket snapshot of a validator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BasketPoint {
+    /// The time of the snapshot's block.
+    pub ts: Timestamp,
+    /// The basket's net asset value, in rao.
+    pub nav_tao: u64,
+    /// The shares root stakers own.
+    pub shares: u64,
+    /// The raw bits of the `I96F32` `BasketRate`.
+    pub rate_bits: i128,
+}
+
+/// Returns the simple annual rate a validator's root stakers earned, as a fraction, or `None`
+/// when the snapshots cannot give one.
+///
+/// `points` are the validator's snapshots in the 30 days before the `baskets` checkpoint,
+/// ordered by `ts`. Each interval's new shares per rao, the change of `rate_bits` over 2^32, are
+/// valued at the share price of the snapshot that ends the interval. The sum is annualized over
+/// the time from the first snapshot to the last.
+///
+/// The result is `None` with fewer than 10 snapshots, with a snapshot that has no shares or no
+/// NAV, with a share price that more than doubles or halves between two snapshots, and when the
+/// first and the last snapshot share one time.
+pub fn root_apr(points: &[BasketPoint]) -> Option<f64> {
+    if points.len() < MIN_POINTS {
+        return None;
+    }
+    let (first, last) = (points.first()?, points.last()?);
+    let span_ms = last
+        .ts
+        .0
+        .signed_duration_since(first.ts.0)
+        .num_milliseconds();
+    if span_ms <= 0 {
+        return None;
+    }
+
+    let mut window_yield = 0.0;
+    for (prev, point) in points.iter().zip(points.iter().skip(1)) {
+        let (prev_price, price) = (share_price(prev)?, share_price(point)?);
+        if (price / prev_price).max(prev_price / price) > MAX_PRICE_STEP {
+            return None;
+        }
+        // The difference is taken in `i128` because an `f64` holds only 53 of the 128 bits.
+        let rate_delta = point.rate_bits.checked_sub(prev.rate_bits)? as f64 / I96F32_ONE;
+        window_yield += rate_delta * price;
+    }
+
+    let apr = window_yield * YEAR_SECS / (span_ms as f64 / 1_000.0);
+    apr.is_finite().then_some(apr)
+}
+
+/// Returns the NAV per share, or `None` for a snapshot with no shares or no NAV.
+fn share_price(point: &BasketPoint) -> Option<f64> {
+    (point.shares > 0 && point.nav_tao > 0).then(|| point.nav_tao as f64 / point.shares as f64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::DateTime;
+    use proptest::prelude::*;
+
+    const HALF_DAY_SECS: u64 = 43_200;
+    const ALPHA: u64 = 1_000_000_000_000;
+
+    /// The squid test's dividend row: 1 on a stake of 1,000.
+    const EARNED: EpochYield = EpochYield {
+        dividend: 1,
+        stake_at_epoch: 1_000,
+    };
+
+    fn at(secs: i64) -> Timestamp {
+        Timestamp(DateTime::from_timestamp(secs, 0).unwrap())
+    }
+
+    fn take(raw: u16) -> f64 {
+        f64::from(raw) / 65_535.0
+    }
+
+    fn apy_of(yields: &[EpochYield], take: f64, measurable: bool, window_secs: u64) -> Apy {
+        epoch_apy(&EpochWindow {
+            yields,
+            take,
+            measurable,
+            window_secs,
+        })
+    }
+
+    /// Ten epochs with a different dividend and stake each.
+    fn mixed_epochs() -> Vec<EpochYield> {
+        (1_200_000..)
+            .step_by(37_000)
+            .zip((9_000_000_000..).step_by(250_000_000))
+            .take(10)
+            .map(|(dividend, stake_at_epoch)| EpochYield {
+                dividend,
+                stake_at_epoch,
+            })
+            .collect()
+    }
+
+    /// `want` is the exact value of the formula. The `f64` sum of `ln(1 + y)` rounds each term,
+    /// and the annualizing power multiplies that error, to a relative 1e-12 for the squid test's
+    /// earner. The squid's `float8` SQL rounds the same way.
+    #[track_caller]
+    fn assert_close(got: Option<f64>, want: f64) {
+        let got = got.expect("a value");
+        assert!(got.is_finite(), "{got}");
+        assert!(
+            (got - want).abs() <= 1e-10 * want.abs().max(1.0),
+            "{got} is not {want}"
+        );
+    }
+
+    /// Passes when the two agree to 10 decimal places, as the squid's `toBeCloseTo(_, 10)` does.
+    #[track_caller]
+    fn assert_ten_places(got: Option<f64>, want: f64) {
+        let got = got.expect("a value");
+        assert!(got.is_finite(), "{got}");
+        assert!((got - want).abs() < 5e-11, "{got} is not {want}");
+    }
+
+    /// Snapshots `step_secs` apart.
+    fn basket(
+        step_secs: usize,
+        rows: impl IntoIterator<Item = (u64, u64, i128)>,
+    ) -> Vec<BasketPoint> {
+        (1_762_000_000..)
+            .step_by(step_secs)
+            .zip(rows)
+            .map(|(secs, (nav_tao, shares, rate_bits))| BasketPoint {
+                ts: at(secs),
+                nav_tao,
+                shares,
+                rate_bits,
+            })
+            .collect()
+    }
+
+    /// `n` snapshots of a fund at a share price of 1.25 whose rate grows by 2^-16 per interval.
+    /// They are 6,000 seconds apart, the time 500 blocks take.
+    fn steady(n: usize) -> Vec<BasketPoint> {
+        let rates = (0..).step_by(65_536).take(n);
+        basket(
+            6_000,
+            rates.map(|rate_bits| (1_250_000_000_000, ALPHA, rate_bits)),
+        )
+    }
+
+    /// The annual rate of `steady`: `2^-16 × 1.25 × 31,557,600 / 6,000`.
+    const STEADY_APR: f64 = 13_149.0 / 131_072.0;
+
+    /// The squid test's share prices, which fall from 1 by 0.05 per snapshot.
+    fn falling_prices() -> [f64; 11] {
+        std::array::from_fn(|i| 1.0 - 0.05 * i as f64)
+    }
+
+    /// The squid test's fund: daily snapshots of 10^12 shares at `share_prices`, with a rate
+    /// that starts at 2^70 bits and grows by `i × (2^22 + 1)` bits in interval `i`.
+    fn squid_fund(share_prices: [f64; 11]) -> Vec<BasketPoint> {
+        let rates = (0..).step_by(4_194_305).scan(1_i128 << 70, |rate, delta| {
+            *rate = rate.checked_add(delta)?;
+            Some(*rate)
+        });
+        let navs = share_prices.map(|price| (price * ALPHA as f64).round() as u64);
+        basket(
+            86_400,
+            navs.into_iter()
+                .zip(rates)
+                .map(|(nav_tao, rate_bits)| (nav_tao, ALPHA, rate_bits)),
+        )
+    }
+
+    const ZERO: Apy = Apy {
+        net: Some(0.0),
+        gross: Some(0.0),
+    };
+    const NULL: Apy = Apy {
+        net: None,
+        gross: None,
+    };
+
+    /// `1.001^8766 − 1`: the squid test's earner has 12 hourly epochs of 0.1% on a subnet 12
+    /// hours old, so `Y / W` is 730.5.
+    const EARNER_NET: f64 = 6_383.445_495_408_301;
+
+    #[test]
+    fn apy_matches_each_case_of_the_table() {
+        let earner = [EARNED; 12];
+        let (measurable, young) = (true, false);
+
+        let ten_or_more = apy_of(&earner, 0.0, measurable, HALF_DAY_SECS);
+        assert_close(ten_or_more.net, EARNER_NET);
+        assert_close(ten_or_more.gross, EARNER_NET);
+
+        // Gross compounds `y / (1 − take)` per epoch, so it is not net over `1 − take`.
+        let with_take = apy_of(&earner, take(11_796), measurable, HALF_DAY_SECS);
+        assert_close(with_take.net, EARNER_NET);
+        assert_close(with_take.gross, 43_636.456_289_401_83);
+
+        let mixed = mixed_epochs();
+        let thirty_days = apy_of(&mixed, take(11_796), young, THIRTY_DAYS_SECS);
+        assert_close(thirty_days.net, 0.016_558_169_267_574_68);
+        assert_close(thirty_days.gross, 0.020_229_013_617_652_98);
+        let seven_days = apy_of(&mixed, 0.0, young, 604_800);
+        assert_close(seven_days.net, 0.072_918_467_292_416_39);
+
+        let no_stake = [EpochYield {
+            dividend: 5,
+            stake_at_epoch: 0,
+        }; 10];
+        assert_eq!(apy_of(&no_stake, 0.0, young, HALF_DAY_SECS), ZERO);
+
+        // At a take of 100% the squid's SQL divides by zero for a hotkey that earned.
+        let earner_at_full_take = apy_of(&earner, take(65_535), measurable, HALF_DAY_SECS);
+        assert_close(earner_at_full_take.net, EARNER_NET);
+        assert_eq!(earner_at_full_take.gross, None);
+        let idle_at_full_take = apy_of(&[], take(65_535), measurable, HALF_DAY_SECS);
+        assert_eq!(
+            idle_at_full_take,
+            Apy {
+                net: Some(0.0),
+                gross: None
+            }
+        );
+
+        let idle = apy_of(&[], 0.0, measurable, HALF_DAY_SECS);
+        assert_eq!(idle, ZERO);
+
+        let sparse = apy_of(&[EARNED; 3], 0.0, measurable, HALF_DAY_SECS);
+        assert_eq!(sparse, NULL);
+    }
+
+    #[test]
+    fn apy_null_rules() {
+        let earner = [EARNED; 12];
+        let (measurable, young) = (true, false);
+
+        for n in 1..=9 {
+            let few = vec![EARNED; n];
+            assert_eq!(apy_of(&few, 0.0, measurable, HALF_DAY_SECS), NULL, "{n}");
+            assert_eq!(apy_of(&few, 0.0, young, HALF_DAY_SECS), NULL, "{n}");
+        }
+
+        let idle_on_young_subnet = apy_of(&[], 0.0, young, HALF_DAY_SECS);
+        assert_eq!(idle_on_young_subnet, NULL);
+
+        let unpaid = EpochYield {
+            dividend: 0,
+            stake_at_epoch: 1_000,
+        };
+        let mut nine_paid = vec![EARNED; 9];
+        nine_paid.extend([unpaid; 3]);
+        assert_eq!(apy_of(&nine_paid, 0.0, measurable, HALF_DAY_SECS), NULL);
+        assert_eq!(apy_of(&[unpaid; 12], 0.0, measurable, HALF_DAY_SECS), ZERO);
+
+        // The squid's `NULLIF` nulls the annualizing power. Its idle branch never reads the
+        // window.
+        let no_window = 0;
+        assert_eq!(apy_of(&earner, 0.0, measurable, no_window), NULL);
+        assert_eq!(apy_of(&[], 0.0, measurable, no_window), ZERO);
+        assert_eq!(apy_of(&[], 0.0, young, no_window), NULL);
+
+        // The squid's SQL raises `value out of range: overflow` here.
+        let overflowing = [EpochYield {
+            dividend: u64::MAX,
+            stake_at_epoch: 1,
+        }; 10];
+        assert_eq!(apy_of(&overflowing, 0.0, measurable, HALF_DAY_SECS), NULL);
+
+        // Just under a take of 100%, only the gross yields are large enough to overflow.
+        let gross_overflows = apy_of(&earner, take(65_534), measurable, HALF_DAY_SECS);
+        assert_close(gross_overflows.net, EARNER_NET);
+        assert_eq!(gross_overflows.gross, None);
+    }
+
+    #[test]
+    fn apy_window_secs_spans_the_later_of_the_first_epoch_and_30_days() {
+        let anchor = at(1_762_000_000);
+        let before = |secs: i64| at(1_762_000_000 - secs);
+
+        assert_eq!(window_secs(anchor, before(43_200)), 43_200);
+        assert_eq!(window_secs(anchor, before(2_592_000)), 2_592_000);
+        assert_eq!(window_secs(anchor, before(40 * 86_400)), 2_592_000);
+        assert_eq!(window_secs(anchor, anchor), 0);
+        assert_eq!(window_secs(anchor, before(-12)), 0);
+
+        let half_a_second_later = Timestamp(DateTime::from_timestamp_millis(500).unwrap());
+        assert_eq!(window_secs(at(12), half_a_second_later), 11);
+    }
+
+    #[test]
+    fn apy_root_apr_closed_form() {
+        // Interval `i` accrues `i × (2^22 + 1) / 2^32` shares per rao at a price of `1 − 0.05 i`,
+        // so the 10 days yield `35.75 × (2^22 + 1) / 2^32` and a year yields 36.525 times that.
+        // A rate difference taken in `f64` loses the `+ 1` next to 2^70 and gives 1.2751647949.
+        // The whole accrual valued at the last price gives 0.9808962300.
+        let falling_price = squid_fund(falling_prices());
+        assert_ten_places(root_apr(&falling_price), 1.275_165_098_944_853_5);
+
+        assert_ten_places(root_apr(&steady(12)), STEADY_APR);
+
+        let falling_rate = basket(6_000, (0..10).map(|i| (ALPHA, ALPHA, -300_000 * i)));
+        assert_ten_places(root_apr(&falling_rate), -0.367_378_816_008_567_8);
+    }
+
+    #[test]
+    fn apy_root_apr_null_rules() {
+        let with = |i: usize, change: fn(&mut BasketPoint)| {
+            let mut points = steady(12);
+            change(&mut points[i]);
+            points
+        };
+
+        let mut dust_redemption = falling_prices();
+        for price in dust_redemption.iter_mut().skip(8) {
+            *price *= 50.0;
+        }
+        assert_eq!(root_apr(&squid_fund(dust_redemption)), None);
+
+        let mut emptied_mid_window = squid_fund(falling_prices());
+        emptied_mid_window[5].shares = 0;
+        emptied_mid_window[5].nav_tao = 0;
+        assert_eq!(root_apr(&emptied_mid_window), None);
+
+        let mut zero_nav_mid_window = falling_prices();
+        zero_nav_mid_window[5] = 0.0;
+        assert_eq!(root_apr(&squid_fund(zero_nav_mid_window)), None);
+
+        assert_eq!(root_apr(&[]), None);
+        assert_eq!(root_apr(&steady(9)), None);
+        assert_ten_places(root_apr(&steady(10)), STEADY_APR);
+
+        for i in [0, 5, 11] {
+            assert_eq!(root_apr(&with(i, |p| p.shares = 0)), None, "row {i}");
+            assert_eq!(root_apr(&with(i, |p| p.nav_tao = 0)), None, "row {i}");
+        }
+
+        let price_triples = with(5, |p| p.nav_tao *= 3);
+        assert_eq!(root_apr(&price_triples), None);
+        let price_drops_to_a_third = with(5, |p| p.shares *= 3);
+        assert_eq!(root_apr(&price_drops_to_a_third), None);
+        let price_just_over_doubles = with(11, |p| p.nav_tao = p.nav_tao * 2 + 1);
+        assert_eq!(root_apr(&price_just_over_doubles), None);
+        // The last interval is then valued at 2.5, so the yield is `(10 × 1.25 + 2.5) / 11` of
+        // the steady one.
+        let price_doubles = with(11, |p| p.nav_tao *= 2);
+        assert_ten_places(root_apr(&price_doubles), STEADY_APR * 15.0 / 13.75);
+
+        let mut one_instant = steady(12);
+        for point in &mut one_instant {
+            point.ts = at(1_762_000_000);
+        }
+        assert_eq!(root_apr(&one_instant), None);
+
+        let rate_delta_overflows = with(5, |p| p.rate_bits = i128::MIN);
+        assert_eq!(root_apr(&rate_delta_overflows), None);
+    }
+
+    proptest! {
+        #[test]
+        fn apy_epoch_apy_is_finite_or_null(
+            yields in prop::collection::vec((any::<u64>(), any::<u64>()), 0..40),
+            raw_take in any::<u16>(),
+            measurable in any::<bool>(),
+            window_secs in 0..=THIRTY_DAYS_SECS,
+        ) {
+            let yields: Vec<EpochYield> = yields
+                .into_iter()
+                .map(|(dividend, stake_at_epoch)| EpochYield { dividend, stake_at_epoch })
+                .collect();
+            let apy = apy_of(&yields, take(raw_take), measurable, window_secs);
+            prop_assert!(apy.net.is_none_or(f64::is_finite), "{apy:?}");
+            prop_assert!(apy.gross.is_none_or(f64::is_finite), "{apy:?}");
+        }
+
+        #[test]
+        fn apy_root_apr_is_finite_or_null(
+            rows in prop::collection::vec(
+                (0..20_000_i64, ALPHA..=2 * ALPHA, -(1_i128 << 126)..1 << 126),
+                0..30,
+            ),
+        ) {
+            // The prices stay within a step of 2 and the rate deltas within an `i128`, so a
+            // window of 10 or more snapshots reaches the arithmetic.
+            let mut secs = 1_762_000_000_i64;
+            let points: Vec<BasketPoint> = rows
+                .into_iter()
+                .map(|(gap, nav_tao, rate_bits)| {
+                    secs = secs.saturating_add(gap);
+                    BasketPoint { ts: at(secs), nav_tao, shares: ALPHA, rate_bits }
+                })
+                .collect();
+            let apr = root_apr(&points);
+            prop_assert!(apr.is_none_or(f64::is_finite), "{apr:?}");
+        }
+    }
+}
