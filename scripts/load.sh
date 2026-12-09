@@ -10,7 +10,8 @@
 # It needs docker, cargo, curl, and jq. It installs oha when PATH has none.
 #
 #   LOAD_DB                The database to read, default bt_load. `LOAD_DB=bt` reads the
-#                          indexed one. `seed` and `drop` refuse it.
+#                          indexed one. `seed` and `drop` take only bt_load, or a name
+#                          that adds a-z, 0-9, or _ to it.
 #   LOAD_NETUID            The subnet of /subnets/{netuid}/validators. Default: the subnet with
 #                          the most epoch_dividend rows.
 #   LOAD_HOTKEY            The hotkey of /validators/{hotkey}/subnets. Default: the validator
@@ -52,8 +53,11 @@ psql() {
     docker compose -f deploy/compose.yaml exec -T db psql -U bt -v ON_ERROR_STOP=1 "$@"
 }
 
-refuse_indexed() {
-    [[ $db != bt ]] || die "\`$1\` never touches bt, the indexed database"
+# `seed` and `drop` put the name into SQL unquoted, where PostgreSQL folds `BT` to `bt`.
+only_a_load_database() {
+    local LC_ALL=C
+    [[ $db =~ ^bt_load[a-z0-9_]*$ ]] \
+        || die "\`$1\` refuses the database \`$db\`. It takes bt_load, or bt_load and then a-z, 0-9, or _"
 }
 
 binary() {
@@ -62,7 +66,7 @@ binary() {
 }
 
 seed() {
-    refuse_indexed seed
+    only_a_load_database seed
     local bin
     bin=$(binary)
     if [[ -z $(psql -d postgres -Atc "SELECT 1 FROM pg_database WHERE datname = '$db'") ]]; then
@@ -73,7 +77,7 @@ seed() {
 }
 
 drop() {
-    refuse_indexed drop
+    only_a_load_database drop
     psql -d postgres -c "DROP DATABASE IF EXISTS $db WITH (FORCE)"
 }
 
@@ -101,9 +105,12 @@ cleanup() {
 }
 
 # Starts `serve` and waits until /readyz answers 200, so no route reads a half-filled window.
-# $2 is api.max_concurrent_requests, or empty for the default.
+# $2 is api.max_concurrent_requests, or empty for the default. A server that already answers
+# on the port would take the load in the place of this build, so it refuses to start beside one.
 start_server() {
     local bin=$1 limit=${2:-} ready
+    ! curl -s -o /dev/null --max-time 2 "$api/healthz" \
+        || die "a server already answers on $listen. Stop it first"
     env BT_DATABASE__URL="$database_url" \
         BT_API__LISTEN_ADDR="$listen" \
         BT_TELEMETRY__METRICS_ADDR=127.0.0.1:19101 \
@@ -147,9 +154,26 @@ report() {
         ] + ($more | split(" ")) | @tsv' "$3"
 }
 
-# The bytes of a JSON body and the items it holds, to tell a real answer from `[]`.
-shape() {
-    echo "$(wc -c <"$1" | tr -d ' ') $(jq -r 'if type == "array" then length else .subnets | length end' "$1")"
+# The items a JSON body holds, to tell a real answer from `[]`.
+items() {
+    jq -r 'if type == "array" then length else .subnets | length end' "$1"
+}
+
+# Prints a FAIL line for each check that route `$1` does not pass, from its oha report `$2` and
+# its body `$3`, and returns 1 after any.
+check() {
+    local bad=0
+    if [[ $(items "$3") == 0 ]] || ! jq -e --argjson sent "$((rate * seconds))" '
+            (.statusCodeDistribution | keys == ["200"] and .["200"] >= $sent * 0.99)
+            and (.errorDistribution | [.[]] | add // 0) == 0' "$2" >/dev/null; then
+        echo "FAIL $1: not every request got 200 with a body that holds items"
+        bad=1
+    fi
+    if ! jq -e '.latencyPercentiles.p99 | type == "number" and . < 0.1' "$2" >/dev/null; then
+        echo "FAIL $1: p99 is $(jq -r '.latencyPercentiles.p99 * 100000 | round | . / 100' "$2") ms, not below 100"
+        bad=1
+    fi
+    return "$bad"
 }
 
 run() {
@@ -188,20 +212,15 @@ run() {
             [[ $status == 200 ]] || die "$route answers $status: $(head -c 300 "$body")"
             fire "$route" "$rate" 5 /dev/null
             fire "$route" "$rate" "$seconds" "$out"
-            report "$route" "$(shape "$body")" "$out"
+            report "$route" "$(wc -c <"$body" | tr -d ' ') $(items "$body")" "$out"
         done
-    } | tee "$tmp/table" | column -t -s $'\t'
+    } | column -t -s $'\t'
     echo
 
-    if ! awk -F '\t' -v want="$((rate * seconds))" 'NR > 1 {
-            split($5, status, "=")
-            if ($5 != "200=" status[2] || status[2] < want * 0.99 || $6 != 0 || $9 == 0) {
-                print "FAIL " $1 ": not every request got 200 with a body that holds items"; bad = 1
-            }
-            if ($4 >= 100) { print "FAIL " $1 ": p99 is " $4 " ms, not below 100"; bad = 1 }
-        } END { exit bad }' "$tmp/table"; then
-        failed=1
-    fi
+    for route in "${routes[@]}"; do
+        name=${route//\//_}
+        check "$route" "$tmp/$name.json" "$tmp/$name.body" || failed=1
+    done
 
     stop_server
     start_server "$bin" "$overload_limit"
