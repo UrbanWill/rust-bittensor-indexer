@@ -17,7 +17,7 @@ testcontainers-modules.workspace = true
 tokio.workspace = true
 
 [[bench]]
-name = "prices"
+name = "write_prices"
 harness = false
 
 [lints]
