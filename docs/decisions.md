@@ -611,3 +611,40 @@ The results differ from D6 to D8 in these places:
 - Subnet 1 held 1,052 dividend keys at 4,999,997, more than one page of 1,000, so `epochs` needs paged reads as well as `validators`.
 
 **Reason.** A rule with no test can break without notice. M0 asks for each claim of D6 to D8 to rest on a test that runs with no network, or on cited evidence when no offline test can check it.
+
+## D36. Sum the APY and APR terms in SQL
+
+**Decision.** PostgreSQL sums the rows behind `thirty_day_apy` and `thirty_day_apy_gross`, and the API process reads one row of sums for each stake.
+
+- For a stake on a subnet, the sums are the count of earning epochs, `Σ ln(1 + y)`, and `Σ ln(1 + y / (1 − take))`. The type is `EpochSums`.
+- For a stake on root, they are what the squid's lateral computes (`bittensor-squid/api/src/routes/validators.ts:163-181`): the count of snapshots, the count of priced ones, the largest share price step, the span in seconds, and the window yield. The type is `RootWindow`.
+
+`bt-domain` still owns every rule of [analytics](design/08-analytics.md#epoch-apy). `epoch_apy` takes the sums and applies the 10-epoch rule, the measurable rule, the null gross at a take of 100 %, the zero window, the annualizing power, and the null for a value that is not finite. `root_apr` takes the window and applies its four conditions. `EpochSums::of` and `RootWindow::of` build the same sums from rows in Rust. The unit tests of `apy.rs` keep the squid's cases through them, and `stake_apys_equal_the_domain_values_of_the_same_rows` compares both routes with them on one seed.
+
+The statements follow these rules.
+
+- **Every statement stops at its checkpoint's `last_block`**, as the reads did before, so a commit of a job between two statements cannot change a served value.
+- **The gross sum divides by the take that the stake statement read**, which is passed as a parameter. Stake, take, and gross therefore come from one read of `validator` ([API](design/05-api.md#write-each-read-so-it-uses-an-index)).
+- **The SQL cannot raise the squid's two errors** (D29). The take enters the division only below 1, a stake of 0 gives a yield of 0, and `exp` and the power run in Rust.
+- **The two routes share one path in the API and keep one statement each.** A subnet's rows lie together in the table and are read through `(netuid, ts DESC)`. A hotkey's rows lie on a page each and are read through the primary key with `netuid = ANY($netuids) AND hotkey = $1`. PostgreSQL keeps one generic plan for one statement text, so one text cannot serve both.
+- **The subnet statement joins the takes with a `LEFT JOIN`.** An inner join lets the planner start from the stakes and read each hotkey through the primary key. On the load test's largest subnet that plan read 74,836 pages and took 42 to 52 ms. The `LEFT JOIN` reads 1,598 pages and takes 29 ms.
+- **The root statement takes one window for each hotkey, ordered by time.** One window over every hotkey sorts 83,376 rows by hotkey first and took 123 ms against 98 ms. The change of `rate_bits` is exact in `numeric` before it becomes a `float8`. `shares` goes through `bigint` where it fits, because the conversion from `numeric` to `float8` took as long as the rest of the statement.
+- **The API's connections run no parallel workers** (`max_parallel_workers_per_gather = 0`). PostgreSQL plans the epoch sums in parallel on a connection's first five runs. Each such statement takes dynamic shared memory, and with 20 at once the 64 MB of `/dev/shm` of the database container ran out. In the first seconds of a route's load, 54 requests failed with `could not resize shared memory segment`. With the setting, the same load failed none. The ingest pool keeps the server's setting.
+- **The checkpoints come from one read, and the reads after it run at the same time.** The hotkey route sends 5 statements and waits for 3 in a row, where it sent 6 one after another.
+
+**Reason.** One request read 71,162 to 83,376 rows, 2.5 to 8.3 MB, into the API process to sum them. On the load test's machine the limit was the port that Docker Desktop forwards, at about 160 MB a second ([README](../README.md#load-test-on-generated-rows)). The reference squid sums in SQL (`validators.ts:44-182`).
+
+With the sums in SQL, the same load test answered 9,633 and 10,874 of 12,000 requests on the largest subnet, where it answered 1,924 and 1,970. It answered 2,714 and 3,111 on root against 870 and 939, and 3,918 and 3,924 for the validator of rank 1 against 1,997 and 2,013. All three still miss a p99 of 100 ms at 200 requests a second at those sizes. PostgreSQL's CPU is now the limit.
+
+The sums cost PostgreSQL more than the reads they replace: 29, 98, and 70 ms against 14, 74, and 58 ms with the rows made ready to send (`EXPLAIN (ANALYZE, SERIALIZE BINARY, TIMING OFF)`, median of 5 runs). The change pays where moving the rows costs more than that difference. It did on the load test's machine. It is not measured on the machine that closes M3.
+
+PostgreSQL adds the terms in an order of its own, so an APY can differ from the Rust sum in its last digit, and between two plans of one statement. On the load test, 21 of 678 values differed, by at most 5 parts in 10^15. Tests compare APYs with a tolerance ([API](design/05-api.md#freeze-the-compat-dtos)).
+
+Two inputs change their answer. A change of `rate_bits` between two snapshots that does not fit an `i128` gave a null APR and now gives a number, because `numeric` has no such limit. A value of `shares` or `rate_bits` beyond the Rust integer types, which the `baskets` job cannot write, failed the request and no longer does.
+
+**Alternatives considered.**
+- *Keep the sums in Rust.* The rows a request moves stay the limit wherever moving them is slow.
+- *The squid's SQL as it is.* Its root lateral divides in `numeric` and converts `shares` from `numeric` twice for each row. That arithmetic took 270 to 295 ms on the load test's rows, against 98 ms. Its epoch lateral raises `division by zero` at a take of 100 % (D29).
+- *One statement for both routes*, with the stakes as pairs of netuid and hotkey. It reads every pair through the primary key, which is the 74,836 pages above for a subnet.
+- *A covering index on `epoch_dividend`.* It brought the hotkey's read from 94 to 31 ms in one trial before this change ([README](../README.md#what-limits-each-number)). No migration adds one.
+- *A response cache.* D25 stands. tao-data-api caches these routes for 15 minutes.

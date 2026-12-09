@@ -88,14 +88,18 @@ These numbers replace the estimates in
 the run that closes M3. They come from generated rows on an Apple M1 Pro, not from the indexed
 database on the machine above. That run is still to be done.
 
-Both runs are from 2026-12-09, with a release build (`cargo build --release`, the default release
-profile) of the commit that added the script, whose parent is `3e523dd`. `scripts/load.sh seed`
-filled the database `bt_load` from `scripts/load-seed.sql` with the row counts of
-[Sizes](#sizes). The server, `oha` 1.17.0, and the database ran on one machine. To repeat the
-runs, call `scripts/load.sh seed`, then `scripts/load.sh`, then `scripts/load.sh drop`.
-`LOAD_DB=bt scripts/load.sh` reads the indexed database instead.
+The test ran on 2026-12-09, twice before and twice after the sums behind the stake routes moved
+from the API process into SQL ([D36](docs/decisions.md#d36-sum-the-apy-and-apr-terms-in-sql)).
+All four runs used a release build (`cargo build --release`, the default release profile). Each
+time, `scripts/load.sh seed` filled the database `bt_load` from `scripts/load-seed.sql` with the
+row counts of [Sizes](#sizes). The server, `oha` 1.17.0, and the database ran on one machine. To
+repeat the runs, call `scripts/load.sh seed`, then `scripts/load.sh`, then
+`scripts/load.sh drop`. `LOAD_DB=bt scripts/load.sh` reads the indexed database instead.
 
-Each latency cell holds run 1, then run 2, in milliseconds.
+### Before the sums moved to SQL
+
+Both runs are of the commit that added the script, whose parent is `3e523dd`. Each latency cell
+holds run 1, then run 2, in milliseconds.
 
 | Route | p50 | p95 | p99 | 200 | 503 | Body |
 |---|---|---|---|---|---|---|
@@ -129,10 +133,49 @@ Each latency cell holds run 1, then run 2, in milliseconds.
   11.7 GB. It fits in the 2,987 MB of `shared_buffers`, and the plans showed buffer hits only.
   Before the runs the load average was 2.4 to 3.8, from a desktop session and other containers.
 
+### After the sums moved to SQL
+
+Both runs are of commit `b7a349e`, on the same machine, with the same flags and the same
+generated rows.
+
+| Route | p50 | p95 | p99 | 200 | 503 | Body |
+|---|---|---|---|---|---|---|
+| `/pools` | 5.6, 6.1 | 15.3, 14.5 | 72.9, 54.9 | 12,000, 12,000 | 0, 0 | 29,010 bytes, 134 pools |
+| `/validators` | 465.4, 429.8 | 635.8, 489.3 | 733.6, 520.1 | 7,549, 8,894 | 4,451, 3,106 | 649,524 bytes, 3,761 validators |
+| `/subnets/1/validators` | 354.3, 337.9 | 537.3, 394.2 | 700.4, 417.5 | 9,633, 10,874 | 2,367, 1,126 | 31,695 and 31,693 bytes, 211 stakes |
+| `/subnets/0/validators` | 0.6, 0.5 | 1,584, 1,367 | 2,102, 1,484 | 2,714, 3,111 | 9,286, 8,889 | 29,314 bytes, 193 stakes |
+| `/validators/{hotkey}/subnets` | 0.6, 0.6 | 1,103, 1,092 | 1,370, 1,334 | 3,918, 3,924 | 8,082, 8,076 | 15,171 and 15,170 bytes, 129 stakes |
+| `/v1/subnet-identities` | 3.4, 3.6 | 6.1, 6.0 | 13.0, 8.8 | 12,000, 12,000 | 0, 0 | 58,196 bytes, 131 identities |
+
+No stake route holds the rate. Each answers more requests than before, and each still sheds
+load and misses a p99 of 100 ms.
+
+- **Netuid 1** answered 9,633 and 10,874 of 12,000 requests, where it answered 1,924 and 1,970.
+  Its p99 is 700 and 417 ms.
+- **Root** answered 2,714 and 3,111, where it answered 870 and 939. Its p99 is 2.1 and 1.5 s.
+- **The hotkey** answered 3,918 and 3,924, where it answered 1,997 and 2,013. Its p99 is 1.4 and
+  1.3 s.
+- **`/pools` and `/v1/subnet-identities`** hold the rate as before, and `/validators` misses it
+  as before. No code of these three changed. `/validators` answered 7,549 and 8,894 where it
+  answered 8,828 and 8,865, which shows how far two runs of unchanged code lie apart.
+- **The bodies** are the answers of before, apart from last digits. Root's has the same 29,314
+  bytes. Netuid 1's is 2 or 4 bytes longer and the hotkey's 6 or 7. PostgreSQL adds the terms
+  in another order, so an APY can differ in its last digit, and its text is then a digit longer
+  or shorter. Summed again outside PostgreSQL, one row at a time, 4 of the 422 APYs of netuid 1
+  and 17 of the 256 subnet APYs of the hotkey differ from the answer, by at most 5 parts in
+  10^15.
+- **The load average** over 5 minutes was 3.9 before run 1, from a desktop session, other
+  containers, and a build that had just ended. Run 2 began when run 1 ended.
+- **The next commit** turns parallel query off on the API's connections
+  ([D36](docs/decisions.md#d36-sum-the-apy-and-apr-terms-in-sql)). The two runs were not
+  repeated with it. The setting changes the plan of a statement's first five runs on a
+  connection, which fall into the 5 s of load before each count. In the 30 s run below, no
+  parallel worker ran in any of 12 samples.
+
 ### What limits each number
 
-- **`/pools` and `/v1/subnet-identities`** have the same p50 in both runs. Their p99 moved
-  between 8.6 and 70.4 ms, so the tail is noise from the rest of the machine.
+- **`/pools` and `/v1/subnet-identities`** have about the same p50 in all four runs. Their p99
+  moved between 8.6 and 72.9 ms, so the tail is noise from the rest of the machine.
 - **`/pools` before this commit** took 210 to 240 ms for one request. Once the compression
   policy had compressed a `subnet_price` chunk, the join from the tip to the rows at the tip
   block read all 3,226,216 rows. The read now skips the chunks that end before the tip, and one
@@ -140,18 +183,45 @@ Each latency cell holds run 1, then run 2, in milliseconds.
 - **`/validators`** is bound by the server's CPU, which used 3.9 cores. In a profile, 57% of its
   busy samples were gzip of the 650 KB body and 21% the base58 encoding of 3,761 hotkeys. Without
   gzip, one 12 s run held the rate at a p99 of 71 ms.
-- **The stake routes** are bound by the rows one request reads. In `EXPLAIN ANALYZE`, PostgreSQL
-  alone takes 22 ms for netuid 1, 44 ms for root, and 111 ms for the hotkey. At 200 requests a
-  second that is 4.4, 8.8, and 22 cores. A covering index brought the hotkey's read from 94 to
-  31 ms and root's from 44 to 29 ms in one trial each, which is still 6 cores. No migration
-  adds one.
-- **On this machine** the stake routes stop earlier, at the port that Docker Desktop forwards
-  from its VM. Its process used 3.2 cores, more than the database or the server. By the answers
-  it let through, it carried about 160 MB of rows a second on two subnets of different size. The
-  machine above runs Docker on Linux, where no VM sits between the server and the database.
-- **Smaller reads** did better in one 12 s run each. A subnet of median size, with 37,000 rows a
-  request, answered 66 of 200 requests a second. A validator with stake on root and on 16 subnets
-  held the rate at a p99 of 29 ms.
+- **The stake routes before the change** were bound by the rows one request moved. One request
+  read 71,162 to 83,376 rows, 2.5 to 8.3 MB, into the API process. The port that Docker Desktop
+  forwards from its VM used 3.2 cores, more than the database or the server. By the answers it
+  let through, it carried about 160 MB of rows a second on two subnets of different size.
+- **The stake routes now** are bound by PostgreSQL's CPU. In a 30 s run of the same load on each
+  route, which is not one of the runs above, the database container used 5.4 or more of its 6
+  cores in each of 12 samples, with 11 to 20 of the pool's 20 connections running a statement.
+  The server used 0.2 to 0.5 cores and the port forward 0.1 to 0.4. Each of the 154 answers
+  with 503 that were read carried the detail `server overloaded`, from the limit of 64 requests
+  at once. On root 19 or 20 connections were busy in every sample, and root's p99 of 2.1 s in
+  run 1 matches the pool's `acquire_timeout` of 2 s.
+- **One request costs PostgreSQL** 29 ms on netuid 1, 98 ms on root, and 70 ms for the hotkey,
+  plus 8 ms for the measurable test of its 128 subnets. Six cores can therefore answer about
+  200, 60, and 77 requests a second. The routes answered 161 to 181, 45 to 52, and 65.
+- **PostgreSQL does more work for a request than before.** The table gives the median of 5 runs
+  of each prepared statement with the plan it keeps from its sixth run, in
+  `EXPLAIN (ANALYZE, BUFFERS)`. Timing each plan node adds to both columns. Without it the
+  statements take the 29, 98, and 70 ms above, and the reads they replace took 14, 74, and 58 ms
+  with the rows made ready to send. The change pays where moving the rows costs more than that
+  difference. It did on this machine. Where no VM sits between the server and the database, as
+  on the machine above, that is not measured.
+
+  | Statement | Rows read | Before, the read alone | After, the read and the sums |
+  |---|---|---|---|
+  | Netuid 1 | 71,162 | 16 ms, then 4.3 MB to send | 41 ms |
+  | Root | 83,376 | 78 ms, then 8.3 MB to send | 121 ms |
+  | The hotkey | 76,584 | 64 ms, then 2.5 MB to send | 77 ms |
+
+  An earlier run the same day gave 22, 44, and 111 ms for the three reads. Root's read took 42
+  ms with a plan made for its values and 78 ms with the plan PostgreSQL keeps.
+- **What the time goes to.** On netuid 1 the read takes 8 ms, the two sums of logarithms and
+  the grouping 12 ms, and the join to each stake's take 9 ms. On root the window function that
+  pairs each snapshot with the one before takes about half of the time. The hotkey's rows lie
+  on a page each, so its statement reads 78,986 pages for 76,584 rows.
+- **A covering index** brought the hotkey's read from 94 to 31 ms and root's from 44 to 29 ms in
+  one trial each before the change. It was not tried with the sums. No migration adds one.
+- **Smaller reads** did better before the change, in one 12 s run each. A subnet of median size,
+  with 37,000 rows a request, answered 66 of 200 requests a second. A validator with stake on
+  root and on 16 subnets held the rate at a p99 of 29 ms. Neither was measured again.
 
 ### Overload
 
@@ -161,6 +231,8 @@ With a limit of 2, 400 requests a second went to `/subnets/1/validators` for 20 
 |---|---|---|---|---|---|
 | 1 | 491 | 7,509 | 0 | 85.9 ms | 283 of 283 polls answered 200 |
 | 2 | 551 | 7,449 | 0 | 84.9 ms | 294 of 294 polls answered 200 |
+| 1, sums in SQL | 844 | 7,156 | 0 | 83.6 ms | 260 of 260 polls answered 200 |
+| 2, sums in SQL | 1,157 | 6,843 | 0 | 36.5 ms | 294 of 294 polls answered 200 |
 
 A 503 carried `Retry-After: 1` and the detail `server overloaded`. The p99 is about the time of
 one request that runs, so nothing queued. A request whose query waited on a table lock answered
