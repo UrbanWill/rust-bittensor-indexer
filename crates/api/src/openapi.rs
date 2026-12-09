@@ -32,11 +32,11 @@ pub(crate) fn root() -> OpenApiRouter<AppState> {
 
 /// The document as `bt-indexer openapi` prints it: pretty JSON with a trailing newline. Every map
 /// in it is ordered by key, so the same handlers always print the same bytes.
-pub fn openapi_json() -> String {
+pub fn openapi_json() -> Result<String, serde_json::Error> {
     let doc = documented(compat::routes(), &ApiConfig::default()).into_openapi();
-    let mut json = doc.to_pretty_json().unwrap_or_default();
+    let mut json = doc.to_pretty_json()?;
     json.push('\n');
-    json
+    Ok(json)
 }
 
 #[cfg(test)]
@@ -51,7 +51,7 @@ mod tests {
         let committed = std::fs::read_to_string(&path).unwrap_or_default();
 
         assert!(
-            committed == openapi_json(),
+            committed == openapi_json().unwrap(),
             "{} differs from the document of the handlers. Regenerate it with \
              `cargo run -p bt-indexer -- openapi > openapi.json`",
             path.display()

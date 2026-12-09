@@ -11,6 +11,7 @@ bt-store.workspace = true
 chrono.workspace = true
 metrics.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
@@ -25,7 +26,6 @@ utoipa-swagger-ui.workspace = true
 criterion.workspace = true
 insta.workspace = true
 metrics-util.workspace = true
-serde_json.workspace = true
 sqlx.workspace = true
 testcontainers-modules.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

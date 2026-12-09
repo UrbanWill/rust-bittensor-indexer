@@ -444,7 +444,10 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
             }
         }
         Cmd::Ingest => ingest(config::load()?).await?,
-        Cmd::Openapi => print!("{}", bt_api::openapi_json()),
+        Cmd::Openapi => {
+            let doc = bt_api::openapi_json().context("cannot serialize the OpenAPI document")?;
+            print!("{doc}");
+        }
         Cmd::Serve => serve(config::load_serve()?).await?,
         Cmd::Status { watch } => {
             let db = config::load::<config::Db>()?;

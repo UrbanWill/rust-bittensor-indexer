@@ -10,7 +10,7 @@ use std::process::Command;
 #[test]
 fn redocly_lint_finds_no_error_in_the_document() {
     let doc = Path::new(env!("CARGO_TARGET_TMPDIR")).join("openapi.json");
-    std::fs::write(&doc, bt_api::openapi_json()).unwrap();
+    std::fs::write(&doc, bt_api::openapi_json().unwrap()).unwrap();
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
 
     // `--no` makes `npm exec` fail on a missing package instead of downloading it.
