@@ -49,7 +49,7 @@ impl Failing {
         };
 
         Failing {
-            router: router_with(compat, AppState::new(store, config)),
+            router: router_with(compat, AppState::new(store, config, None)),
             slow,
         }
     }
@@ -96,6 +96,24 @@ async fn cut_by_statement_timeout(store: Store) -> Result<(), ApiError> {
     }
 
     Ok(())
+}
+
+/// Writes a head and a row for each compat job that covers its window and is caught up.
+async fn ready(store: &Store) {
+    let mut tx = store.begin().await.unwrap();
+    for statement in [
+        "INSERT INTO chain_head (id, finalized_block, finalized_ts) VALUES (1, 9491345, now())",
+        "INSERT INTO checkpoint \
+             (worker, mode, start_block, last_block, last_block_ts, target_block, blocks_per_sec) \
+         VALUES ('prices', 'live', 9260462, 9491345, now(), 9491345, 1), \
+                ('validators', 'live', 9491000, 9491300, now(), 9491345, 1), \
+                ('epochs', 'live', 9260462, 9491345, now(), 9491345, 1), \
+                ('baskets', 'live', 9260500, 9491000, now(), 9491345, 1), \
+                ('identities', 'live', 9491000, 9491300, now(), 9491345, 1)",
+    ] {
+        sqlx::query(statement).execute(&mut *tx).await.unwrap();
+    }
+    tx.commit().await.unwrap();
 }
 
 /// A store that no test may query. It connects on first use, and nothing listens at its address.
@@ -208,7 +226,7 @@ async fn an_unknown_path_answers_404() {
 
 #[tokio::test]
 async fn a_netuid_that_is_not_a_u16_answers_400_before_any_query() {
-    let app = router(AppState::new(no_database(), ApiConfig::default()));
+    let app = router(AppState::new(no_database(), ApiConfig::default(), None));
 
     for (netuid, detail) in [
         ("70000", "Invalid URL: Cannot parse `70000` to a `u16`"),
@@ -327,18 +345,25 @@ async fn a_query_cut_by_statement_timeout_answers_503_and_only_the_log_holds_its
 #[tokio::test]
 async fn the_ops_routes_and_the_fallback_answer_while_the_limit_is_held() {
     let (store, _) = db::migrated().await;
+    ready(&store).await;
     let app = Failing::new(store, 2);
     app.hold(2).await;
 
     let shed = app.get("/test/slow").await;
     let health = app.get("/healthz").await;
+    let readyz = app.get("/readyz").await;
     let status = app.get("/status").await;
     let unknown = app.get("/nope").await;
 
     assert_eq!(shed.status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(health.status, StatusCode::OK);
+    assert_eq!(readyz.status, StatusCode::OK);
     assert_eq!(status.status, StatusCode::OK);
-    assert_eq!(status.body, r#"{"chain":null,"workers":[]}"#);
+    assert!(
+        status.body.contains(r#""ready":true,"not_ready":[]"#),
+        "{}",
+        status.body
+    );
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
 }
 

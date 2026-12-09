@@ -22,7 +22,7 @@ async fn requests_are_recorded_by_route_template_method_and_status() {
     let store =
         Store::connect_lazy("postgres://bt:secret@127.0.0.1:1/bt", PoolSettings::api(1)).unwrap();
     let compat = Router::new().route("/subnets/{netuid}/validators", get(|| async {}));
-    let app = router_with(compat, AppState::new(store, ApiConfig::default()));
+    let app = router_with(compat, AppState::new(store, ApiConfig::default(), None));
 
     for (method, path) in [
         ("GET", "/subnets/1/validators"),

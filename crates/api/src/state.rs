@@ -1,5 +1,6 @@
 //! What every handler can read.
 
+use bt_domain::BlockNumber;
 use bt_store::Store;
 use serde::Deserialize;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -37,14 +38,17 @@ impl Default for ApiConfig {
 pub struct AppState {
     pub(crate) db: Store,
     pub(crate) config: Arc<ApiConfig>,
+    pub(crate) basket_floor: Option<BlockNumber>,
 }
 
 impl AppState {
-    /// The state over the API's own pool and the `api.*` settings.
-    pub fn new(db: Store, config: ApiConfig) -> AppState {
+    /// The state over the API's own pool and the `api.*` settings. `basket_floor` is the first
+    /// block the `baskets` job can read, which readiness accepts in place of its full window.
+    pub fn new(db: Store, config: ApiConfig, basket_floor: Option<BlockNumber>) -> AppState {
         AppState {
             db,
             config: Arc::new(config),
+            basket_floor,
         }
     }
 }

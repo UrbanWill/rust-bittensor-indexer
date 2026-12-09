@@ -1,22 +1,34 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! `GET /status` and `GET /healthz` through the router, against a real database.
+//! `GET /status`, `GET /healthz`, `GET /readyz`, and the `bt_api_ready` gauge, against a real
+//! database.
 
 #[path = "../../store/tests/support/mod.rs"]
 mod db;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use bt_api::{ApiConfig, AppState, router};
+use bt_api::{ApiConfig, AppState, refresh_ready_gauge, router};
 use bt_domain::{BlockNumber, Head, Timestamp};
 use bt_store::{PoolSettings, Store};
 use chrono::{DateTime, Utc};
+use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
 use serde_json::Value;
 use std::net::TcpListener;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 
+/// What `basket_floor` returns for the seeded version table.
+const BASKET_FLOOR: Option<BlockNumber> = Some(BlockNumber::new(8_765_684));
+
+const HEAD: u32 = 9_491_345;
+
+fn state(store: Store) -> AppState {
+    AppState::new(store, ApiConfig::default(), BASKET_FLOOR)
+}
+
 fn app(store: Store) -> axum::Router {
-    router(AppState::new(store, ApiConfig::default()))
+    router(state(store))
 }
 
 async fn get(store: Store, path: &str) -> (StatusCode, String) {
@@ -161,4 +173,196 @@ async fn healthz_answers_while_the_database_is_down_and_status_does_not() {
         body,
         r#"{"detail":"database unavailable","status":503,"title":"Service Unavailable","type":"about:blank"}"#
     );
+}
+
+/// Writes the head 9,491,345 and a live row for each compat job that covers its window and has
+/// committed the newest block its schedule selects.
+async fn caught_up(store: &Store) {
+    store
+        .upsert_chain_head(&Head {
+            number: BlockNumber::new(HEAD),
+            ts: Timestamp(time("2026-11-12T16:10:12Z")),
+        })
+        .await
+        .unwrap();
+    for (worker, start, last) in [
+        ("prices", 9_260_462, 9_491_345),
+        ("validators", 9_491_000, 9_491_300),
+        ("epochs", 9_260_462, 9_491_345),
+        ("baskets", 9_260_500, 9_491_000),
+        ("identities", 9_491_000, 9_491_300),
+    ] {
+        insert_checkpoint(
+            store,
+            (worker, "live"),
+            (start, last, last),
+            "2026-11-12T16:10:00Z",
+            1.0,
+            "2026-11-12T16:10:08Z",
+        )
+        .await;
+    }
+}
+
+/// `caught_up`, with `epochs` in a backfill 41,345 blocks behind.
+async fn backfilling_epochs(store: &Store) {
+    caught_up(store).await;
+    let mut tx = store.begin().await.unwrap();
+    sqlx::query(
+        "UPDATE checkpoint SET mode = 'backfill', last_block = 9450000 WHERE worker = 'epochs'",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+fn readiness_of(status_body: &str) -> (Value, Value) {
+    let json: Value = serde_json::from_str(status_body).unwrap();
+    let key = |name| json.get(name).cloned().unwrap();
+    (key("ready"), key("not_ready"))
+}
+
+#[tokio::test]
+async fn readyz_answers_503_during_a_backfill_and_lists_the_job_in_the_body_and_in_status() {
+    let (store, _) = db::migrated().await;
+    backfilling_epochs(&store).await;
+
+    let (ready, body) = get(store.clone(), "/readyz").await;
+    let (_, status) = get(store, "/status").await;
+
+    assert_eq!(ready, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        body,
+        r#"{"detail":"epochs: backfill, 41345 blocks behind","status":503,"title":"Service Unavailable","type":"about:blank"}"#
+    );
+    assert_eq!(
+        readiness_of(&status),
+        (
+            Value::Bool(false),
+            serde_json::json!(["epochs: backfill, 41345 blocks behind"])
+        )
+    );
+}
+
+#[tokio::test]
+async fn readyz_answers_200_once_every_window_is_covered() {
+    let (store, _) = db::migrated().await;
+    caught_up(&store).await;
+
+    let (ready, body) = get(store.clone(), "/readyz").await;
+    let (_, status) = get(store, "/status").await;
+
+    assert_eq!((ready, body.as_str()), (StatusCode::OK, ""));
+    assert_eq!(
+        readiness_of(&status),
+        (Value::Bool(true), serde_json::json!([]))
+    );
+}
+
+#[tokio::test]
+async fn readyz_before_the_first_head_lists_the_chain() {
+    let (store, _) = db::migrated().await;
+
+    let (ready, body) = get(store.clone(), "/readyz").await;
+    let (_, status) = get(store, "/status").await;
+
+    assert_eq!(ready, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        body,
+        r#"{"detail":"chain: no finalized head yet","status":503,"title":"Service Unavailable","type":"about:blank"}"#
+    );
+    assert_eq!(
+        readiness_of(&status),
+        (
+            Value::Bool(false),
+            serde_json::json!(["chain: no finalized head yet"])
+        )
+    );
+}
+
+#[tokio::test]
+async fn readyz_answers_503_within_a_second_when_the_database_does_not_answer() {
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("postgres://bt:secret@{}/bt", silent.local_addr().unwrap());
+    let store = Store::connect_lazy(&url, PoolSettings::api(1)).unwrap();
+    let started = std::time::Instant::now();
+
+    let (ready, body) = get(store, "/readyz").await;
+
+    let waited = started.elapsed();
+    assert_eq!(ready, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        body,
+        r#"{"detail":"database: no answer to SELECT 1 within 1 s","status":503,"title":"Service Unavailable","type":"about:blank"}"#
+    );
+    assert!(
+        (Duration::from_secs(1)..Duration::from_millis(1_500)).contains(&waited),
+        "{waited:?}"
+    );
+}
+
+#[tokio::test]
+async fn readyz_answers_503_when_the_database_refuses() {
+    let closed = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let url = format!("postgres://bt:secret@{closed}/bt");
+    let settings = PoolSettings {
+        acquire_timeout: Duration::from_millis(200),
+        ..PoolSettings::api(1)
+    };
+    let store = Store::connect_lazy(&url, settings).unwrap();
+
+    let (ready, body) = get(store, "/readyz").await;
+
+    assert_eq!(ready, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        body,
+        r#"{"detail":"database: unavailable","status":503,"title":"Service Unavailable","type":"about:blank"}"#
+    );
+}
+
+fn ready_gauge(snapshotter: &Snapshotter) -> Option<f64> {
+    snapshotter
+        .snapshot()
+        .into_vec()
+        .into_iter()
+        .find_map(|(key, _, _, value)| match value {
+            DebugValue::Gauge(v) if key.key().name() == "bt_api_ready" => Some(v.into_inner()),
+            _ => None,
+        })
+}
+
+/// Runs `refresh_ready_gauge` until its first refresh sets the gauge, then cancels it. A
+/// snapshot resets the gauge it reads, so the value is taken once.
+async fn first_gauge_value(store: Store) -> f64 {
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let _local = metrics::set_default_local_recorder(&recorder);
+    let token = CancellationToken::new();
+    let stop = async {
+        loop {
+            if let Some(value) = ready_gauge(&snapshotter) {
+                token.cancel();
+                return value;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+
+    let ((), value) = tokio::join!(refresh_ready_gauge(state(store), token.clone()), stop);
+    value
+}
+
+#[tokio::test]
+async fn the_ready_gauge_is_1_when_ready_and_0_during_a_backfill_and_stops_on_the_token() {
+    let (ready, _) = db::migrated().await;
+    caught_up(&ready).await;
+    let (backfill, _) = db::migrated().await;
+    backfilling_epochs(&backfill).await;
+
+    assert_eq!(first_gauge_value(ready).await, 1.0);
+    assert_eq!(first_gauge_value(backfill).await, 0.0);
 }

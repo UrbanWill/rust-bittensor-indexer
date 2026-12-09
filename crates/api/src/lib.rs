@@ -9,6 +9,7 @@ mod ops;
 mod state;
 
 pub use error::ApiError;
+pub use ops::refresh_ready_gauge;
 pub use state::{ApiConfig, AppState};
 
 use axum::Router;

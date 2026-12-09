@@ -41,7 +41,7 @@ pub fn start_block(
     first_scheduled(s, from_history.max(FIRST_DTAO_BLOCK).max(floor))
 }
 
-fn first_scheduled(schedule: Schedule, n: BlockNumber) -> BlockNumber {
+pub(crate) fn first_scheduled(schedule: Schedule, n: BlockNumber) -> BlockNumber {
     match schedule {
         Schedule::EveryBlock => n,
         Schedule::Every(k) => n

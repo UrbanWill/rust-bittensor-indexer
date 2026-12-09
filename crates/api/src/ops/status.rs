@@ -1,5 +1,6 @@
 //! `GET /status`: where each job is, from the `checkpoint` and `chain_head` tables.
 
+use super::ready::jobs_ready;
 use crate::{ApiError, AppState};
 use axum::Json;
 use axum::extract::State;
@@ -13,6 +14,11 @@ use serde::Serialize;
 pub struct StatusDto {
     /// The head the tracker last wrote. `null` before its first write.
     pub chain: Option<ChainDto>,
+    /// Whether `/readyz` would find every compat job ready.
+    pub ready: bool,
+    /// One line per compat job that is not ready, such as
+    /// `"epochs: backfill, 41345 blocks behind"`. Empty when `ready`.
+    pub not_ready: Vec<String>,
     /// One entry per `checkpoint` row, ordered by worker.
     pub workers: Vec<WorkerDto>,
 }
@@ -60,17 +66,30 @@ pub struct WorkerDto {
 pub(super) async fn status(State(s): State<AppState>) -> Result<Json<StatusDto>, ApiError> {
     let head = s.db.chain_head().await?;
     let checkpoints = s.db.checkpoints().await?;
+    let not_ready = jobs_ready(head, &checkpoints, &s).err().unwrap_or_default();
 
-    Ok(Json(StatusDto::new(head, &checkpoints, Utc::now())))
+    Ok(Json(StatusDto::new(
+        head,
+        &checkpoints,
+        not_ready,
+        Utc::now(),
+    )))
 }
 
 impl StatusDto {
-    fn new(head: Option<Head>, checkpoints: &[Checkpoint], now: DateTime<Utc>) -> StatusDto {
+    fn new(
+        head: Option<Head>,
+        checkpoints: &[Checkpoint],
+        not_ready: Vec<String>,
+        now: DateTime<Utc>,
+    ) -> StatusDto {
         StatusDto {
             chain: head.map(|head| ChainDto {
                 finalized_block: head.number,
                 finalized_time: head.ts,
             }),
+            ready: not_ready.is_empty(),
+            not_ready,
             workers: checkpoints
                 .iter()
                 .map(|cp| WorkerDto::new(cp, head, now))

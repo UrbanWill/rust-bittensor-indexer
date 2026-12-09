@@ -282,9 +282,11 @@ async fn run_serve(config: config::Serve, token: CancellationToken) -> anyhow::R
         return Ok(());
     };
 
-    let app = bt_api::router(AppState::new(store?, config.api));
+    let basket_floor = basket_floor(&VersionTable::seed()?);
+    let state = AppState::new(store?, config.api, basket_floor);
+    tokio::spawn(bt_api::refresh_ready_gauge(state.clone(), token.clone()));
     tracing::info!(addr = %listen_addr, "serving the API");
-    axum::serve(listener, app)
+    axum::serve(listener, bt_api::router(state))
         .with_graceful_shutdown(token.cancelled_owned())
         .await?;
 
