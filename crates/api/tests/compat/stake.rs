@@ -4,8 +4,8 @@
 use crate::support::{one_connection, prepared_plan};
 use crate::{assert_tda_schema, db, get};
 use axum::http::StatusCode;
-use bt_domain::{Hotkey, NetUid};
-use bt_store::Store;
+use bt_domain::{Apy, EpochSums, EpochWindow, EpochYield, Hotkey, NetUid, epoch_apy};
+use bt_store::{Stake, Store};
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -21,6 +21,9 @@ const ROOT_FALLING_PRICE: Hotkey = Hotkey::new([6; 32]);
 const ROOT_DUST_REDEMPTION: Hotkey = Hotkey::new([7; 32]);
 const ROOT_EMPTIED_MID_WINDOW: Hotkey = Hotkey::new([8; 32]);
 const ROOT_ZERO_NAV_MID_WINDOW: Hotkey = Hotkey::new([9; 32]);
+const PARTIAL_TAKE_EARNER: Hotkey = Hotkey::new([10; 32]);
+const FULL_TAKE_EARNER: Hotkey = Hotkey::new([11; 32]);
+const ZERO_TAKE_EARNER: Hotkey = Hotkey::new([12; 32]);
 
 /// The `//Alice` development account and its address, which no code of ours produced.
 const ALICE: Hotkey = Hotkey::new([
@@ -33,6 +36,7 @@ const ROOT: i32 = 0;
 const MEASURED_NETUID: i32 = 7;
 const YOUNG_NETUID: i32 = 8;
 const FULL_TAKE_RAW: i32 = 65_535;
+const PARTIAL_TAKE_RAW: i32 = 11_796;
 
 const SHARES: i64 = 1_000_000_000_000;
 const BASKET_RATE_ONE: f64 = 4_294_967_296.0;
@@ -578,17 +582,28 @@ async fn stake_hotkey_epochs_use_the_primary_key_on_each_of_seven_runs() {
     tx.commit().await.unwrap();
     let mut hotkey = [0; 32];
     hotkey[31] = 1;
-    let netuids: Vec<NetUid> = (1..=8).map(NetUid::new).collect();
+    let hotkey = Hotkey::new(hotkey);
+    let stakes: Vec<Stake> = (1..=8)
+        .map(|netuid| Stake {
+            hotkey,
+            netuid: NetUid::new(netuid),
+            alpha_stake: 1_000,
+            take: 0,
+        })
+        .collect();
     let anchor = store.checkpoint("epochs").await.unwrap();
 
-    let epochs = store
-        .hotkey_epochs(Hotkey::new(hotkey), &netuids, &anchor)
+    let sums = store
+        .hotkey_epoch_sums(hotkey, &stakes, &anchor)
         .await
         .unwrap();
-    assert_eq!(epochs.len(), 8 * 119);
+    assert_eq!(sums.len(), 8);
+    for (_, sums) in sums {
+        assert_eq!(sums.epochs.get(), 119);
+    }
 
     let arguments = format!(
-        "('\\x{}01', '{{1,2,3,4,5,6,7,8}}', '{}', 100000)",
+        "('\\x{}01', '{{1,2,3,4,5,6,7,8}}', '{}', 100000, 0)",
         "00".repeat(31),
         (head() - TimeDelta::days(30)).to_rfc3339(),
     );
@@ -679,5 +694,148 @@ async fn stake_rows_newer_than_the_checkpoints_are_not_read() {
     assert_ten_places(
         apy_at(&rows(&falling.body), &ROOT).0,
         falling_price_root_apr(),
+    );
+}
+
+/// The rows of `seeded()`, and three more earners on the measured subnet whose 12 epochs each
+/// pay a different yield: one at a take of 18%, one at a take of 100%, and one at a take of 0
+/// that had a stake of 0 at one epoch.
+async fn seeded_with_uneven_epochs() -> Store {
+    let store = seeded().await;
+    let mut tx = store.begin().await.unwrap();
+    for (nth, (hotkey, take)) in [
+        (PARTIAL_TAKE_EARNER, PARTIAL_TAKE_RAW),
+        (FULL_TAKE_EARNER, FULL_TAKE_RAW),
+        (ZERO_TAKE_EARNER, 0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let nth = i64::try_from(nth).unwrap() + 1;
+        validator(&mut tx, hotkey, take).await;
+        stake(&mut tx, hotkey, MEASURED_NETUID, 1_000).await;
+        for h in 1..=12 {
+            let dividend = 1_200_000 + 37_000 * h * nth;
+            let stake_at_epoch = if hotkey == ZERO_TAKE_EARNER && h == 4 {
+                0
+            } else {
+                9_000_000_000 + 250_000_000 * h
+            };
+            epoch(&mut tx, hotkey, -h, dividend, stake_at_epoch).await;
+        }
+    }
+    tx.commit().await.unwrap();
+
+    store
+}
+
+/// One epoch on the measured subnet, `hours_after_head` hours from the head.
+async fn epoch(
+    tx: &mut PgTransaction<'_>,
+    hotkey: Hotkey,
+    hours_after_head: i64,
+    dividend: i64,
+    stake_at_epoch: i64,
+) {
+    sqlx::query(
+        "INSERT INTO epoch_dividend (ts, block_number, netuid, hotkey, dividend, stake_at_epoch) \
+         VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(head() + TimeDelta::hours(hours_after_head))
+    .bind(100_000 + i32::try_from(hours_after_head).unwrap())
+    .bind(MEASURED_NETUID)
+    .bind(hotkey.bytes().as_slice())
+    .bind(dividend)
+    .bind(stake_at_epoch)
+    .execute(&mut **tx)
+    .await
+    .unwrap();
+}
+
+/// The epochs of `hotkey` on the measured subnet in the 30 days up to the head, as rows.
+async fn epochs_in_the_window(store: &Store, hotkey: Hotkey) -> Vec<EpochYield> {
+    let mut tx = store.begin().await.unwrap();
+    let rows: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT dividend, stake_at_epoch FROM epoch_dividend \
+         WHERE netuid = $1 AND hotkey = $2 AND ts > $3 AND block_number <= 100000",
+    )
+    .bind(MEASURED_NETUID)
+    .bind(hotkey.bytes().as_slice())
+    .bind(head() - TimeDelta::days(30))
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+
+    rows.into_iter()
+        .map(|(dividend, stake_at_epoch)| EpochYield {
+            dividend: dividend.try_into().unwrap(),
+            stake_at_epoch: stake_at_epoch.try_into().unwrap(),
+        })
+        .collect()
+}
+
+/// Whether an APY is the case of the APY table that a hotkey of the seed stands for.
+type Case = fn(Apy) -> bool;
+
+#[track_caller]
+fn assert_same(got: Option<f64>, want: Option<f64>) {
+    match want {
+        Some(want) => assert_close(got, want),
+        None => assert_eq!(got, None),
+    }
+}
+
+/// The store sums a window's rows in SQL. Here the domain sums the same rows, read with no sum,
+/// and both routes must serve its values.
+#[tokio::test]
+async fn stake_apys_equal_the_domain_values_of_the_same_rows() {
+    let store = seeded_with_uneven_epochs().await;
+    let earned_at_no_take: Case = |apy| apy.net > Some(0.0) && apy.gross == apy.net;
+    let cases: [(Hotkey, i32, Case); 7] = [
+        (EARNER, 0, earned_at_no_take),
+        (ZERO_TAKE_EARNER, 0, earned_at_no_take),
+        (PARTIAL_TAKE_EARNER, PARTIAL_TAKE_RAW, |apy| {
+            apy.net > Some(0.0) && apy.gross > apy.net
+        }),
+        (FULL_TAKE_EARNER, FULL_TAKE_RAW, |apy| {
+            apy.net > Some(0.0) && apy.gross.is_none()
+        }),
+        (IDLE, 0, |apy| {
+            apy.net == Some(0.0) && apy.gross == Some(0.0)
+        }),
+        (FULL_TAKE, FULL_TAKE_RAW, |apy| {
+            apy.net == Some(0.0) && apy.gross.is_none()
+        }),
+        (SPARSE, 0, |apy| apy.net.is_none() && apy.gross.is_none()),
+    ];
+    // The subnet's 12 hourly epoch times make it measurable, and its first epoch is 12 hours old.
+    let (measurable, window_secs) = (true, 12 * 3_600);
+
+    let on_subnet = rows::<String>(&get(store.clone(), "/subnets/7/validators").await.body);
+    for (hotkey, take, is_the_case) in cases {
+        let take = f64::from(take) / 65_535.0;
+        let epochs = epochs_in_the_window(&store, hotkey).await;
+        let want = epoch_apy(&EpochWindow {
+            earned: EpochSums::of(&epochs, take),
+            take,
+            measurable,
+            window_secs,
+        });
+        assert!(is_the_case(want), "{hotkey:?}: {want:?}");
+
+        let of_hotkey = rows::<i32>(&get(store.clone(), &subnets_of(hotkey)).await.body);
+        for (net, gross) in [
+            apy_of(&on_subnet, hotkey),
+            apy_at(&of_hotkey, &MEASURED_NETUID),
+        ] {
+            assert_same(net, want.net);
+            assert_same(gross, want.gross);
+        }
+    }
+    let stakeless_epoch = epochs_in_the_window(&store, ZERO_TAKE_EARNER).await;
+    assert!(
+        stakeless_epoch
+            .iter()
+            .any(|epoch| epoch.stake_at_epoch == 0)
     );
 }

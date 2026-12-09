@@ -1,7 +1,7 @@
 //! `GET /validators/{hotkey}/subnets`: every subnet one hotkey has stake on, from
 //! `validator_subnet`, with its 30-day APY.
 
-use super::yields::Yields;
+use super::yields::{StakesOf, Yields};
 use crate::amount::AmountString;
 use crate::error::Problem;
 use crate::extract::{ApiPath, CompatHotkey};
@@ -54,7 +54,7 @@ pub(super) async fn list(
         return Ok(Json(Vec::new()));
     };
     let stakes = s.db.hotkey_stakes(hotkey).await?;
-    let yields = Yields::of_hotkey(&s.db, hotkey, &stakes).await?;
+    let yields = Yields::read(&s.db, StakesOf::Hotkey(hotkey), &stakes).await?;
 
     let rows = stakes.iter().map(|stake| {
         let apy = yields.apy(stake);

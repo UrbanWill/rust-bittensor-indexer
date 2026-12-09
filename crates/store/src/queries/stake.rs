@@ -1,12 +1,13 @@
-//! The rows of the two stake routes: the stakes themselves, and the epoch and basket rows their
-//! APYs are computed from.
+//! The rows of the two stake routes: the stakes themselves, the sums over the epochs their APYs
+//! are computed from, and the basket rows of the root APR.
 
 use crate::column::{
     account_from_column, amount_from_column, block_to_column, fit, i128_from_column,
 };
 use crate::{Store, StoreError};
-use bt_domain::{BasketPoint, Checkpoint, EpochYield, Hotkey, NetUid, Timestamp, window_start};
+use bt_domain::{BasketPoint, Checkpoint, EpochSums, Hotkey, NetUid, Timestamp, window_start};
 use chrono::{DateTime, Utc};
+use std::num::NonZeroU64;
 
 const HOTKEY: &str = "validator_subnet.hotkey";
 const NETUID: &str = "validator_subnet.netuid";
@@ -14,8 +15,7 @@ const ALPHA_STAKE: &str = "validator_subnet.alpha_stake";
 const TAKE: &str = "validator.take";
 const EPOCH_NETUID: &str = "epoch_dividend.netuid";
 const EPOCH_HOTKEY: &str = "epoch_dividend.hotkey";
-const DIVIDEND: &str = "epoch_dividend.dividend";
-const STAKE_AT_EPOCH: &str = "epoch_dividend.stake_at_epoch";
+const EARNING_EPOCHS: &str = "epoch_dividend.count";
 const BASKET_HOTKEY: &str = "basket_snapshot.hotkey";
 const RATE_BITS: &str = "basket_snapshot.rate_bits";
 const SHARES: &str = "basket_snapshot.shares";
@@ -33,6 +33,13 @@ pub struct Stake {
     pub alpha_stake: u64,
     /// The validator's take out of 65,535, or 0 for a hotkey with no `validator` row.
     pub take: u16,
+}
+
+impl Stake {
+    /// The validator's take as a fraction of 1.
+    pub fn take_fraction(&self) -> f64 {
+        f64::from(self.take) / f64::from(u16::MAX)
+    }
 }
 
 /// What a subnet's epochs say about the window an APY is measured over.
@@ -153,20 +160,43 @@ impl Store {
             .collect()
     }
 
-    /// Reads every hotkey's epochs on `netuid` in the 30 days that end at `anchor`, in no order.
-    /// `anchor` is the `epochs` checkpoint.
-    pub async fn subnet_epochs(
+    /// Sums the earning epochs of each hotkey on `netuid` in the 30 days that end at `anchor`, in
+    /// no order. `anchor` is the `epochs` checkpoint, and `stakes` are the subnet's stakes, whose
+    /// takes the gross sums divide by. A hotkey with no earning epoch has no row, and a hotkey
+    /// that is not in `stakes` has no gross sum.
+    ///
+    /// The subnet's rows lie together in the table and are read through `(netuid, ts DESC)`. The
+    /// takes are joined with a `LEFT JOIN` because an inner join lets the planner start from the
+    /// stakes and read each hotkey through the primary key. On the 71,162 rows of the load
+    /// test's largest subnet, that plan read 74,836 pages where this one reads 1,598.
+    pub async fn subnet_epoch_sums(
         &self,
         netuid: NetUid,
+        stakes: &[Stake],
         anchor: &Checkpoint,
-    ) -> Result<Vec<(Hotkey, EpochYield)>, StoreError> {
+    ) -> Result<Vec<((NetUid, Hotkey), EpochSums)>, StoreError> {
+        let hotkeys: Vec<Vec<u8>> = stakes.iter().map(|s| s.hotkey.bytes().to_vec()).collect();
+        let takes: Vec<f64> = stakes.iter().map(Stake::take_fraction).collect();
         let (since, last_block) = window(anchor)?;
         let rows = sqlx::query!(
-            "SELECT hotkey, dividend, stake_at_epoch FROM epoch_dividend \
-             WHERE netuid = $1 AND ts > $2 AND block_number <= $3",
+            r#"SELECT e.hotkey AS "hotkey!", count(*) AS "epochs!",
+                   sum(ln(1 + y.net)) AS "log_growth!",
+                   sum(CASE WHEN s.take < 1 THEN ln(1 + y.net / (1 - s.take)) END)
+                       AS log_growth_gross
+               FROM epoch_dividend e
+               LEFT JOIN UNNEST($4::bytea[], $5::float8[]) AS s(hotkey, take)
+                   ON s.hotkey = e.hotkey
+               CROSS JOIN LATERAL (
+                   SELECT CASE WHEN e.stake_at_epoch > 0
+                       THEN e.dividend::float8 / e.stake_at_epoch ELSE 0 END AS net
+               ) y
+               WHERE e.netuid = $1 AND e.ts > $2 AND e.block_number <= $3 AND e.dividend > 0
+               GROUP BY e.hotkey"#,
             i32::from(netuid.get()),
             since,
             last_block,
+            &hotkeys,
+            &takes,
         )
         .fetch_all(&self.pool)
         .await?;
@@ -174,46 +204,55 @@ impl Store {
         rows.into_iter()
             .map(|r| {
                 let hotkey = Hotkey::new(account_from_column(EPOCH_HOTKEY, &r.hotkey)?);
-                let epoch = EpochYield {
-                    dividend: amount_from_column(DIVIDEND, r.dividend)?,
-                    stake_at_epoch: amount_from_column(STAKE_AT_EPOCH, r.stake_at_epoch)?,
-                };
-                Ok((hotkey, epoch))
+                let sums = epoch_sums(r.epochs, r.log_growth, r.log_growth_gross)?;
+                Ok(((netuid, hotkey), sums))
             })
             .collect()
     }
 
-    /// Reads the epochs of `hotkey` on each of `netuids` in the 30 days that end at `anchor`, in
-    /// no order. `anchor` is the `epochs` checkpoint.
+    /// Sums the earning epochs of `hotkey` on each subnet of `stakes` in the 30 days that end at
+    /// `anchor`, in no order. `anchor` is the `epochs` checkpoint, and `stakes` are the hotkey's
+    /// stakes off the root subnet, which share the take of its validator. A subnet with no
+    /// earning epoch has no row.
     ///
     /// No index leads with `hotkey`. Naming the netuids lets the read use the primary key, where
     /// `hotkey = $1` alone scans every chunk.
-    pub async fn hotkey_epochs(
+    pub async fn hotkey_epoch_sums(
         &self,
         hotkey: Hotkey,
-        netuids: &[NetUid],
+        stakes: &[Stake],
         anchor: &Checkpoint,
-    ) -> Result<Vec<(NetUid, EpochYield)>, StoreError> {
-        let netuids: Vec<i32> = netuids.iter().map(|n| i32::from(n.get())).collect();
+    ) -> Result<Vec<((NetUid, Hotkey), EpochSums)>, StoreError> {
+        let netuids: Vec<i32> = stakes.iter().map(|s| i32::from(s.netuid.get())).collect();
+        let take = stakes.first().map_or(0.0, Stake::take_fraction);
         let (since, last_block) = window(anchor)?;
         let rows = sqlx::query!(
-            "SELECT netuid, dividend, stake_at_epoch FROM epoch_dividend \
-             WHERE netuid = ANY($2) AND hotkey = $1 AND ts > $3 AND block_number <= $4",
+            r#"SELECT e.netuid AS "netuid!", count(*) AS "epochs!",
+                   sum(ln(1 + y.net)) AS "log_growth!",
+                   sum(CASE WHEN $5::float8 < 1 THEN ln(1 + y.net / (1 - $5::float8)) END)
+                       AS log_growth_gross
+               FROM epoch_dividend e
+               CROSS JOIN LATERAL (
+                   SELECT CASE WHEN e.stake_at_epoch > 0
+                       THEN e.dividend::float8 / e.stake_at_epoch ELSE 0 END AS net
+               ) y
+               WHERE e.netuid = ANY($2) AND e.hotkey = $1 AND e.ts > $3 AND e.block_number <= $4
+                   AND e.dividend > 0
+               GROUP BY e.netuid"#,
             hotkey.bytes().as_slice(),
             &netuids,
             since,
             last_block,
+            take,
         )
         .fetch_all(&self.pool)
         .await?;
 
         rows.into_iter()
             .map(|r| {
-                let epoch = EpochYield {
-                    dividend: amount_from_column(DIVIDEND, r.dividend)?,
-                    stake_at_epoch: amount_from_column(STAKE_AT_EPOCH, r.stake_at_epoch)?,
-                };
-                Ok((NetUid::new(fit(EPOCH_NETUID, r.netuid)?), epoch))
+                let netuid = NetUid::new(fit(EPOCH_NETUID, r.netuid)?);
+                let sums = epoch_sums(r.epochs, r.log_growth, r.log_growth_gross)?;
+                Ok(((netuid, hotkey), sums))
             })
             .collect()
     }
@@ -253,4 +292,18 @@ impl Store {
             })
             .collect()
     }
+}
+
+fn epoch_sums(
+    epochs: i64,
+    log_growth: f64,
+    log_growth_gross: Option<f64>,
+) -> Result<EpochSums, StoreError> {
+    let epochs: u64 = fit(EARNING_EPOCHS, epochs)?;
+
+    Ok(EpochSums {
+        epochs: fit::<NonZeroU64, _>(EARNING_EPOCHS, epochs)?,
+        log_growth,
+        log_growth_gross,
+    })
 }

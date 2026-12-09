@@ -2,6 +2,7 @@
 
 use crate::Timestamp;
 use chrono::{DateTime, TimeDelta, Utc};
+use std::num::NonZeroU64;
 
 const YEAR_SECS: f64 = 365.25 * 86_400.0;
 
@@ -9,7 +10,7 @@ const YEAR_SECS: f64 = 365.25 * 86_400.0;
 const THIRTY_DAYS_SECS: u64 = 30 * 86_400;
 
 /// The fewest earning epochs, or basket snapshots, a yield is computed from.
-const MIN_POINTS: usize = 10;
+const MIN_POINTS: u64 = 10;
 
 /// The largest share price step between two snapshots that still gives a root APR.
 const MAX_PRICE_STEP: f64 = 2.0;
@@ -26,12 +27,46 @@ pub struct EpochYield {
     pub stake_at_epoch: u64,
 }
 
+/// The sums over one hotkey's earning epochs on one subnet in the 30 days before the anchor. An
+/// epoch earns when its dividend is above 0. A hotkey with no earning epoch has no sums.
+///
+/// The store computes them in SQL, so that a request reads one row and not every epoch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EpochSums {
+    /// How many epochs earned.
+    pub epochs: NonZeroU64,
+    /// `Σ ln(1 + y)`, where `y` is `dividend / stake_at_epoch`, or 0 at a stake of 0.
+    pub log_growth: f64,
+    /// `Σ ln(1 + y / (1 − take))`, the same sum before the validator's take. `None` at a take of
+    /// 1 or more, where the division has no value.
+    pub log_growth_gross: Option<f64>,
+}
+
+impl EpochSums {
+    /// Sums `epochs` as the store's SQL does, for a test that has the rows. `take` is the
+    /// validator's take as a fraction of 1. `None` when no epoch earned.
+    pub fn of(epochs: &[EpochYield], take: f64) -> Option<EpochSums> {
+        let earned = epochs.iter().filter(|epoch| epoch.dividend > 0);
+        let log_growth = |kept: f64| -> f64 {
+            earned
+                .clone()
+                .map(|epoch| (1.0 + epoch_yield(epoch) / kept).ln())
+                .sum()
+        };
+
+        Some(EpochSums {
+            epochs: NonZeroU64::new(earned.clone().count() as u64)?,
+            log_growth: log_growth(1.0),
+            log_growth_gross: (take < 1.0).then(|| log_growth(1.0 - take)),
+        })
+    }
+}
+
 /// What the epoch APY of one hotkey on one subnet is computed from.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct EpochWindow<'a> {
-    /// The hotkey's epochs on the subnet in the 30 days before the anchor. An epoch with a
-    /// dividend of 0 is not counted.
-    pub yields: &'a [EpochYield],
+pub struct EpochWindow {
+    /// The sums over the hotkey's earning epochs, or `None` when it has none.
+    pub earned: Option<EpochSums>,
     /// The validator's take as a fraction of 1, or 0 when the hotkey has no validator row.
     pub take: f64,
     /// Whether the subnet's epochs in those 30 days, from all hotkeys, fall on at least 10
@@ -63,30 +98,29 @@ pub struct Apy {
 /// squid's `NULLIF` does. Gross is `None` at a take of 1 or more, and a value that is not finite
 /// is `None`. For a hotkey that earned, the squid's SQL raises `division by zero` at such a take
 /// and `value out of range: overflow` for such a value.
-pub fn epoch_apy(w: &EpochWindow<'_>) -> Apy {
+pub fn epoch_apy(w: &EpochWindow) -> Apy {
     Apy {
-        net: compounded(w, 1.0),
+        net: annualized(w, |earned| Some(earned.log_growth)),
         gross: (w.take < 1.0)
-            .then(|| compounded(w, 1.0 - w.take))
+            .then(|| annualized(w, |earned| earned.log_growth_gross))
             .flatten(),
     }
 }
 
-/// Returns the annualized yield of the window. `kept` is the share of a dividend that the take
-/// leaves, so `y / kept` is the yield before the take. Net passes 1.
-fn compounded(w: &EpochWindow<'_>, kept: f64) -> Option<f64> {
-    let earned = w.yields.iter().filter(|epoch| epoch.dividend > 0);
-    match earned.clone().count() {
-        0 if w.measurable => Some(0.0),
-        n if n >= MIN_POINTS && w.window_secs > 0 => {
-            let log_growth: f64 = earned
-                .map(|epoch| (1.0 + epoch_yield(epoch) / kept).ln())
-                .sum();
-            let apy = log_growth.exp().powf(YEAR_SECS / w.window_secs as f64) - 1.0;
-            apy.is_finite().then_some(apy)
-        }
-        _ => None,
+/// Returns the annualized yield of the window, compounded from the sum that `log_growth` picks.
+fn annualized(w: &EpochWindow, log_growth: impl FnOnce(&EpochSums) -> Option<f64>) -> Option<f64> {
+    let Some(earned) = &w.earned else {
+        return w.measurable.then_some(0.0);
+    };
+    if earned.epochs.get() < MIN_POINTS || w.window_secs == 0 {
+        return None;
     }
+
+    let apy = log_growth(earned)?
+        .exp()
+        .powf(YEAR_SECS / w.window_secs as f64)
+        - 1.0;
+    apy.is_finite().then_some(apy)
 }
 
 fn epoch_yield(epoch: &EpochYield) -> f64 {
@@ -145,7 +179,7 @@ pub struct BasketPoint {
 /// NAV, with a share price that more than doubles or halves between two snapshots, and when the
 /// first and the last snapshot share one time.
 pub fn root_apr(points: &[BasketPoint]) -> Option<f64> {
-    if points.len() < MIN_POINTS {
+    if (points.len() as u64) < MIN_POINTS {
         return None;
     }
     let (first, last) = (points.first()?, points.last()?);
@@ -201,7 +235,7 @@ mod tests {
 
     fn apy_of(yields: &[EpochYield], take: f64, measurable: bool, window_secs: u64) -> Apy {
         epoch_apy(&EpochWindow {
-            yields,
+            earned: EpochSums::of(yields, take),
             take,
             measurable,
             window_secs,
