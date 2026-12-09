@@ -5,6 +5,12 @@ dividends, validator baskets, and subnet identities from an archive node into Ti
 `bt-indexer status` shows where each job is. The design is in [docs/design](docs/design)
 and the build plan in [docs/plan](docs/plan/README.md).
 
+## Run the tests
+
+`cargo test --workspace` needs Docker, for the test databases, and Node.js, for the tests that
+run tao-data-api's schemas and lint the OpenAPI document. Install the Node packages once with
+`npm ci --prefix tests/compat`. Without them those tests fail. They do not skip.
+
 ## Measured backfill
 
 The first full backfill of release 1 ran on 2026-12-08 from an empty database, with the
