@@ -175,7 +175,7 @@ tao-data-api does not export the schemas. They are module-level constants in `sr
 **Documented deviations.** It reports these separately, not as differences.
 
 - A `rank` or row order that differs only within a tie, because we break ties by hotkey.
-- An APY value of a pair with an epoch row, or a hotkey with a basket snapshot, whose `ts` lies between our 30-day boundary and the squid's. That row is inside one window and outside the other, because of the head anchor.
+- An APY value of a pair with an epoch row, or a hotkey with a basket snapshot, whose `ts` lies between the start of our 30-day window and the start of the squid's, or between the two ends. That row is inside one window and outside the other. Our window ends at the job's checkpoint and starts 30 days before it. The squid's starts 30 days before its clock and ends at the newest block it has committed, which the diff takes to be at most 20 blocks behind the clock. When an APY differs, the diff waits up to 2 minutes for our jobs to commit the rows the squid may already have.
 - A squid 500 on a route whose rows include a 100 % take with 10 or more earning epochs, or a compounded APY that overflows. The squid's SQL raises an error there, and ours serves null for that value ([D29](../decisions.md#d29-return-a-null-apy-where-the-squids-sql-errors)).
 
 Release 1 is done when `compat diff` reports no differences, apart from documented deviations, for 24 hours.

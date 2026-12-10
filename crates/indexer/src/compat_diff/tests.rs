@@ -46,11 +46,12 @@ const SNAPSHOT: u32 = 9_491_300;
 /// The seed of every test's hotkey sample.
 const SEED: u64 = 7;
 
-/// A run that never waits for a window.
+/// A run that never waits for a window, nor between two reads.
 fn now() -> Run {
     Run {
         deadline: Instant::now(),
         seed: SEED,
+        poll_every: Duration::ZERO,
     }
 }
 

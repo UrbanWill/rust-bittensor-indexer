@@ -2,7 +2,6 @@
 
 use super::client::{Api, Body};
 use super::compare::{Diff, Reply};
-use super::deviation::DeviationContext;
 use super::{At, Exchange, Outcome, Route, RouteReport, Rows, compare_exchanges};
 use bt_api::PoolDto;
 use bt_domain::BlockNumber;
@@ -65,8 +64,7 @@ pub(super) async fn diff(store: &Store, squid: &Api) -> anyhow::Result<RouteRepo
         ours: Ok(ours),
         theirs: Ok(theirs),
     };
-    let (diffs, deviations) =
-        compare_exchanges(ROUTE, &[exchange], &ROWS, DeviationContext::default());
+    let (diffs, deviations) = compare_exchanges(ROUTE, &[exchange], &ROWS);
 
     Ok(RouteReport {
         route: ROUTE,

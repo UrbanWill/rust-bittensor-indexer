@@ -1,7 +1,6 @@
 //! The routes read from a snapshot job, compared only while both sides serve the same snapshot.
 
 use super::client::Body;
-use super::deviation::DeviationContext;
 use super::{At, Exchange, Outcome, RouteReport, Rows, Sides, compare_exchanges};
 use bt_domain::{BlockNumber, Schedule};
 use bt_store::Store;
@@ -9,7 +8,7 @@ use std::fmt;
 use std::time::Duration;
 use tokio::time::Instant;
 
-const POLL_EVERY: Duration = Duration::from_secs(12);
+pub(super) const POLL_EVERY: Duration = Duration::from_secs(12);
 
 const OPENS_AFTER_BLOCKS: u32 = 20;
 
@@ -105,12 +104,7 @@ pub async fn diff(
                 ours,
                 theirs,
             };
-            let (diffs, deviations) = compare_exchanges(
-                route.route,
-                &[exchange],
-                &route.rows,
-                DeviationContext::default(),
-            );
+            let (diffs, deviations) = compare_exchanges(route.route, &[exchange], &route.rows);
             Outcome::Compared {
                 at: At::Snapshot(snapshot),
                 diffs,

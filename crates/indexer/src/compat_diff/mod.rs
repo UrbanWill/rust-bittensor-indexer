@@ -7,6 +7,7 @@ mod client;
 mod compare;
 mod deviation;
 mod identities;
+mod poll;
 mod pools;
 mod report;
 mod snapshot;
@@ -22,11 +23,12 @@ use chrono::Utc;
 use clap::ValueEnum;
 use client::Api;
 use compare::{Diff, Reply, compare_order, compare_rows};
-use deviation::{Deviation, DeviationContext, split_deviations};
+use deviation::{Deviation, DeviationContext, Key, split_deviations};
 use report::{render_json, render_text, total};
 use serde_json::Value;
-use snapshot::Skip;
+use snapshot::{POLL_EVERY, Skip};
 use stake::StakeRoute;
+use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -189,9 +191,24 @@ fn compare_exchanges(
     route: &'static str,
     exchanges: &[Exchange],
     rows: &Rows,
-    known: DeviationContext,
 ) -> (Vec<Diff>, Vec<Deviation>) {
-    let mut ctx = known;
+    let (diffs, tied) = exchange_diffs(route, exchanges, rows);
+    let ctx = DeviationContext {
+        tied,
+        ..DeviationContext::default()
+    };
+
+    split_deviations(diffs, &ctx)
+}
+
+/// Every difference of `exchanges`, documented or not, and each row that only traded places with
+/// rows of equal sort value.
+fn exchange_diffs(
+    route: &'static str,
+    exchanges: &[Exchange],
+    rows: &Rows,
+) -> (Vec<Diff>, BTreeSet<Key>) {
+    let mut tied = BTreeSet::new();
     let mut diffs = Vec::new();
     for exchange in exchanges {
         let (ours, theirs) = match (&exchange.ours, &exchange.theirs) {
@@ -211,12 +228,12 @@ fn compare_exchanges(
         diffs.extend(compare_rows(
             route, ours, theirs, rows.key, rows.keep, rows.apy,
         ));
-        let (order, tied) = compare_order(route, ours, theirs, rows.key, rows.sort);
+        let (order, in_a_tie) = compare_order(route, ours, theirs, rows.key, rows.sort);
         diffs.extend(order);
-        ctx.tied.extend(tied.into_iter().map(|key| (route, key)));
+        tied.extend(in_a_tie.into_iter().map(|key| (route, key)));
     }
 
-    split_deviations(diffs, &ctx)
+    (diffs, tied)
 }
 
 /// Diffs `route`, or every route, against the squid at `squid`, our side read from the database
@@ -238,6 +255,7 @@ pub async fn run(
     let run = Run {
         deadline: Instant::now() + wait,
         seed: seed.unwrap_or(at.timestamp_millis().unsigned_abs()),
+        poll_every: POLL_EVERY,
     };
     let routes = route.map_or(Route::value_variants().to_vec(), |route| vec![route]);
     let reports = connect_and_diff(squid, indexer, &routes, run).await;
@@ -265,6 +283,8 @@ pub struct Run {
     pub deadline: Instant,
     /// The seed of the hotkey sample.
     pub seed: u64,
+    /// How long a route waits before it reads again what a job of ours has yet to commit.
+    pub poll_every: Duration,
 }
 
 async fn connect_and_diff(

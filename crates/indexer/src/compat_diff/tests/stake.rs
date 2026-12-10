@@ -34,16 +34,22 @@ async fn stake(store: &Store, hotkey: &str, netuid: i32, alpha_stake: i64) {
     tx.commit().await.unwrap();
 }
 
-/// One epoch of 0.1% at `ts`.
+/// One epoch of 0.1% at `ts`, in a block the `epochs` job of `staked()` has committed.
 async fn epoch(store: &Store, hotkey: &str, netuid: i32, ts: DateTime<Utc>) {
+    epoch_in_block(store, 99_000, hotkey, netuid, ts).await;
+}
+
+/// One epoch of 0.1% at `ts`, in `block`.
+async fn epoch_in_block(store: &Store, block: i32, hotkey: &str, netuid: i32, ts: DateTime<Utc>) {
     let mut tx = store.begin().await.unwrap();
     sqlx::query(
         "INSERT INTO epoch_dividend (ts, block_number, netuid, hotkey, dividend, stake_at_epoch) \
-         VALUES ($1, 99000, $2, $3, 1, 1000)",
+         VALUES ($1, $4, $2, $3, 1, 1000)",
     )
     .bind(ts)
     .bind(netuid)
     .bind(Hotkey::from_ss58(hotkey).unwrap().bytes().as_slice())
+    .bind(block)
     .execute(&mut *tx)
     .await
     .unwrap();
@@ -301,13 +307,50 @@ async fn an_apy_that_differs_with_a_row_at_the_window_edge_is_a_documented_devia
         format!(
             "subnet_validators: snapshot 9491300, 3 requests, 0 differences, 2 documented \
              deviations\n  \
-             netuid=0 hotkey={KEY_4}: APY at the edge of the 30-day window, documented (D28)\n  \
-             netuid=2 hotkey={KEY_3}: APY at the edge of the 30-day window, documented (D28)\n\
+             netuid=0 hotkey={KEY_4}: APY at an edge of the 30-day window, documented (D28)\n  \
+             netuid=2 hotkey={KEY_3}: APY at an edge of the 30-day window, documented (D28)\n\
              validator_subnets: snapshot 9491300, 3 requests, 1 difference, 1 documented \
              deviation, seed 7\n  \
              netuid=1 hotkey={KEY_2} thirty_day_apy: ours 0.0, theirs 0.25\n  \
-             netuid=2 hotkey={KEY_3}: APY at the edge of the 30-day window, documented (D28)\n\
+             netuid=2 hotkey={KEY_3}: APY at an edge of the 30-day window, documented (D28)\n\
              total: 1 difference, 3 documented deviations\n"
+        )
+    );
+}
+
+#[tokio::test]
+async fn an_apy_that_differs_by_an_epoch_one_side_has_yet_to_commit_is_a_documented_deviation() {
+    let anchor = anchor();
+    let store = staked(anchor).await;
+    // In our window, and not among the 12 epochs of the squid's answer.
+    epoch(&store, KEY_4, 1, anchor - TimeDelta::seconds(12)).await;
+    // Past the checkpoint our answer is anchored at, and the squid has counted it.
+    epoch_in_block(&store, 100_001, KEY_3, 2, anchor + TimeDelta::seconds(1)).await;
+    let mut answers = answers();
+    let ok = |rows: Value| (StatusCode::OK, rows);
+    answers.insert(
+        subnet(2),
+        ok(json!([hotkey_row(KEY_3, "300", json!(0.5), json!(0.6))])),
+    );
+    answers.insert(
+        subnets_of(KEY_3),
+        ok(json!([netuid_row(2, "300", json!(0.5), json!(0.6))])),
+    );
+
+    let reports = diff_stakes(&store, &BOTH, answers).await;
+
+    assert_eq!(
+        render_text(&reports),
+        format!(
+            "subnet_validators: snapshot 9491300, 3 requests, 0 differences, 2 documented \
+             deviations\n  \
+             netuid=1 hotkey={KEY_4}: APY at an edge of the 30-day window, documented (D28)\n  \
+             netuid=2 hotkey={KEY_3}: APY at an edge of the 30-day window, documented (D28)\n\
+             validator_subnets: snapshot 9491300, 3 requests, 0 differences, 2 documented \
+             deviations, seed 7\n  \
+             netuid=1 hotkey={KEY_4}: APY at an edge of the 30-day window, documented (D28)\n  \
+             netuid=2 hotkey={KEY_3}: APY at an edge of the 30-day window, documented (D28)\n\
+             total: 0 differences, 4 documented deviations\n"
         )
     );
 }

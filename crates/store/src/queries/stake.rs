@@ -1,6 +1,6 @@
 //! The rows of the two stake routes: the stakes themselves, and the sums over the epochs and the
 //! basket snapshots their APYs are computed from. `compat diff` also reads when the epochs and
-//! the snapshots near the start of a window were.
+//! the snapshots near an end of a window were.
 
 use crate::column::{account_from_column, amount_from_column, block_to_column, fit};
 use crate::{Store, StoreError};
@@ -326,8 +326,8 @@ impl Store {
     }
 
     /// Reads the `(netuid, hotkey, ts)` of every epoch from `from` to `to`, both inclusive, by
-    /// time. `compat diff` reads the epochs near the start of a 30-day window with it, a range
-    /// of seconds to minutes.
+    /// time. `compat diff` reads the epochs near an end of a 30-day window with it, a range of
+    /// seconds to minutes.
     pub async fn epoch_times(
         &self,
         from: Timestamp,
