@@ -192,7 +192,8 @@ fn compare(
         let (ours, theirs) = match (&exchange.ours, &exchange.theirs) {
             (Ok(ours), Ok(theirs)) => (ours, theirs),
             (ours, theirs) => {
-                let reply = |side: &Result<_, Reply>| side.clone().err().unwrap_or(Reply::Rows);
+                let reply =
+                    |side: &Result<_, Reply>| side.as_ref().err().cloned().unwrap_or(Reply::Rows);
                 diffs.push(Diff::Status {
                     route,
                     key: exchange.key.clone(),
