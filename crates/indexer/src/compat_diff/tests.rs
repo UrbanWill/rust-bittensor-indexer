@@ -12,6 +12,8 @@ use bt_api::{ApiConfig, AppState};
 use chrono::{DateTime, TimeDelta, TimeZone};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The time of block 12, the tip.
 fn tip() -> DateTime<Utc> {
@@ -163,12 +165,25 @@ fn identities_body(apex: &str) -> String {
     .to_string()
 }
 
-async fn serve(app: Router) -> Api {
+async fn listen(app: Router) -> SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
-    Api::new(Url::parse(&format!("http://{addr}/")).unwrap()).unwrap()
+    addr
+}
+
+/// The API at `addr`, which sends a failed request again at once.
+fn api(addr: SocketAddr) -> Api {
+    Api::new(
+        Url::parse(&format!("http://{addr}/")).unwrap(),
+        Duration::ZERO,
+    )
+    .unwrap()
+}
+
+async fn serve(app: Router) -> Api {
+    api(listen(app).await)
 }
 
 /// A stand-in squid that answers each `(path, status, body)`, and any other path with a 404.
@@ -317,6 +332,64 @@ async fn a_squid_error_is_a_status_difference() {
             theirs: Reply::Http(500),
         }]
     );
+}
+
+/// A stand-in squid whose `/pools` answers its first `failures` requests with a 502 and the
+/// others with `BLOCK_11`, at the address returned with the count of its requests.
+async fn failing_squid(failures: usize) -> (SocketAddr, Arc<AtomicUsize>) {
+    let requests = Arc::new(AtomicUsize::new(0));
+    let counted = requests.clone();
+    let pools = move || {
+        let earlier = counted.fetch_add(1, Ordering::SeqCst);
+        async move {
+            if earlier < failures {
+                (StatusCode::BAD_GATEWAY, String::new())
+            } else {
+                (StatusCode::OK, BLOCK_11.to_owned())
+            }
+        }
+    };
+
+    let addr = listen(Router::new().route("/pools", axum::routing::get(pools))).await;
+    (addr, requests)
+}
+
+#[tokio::test]
+async fn a_request_that_fails_once_is_sent_again_after_the_wait() {
+    let store = seeded().await;
+    let (addr, requests) = failing_squid(1).await;
+    let wait = Duration::from_millis(50);
+    let squid = Api::new(Url::parse(&format!("http://{addr}/")).unwrap(), wait).unwrap();
+    let began = Instant::now();
+
+    let report = diff_pools(&store, &squid).await;
+
+    assert_eq!(
+        render_text(&[report]),
+        "pools: aligned at block 11, 0 differences, 0 documented deviations\n\
+         total: 0 differences, 0 documented deviations\n"
+    );
+    assert_eq!(requests.load(Ordering::SeqCst), 2);
+    assert!(began.elapsed() >= wait, "{:?}", began.elapsed());
+}
+
+#[tokio::test]
+async fn a_request_that_fails_twice_is_a_status_difference() {
+    let store = seeded().await;
+    let (addr, requests) = failing_squid(usize::MAX).await;
+
+    let report = diff_pools(&store, &api(addr)).await;
+
+    assert_eq!(
+        report.diffs(),
+        [Diff::Status {
+            route: "pools",
+            key: String::new(),
+            ours: Reply::Rows,
+            theirs: Reply::Http(502),
+        }]
+    );
+    assert_eq!(requests.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]
@@ -501,10 +574,6 @@ fn closed() -> SocketAddr {
         .unwrap()
 }
 
-fn api(addr: SocketAddr) -> Api {
-    Api::new(Url::parse(&format!("http://{addr}/")).unwrap()).unwrap()
-}
-
 /// How each side answered every request of `reports` that a side failed, and whether our
 /// `/validators` gave no hotkeys.
 fn replies(reports: &[RouteReport]) -> (Vec<(&Reply, &Reply)>, bool) {
@@ -589,10 +658,9 @@ async fn no_output_names_the_squid_url_on_any_request_path() {
 #[tokio::test]
 async fn a_tls_failure_is_told_apart_from_a_closed_port_and_names_no_host() {
     let store = seeded().await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move { axum::serve(listener, Router::new()).await.unwrap() });
-    let squid = Api::new(Url::parse(&format!("https://localhost:{port}/")).unwrap()).unwrap();
+    let port = listen(Router::new()).await.port();
+    let url = Url::parse(&format!("https://localhost:{port}/")).unwrap();
+    let squid = Api::new(url, Duration::ZERO).unwrap();
 
     let report = diff_pools(&store, &squid).await;
 

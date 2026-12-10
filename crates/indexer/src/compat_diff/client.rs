@@ -13,6 +13,9 @@ use std::time::Duration;
 use url::Url;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long `Api::rows` waits before it sends a failed request again, in a run of the command.
+pub const RETRY_AFTER: Duration = Duration::from_secs(1);
 const USER_AGENT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
 
 /// Parses a URL flag. Its error leaves the value out, unlike clap's own.
@@ -54,22 +57,31 @@ pub enum Body {
 pub struct Api {
     client: reqwest::Client,
     base: Url,
+    retry_after: Duration,
 }
 
 impl Api {
-    /// The API at `base`.
-    pub fn new(base: Url) -> anyhow::Result<Self> {
+    /// The API at `base`, which sends a failed request again after `retry_after`.
+    pub fn new(base: Url, retry_after: Duration) -> anyhow::Result<Self> {
         let client = reqwest::Client::builder()
             .timeout(TIMEOUT)
             .user_agent(USER_AGENT)
             .build()
             .map_err(reqwest::Error::without_url)?;
 
-        Ok(Api { client, base })
+        Ok(Api {
+            client,
+            base,
+            retry_after,
+        })
     }
 
     /// The rows of `GET <base>/<path>`, found in its body as `body` says, or how it answered
     /// instead.
+    ///
+    /// A request that fails, or whose status is not 200, is sent once more, and the second
+    /// answer is the one returned. A 24-hour record sends about 33,000 pairs of requests, and
+    /// one timeout or one 502 among them would otherwise count as a difference.
     pub async fn rows(&self, path: &str, body: Body) -> Result<Vec<Value>, Reply> {
         let mut url = self.base.clone();
         url.path_segments_mut()
@@ -77,13 +89,15 @@ impl Api {
             .pop_if_empty()
             .extend(path.split('/'));
 
-        let response = self.client.get(url).send().await.map_err(failed)?;
-        let status = response.status();
-        if status != reqwest::StatusCode::OK {
-            return Err(Reply::Http(status.as_u16()));
-        }
+        let json = match self.get(url.clone()).await {
+            Ok(json) => json,
+            Err(_) => {
+                tokio::time::sleep(self.retry_after).await;
+                self.get(url).await?
+            }
+        };
 
-        match (body, response.json().await.map_err(failed)?) {
+        match (body, json) {
             (Body::Array, Value::Array(rows)) => Ok(rows),
             (Body::Field(key), Value::Object(mut fields)) => match fields.remove(key) {
                 Some(Value::Array(rows)) => Ok(rows),
@@ -92,6 +106,16 @@ impl Api {
             (Body::Array, _) => Err(Reply::Failed("the body is not an array".to_owned())),
             (Body::Field(_), _) => Err(Reply::Failed("the body is not an object".to_owned())),
         }
+    }
+
+    async fn get(&self, url: Url) -> Result<Value, Reply> {
+        let response = self.client.get(url).send().await.map_err(failed)?;
+        let status = response.status();
+        if status != reqwest::StatusCode::OK {
+            return Err(Reply::Http(status.as_u16()));
+        }
+
+        response.json().await.map_err(failed)
     }
 }
 

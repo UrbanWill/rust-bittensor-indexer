@@ -21,7 +21,7 @@ use bt_domain::BlockNumber;
 use bt_store::{PoolSettings, Store};
 use chrono::Utc;
 use clap::ValueEnum;
-use client::Api;
+use client::{Api, RETRY_AFTER};
 use compare::{Diff, Reply, compare_order, compare_rows};
 use deviation::{Deviation, DeviationContext, Key, split_deviations};
 use report::{render_json, render_text, total};
@@ -305,8 +305,8 @@ async fn connect_and_diff(
     let store = Store::connect(db.database.exposed_url(), settings).await?;
     store.check_version().await?;
     let sides = Sides {
-        ours: Api::new(indexer)?,
-        squid: Api::new(squid)?,
+        ours: Api::new(indexer, RETRY_AFTER)?,
+        squid: Api::new(squid, RETRY_AFTER)?,
     };
 
     diff(&store, &sides, routes, run).await

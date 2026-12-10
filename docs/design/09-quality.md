@@ -171,6 +171,7 @@ tao-data-api does not export the schemas. They are module-level constants in `sr
 - APY fields compare through `apy_matches`, never `==`. serde_json writes `Some(0.0)` as `0.0` where the squid's JavaScript writes `0`, and `serde_json::Value` equality treats those two as different (`spikes/crates/api`, `value-zero`).
 - An APY value `a` matches the squid's `b` when `|a − b| ≤ 10^-4 × (1 + |b|)`. The squid annualizes from its own head timestamp and ours from the `epochs` checkpoint, which can differ by a few blocks. A shift of one minute in a 30-day window changes `ln(1 + APY)` by about 2 × 10^-5 of its value, so 10^-4 leaves room for that and for the unordered float sum. This bound is an estimate. Revisit it if the shadow run shows anchor differences larger than a few blocks.
 - Row order must match, except within a run of equal sort values.
+- A request that fails, or whose status is not 200, is sent once more after 1 second, and only the second answer counts. One timeout among the requests of 24 hours is then not a difference.
 
 **Documented deviations.** It reports these separately, not as differences.
 
