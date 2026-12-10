@@ -11,6 +11,7 @@ use axum::http::header::CONTENT_TYPE;
 use bt_api::{ApiConfig, AppState};
 use chrono::{DateTime, TimeDelta, TimeZone};
 use serde_json::json;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The time of block 12, the tip.
 fn tip() -> DateTime<Utc> {
@@ -576,4 +577,55 @@ fn local_url_reaches_an_unspecified_address_through_the_loopback() {
     assert_eq!(url("0.0.0.0:8080"), "http://127.0.0.1:8080/");
     assert_eq!(url("[::]:8080"), "http://[::1]:8080/");
     assert_eq!(url("10.0.0.5:18080"), "http://10.0.0.5:18080/");
+}
+
+/// The keys of each row schema in `tests/compat/tda-schemas.mjs`, by the name it is exported
+/// under. Zod strips every other key, so a client of tao-data-api never sees one.
+fn tda_schema_keys() -> BTreeMap<String, BTreeSet<String>> {
+    const PRINT_KEYS: &str = r#"
+        const schemas = await import("./tests/compat/tda-schemas.mjs");
+        const keys = (schema) => Object.keys(schema.shape);
+        console.log(JSON.stringify({
+            pool: keys(schemas.pool),
+            validator: keys(schemas.validator),
+            subnetValidator: keys(schemas.subnetValidator),
+            validatorSubnet: keys(schemas.validatorSubnet),
+            subnetIdentities: keys(schemas.subnetIdentities.shape.subnets.element),
+        }));
+    "#;
+    let output = std::process::Command::new("node")
+        .args(["--input-type=module", "--eval", PRINT_KEYS])
+        .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .output()
+        .expect("the schema test runs `node`, which must be on the PATH");
+    assert!(
+        output.status.success(),
+        "Run `npm ci --prefix tests/compat` if zod is missing.\n{}",
+        String::from_utf8_lossy(&output.stderr),
+    );
+
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn every_route_compares_exactly_the_keys_tao_data_api_keeps() {
+    let kept = |rows: &Rows| -> BTreeSet<String> {
+        rows.keep.iter().map(|key| (*key).to_owned()).collect()
+    };
+
+    let compared = BTreeMap::from([
+        ("pool".to_owned(), kept(&pools::ROWS)),
+        ("validator".to_owned(), kept(&validators::ROUTE.rows)),
+        (
+            "subnetValidator".to_owned(),
+            kept(&StakeRoute::SubnetValidators.rows()),
+        ),
+        (
+            "validatorSubnet".to_owned(),
+            kept(&StakeRoute::ValidatorSubnets.rows()),
+        ),
+        ("subnetIdentities".to_owned(), kept(&identities::ROUTE.rows)),
+    ]);
+
+    assert_eq!(compared, tda_schema_keys());
 }
