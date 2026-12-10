@@ -65,6 +65,13 @@ pub enum Diff {
         /// The route.
         route: &'static str,
     },
+    /// Our `/validators`, which ranks the hotkeys the requests are sampled from, gave no rows.
+    NoSample {
+        /// The route.
+        route: &'static str,
+        /// How our `/validators` answered.
+        ours: Reply,
+    },
     /// Both sides have the row at different positions among the rows both sides have.
     Order {
         /// The route.
@@ -98,6 +105,9 @@ impl fmt::Display for Diff {
             }
             Diff::Unaligned { .. } => {
                 write!(f, "no block of our last 100 holds the squid's pools")
+            }
+            Diff::NoSample { ours, .. } => {
+                write!(f, "no hotkeys to sample, our /validators: {ours}")
             }
             Diff::Order {
                 key, ours, theirs, ..
@@ -258,7 +268,7 @@ pub fn apy_matches(ours: f64, theirs: f64) -> bool {
 
 /// `netuid=5`, or `netuid=5 hotkey=5F...` for several fields. A string shows without quotes, and
 /// an absent field as `null`.
-fn row_key(row: &Value, key: &[&str]) -> String {
+pub fn row_key(row: &Value, key: &[&str]) -> String {
     key.iter()
         .map(|&field| match row.get(field) {
             Some(Value::String(s)) => format!("{field}={s}"),

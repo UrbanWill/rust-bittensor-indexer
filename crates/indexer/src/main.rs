@@ -137,11 +137,15 @@ enum CompatCmd {
         /// The route. Omit it to compare every route.
         #[arg(long, value_enum)]
         route: Option<compat_diff::Route>,
-        /// How long, from the start, the validator and identity routes wait for both sides to
-        /// serve the same snapshot. A route whose window stays closed is skipped. `0s` never
-        /// waits.
+        /// How long, from the start, every route but `/pools` waits for both sides to serve the
+        /// same snapshot. A route whose window stays closed is skipped. `0s` never waits.
         #[arg(long, default_value = "9m", value_parser = humantime::parse_duration)]
         wait: std::time::Duration,
+        /// The seed that picks the 50 random hotkeys of `/validators/{hotkey}/subnets`. Omit it
+        /// to take one from the clock. The run prints its seed, and the same seed picks the same
+        /// hotkeys from the same `/validators`.
+        #[arg(long)]
+        seed: Option<u64>,
         /// Print one JSON line instead of text.
         #[arg(long)]
         json: bool,
@@ -391,9 +395,10 @@ async fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
                     indexer,
                     route,
                     wait,
+                    seed,
                     json,
                 },
-        } => return compat_diff::run(squid, indexer, route, wait, json).await,
+        } => return compat_diff::run(squid, indexer, route, wait, seed, json).await,
         Cmd::Chain {
             cmd: ChainCmd::Spec { block },
         } => {

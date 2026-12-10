@@ -10,6 +10,7 @@ mod identities;
 mod pools;
 mod report;
 mod snapshot;
+mod stake;
 mod validators;
 
 pub use client::SecretUrl;
@@ -19,11 +20,12 @@ use bt_domain::BlockNumber;
 use bt_store::{PoolSettings, Store};
 use chrono::Utc;
 use client::Api;
-use compare::{Diff, compare_order, compare_rows};
+use compare::{Diff, Reply, compare_order, compare_rows};
 use deviation::{Deviation, DeviationContext, split_deviations};
 use report::{render_json, render_text, total};
 use serde_json::Value;
 use snapshot::Skip;
+use stake::StakeRoute;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -39,11 +41,21 @@ pub enum Route {
     Validators,
     /// `GET /v1/subnet-identities`.
     SubnetIdentities,
+    /// `GET /subnets/{netuid}/validators`, for every subnet.
+    SubnetValidators,
+    /// `GET /validators/{hotkey}/subnets`, for a sample of hotkeys.
+    ValidatorSubnets,
 }
 
 impl Route {
     /// Every route, `/pools` first so that it runs before any wait for a snapshot window.
-    const ALL: [Route; 3] = [Route::Pools, Route::Validators, Route::SubnetIdentities];
+    const ALL: [Route; 5] = [
+        Route::Pools,
+        Route::Validators,
+        Route::SubnetIdentities,
+        Route::SubnetValidators,
+        Route::ValidatorSubnets,
+    ];
 }
 
 /// The block one route was compared at.
@@ -55,6 +67,15 @@ pub enum At {
     Unaligned,
     /// The snapshot both sides served.
     Snapshot(BlockNumber),
+    /// The snapshot both sides served, over several requests.
+    Requests {
+        /// The snapshot.
+        snapshot: BlockNumber,
+        /// How many requests each side was sent.
+        requests: usize,
+        /// The seed of the sample the requests name, for a route that samples.
+        seed: Option<u64>,
+    },
 }
 
 /// How one route's diff ended.
@@ -107,9 +128,24 @@ impl RouteReport {
     fn block(&self) -> Option<BlockNumber> {
         match self.outcome {
             Outcome::Compared {
-                at: At::Aligned(block) | At::Snapshot(block),
+                at:
+                    At::Aligned(block)
+                    | At::Snapshot(block)
+                    | At::Requests {
+                        snapshot: block, ..
+                    },
                 ..
             } => Some(block),
+            _ => None,
+        }
+    }
+
+    fn requests(&self) -> Option<usize> {
+        match self.outcome {
+            Outcome::Compared {
+                at: At::Requests { requests, .. },
+                ..
+            } => Some(requests),
             _ => None,
         }
     }
@@ -121,6 +157,8 @@ pub struct Rows {
     pub key: &'static [&'static str],
     /// The fields tao-data-api keeps, and so the ones compared.
     pub keep: &'static [&'static str],
+    /// Those of `keep` that hold an APY, compared within a tolerance.
+    pub apy: &'static [&'static str],
     /// The field the rows are ordered by.
     pub sort: &'static str,
 }
@@ -133,28 +171,57 @@ pub struct Sides {
     pub squid: Api,
 }
 
-/// Every difference between `ours` and `theirs`, fields first, then order, with the documented
-/// deviations split out.
+/// What both sides answered to one request.
+pub struct Exchange {
+    /// The request, as `netuid=5`. Empty for a route with one request.
+    pub key: String,
+    /// Our rows, or how we answered instead.
+    pub ours: Result<Vec<Value>, Reply>,
+    /// The squid's rows, or how it answered instead.
+    pub theirs: Result<Vec<Value>, Reply>,
+}
+
+/// Every difference between the two sides of `exchanges`, for each request its fields and then
+/// its order, with the documented deviations split out. `known` holds what the caller knows of
+/// the route's deviations. The ties are found here.
 fn compare(
     route: &'static str,
-    ours: &[Value],
-    theirs: &[Value],
+    exchanges: &[Exchange],
     rows: &Rows,
+    known: DeviationContext,
 ) -> (Vec<Diff>, Vec<Deviation>) {
-    let mut diffs = compare_rows(route, ours, theirs, rows.key, rows.keep, &[]);
-    let (order, tied) = compare_order(route, ours, theirs, rows.key, rows.sort);
-    diffs.extend(order);
-    let ctx = DeviationContext {
-        tied: tied.into_iter().map(|key| (route, key)).collect(),
-    };
+    let mut ctx = known;
+    let mut diffs = Vec::new();
+    for exchange in exchanges {
+        let (ours, theirs) = match (&exchange.ours, &exchange.theirs) {
+            (Ok(ours), Ok(theirs)) => (ours, theirs),
+            (ours, theirs) => {
+                let reply = |side: &Result<_, Reply>| side.clone().err().unwrap_or(Reply::Rows);
+                diffs.push(Diff::Status {
+                    route,
+                    key: exchange.key.clone(),
+                    ours: reply(ours),
+                    theirs: reply(theirs),
+                });
+                continue;
+            }
+        };
+        diffs.extend(compare_rows(
+            route, ours, theirs, rows.key, rows.keep, rows.apy,
+        ));
+        let (order, tied) = compare_order(route, ours, theirs, rows.key, rows.sort);
+        diffs.extend(order);
+        ctx.tied.extend(tied.into_iter().map(|key| (route, key)));
+    }
 
     split_deviations(diffs, &ctx)
 }
 
 /// Diffs `route`, or every route, against the squid at `squid`, our side read from the database
 /// and from the API at `indexer`, and prints the result as text, or as one JSON line with
-/// `json`. A snapshot route waits up to `wait`, counted from the start, for its window. Exits
-/// with failure when any difference is found.
+/// `json`. A snapshot route waits up to `wait`, counted from the start, for its window. `seed`
+/// picks the random hotkeys of `/validators/{hotkey}/subnets`, and the clock picks them without
+/// one. Exits with failure when any difference is found.
 ///
 /// With `json`, an error is printed in the JSON line too, counted as a difference.
 pub async fn run(
@@ -162,15 +229,19 @@ pub async fn run(
     indexer: Option<Url>,
     route: Option<Route>,
     wait: Duration,
+    seed: Option<u64>,
     json: bool,
 ) -> anyhow::Result<ExitCode> {
     let at = Utc::now();
-    let deadline = Instant::now() + wait;
+    let run = Run {
+        deadline: Instant::now() + wait,
+        seed: seed.unwrap_or(at.timestamp_millis().unsigned_abs()),
+    };
     let routes = route.map_or(Route::ALL.to_vec(), |route| vec![route]);
-    let reports = connect_and_diff(squid, indexer, &routes, deadline).await;
+    let reports = connect_and_diff(squid, indexer, &routes, run).await;
 
     let differences = if json {
-        println!("{}", render_json(at, &reports));
+        println!("{}", render_json(at, run.seed, &reports));
         reports.as_deref().map_or(1, total)
     } else {
         let reports = reports?;
@@ -185,11 +256,20 @@ pub async fn run(
     })
 }
 
+/// What one run gives every route.
+#[derive(Clone, Copy)]
+pub struct Run {
+    /// When a snapshot route stops waiting for its window.
+    pub deadline: Instant,
+    /// The seed of the hotkey sample.
+    pub seed: u64,
+}
+
 async fn connect_and_diff(
     squid: Url,
     indexer: Option<Url>,
     routes: &[Route],
-    deadline: Instant,
+    run: Run,
 ) -> anyhow::Result<Vec<RouteReport>> {
     let db = config::load::<config::Db>()?;
     let indexer = match indexer {
@@ -207,7 +287,7 @@ async fn connect_and_diff(
         squid: Api::new(squid)?,
     };
 
-    diff(&store, &sides, routes, deadline).await
+    diff(&store, &sides, routes, run).await
 }
 
 /// The URL that reaches a server listening on `addr` from this host.
@@ -226,8 +306,9 @@ async fn diff(
     store: &Store,
     sides: &Sides,
     routes: &[Route],
-    deadline: Instant,
+    run: Run,
 ) -> anyhow::Result<Vec<RouteReport>> {
+    let deadline = run.deadline;
     let mut reports = Vec::with_capacity(routes.len());
     for route in routes {
         reports.push(match route {
@@ -235,6 +316,12 @@ async fn diff(
             Route::Validators => snapshot::diff(store, sides, &validators::ROUTE, deadline).await?,
             Route::SubnetIdentities => {
                 snapshot::diff(store, sides, &identities::ROUTE, deadline).await?
+            }
+            Route::SubnetValidators => {
+                stake::diff(store, sides, StakeRoute::SubnetValidators, run).await?
+            }
+            Route::ValidatorSubnets => {
+                stake::diff(store, sides, StakeRoute::ValidatorSubnets, run).await?
             }
         });
     }

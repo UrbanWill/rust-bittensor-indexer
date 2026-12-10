@@ -107,6 +107,32 @@ pub fn epoch_apy(w: &EpochWindow) -> Apy {
     }
 }
 
+/// Whether this window is one that D29 names. The squid's SQL raises an error on it, which
+/// fails the squid's whole route with a 500, where ours answers the route with a null for the
+/// value.
+///
+/// D29 names two cases, both from 10 earning epochs on. At a take of 1 or more, the squid's
+/// gross yield divides by `1 − take`, which raises `division by zero` whatever the window. With
+/// a window above 0 seconds, a compounded value that is not finite, net or gross, raises
+/// `value out of range: overflow`. `epoch_apy` answers `None` for such a value, and under these
+/// conditions for nothing else.
+pub fn squid_sql_fails(w: &EpochWindow) -> bool {
+    if w.earned
+        .is_none_or(|earned| earned.epochs.get() < MIN_POINTS)
+    {
+        return false;
+    }
+    if w.take >= 1.0 {
+        return true;
+    }
+    if w.window_secs == 0 {
+        return false;
+    }
+    let apy = epoch_apy(w);
+
+    apy.net.is_none() || apy.gross.is_none()
+}
+
 /// Returns the annualized yield of the window, compounded from the sum that `log_growth` picks.
 fn annualized(w: &EpochWindow, log_growth: impl FnOnce(&EpochSums) -> Option<f64>) -> Option<f64> {
     let Some(earned) = &w.earned else {
@@ -475,6 +501,50 @@ mod tests {
         let gross_overflows = apy_of(&earner, take(65_534), measurable, HALF_DAY_SECS);
         assert_close(gross_overflows.net, EARNER_NET);
         assert_eq!(gross_overflows.gross, None);
+    }
+
+    fn squid_fails_on(yields: &[EpochYield], take: f64, window_secs: u64) -> bool {
+        squid_sql_fails(&EpochWindow {
+            earned: EpochSums::of(yields, take),
+            take,
+            measurable: true,
+            window_secs,
+        })
+    }
+
+    #[test]
+    fn apy_squid_sql_fails_at_a_full_take_from_10_earning_epochs() {
+        assert!(squid_fails_on(&[EARNED; 10], take(65_535), HALF_DAY_SECS));
+        assert!(!squid_fails_on(&[EARNED; 9], take(65_535), HALF_DAY_SECS));
+        // The division comes before the window is read.
+        assert!(squid_fails_on(&[EARNED; 10], take(65_535), 0));
+    }
+
+    #[test]
+    fn apy_squid_sql_fails_on_a_compounded_value_that_overflows() {
+        let overflowing = EpochYield {
+            dividend: u64::MAX,
+            stake_at_epoch: 1,
+        };
+
+        assert!(squid_fails_on(&[overflowing; 10], 0.0, HALF_DAY_SECS));
+        assert!(!squid_fails_on(&[overflowing; 9], 0.0, HALF_DAY_SECS));
+        // Just under a take of 100%, only the gross value overflows.
+        assert!(squid_fails_on(&[EARNED; 12], take(65_534), HALF_DAY_SECS));
+        // The squid's `NULLIF` nulls the power of a window of 0 seconds before it can overflow.
+        assert!(!squid_fails_on(&[overflowing; 10], 0.0, 0));
+    }
+
+    #[test]
+    fn apy_squid_sql_computes_an_ordinary_window_and_one_with_no_earning_epoch() {
+        assert!(!squid_fails_on(&[EARNED; 12], 0.0, HALF_DAY_SECS));
+        assert!(!squid_fails_on(
+            &mixed_epochs(),
+            take(11_796),
+            THIRTY_DAYS_SECS
+        ));
+        assert!(!squid_fails_on(&[], 0.0, HALF_DAY_SECS));
+        assert!(!squid_fails_on(&[], take(65_535), HALF_DAY_SECS));
     }
 
     #[test]

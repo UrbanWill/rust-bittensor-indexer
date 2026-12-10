@@ -48,10 +48,19 @@ pub fn render_text(reports: &[RouteReport]) -> String {
                 deviations,
             } => {
                 let counts = counts(diffs.len(), deviations.len());
-                out.push_str(&match at {
+                out.push_str(&match *at {
                     At::Aligned(block) => format!("{route}: aligned at block {block}, {counts}\n"),
                     At::Unaligned => format!("{route}: no aligned block, {counts}\n"),
                     At::Snapshot(block) => format!("{route}: snapshot {block}, {counts}\n"),
+                    At::Requests {
+                        snapshot,
+                        requests,
+                        seed,
+                    } => {
+                        let requests = count(requests, "request", "requests");
+                        let seed = seed.map_or(String::new(), |seed| format!(", seed {seed}"));
+                        format!("{route}: snapshot {snapshot}, {requests}, {counts}{seed}\n")
+                    }
                 });
                 for diff in diffs {
                     out.push_str(&format!("  {diff}\n"));
@@ -74,12 +83,17 @@ pub fn render_text(reports: &[RouteReport]) -> String {
     out
 }
 
-/// One run as one line of JSON. An error counts as one difference, so that a failed run never
-/// reads as a clean one.
-pub fn render_json(at: DateTime<Utc>, reports: &anyhow::Result<Vec<RouteReport>>) -> String {
+/// One run as one line of JSON, with the `seed` its hotkeys were sampled with. An error counts
+/// as one difference, so that a failed run never reads as a clean one.
+pub fn render_json(
+    at: DateTime<Utc>,
+    seed: u64,
+    reports: &anyhow::Result<Vec<RouteReport>>,
+) -> String {
     #[derive(Serialize)]
     struct Line<'a> {
         at: String,
+        seed: u64,
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<String>,
         routes: Vec<RouteLine>,
@@ -93,6 +107,8 @@ pub fn render_json(at: DateTime<Utc>, reports: &anyhow::Result<Vec<RouteReport>>
     struct RouteLine {
         route: &'static str,
         aligned: Option<BlockNumber>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        requests: Option<usize>,
         differences: usize,
         deviations: usize,
         skipped: Option<String>,
@@ -102,12 +118,14 @@ pub fn render_json(at: DateTime<Utc>, reports: &anyhow::Result<Vec<RouteReport>>
     let line = match reports {
         Ok(reports) => Line {
             at: at.clone(),
+            seed,
             error: None,
             routes: reports
                 .iter()
                 .map(|r| RouteLine {
                     route: r.route,
                     aligned: r.block(),
+                    requests: r.requests(),
                     differences: r.diffs().len(),
                     deviations: r.deviations().len(),
                     skipped: r.skip().map(|skip| skip.to_string()),
@@ -121,6 +139,7 @@ pub fn render_json(at: DateTime<Utc>, reports: &anyhow::Result<Vec<RouteReport>>
         },
         Err(err) => Line {
             at: at.clone(),
+            seed,
             error: Some(format!("{err:#}")),
             routes: Vec::new(),
             differences: 1,
@@ -134,6 +153,7 @@ pub fn render_json(at: DateTime<Utc>, reports: &anyhow::Result<Vec<RouteReport>>
     serde_json::to_string(&line).unwrap_or_else(|err| {
         serde_json::json!({
             "at": at,
+            "seed": seed,
             "error": format!("cannot write the report: {err}"),
             "differences": 1,
         })
@@ -222,9 +242,9 @@ mod tests {
         )]);
 
         assert_eq!(
-            render_json(at(), &reports),
+            render_json(at(), 7, &reports),
             concat!(
-                r#"{"at":"2025-11-12T16:00:00Z","routes":[{"route":"pools","aligned":11,"differences":0,"deviations":0,"skipped":null}],"#,
+                r#"{"at":"2025-11-12T16:00:00Z","seed":7,"routes":[{"route":"pools","aligned":11,"differences":0,"deviations":0,"skipped":null}],"#,
                 r#""differences":0,"diffs":[],"deviations":0,"documented":[],"skipped":0}"#,
             )
         );
@@ -253,9 +273,9 @@ mod tests {
         )]);
 
         assert_eq!(
-            render_json(at(), &reports),
+            render_json(at(), 7, &reports),
             concat!(
-                r#"{"at":"2025-11-12T16:00:00Z","routes":[{"route":"pools","aligned":null,"differences":3,"deviations":0,"skipped":null}],"differences":3,"#,
+                r#"{"at":"2025-11-12T16:00:00Z","seed":7,"routes":[{"route":"pools","aligned":null,"differences":3,"deviations":0,"skipped":null}],"differences":3,"#,
                 r#""diffs":[{"kind":"status","route":"pools","key":"","ours":"rows","theirs":{"http":500}},"#,
                 r#"{"kind":"unaligned","route":"pools"},"#,
                 r#"{"kind":"order","route":"pools","key":"netuid=1","ours":1,"theirs":2}],"#,
@@ -269,9 +289,9 @@ mod tests {
         let reports = Err(anyhow::anyhow!("database error"));
 
         assert_eq!(
-            render_json(at(), &reports),
+            render_json(at(), 7, &reports),
             concat!(
-                r#"{"at":"2025-11-12T16:00:00Z","error":"database error","routes":[],"differences":1,"diffs":[],"#,
+                r#"{"at":"2025-11-12T16:00:00Z","seed":7,"error":"database error","routes":[],"differences":1,"diffs":[],"#,
                 r#""deviations":0,"documented":[],"skipped":0}"#,
             )
         );

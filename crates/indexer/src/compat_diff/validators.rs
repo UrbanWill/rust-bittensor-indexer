@@ -22,6 +22,7 @@ pub const ROUTE: SnapshotRoute = SnapshotRoute {
             "active_subnets",
             "rank",
         ],
+        apy: &[],
         sort: "global_weighted_stake",
     },
 };

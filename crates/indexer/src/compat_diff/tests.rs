@@ -1,6 +1,8 @@
 //! `compat diff` end to end: a real database, our real API, and a stand-in squid with canned
 //! bodies, each served on a port of its own.
 
+mod stake;
+
 use super::compare::Reply;
 use super::*;
 use axum::Router;
@@ -39,6 +41,17 @@ const KEY_4: &str = "5C9yEy27yLNG5BDMxVwS8RyGBneZB1ouShazFhGZVP8thK5z";
 
 /// The snapshot every test's jobs sit at, unless it says otherwise.
 const SNAPSHOT: u32 = 9_491_300;
+
+/// The seed of every test's hotkey sample.
+const SEED: u64 = 7;
+
+/// A run that never waits for a window.
+fn now() -> Run {
+    Run {
+        deadline: Instant::now(),
+        seed: SEED,
+    }
+}
 
 async fn seeded() -> Store {
     let (store, _) = db::migrated().await;
@@ -156,12 +169,12 @@ async fn serve(app: Router) -> Api {
     Api::new(Url::parse(&format!("http://{addr}/")).unwrap()).unwrap()
 }
 
-/// A stand-in squid that answers each `(path, status, body)`.
-async fn squid(routes: Vec<(&'static str, StatusCode, String)>) -> Api {
+/// A stand-in squid that answers each `(path, status, body)`, and any other path with a 404.
+async fn squid(routes: Vec<(impl AsRef<str>, StatusCode, String)>) -> Api {
     let mut app = Router::new();
     for (path, status, body) in routes {
         app = app.route(
-            path,
+            path.as_ref(),
             axum::routing::get(move || async move {
                 (status, [(CONTENT_TYPE, "application/json")], body)
             }),
@@ -197,7 +210,7 @@ async fn diff_snapshots(store: &Store, squid: Api) -> Vec<RouteReport> {
         store,
         &sides,
         &[Route::Validators, Route::SubnetIdentities],
-        Instant::now(),
+        now(),
     )
     .await
     .unwrap()
@@ -426,7 +439,7 @@ async fn a_snapshot_that_moves_during_the_fetch_is_skipped() {
         squid: serve(app).await,
     };
 
-    let reports = diff(&store, &sides, &[Route::Validators], Instant::now())
+    let reports = diff(&store, &sides, &[Route::Validators], now())
         .await
         .unwrap();
 
@@ -447,9 +460,9 @@ async fn renders_a_run_with_a_deviation_and_a_skip_as_one_json_line() {
     let reports = diff_snapshots(&store, squid).await;
 
     assert_eq!(
-        render_json(tip(), &Ok(reports)),
+        render_json(tip(), SEED, &Ok(reports)),
         concat!(
-            r#"{"at":"2025-11-12T16:00:00Z","routes":["#,
+            r#"{"at":"2025-11-12T16:00:00Z","seed":7,"routes":["#,
             r#"{"route":"validators","aligned":9491300,"differences":0,"deviations":2,"skipped":null},"#,
             r#"{"route":"subnet_identities","aligned":null,"differences":0,"deviations":0,"skipped":"no snapshot window, checkpoint at block 9491200, head at block 9491345"}],"#,
             r#""differences":0,"diffs":[],"deviations":2,"documented":["#,
@@ -460,54 +473,100 @@ async fn renders_a_run_with_a_deviation_and_a_skip_as_one_json_line() {
     );
 }
 
+/// An address that refuses every connection.
+fn closed() -> SocketAddr {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+}
+
+fn api(addr: SocketAddr) -> Api {
+    Api::new(Url::parse(&format!("http://{addr}/")).unwrap()).unwrap()
+}
+
+/// How each side answered every request of `reports` that a side failed, and whether our
+/// `/validators` gave no hotkeys.
+fn replies(reports: &[RouteReport]) -> (Vec<(&Reply, &Reply)>, bool) {
+    let diffs = || reports.iter().flat_map(RouteReport::diffs);
+    let statuses = diffs().filter_map(|diff| match diff {
+        Diff::Status { ours, theirs, .. } => Some((ours, theirs)),
+        _ => None,
+    });
+    let unsampled = diffs().any(|diff| matches!(diff, Diff::NoSample { .. }));
+
+    (statuses.collect(), unsampled)
+}
+
+#[track_caller]
+fn assert_names_no_address(reports: anyhow::Result<Vec<RouteReport>>, ports: &[u16]) {
+    let text = render_text(reports.as_deref().unwrap());
+    let json = render_json(tip(), SEED, &reports);
+
+    for output in [&text, &json] {
+        assert!(!output.contains("127.0.0.1"), "{output}");
+        for port in ports {
+            assert!(!output.contains(&port.to_string()), "{output}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn no_output_names_either_url() {
     let store = seeded().await;
     at(&store, SNAPSHOT, SNAPSHOT, SNAPSHOT + 45).await;
-    let closed = || {
-        std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-    };
     let (ours, theirs) = (closed(), closed());
-    let api = |addr| Api::new(Url::parse(&format!("http://{addr}/")).unwrap()).unwrap();
     let sides = Sides {
         ours: api(ours),
         squid: api(theirs),
     };
 
-    let reports = diff(&store, &sides, &Route::ALL, Instant::now()).await;
-    let text = render_text(reports.as_deref().unwrap());
-    let json = render_json(tip(), &reports);
+    let reports = diff(&store, &sides, &Route::ALL, now()).await;
 
-    let replies: Vec<(&Reply, &Reply)> = reports
-        .as_deref()
-        .unwrap()
-        .iter()
-        .flat_map(RouteReport::diffs)
-        .filter_map(|diff| match diff {
-            Diff::Status { ours, theirs, .. } => Some((ours, theirs)),
-            _ => None,
-        })
-        .collect();
+    let (statuses, unsampled) = replies(reports.as_deref().unwrap());
+    // `/pools`, the two snapshot routes, and the subnets 0, 1, and 2.
     assert!(
         matches!(
-            replies.as_slice(),
+            statuses.as_slice(),
             [
                 (Reply::Rows, Reply::Failed(_)),
                 (Reply::Failed(_), Reply::Failed(_)),
                 (Reply::Failed(_), Reply::Failed(_)),
+                (Reply::Failed(_), Reply::Failed(_)),
+                (Reply::Failed(_), Reply::Failed(_)),
+                (Reply::Failed(_), Reply::Failed(_)),
             ]
         ),
-        "{text}"
+        "{statuses:?}"
     );
-    for output in [&text, &json] {
-        assert!(!output.contains("127.0.0.1"), "{output}");
-        for port in [ours.port(), theirs.port()] {
-            assert!(!output.contains(&port.to_string()), "{output}");
-        }
+    assert!(unsampled);
+    assert_names_no_address(reports, &[ours.port(), theirs.port()]);
+}
+
+/// Our API must answer `/validators` before a hotkey is asked for, so this run fails only the
+/// squid: `/pools`, the two snapshot routes, the subnets 0, 1, and 2, and the three hotkeys.
+#[tokio::test]
+async fn no_output_names_the_squid_url_on_any_request_path() {
+    let store = seeded().await;
+    at(&store, SNAPSHOT, SNAPSHOT, SNAPSHOT + 45).await;
+    let theirs = closed();
+    let sides = Sides {
+        ours: ours(&store).await,
+        squid: api(theirs),
+    };
+
+    let reports = diff(&store, &sides, &Route::ALL, now()).await;
+
+    let (statuses, unsampled) = replies(reports.as_deref().unwrap());
+    assert_eq!(statuses.len(), 9, "{statuses:?}");
+    for reply in &statuses {
+        assert!(
+            matches!(reply, (Reply::Rows, Reply::Failed(_))),
+            "{reply:?}"
+        );
     }
+    assert!(!unsampled);
+    assert_names_no_address(reports, &[theirs.port()]);
 }
 
 #[test]

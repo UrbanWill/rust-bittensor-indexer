@@ -25,6 +25,7 @@ pub const ROUTE: SnapshotRoute = SnapshotRoute {
             "logoUrl",
             "additional",
         ],
+        apy: &[],
         sort: "netuid",
     },
 };

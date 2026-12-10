@@ -648,3 +648,20 @@ Two inputs change their answer. A change of `rate_bits` between two snapshots th
 - *One statement for both routes*, with the stakes as pairs of netuid and hotkey. It reads every pair through the primary key, which is the 74,836 pages above for a subnet.
 - *A covering index on `epoch_dividend`.* It brought the hotkey's read from 94 to 31 ms in one trial before this change ([README](../README.md#what-limits-each-number)). No migration adds one.
 - *A response cache.* D25 stands. tao-data-api caches these routes for 15 minutes.
+
+## D37. Leave `ValidatorPermit` and `Keys` out of the validator snapshot
+
+**Decision.** The `validators` job reads neither `SubtensorModule.ValidatorPermit` nor `SubtensorModule.Keys`. No compat route needs them. This answers the open question of [step 54](plan/07-shadow-run.md#step-54-featcli-diff-the-validator-and-identity-routes-against-the-squid).
+
+**Reason.** The squid reads both items in its validator snapshot. At its commit 9e1ac38 of 2026-12-09, they reach no value that tao-data-api keeps.
+
+- `ValidatorPermit`, resolved to hotkeys through `Keys`, sets one flag on a stake row, `has_validator_permit` (`bittensor-squid/src/main.ts:1642-1697`). None of the five route queries selects that column (`bittensor-squid/api/src/routes/pools.ts`, `validators.ts`, `subnet-identities.ts`).
+- `Keys` of netuid 0 also gives the root uid of a basket snapshot (`main.ts:1491-1498`, `2046`, `2081`). The stake routes send it inside `basket`, a key that tao-data-api's schemas strip (`tests/compat/tda-schemas.mjs`).
+- Whether a `validator` row or a stake row exists is decided before the permit step, from `Delegates` and a stake above 0 (`main.ts:1590-1634`). We use the same rule (`crates/domain/src/validators.rs`). The values that tao-data-api keeps come from other storage items.
+
+A hotkey without a permit therefore has the same rows and the same kept values on both sides. If a route did filter by the permit, `compat diff` would report our rows for those hotkeys as Extra on the stake routes.
+
+The search found one difference that these two items do not cause. The squid counts `active_subnets` over the subnets in `NetworksAdded`. We count over root and the netuids that have a `SubnetMovingPrice` entry. The two counts agree while every added subnet has a moving price. `compat diff` compares `active_subnets` on `/validators`, so the shadow run checks it.
+
+**Alternatives considered.**
+- *Read both items, as the squid's snapshot does.* The snapshot is the most expensive read, and these reads would fill a flag and a uid that no client receives.

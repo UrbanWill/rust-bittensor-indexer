@@ -2,7 +2,8 @@
 
 use super::client::{Api, Body};
 use super::compare::{Diff, Reply};
-use super::{At, Outcome, RouteReport, Rows, compare};
+use super::deviation::DeviationContext;
+use super::{At, Exchange, Outcome, RouteReport, Rows, compare};
 use bt_api::PoolDto;
 use bt_domain::BlockNumber;
 use bt_store::{PoolTotals, Store, StoreError};
@@ -27,6 +28,7 @@ const ROWS: Rows = Rows {
         "market_cap",
         "tao_volume_24_hr",
     ],
+    apy: &[],
     sort: "netuid",
 };
 
@@ -62,7 +64,12 @@ pub(super) async fn diff(store: &Store, squid: &Api) -> anyhow::Result<RouteRepo
         .map(serde_json::to_value)
         .collect::<Result<Vec<_>, _>>()?;
 
-    let (diffs, deviations) = compare(ROUTE, &ours, &theirs, &ROWS);
+    let exchange = Exchange {
+        key: String::new(),
+        ours: Ok(ours),
+        theirs: Ok(theirs),
+    };
+    let (diffs, deviations) = compare(ROUTE, &[exchange], &ROWS, DeviationContext::default());
 
     Ok(RouteReport {
         route: ROUTE,

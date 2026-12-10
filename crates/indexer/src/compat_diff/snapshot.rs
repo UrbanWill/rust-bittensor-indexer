@@ -1,8 +1,8 @@
 //! The routes read from a snapshot job, compared only while both sides serve the same snapshot.
 
 use super::client::Body;
-use super::compare::{Diff, Reply};
-use super::{At, Outcome, RouteReport, Rows, Sides, compare};
+use super::deviation::DeviationContext;
+use super::{At, Exchange, Outcome, RouteReport, Rows, Sides, compare};
 use bt_domain::{BlockNumber, Schedule};
 use bt_store::Store;
 use std::fmt;
@@ -94,51 +94,64 @@ pub async fn diff(
     route: &SnapshotRoute,
     deadline: Instant,
 ) -> anyhow::Result<RouteReport> {
-    let (job, schedule) = route.job;
-    let read = || position(store, job);
-    let snapshot = match wait_for_window(schedule, deadline, read).await? {
-        Ok(snapshot) => snapshot,
-        Err(skip) => return Ok(skipped(route, skip)),
+    let fetch = async || {
+        Ok(tokio::join!(
+            sides.ours.rows(route.path, route.body),
+            sides.squid.rows(route.path, route.body),
+        ))
     };
-
-    let (ours, theirs) = tokio::join!(
-        sides.ours.rows(route.path, route.body),
-        sides.squid.rows(route.path, route.body),
-    );
-    let now = position(store, job).await?;
-    if now.checkpoint != snapshot {
-        return Ok(skipped(route, Skip::Moved { snapshot, now }));
-    }
-
-    let (diffs, deviations) = match (ours, theirs) {
-        (Ok(ours), Ok(theirs)) => compare(route.route, &ours, &theirs, &route.rows),
-        (ours, theirs) => {
-            let reply = |side: Result<_, Reply>| side.err().unwrap_or(Reply::Rows);
-            let status = Diff::Status {
-                route: route.route,
+    let outcome = match in_window(store, route.job, deadline, fetch).await? {
+        Ok((snapshot, (ours, theirs))) => {
+            let exchange = Exchange {
                 key: String::new(),
-                ours: reply(ours),
-                theirs: reply(theirs),
+                ours,
+                theirs,
             };
-            (vec![status], Vec::new())
+            let (diffs, deviations) = compare(
+                route.route,
+                &[exchange],
+                &route.rows,
+                DeviationContext::default(),
+            );
+            Outcome::Compared {
+                at: At::Snapshot(snapshot),
+                diffs,
+                deviations,
+            }
         }
+        Err(skip) => Outcome::Skipped(skip),
     };
 
     Ok(RouteReport {
         route: route.route,
-        outcome: Outcome::Compared {
-            at: At::Snapshot(snapshot),
-            diffs,
-            deviations,
-        },
+        outcome,
     })
 }
 
-fn skipped(route: &SnapshotRoute, skip: Skip) -> RouteReport {
-    RouteReport {
-        route: route.route,
-        outcome: Outcome::Skipped(skip),
-    }
+/// Waits until the window of `job` opens, no later than `deadline`, then runs `fetch`. Returns
+/// the snapshot with what `fetch` returned, or why the two sides cannot be compared: the window
+/// stayed closed, or the snapshot moved while `fetch` ran.
+pub async fn in_window<T>(
+    store: &Store,
+    job: (&'static str, Schedule),
+    deadline: Instant,
+    fetch: impl AsyncFnOnce() -> anyhow::Result<T>,
+) -> anyhow::Result<Result<(BlockNumber, T), Skip>> {
+    let (job, schedule) = job;
+    let read = || position(store, job);
+    let snapshot = match wait_for_window(schedule, deadline, read).await? {
+        Ok(snapshot) => snapshot,
+        Err(skip) => return Ok(Err(skip)),
+    };
+
+    let fetched = fetch().await?;
+    let now = position(store, job).await?;
+
+    Ok(if now.checkpoint == snapshot {
+        Ok((snapshot, fetched))
+    } else {
+        Err(Skip::Moved { snapshot, now })
+    })
 }
 
 async fn position(store: &Store, job: &str) -> anyhow::Result<Position> {

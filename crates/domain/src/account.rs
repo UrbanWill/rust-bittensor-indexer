@@ -28,6 +28,11 @@ impl Hotkey {
         // The parser takes every prefix from 0 to 16,383. Only prefix 42 encodes back to `s`.
         (account.to_string() == s).then_some(Hotkey(account.0))
     }
+
+    /// Returns the SS58 address with prefix 42, the text `Serialize` writes.
+    pub fn to_ss58(&self) -> String {
+        AccountId32(self.0).to_string()
+    }
 }
 
 impl fmt::Debug for Hotkey {
@@ -81,6 +86,11 @@ mod tests {
     #[test]
     fn from_ss58_parses_a_prefix_42_address() {
         assert_eq!(Hotkey::from_ss58(ALICE_PREFIX_42), Some(Hotkey::new(ALICE)));
+    }
+
+    #[test]
+    fn to_ss58_writes_the_prefix_42_address() {
+        assert_eq!(Hotkey::new(ALICE).to_ss58(), ALICE_PREFIX_42);
     }
 
     #[test]

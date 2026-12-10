@@ -160,7 +160,8 @@ tao-data-api does not export the schemas. They are module-level constants in `sr
 **How it aligns the two sides.** Both indexers move every block, so two responses fetched at the same moment can describe different blocks.
 
 - For `/pools`, it finds the block in our last 100 `subnet_price` blocks whose `(netuid, total_tao, total_alpha)` set equals the squid's response, and compares against our response computed at that tip. No match is a difference.
-- For the validator and identity routes, it fetches only while our `validators` checkpoint is at a snapshot block `b` and the head is between `b + 20` and `b + 80`. Both sides then serve snapshot `b` while the squid is less than 20 blocks behind.
+- For the validator and identity routes, it fetches only while our `validators` checkpoint is at a snapshot block `b` and the head is between `b + 20` and `b + 80`. Both sides then serve snapshot `b` while the squid is less than 20 blocks behind. `/v1/subnet-identities` uses the `identities` checkpoint in the same way.
+- A run waits for that window, for 9 minutes at most (`--wait`). A route whose window stays closed, or whose snapshot moves during the fetch, is reported as skipped. A skip is not a difference, and it is not a clean comparison either.
 
 **How it compares.**
 
