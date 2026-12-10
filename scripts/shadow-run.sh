@@ -48,6 +48,9 @@ fi
 if [[ -z $bin ]]; then
 	SQLX_OFFLINE=true cargo build --release -p bt-indexer
 	bin=target/release/bt-indexer
+elif [[ ! -x $bin ]]; then
+	echo "SHADOW_BIN names $bin, which is not an executable file." >&2
+	exit 2
 fi
 echo "indexer commit $(git rev-parse HEAD)$(git diff --quiet HEAD || echo ', with local changes')"
 
@@ -57,7 +60,9 @@ summary() {
 		"\(map(.deviations // 0) | add) documented deviations, " +
 		"\(map(.skipped // 0) | add) routes skipped"' "$out"
 }
-trap 'echo; summary; exit 130' INT TERM
+# A signal ends the record after the run in progress is written, not before.
+stopping=
+trap 'stopping=1' INT TERM
 
 is_report_line() {
 	[[ $(wc -l <<<"$1") -eq 1 ]] &&
@@ -73,12 +78,16 @@ start=$(date +%s)
 for ((run = 1; run <= runs; run++)); do
 	wait_secs=$((start + (run - 1) * interval - $(date +%s)))
 	if ((wait_secs > 0)); then
-		sleep "$wait_secs"
+		sleep "$wait_secs" &
+		wait $! || kill $! 2>/dev/null || true
 	fi
+	[[ -z $stopping ]] || break
 
 	status=0
 	line=$("$bin" compat diff --json 2>>"$log") || status=$?
 	if ! is_report_line "$line"; then
+		# Ctrl-C reaches the run too, and a run that was stopped is not a failed run.
+		[[ -z $stopping ]] || break
 		line=$(failed_run_line "$status")
 	fi
 	echo "$line" >>"$out"
@@ -86,6 +95,8 @@ for ((run = 1; run <= runs; run++)); do
 	jq -r --arg run "$run/$runs" '"run \($run) \(.at): \(.differences) differences, " +
 		"\(.deviations // 0) documented deviations, \(.skipped // 0) routes skipped" +
 		(if .error then ", error: \(.error)" else "" end)' <<<"$line"
+	[[ -z $stopping ]] || break
 done
 
 summary
+[[ -z $stopping ]] || exit 130
