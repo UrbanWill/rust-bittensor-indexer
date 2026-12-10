@@ -2,7 +2,7 @@
 
 use super::client::Body;
 use super::deviation::DeviationContext;
-use super::{At, Exchange, Outcome, RouteReport, Rows, Sides, compare};
+use super::{At, Exchange, Outcome, RouteReport, Rows, Sides, compare_exchanges};
 use bt_domain::{BlockNumber, Schedule};
 use bt_store::Store;
 use std::fmt;
@@ -105,7 +105,7 @@ pub async fn diff(
                 ours,
                 theirs,
             };
-            let (diffs, deviations) = compare(
+            let (diffs, deviations) = compare_exchanges(
                 route.route,
                 &[exchange],
                 &route.rows,

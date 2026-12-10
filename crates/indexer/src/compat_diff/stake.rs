@@ -6,7 +6,9 @@ use super::client::{Api, Body};
 use super::compare::{Diff, Reply, row_key};
 use super::deviation::{APY_FIELDS, DeviationContext, Key, WindowEdge};
 use super::snapshot::in_window;
-use super::{At, Exchange, Outcome, Route, RouteReport, Rows, Run, Sides, compare, validators};
+use super::{
+    At, Exchange, Outcome, Route, RouteReport, Rows, Run, Sides, compare_exchanges, validators,
+};
 use bt_api::StakesOf;
 use bt_domain::{
     BASKETS, Checkpoint, EPOCHS, Hotkey, NetUid, Timestamp, VALIDATORS, squid_sql_fails,
@@ -313,7 +315,8 @@ pub(super) async fn diff(
         },
         Ok((snapshot, Ok(fetched))) => {
             let known = fetched.deviation_context(store, name).await?;
-            let (diffs, deviations) = compare(name, &fetched.exchanges, &route.rows(), known);
+            let (diffs, deviations) =
+                compare_exchanges(name, &fetched.exchanges, &route.rows(), known);
             Outcome::Compared {
                 at: At::Requests {
                     snapshot,

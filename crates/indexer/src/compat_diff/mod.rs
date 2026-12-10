@@ -185,7 +185,7 @@ pub struct Exchange {
     pub theirs: Result<Vec<Value>, Reply>,
 }
 
-fn compare(
+fn compare_exchanges(
     route: &'static str,
     exchanges: &[Exchange],
     rows: &Rows,
