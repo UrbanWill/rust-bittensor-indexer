@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Records the shadow run. Runs `bt-indexer compat diff --json` every 10 minutes and appends the
+# line each run prints to runs.jsonl. A difference never stops it, and neither does a run that
+# fails: that run is recorded as one line with an `error` and one difference.
+#
+#   SQUID_URL=<the squid's base URL> scripts/shadow-run.sh
+#
+# The squid URL comes only from the environment. This script never prints it, and neither does
+# `compat diff`. The database URL and our API's address come from the indexer's configuration:
+# BT_DATABASE__URL, and INDEXER_URL or api.listen_addr.
+# It needs jq, and cargo when the binary is not built yet.
+#
+#   SHADOW_RUNS      Runs to record, default 144, which is 24 hours.
+#   SHADOW_INTERVAL  Seconds from the start of one run to the start of the next, default 600.
+#                    A run that takes longer is followed at once by the next one.
+#   SHADOW_OUT       The file to append to, default runs.jsonl. It must not hold runs already,
+#                    because a record starts again after a fix.
+#   SHADOW_BIN       The binary, default target/release/bt-indexer. Built when it is missing.
+#
+# What `compat diff` writes to stderr goes to the file beside SHADOW_OUT that ends in .log.
+#
+# The check of M4, after the last run:
+#
+#   jq -s 'length, (map(.differences) | add)' runs.jsonl    prints 144 and 0
+#   jq -s 'map(.skipped // 0) | add' runs.jsonl             routes that were not compared
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+runs=${SHADOW_RUNS:-144}
+interval=${SHADOW_INTERVAL:-600}
+out=${SHADOW_OUT:-runs.jsonl}
+bin=${SHADOW_BIN:-target/release/bt-indexer}
+log=${out%.jsonl}.log
+
+if [[ -z ${SQUID_URL:-} ]]; then
+	echo "SQUID_URL is not set. Export the squid's base URL and run again." >&2
+	exit 2
+fi
+command -v jq >/dev/null || { echo "jq is not on the PATH" >&2; exit 2; }
+if [[ -s $out ]]; then
+	echo "$out already holds $(wc -l <"$out" | tr -d ' ') runs. Move it away, or name another" \
+		"file in SHADOW_OUT." >&2
+	exit 2
+fi
+if [[ ! -x $bin ]]; then
+	SQLX_OFFLINE=true cargo build --release -p bt-indexer
+fi
+
+summary() {
+	[[ -s $out ]] || return 0
+	jq -rs '"\(length) runs, \(map(.differences) | add) differences, " +
+		"\(map(.deviations // 0) | add) documented deviations, " +
+		"\(map(.skipped // 0) | add) routes skipped"' "$out"
+}
+trap 'echo; summary; exit 130' INT TERM
+
+start=$(date +%s)
+for ((run = 1; run <= runs; run++)); do
+	wait_secs=$((start + (run - 1) * interval - $(date +%s)))
+	if ((wait_secs > 0)); then
+		sleep "$wait_secs"
+	fi
+
+	status=0
+	line=$("$bin" compat diff --json 2>>"$log") || status=$?
+	# One report line has a numeric `differences`. Anything else is recorded as a failed run,
+	# so that it cannot read as a clean one.
+	if ! jq -e 'type == "object" and (.differences | type == "number")' <<<"$line" \
+		>/dev/null 2>&1 || [[ $(wc -l <<<"$line") -ne 1 ]]; then
+		line=$(jq -cn --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson status "$status" \
+			'{at: $at, error: "compat diff exited \($status) without a report line",
+			  differences: 1}')
+	fi
+	echo "$line" >>"$out"
+
+	jq -r --arg run "$run/$runs" '"run \($run) \(.at): \(.differences) differences, " +
+		"\(.deviations // 0) documented deviations, \(.skipped // 0) routes skipped" +
+		(if .error then ", error: \(.error)" else "" end)' <<<"$line"
+done
+
+summary

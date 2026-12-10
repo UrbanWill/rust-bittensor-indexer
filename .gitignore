@@ -12,3 +12,7 @@
 
 # Installed by `npm ci --prefix tests/compat` for the schema test.
 /tests/compat/node_modules
+
+# The record `scripts/shadow-run.sh` appends to, and what its runs wrote to stderr.
+/runs.jsonl
+/runs.log
