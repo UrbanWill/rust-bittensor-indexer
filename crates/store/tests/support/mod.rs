@@ -59,7 +59,7 @@ async fn start() -> Server {
         env!("CARGO_CRATE_NAME")
     );
     Command::new("docker")
-        .args(["rm", "--force", &name])
+        .args(["rm", "--force", "--volumes", &name])
         .output()
         .unwrap();
     // The scheduler keeps a session open in the template, and cloning then fails with 55006.

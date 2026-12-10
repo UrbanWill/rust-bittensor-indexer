@@ -226,6 +226,7 @@ impl IngestConfig {
             max_connections: self.db_max_connections.get(),
             acquire_timeout: self.acquire_timeout,
             statement_timeout: self.statement_timeout,
+            ..PoolSettings::ingest()
         }
     }
 

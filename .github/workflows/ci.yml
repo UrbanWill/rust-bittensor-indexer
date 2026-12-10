@@ -36,5 +36,12 @@ jobs:
       - name: Lints
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24.22.2"
+
+      - name: Install the schema test's dependencies
+        run: npm ci --prefix tests/compat
+
       - name: Tests
         run: cargo test --workspace

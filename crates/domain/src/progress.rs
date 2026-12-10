@@ -15,6 +15,9 @@ pub enum Mode {
 }
 
 impl Mode {
+    /// Every mode.
+    pub const ALL: [Mode; 2] = [Self::Backfill, Self::Live];
+
     /// The name in the `checkpoint.mode` column, `backfill` or `live`.
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -46,7 +49,7 @@ impl FromStr for Mode {
     type Err = UnknownMode;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        [Self::Backfill, Self::Live]
+        Self::ALL
             .into_iter()
             .find(|mode| mode.as_str() == s)
             .ok_or_else(|| UnknownMode(s.to_owned()))

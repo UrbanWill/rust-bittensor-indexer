@@ -1,7 +1,7 @@
 //! Sets up the process's logs, spans, and metrics. Only the binary calls `init`. Library crates
 //! write through the `tracing` and `metrics` macros and install nothing.
 
-use metrics_exporter_prometheus::{BuildError, PrometheusBuilder};
+use metrics_exporter_prometheus::{BuildError, Matcher, PrometheusBuilder};
 use opentelemetry::trace::TracerProvider as _;
 use opentelemetry_otlp::{ExporterBuildError, SpanExporter, WithExportConfig};
 use opentelemetry_sdk::Resource;
@@ -28,6 +28,10 @@ const NODE_CLIENT_TARGETS: [&str; 3] = [
 ];
 
 const SERVICE: &str = "bt-indexer";
+
+/// The upper bounds, in seconds, of the buckets of `bt_http_request_seconds`. A histogram with no
+/// buckets set is exported as a summary, which has no `_bucket` series for an alert to read.
+const HTTP_REQUEST_SECONDS_BUCKETS: [f64; 7] = [0.005, 0.025, 0.1, 0.5, 1.0, 2.5, 10.0];
 
 /// How log lines are written.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -109,9 +113,8 @@ impl Drop for Guard {
 ///
 /// The metrics listener is bound first, so a taken port fails before anything is installed.
 pub fn init(config: &TelemetryConfig) -> Result<Guard, TelemetryError> {
-    PrometheusBuilder::new()
-        .with_http_listener(config.metrics_addr)
-        .install()
+    exporter()
+        .and_then(|exporter| exporter.with_http_listener(config.metrics_addr).install())
         .map_err(|source| TelemetryError::Exporter {
             addr: config.metrics_addr,
             source,
@@ -143,6 +146,13 @@ pub fn init(config: &TelemetryConfig) -> Result<Guard, TelemetryError> {
         .map_err(|err| TelemetryError::Subscriber(Box::new(err)))?;
 
     Ok(Guard { provider })
+}
+
+fn exporter() -> Result<PrometheusBuilder, BuildError> {
+    PrometheusBuilder::new().set_buckets_for_metric(
+        Matcher::Full("bt_http_request_seconds".to_owned()),
+        &HTTP_REQUEST_SECONDS_BUCKETS,
+    )
 }
 
 /// Holds `NODE_CLIENT_TARGETS` at `info` and lets every other line through. It is a filter of its
@@ -183,6 +193,25 @@ mod tests {
             let meta = event.metadata();
             let mut written = self.0.lock().unwrap();
             written.push((meta.target().to_owned(), *meta.level()));
+        }
+    }
+
+    #[test]
+    fn the_http_latency_is_exported_with_buckets() {
+        let recorder = exporter().unwrap().build_recorder();
+        metrics::with_local_recorder(&recorder, || {
+            metrics::histogram!("bt_http_request_seconds", "route" => "/pools").record(0.02);
+        });
+
+        let rendered = recorder.handle().render();
+
+        for line in [
+            r#"bt_http_request_seconds_bucket{route="/pools",le="0.005"} 0"#,
+            r#"bt_http_request_seconds_bucket{route="/pools",le="0.025"} 1"#,
+            r#"bt_http_request_seconds_bucket{route="/pools",le="10"} 1"#,
+            r#"bt_http_request_seconds_bucket{route="/pools",le="+Inf"} 1"#,
+        ] {
+            assert!(rendered.contains(line), "{rendered}");
         }
     }
 

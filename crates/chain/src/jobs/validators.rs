@@ -7,7 +7,7 @@ use subxt::Metadata;
 
 use crate::decode::{decode_declared, storage_key};
 use crate::items::SUBTENSOR;
-use crate::paging::{read_keys, read_map};
+use crate::paging::{decode_map, read_all_pages, read_keys, read_map};
 use crate::{BlockSource, Chain, ChainError, DecodeError, Decodes};
 
 const DELEGATES: &str = "Delegates";
@@ -23,6 +23,22 @@ const TAO_WEIGHT: &str = "TaoWeight";
 #[derive(DecodeAsType)]
 struct ChainIdentity {
     name: Vec<u8>,
+}
+
+/// Decodes `TotalHotkeyAlpha` entries, each a full storage key with its SCALE value as a paged
+/// read returns them, into `(hotkey, netuid, alpha)` in the order given. Public for the benchmark
+/// that times one recorded page.
+#[doc(hidden)]
+pub fn decode_total_hotkey_alpha(
+    md: &Metadata,
+    at: BlockRef,
+    entries: &[(Vec<u8>, Vec<u8>)],
+) -> Result<Vec<(Hotkey, NetUid, u64)>, DecodeError> {
+    let alpha = decode_map::<(Hotkey, u16), u64>(md, at, ALPHA, entries)?
+        .into_iter()
+        .map(|((hotkey, netuid), alpha)| (hotkey, NetUid::new(netuid), alpha))
+        .collect();
+    Ok(alpha)
 }
 
 impl<S: BlockSource> Chain<S> {
@@ -56,11 +72,9 @@ impl<S: BlockSource> Chain<S> {
         let owners = self.owners(at, &md, &delegates).await?;
         let names = self.names(at, &md, &owners).await?;
 
-        let mut alpha: Vec<_> = read_map::<_, _, (Hotkey, u16), u64>(self, at, &md, ALPHA, ())
-            .await?
-            .into_iter()
-            .map(|((hotkey, netuid), alpha)| (hotkey, NetUid::new(netuid), alpha))
-            .collect();
+        let alpha_entries =
+            read_all_pages(self, at, storage_key(&md, at, ALPHA, ())?, self.page).await?;
+        let mut alpha = decode_total_hotkey_alpha(&md, at, &alpha_entries)?;
         alpha.sort_unstable();
 
         let mut staking: Vec<_> =

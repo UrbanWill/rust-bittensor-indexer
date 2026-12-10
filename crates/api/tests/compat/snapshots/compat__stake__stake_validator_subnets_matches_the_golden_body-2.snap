@@ -1,0 +1,5 @@
+---
+source: crates/api/tests/compat/stake.rs
+expression: to_eight_digits(&falling.body)
+---
+[{"netuid":0,"stake":"1000","thirty_day_apy":1.2751651,"thirty_day_apy_gross":null}]

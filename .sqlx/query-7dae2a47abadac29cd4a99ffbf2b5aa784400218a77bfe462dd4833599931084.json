@@ -1,0 +1,54 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT h.hotkey AS \"hotkey!\", w.snapshots AS \"snapshots!\", w.priced AS \"priced!\",\n                   w.max_price_step AS \"max_price_step!\", w.span_secs AS \"span_secs!\",\n                   w.window_yield AS \"window_yield!\"\n               FROM UNNEST($1::bytea[]) AS h(hotkey)\n               CROSS JOIN LATERAL (\n                   SELECT count(*) AS snapshots, count(price) AS priced,\n                       COALESCE(max(GREATEST(price / prev_price, prev_price / price)), 1)\n                           AS max_price_step,\n                       COALESCE(EXTRACT(EPOCH FROM max(ts) - min(ts))::float8, 0) AS span_secs,\n                       COALESCE(sum(rate_delta * price), 0) AS window_yield\n                   FROM (\n                       SELECT ts, price, LAG(price) OVER by_ts AS prev_price,\n                           (rate_bits - LAG(rate_bits) OVER by_ts)::float8 / 4294967296\n                               AS rate_delta\n                       FROM (\n                           SELECT s.ts, s.rate_bits,\n                               NULLIF(s.nav_tao, 0)::float8 / NULLIF(\n                                   CASE WHEN s.shares < 9223372036854775808\n                                       THEN s.shares::bigint::float8\n                                       ELSE s.shares::float8 END,\n                                   0) AS price\n                           FROM basket_snapshot s\n                           WHERE s.hotkey = h.hotkey AND s.ts > $2 AND s.block_number <= $3\n                       ) snapshot\n                       WINDOW by_ts AS (ORDER BY ts)\n                   ) step\n               ) w",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "hotkey!",
+        "type_info": "Bytea"
+      },
+      {
+        "ordinal": 1,
+        "name": "snapshots!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "priced!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "max_price_step!",
+        "type_info": "Float8"
+      },
+      {
+        "ordinal": 4,
+        "name": "span_secs!",
+        "type_info": "Float8"
+      },
+      {
+        "ordinal": 5,
+        "name": "window_yield!",
+        "type_info": "Float8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "ByteaArray",
+        "Timestamptz",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "7dae2a47abadac29cd4a99ffbf2b5aa784400218a77bfe462dd4833599931084"
+}
