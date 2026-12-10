@@ -159,8 +159,9 @@ tao-data-api does not export the schemas. They are module-level constants in `sr
 
 **How it aligns the two sides.** Both indexers move every block, so two responses fetched at the same moment can describe different blocks.
 
-- For `/pools`, it finds the block in our last 100 `subnet_price` blocks whose `(netuid, total_tao, total_alpha)` set equals the squid's response, and compares against our response computed at that tip. No match is a difference.
-- For the validator and identity routes, it fetches only while our `validators` checkpoint is at a snapshot block `b` and the head is between `b + 20` and `b + 80`. Both sides then serve snapshot `b` while the squid is less than 20 blocks behind.
+- For `/pools`, it finds the block in our last 100 `subnet_price` blocks whose `(netuid, total_tao, total_alpha)` set equals the squid's response, and compares against our response computed at that tip. It reads our blocks after the squid has answered, and up to 3 more times, 12 seconds apart, while none matches. No match after that is a difference.
+- For the validator and identity routes, it fetches only while our `validators` checkpoint is at a snapshot block `b` and the head is between `b + 20` and `b + 80`. Both sides then serve snapshot `b` while the squid is less than 20 blocks behind. `/v1/subnet-identities` uses the `identities` checkpoint in the same way.
+- A run waits for that window, for 9 minutes at most (`--wait`). A route whose window stays closed, or whose snapshot moves during the fetch, is reported as skipped. A skip is not a difference, and it is not a clean comparison either.
 
 **How it compares.**
 
@@ -170,11 +171,12 @@ tao-data-api does not export the schemas. They are module-level constants in `sr
 - APY fields compare through `apy_matches`, never `==`. serde_json writes `Some(0.0)` as `0.0` where the squid's JavaScript writes `0`, and `serde_json::Value` equality treats those two as different (`spikes/crates/api`, `value-zero`).
 - An APY value `a` matches the squid's `b` when `|a − b| ≤ 10^-4 × (1 + |b|)`. The squid annualizes from its own head timestamp and ours from the `epochs` checkpoint, which can differ by a few blocks. A shift of one minute in a 30-day window changes `ln(1 + APY)` by about 2 × 10^-5 of its value, so 10^-4 leaves room for that and for the unordered float sum. This bound is an estimate. Revisit it if the shadow run shows anchor differences larger than a few blocks.
 - Row order must match, except within a run of equal sort values.
+- A request that fails, or whose status is not 200, is sent once more after 1 second, and only the second answer counts. One timeout among the requests of 24 hours is then not a difference.
 
 **Documented deviations.** It reports these separately, not as differences.
 
 - A `rank` or row order that differs only within a tie, because we break ties by hotkey.
-- An APY value of a pair with an epoch row, or a hotkey with a basket snapshot, whose `ts` lies between our 30-day boundary and the squid's. That row is inside one window and outside the other, because of the head anchor.
+- An APY value of a pair with an epoch row, or a hotkey with a basket snapshot, whose `ts` lies between the start of our 30-day window and the start of the squid's, or between the two ends. That row is inside one window and outside the other. Our window ends at the job's checkpoint and starts 30 days before it. The squid's starts 30 days before its clock and ends at the newest block it has committed, which the diff takes to be at most 20 blocks behind the clock. When an APY differs, the diff waits up to 2 minutes for our jobs to commit the rows the squid may already have.
 - A squid 500 on a route whose rows include a 100 % take with 10 or more earning epochs, or a compounded APY that overflows. The squid's SQL raises an error there, and ours serves null for that value ([D29](../decisions.md#d29-return-a-null-apy-where-the-squids-sql-errors)).
 
 Release 1 is done when `compat diff` reports no differences, apart from documented deviations, for 24 hours.

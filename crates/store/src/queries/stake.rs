@@ -1,5 +1,6 @@
 //! The rows of the two stake routes: the stakes themselves, and the sums over the epochs and the
-//! basket snapshots their APYs are computed from.
+//! basket snapshots their APYs are computed from. `compat diff` also reads when the epochs and
+//! the snapshots near an end of a window were.
 
 use crate::column::{account_from_column, amount_from_column, block_to_column, fit};
 use crate::{Store, StoreError};
@@ -319,6 +320,60 @@ impl Store {
                 Ok((
                     Hotkey::new(account_from_column(BASKET_HOTKEY, &r.hotkey)?),
                     window,
+                ))
+            })
+            .collect()
+    }
+
+    /// Reads the `(netuid, hotkey, ts)` of every epoch from `from` to `to`, both inclusive, by
+    /// time. `compat diff` reads the epochs near an end of a 30-day window with it, a range of
+    /// seconds to minutes.
+    pub async fn epoch_times(
+        &self,
+        from: Timestamp,
+        to: Timestamp,
+    ) -> Result<Vec<(NetUid, Hotkey, Timestamp)>, StoreError> {
+        let rows = sqlx::query!(
+            "SELECT netuid, hotkey, ts FROM epoch_dividend WHERE ts BETWEEN $1 AND $2 \
+             ORDER BY ts, netuid, hotkey",
+            from.0,
+            to.0,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter()
+            .map(|r| {
+                Ok((
+                    NetUid::new(fit(EPOCH_NETUID, r.netuid)?),
+                    Hotkey::new(account_from_column(EPOCH_HOTKEY, &r.hotkey)?),
+                    Timestamp(r.ts),
+                ))
+            })
+            .collect()
+    }
+
+    /// Reads the `(hotkey, ts)` of every basket snapshot from `from` to `to`, both inclusive, by
+    /// time, for `compat diff` as `epoch_times`.
+    pub async fn basket_times(
+        &self,
+        from: Timestamp,
+        to: Timestamp,
+    ) -> Result<Vec<(Hotkey, Timestamp)>, StoreError> {
+        let rows = sqlx::query!(
+            "SELECT hotkey, ts FROM basket_snapshot WHERE ts BETWEEN $1 AND $2 \
+             ORDER BY ts, hotkey",
+            from.0,
+            to.0,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter()
+            .map(|r| {
+                Ok((
+                    Hotkey::new(account_from_column(BASKET_HOTKEY, &r.hotkey)?),
+                    Timestamp(r.ts),
                 ))
             })
             .collect()

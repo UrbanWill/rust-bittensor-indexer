@@ -1,6 +1,5 @@
 //! The 30-day APY of a stake row, which both stake routes serve.
 
-use crate::ApiError;
 use bt_domain::{
     Apy, BASKETS, Checkpoint, EPOCHS, EpochSums, EpochWindow, Hotkey, NetUid, RootWindow,
     Timestamp, epoch_apy, root_apr, window_secs,
@@ -10,7 +9,8 @@ use std::collections::HashMap;
 
 /// Whose stake rows an answer lists. A subnet's epochs lie together in the table and a hotkey's
 /// do not, so the store sums each through an index of its own.
-pub(super) enum StakesOf {
+#[derive(Clone, Copy, Debug)]
+pub enum StakesOf {
     /// Every hotkey's stake on one subnet.
     Subnet(NetUid),
     /// One hotkey's stake on every subnet.
@@ -46,7 +46,7 @@ impl Yields {
         db: &Store,
         of: StakesOf,
         stakes: &[Stake],
-    ) -> Result<Yields, ApiError> {
+    ) -> Result<Yields, StoreError> {
         if stakes.is_empty() {
             return Ok(Yields::default());
         }
@@ -73,15 +73,23 @@ impl Yields {
                 gross: None,
             };
         }
-        let Some(epochs) = &self.epochs else {
-            return Apy {
+        self.epoch_window(stake).map_or(
+            Apy {
                 net: None,
                 gross: None,
-            };
-        };
+            },
+            |window| epoch_apy(&window),
+        )
+    }
 
+    fn epoch_window(&self, stake: &Stake) -> Option<EpochWindow> {
+        if stake.netuid == NetUid::ROOT {
+            return None;
+        }
+        let epochs = self.epochs.as_ref()?;
         let span = epochs.spans.get(&stake.netuid);
-        epoch_apy(&EpochWindow {
+
+        Some(EpochWindow {
             earned: epochs.earned.get(&(stake.netuid, stake.hotkey)).copied(),
             take: stake.take_fraction(),
             measurable: span.is_some_and(|span| span.measurable),
@@ -90,6 +98,23 @@ impl Yields {
                 .map_or(0, |first| window_secs(epochs.anchor, first)),
         })
     }
+}
+
+/// The epoch windows of the stakes that the answer of a stake route lists, without those on the
+/// root subnet, read as the route reads them. `compat diff` looks among them for a window that
+/// the squid's SQL fails on.
+#[doc(hidden)]
+pub async fn stake_epoch_windows(db: &Store, of: StakesOf) -> Result<Vec<EpochWindow>, StoreError> {
+    let stakes = match of {
+        StakesOf::Subnet(netuid) => db.subnet_stakes(netuid).await?,
+        StakesOf::Hotkey(hotkey) => db.hotkey_stakes(hotkey).await?,
+    };
+    let yields = Yields::read(db, of, &stakes).await?;
+
+    Ok(stakes
+        .iter()
+        .filter_map(|stake| yields.epoch_window(stake))
+        .collect())
 }
 
 impl Epochs {

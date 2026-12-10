@@ -16,7 +16,11 @@ bt-telemetry.workspace = true
 chrono.workspace = true
 clap.workspace = true
 figment.workspace = true
+futures.workspace = true
 humantime-serde.workspace = true
+rand.workspace = true
+serde_json.workspace = true
+reqwest.workspace = true
 secrecy.workspace = true
 serde.workspace = true
 tokio.workspace = true
@@ -26,6 +30,9 @@ url.workspace = true
 
 [dev-dependencies]
 figment = { workspace = true, features = ["test"] }
+sqlx.workspace = true
+testcontainers-modules.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT netuid, hotkey, ts FROM epoch_dividend WHERE ts BETWEEN $1 AND $2 ORDER BY ts, netuid, hotkey",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "netuid",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "hotkey",
+        "type_info": "Bytea"
+      },
+      {
+        "ordinal": 2,
+        "name": "ts",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "03ec8c86a8a48496a6cc596fb55d88c07c9cb2a48426ea2418ff33408c7d2ed1"
+}

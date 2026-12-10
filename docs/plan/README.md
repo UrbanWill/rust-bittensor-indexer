@@ -142,9 +142,9 @@ Each step that first needs a crate says so with a line that links here. Add the 
 | `insta` | `1.49.0` | none | `bt-chain` dev, then `bt-api` dev (31) | 15 |
 | `scale-info` | `=2.11.6` | none | `bt-chain` dev, for the edited metadata of step 16, then `bt-chain` (22), to resolve types in `metadata diff` | 16 |
 | `scale-decode` | `0.16.2` | `derive` | `bt-domain`, `bt-chain` | 17 |
-| `futures` | `0.3.31` | none | `bt-ingest`, `bt-chain` | 26 |
+| `futures` | `0.3.31` | none | `bt-ingest`, `bt-chain`, then `bt-indexer` (54) | 26 |
 | `tokio-util` | `=0.7.20` | `rt` | `bt-ingest`, then `bt-indexer` (28), `bt-chain` (29), and `bt-api` (43) | 26 |
-| `rand` | `0.9.5` | none | `bt-chain` | 29 |
+| `rand` | `0.9.5` | none | `bt-chain`, then `bt-indexer` (54) | 29 |
 | `tracing` | `0.1.44` | none | `bt-telemetry` and every crate with a span | 30 |
 | `tracing-subscriber` | `0.3.23` | default, `env-filter` for `RUST_LOG`, `json` for `telemetry.log_format` | `bt-telemetry` | 30 |
 | `opentelemetry` | `0.33.1` | `default-features = false`, `trace` | `bt-telemetry` | 30 |
@@ -167,7 +167,7 @@ Each step that first needs a crate says so with a line that links here. Add the 
 | `utoipa-axum` | `0.3.0` | none | `bt-api` | 51 |
 | `utoipa-swagger-ui` | `10.0.2` | `axum` | `bt-api` | 51 |
 | `criterion` | `0.8.2` | none | dev, in the benchmark commit after step 52 | 52 |
-| `reqwest` | choose at that step | `json`, `rustls-tls` | `bt-indexer` | 53 |
+| `reqwest` | `0.13.5` | `default-features = false`, `json`, `rustls`. 0.13 renamed `rustls-tls` to `rustls`, which brings the `aws-lc-rs` provider and the platform verifier | `bt-indexer` | 53 |
 
 Three more facts about the table:
 

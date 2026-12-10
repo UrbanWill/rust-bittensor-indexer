@@ -213,3 +213,30 @@ async fn the_table_rejects_a_null_stake_at_epoch() {
     assert_eq!(sqlstate(&err).as_deref(), Some("23502"), "{err:?}");
     assert_eq!(rows(&url).await.unwrap(), []);
 }
+
+#[tokio::test]
+async fn epoch_times_reads_a_time_range_with_both_of_its_ends() {
+    let (store, _) = support::migrated().await;
+    let mut tx = store.begin().await.unwrap();
+    insert_epoch_dividends(&mut tx, &batch()).await.unwrap();
+    tx.commit().await.unwrap();
+    let at = |s: i64| Timestamp(secs(s));
+    let epoch =
+        |netuid: u16, hotkey: u8, s: i64| (NetUid::new(netuid), Hotkey::new([hotkey; 32]), at(s));
+
+    let both_times = store.epoch_times(at(1_759_000_000), at(1_759_000_024));
+    let the_later = store.epoch_times(at(1_759_000_001), at(1_759_000_024));
+    let between = store.epoch_times(at(1_759_000_001), at(1_759_000_023));
+
+    assert_eq!(
+        both_times.await.unwrap(),
+        [
+            epoch(1, 1, 1_759_000_000),
+            epoch(1, 2, 1_759_000_000),
+            epoch(65_535, 3, 1_759_000_000),
+            epoch(1, 1, 1_759_000_024),
+        ]
+    );
+    assert_eq!(the_later.await.unwrap(), [epoch(1, 1, 1_759_000_024)]);
+    assert_eq!(between.await.unwrap(), []);
+}
