@@ -333,7 +333,7 @@ async fn diff(
     let mut reports = Vec::with_capacity(routes.len());
     for route in routes {
         reports.push(match route {
-            Route::Pools => pools::diff(store, &sides.squid).await?,
+            Route::Pools => pools::diff(store, &sides.squid, run.poll_every).await?,
             Route::Validators => snapshot::diff(store, sides, &validators::ROUTE, deadline).await?,
             Route::SubnetIdentities => {
                 snapshot::diff(store, sides, &identities::ROUTE, deadline).await?

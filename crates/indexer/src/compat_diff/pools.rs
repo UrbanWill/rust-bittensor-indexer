@@ -2,16 +2,19 @@
 
 use super::client::{Api, Body};
 use super::compare::{Diff, Reply};
-use super::{At, Exchange, Outcome, Route, RouteReport, Rows, compare_exchanges};
+use super::{At, Exchange, Outcome, Route, RouteReport, Rows, compare_exchanges, poll};
 use bt_api::PoolDto;
 use bt_domain::BlockNumber;
 use bt_store::{PoolTotals, Store, StoreError};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 const ROUTE: &str = Route::Pools.name();
 
 const RECENT_BLOCKS: u32 = 100;
+
+const REREADS: u32 = 3;
 
 pub(super) const ROWS: Rows = Rows {
     key: &["netuid"],
@@ -30,15 +33,15 @@ pub(super) const ROWS: Rows = Rows {
 
 type Totals = (u64, u128, u128);
 
-/// Fetches the squid's `/pools` and reads our recent blocks at once, then compares the squid's
-/// body with ours at the newest block that holds the same pools.
-pub(super) async fn diff(store: &Store, squid: &Api) -> anyhow::Result<RouteReport> {
-    let (theirs, candidates) = tokio::join!(
-        squid.rows("pools", Body::Array),
-        store.recent_pool_totals(RECENT_BLOCKS)
-    );
-    let candidates = candidates?;
-    let theirs = match theirs {
+/// Fetches the squid's `/pools`, then compares its body with ours at the newest of our recent
+/// blocks that holds the same pools. While no block does, our blocks are read again `poll_every`
+/// apart.
+pub(super) async fn diff(
+    store: &Store,
+    squid: &Api,
+    poll_every: Duration,
+) -> anyhow::Result<RouteReport> {
+    let theirs = match squid.rows("pools", Body::Array).await {
         Ok(rows) => rows,
         Err(reply) => {
             return Ok(unaligned(Diff::Status {
@@ -49,7 +52,8 @@ pub(super) async fn diff(store: &Store, squid: &Api) -> anyhow::Result<RouteRepo
             }));
         }
     };
-    let Some(block) = align_pools(&candidates, &theirs) else {
+    let recent = || store.recent_pool_totals(RECENT_BLOCKS);
+    let Some(block) = align_pools(poll_every, recent, &theirs).await? else {
         return Ok(unaligned(Diff::Unaligned { route: ROUTE }));
     };
 
@@ -87,7 +91,20 @@ fn unaligned(diff: Diff) -> RouteReport {
     }
 }
 
-fn align_pools(candidates: &[PoolTotals], squid: &[Value]) -> Option<BlockNumber> {
+/// The newest block of `read` that holds the pools of `squid`. The squid's block may be one that
+/// we commit a moment after it answers, so `read` runs again `every` apart, `REREADS` more times
+/// at most, until a block matches.
+async fn align_pools<E>(
+    every: Duration,
+    mut read: impl AsyncFnMut() -> Result<Vec<PoolTotals>, E>,
+    squid: &[Value],
+) -> Result<Option<BlockNumber>, E> {
+    let aligned = async || Ok(matching_block(&read().await?, squid));
+
+    poll::until(every, REREADS, aligned).await
+}
+
+fn matching_block(candidates: &[PoolTotals], squid: &[Value]) -> Option<BlockNumber> {
     let theirs = squid
         .iter()
         .map(squid_totals)
@@ -132,6 +149,8 @@ mod tests {
     use super::*;
     use bt_domain::NetUid;
     use serde_json::json;
+    use std::convert::Infallible;
+    use tokio::time::Instant;
 
     fn totals(block: u32, netuid: u16, tao: u64, alpha: u128) -> PoolTotals {
         PoolTotals {
@@ -161,33 +180,33 @@ mod tests {
     }
 
     #[test]
-    fn align_pools_picks_the_newest_matching_block() {
+    fn matching_block_is_the_newest_that_holds_the_pools() {
         let squid = rows(json!([
             { "netuid": 2, "total_tao": "7", "total_alpha": "8" },
             { "netuid": 1, "total_tao": "100", "total_alpha": "200" },
         ]));
 
         assert_eq!(
-            align_pools(&candidates(), &squid),
+            matching_block(&candidates(), &squid),
             Some(BlockNumber::new(12))
         );
     }
 
     #[test]
-    fn align_pools_matches_an_integer_total_with_our_string() {
+    fn matching_block_matches_an_integer_total_with_our_string() {
         let squid = rows(json!([
             { "netuid": 1, "total_tao": 101, "total_alpha": "200" },
             { "netuid": 2, "total_tao": "7", "total_alpha": 8 },
         ]));
 
         assert_eq!(
-            align_pools(&candidates(), &squid),
+            matching_block(&candidates(), &squid),
             Some(BlockNumber::new(11))
         );
     }
 
     #[test]
-    fn align_pools_finds_no_block_for_other_totals() {
+    fn matching_block_finds_no_block_for_other_totals() {
         let other = rows(json!([
             { "netuid": 1, "total_tao": "100", "total_alpha": "200" },
         ]));
@@ -200,9 +219,53 @@ mod tests {
             { "total_tao": "7", "total_alpha": "8" },
         ]));
 
-        assert_eq!(align_pools(&candidates(), &other), None);
-        assert_eq!(align_pools(&candidates(), &unusable), None);
-        assert_eq!(align_pools(&candidates(), &no_netuid), None);
-        assert_eq!(align_pools(&[], &[]), None);
+        assert_eq!(matching_block(&candidates(), &other), None);
+        assert_eq!(matching_block(&candidates(), &unusable), None);
+        assert_eq!(matching_block(&candidates(), &no_netuid), None);
+        assert_eq!(matching_block(&[], &[]), None);
+    }
+
+    /// The squid's pools at block 13, which `candidates()` lacks.
+    fn block_13() -> Vec<Value> {
+        rows(json!([
+            { "netuid": 1, "total_tao": "102", "total_alpha": "200" },
+            { "netuid": 2, "total_tao": "7", "total_alpha": "8" },
+        ]))
+    }
+
+    /// Reads of `candidates()`, with block 13 above them from the read numbered `from` on,
+    /// counted from 1.
+    fn committing_block_13(from: u32) -> impl AsyncFnMut() -> Result<Vec<PoolTotals>, Infallible> {
+        let mut reads = 0;
+        async move || {
+            reads += 1;
+            let mut blocks = candidates();
+            if reads >= from {
+                blocks.splice(0..0, [totals(13, 1, 102, 200), totals(13, 2, 7, 8)]);
+            }
+            Ok(blocks)
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn align_pools_reads_again_for_a_block_we_commit_after_the_squid_answers() {
+        let began = Instant::now();
+
+        let aligned =
+            align_pools(Duration::from_secs(12), committing_block_13(2), &block_13()).await;
+
+        assert_eq!(aligned, Ok(Some(BlockNumber::new(13))));
+        assert_eq!(began.elapsed(), Duration::from_secs(12));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn align_pools_finds_no_block_after_three_more_reads() {
+        let began = Instant::now();
+
+        let aligned =
+            align_pools(Duration::from_secs(12), committing_block_13(5), &block_13()).await;
+
+        assert_eq!(aligned, Ok(None));
+        assert_eq!(began.elapsed(), Duration::from_secs(36));
     }
 }

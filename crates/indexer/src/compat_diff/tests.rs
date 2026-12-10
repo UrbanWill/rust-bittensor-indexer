@@ -219,7 +219,7 @@ async fn diff_snapshots(store: &Store, squid: Api) -> Vec<RouteReport> {
 }
 
 async fn diff_pools(store: &Store, squid: &Api) -> RouteReport {
-    pools::diff(store, squid).await.unwrap()
+    pools::diff(store, squid, Duration::ZERO).await.unwrap()
 }
 
 #[tokio::test]
