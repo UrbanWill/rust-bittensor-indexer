@@ -8,14 +8,15 @@
 # The squid URL comes only from the environment. This script never prints it, and neither does
 # `compat diff`. The database URL and our API's address come from the indexer's configuration:
 # BT_DATABASE__URL, and INDEXER_URL or api.listen_addr.
-# It needs jq, and cargo when the binary is not built yet.
+# It needs jq, and cargo unless SHADOW_BIN names a binary.
 #
 #   SHADOW_RUNS      Runs to record, default 144, which is 24 hours.
 #   SHADOW_INTERVAL  Seconds from the start of one run to the start of the next, default 600.
 #                    A run that takes longer is followed at once by the next one.
 #   SHADOW_OUT       The file to append to, default runs.jsonl. It must not hold runs already,
 #                    because a record starts again after a fix.
-#   SHADOW_BIN       The binary, default target/release/bt-indexer. Built when it is missing.
+#   SHADOW_BIN       A binary to run as it is. Without it, the script builds the release
+#                    binary of this checkout first, so a record after a fix runs the fix.
 #
 # What `compat diff` writes to stderr goes to the file beside SHADOW_OUT that ends in .log.
 #
@@ -31,7 +32,7 @@ cd "$(dirname "$0")/.."
 runs=${SHADOW_RUNS:-144}
 interval=${SHADOW_INTERVAL:-600}
 out=${SHADOW_OUT:-runs.jsonl}
-bin=${SHADOW_BIN:-target/release/bt-indexer}
+bin=${SHADOW_BIN:-}
 log=${out%.jsonl}.log
 
 if [[ -z ${SQUID_URL:-} ]]; then
@@ -44,9 +45,11 @@ if [[ -s $out ]]; then
 		"file in SHADOW_OUT." >&2
 	exit 2
 fi
-if [[ ! -x $bin ]]; then
+if [[ -z $bin ]]; then
 	SQLX_OFFLINE=true cargo build --release -p bt-indexer
+	bin=target/release/bt-indexer
 fi
+echo "indexer commit $(git rev-parse HEAD)$(git diff --quiet HEAD || echo ', with local changes')"
 
 summary() {
 	[[ -s $out ]] || return 0
