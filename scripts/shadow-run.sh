@@ -56,6 +56,16 @@ summary() {
 }
 trap 'echo; summary; exit 130' INT TERM
 
+is_report_line() {
+	[[ $(wc -l <<<"$1") -eq 1 ]] &&
+		jq -e 'type == "object" and (.differences | type == "number")' <<<"$1" >/dev/null 2>&1
+}
+
+failed_run_line() {
+	jq -cn --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson status "$1" \
+		'{at: $at, error: "compat diff exited \($status) without a report line", differences: 1}'
+}
+
 start=$(date +%s)
 for ((run = 1; run <= runs; run++)); do
 	wait_secs=$((start + (run - 1) * interval - $(date +%s)))
@@ -65,13 +75,8 @@ for ((run = 1; run <= runs; run++)); do
 
 	status=0
 	line=$("$bin" compat diff --json 2>>"$log") || status=$?
-	# One report line has a numeric `differences`. Anything else is recorded as a failed run,
-	# so that it cannot read as a clean one.
-	if ! jq -e 'type == "object" and (.differences | type == "number")' <<<"$line" \
-		>/dev/null 2>&1 || [[ $(wc -l <<<"$line") -ne 1 ]]; then
-		line=$(jq -cn --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson status "$status" \
-			'{at: $at, error: "compat diff exited \($status) without a report line",
-			  differences: 1}')
+	if ! is_report_line "$line"; then
+		line=$(failed_run_line "$status")
 	fi
 	echo "$line" >>"$out"
 
