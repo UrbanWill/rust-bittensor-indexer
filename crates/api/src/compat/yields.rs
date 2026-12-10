@@ -82,9 +82,10 @@ impl Yields {
         )
     }
 
-    /// What the epoch APY of one of the rows this was read for is computed from. The row is not
-    /// on the root subnet. `None` when the `epochs` job has never run.
     fn epoch_window(&self, stake: &Stake) -> Option<EpochWindow> {
+        if stake.netuid == NetUid::ROOT {
+            return None;
+        }
         let epochs = self.epochs.as_ref()?;
         let span = epochs.spans.get(&stake.netuid);
 
@@ -112,7 +113,6 @@ pub async fn stake_epoch_windows(db: &Store, of: StakesOf) -> Result<Vec<EpochWi
 
     Ok(stakes
         .iter()
-        .filter(|stake| stake.netuid != NetUid::ROOT)
         .filter_map(|stake| yields.epoch_window(stake))
         .collect())
 }
