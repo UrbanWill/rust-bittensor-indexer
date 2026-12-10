@@ -167,7 +167,7 @@ Each step that first needs a crate says so with a line that links here. Add the 
 | `utoipa-axum` | `0.3.0` | none | `bt-api` | 51 |
 | `utoipa-swagger-ui` | `10.0.2` | `axum` | `bt-api` | 51 |
 | `criterion` | `0.8.2` | none | dev, in the benchmark commit after step 52 | 52 |
-| `reqwest` | choose at that step | `json`, `rustls-tls` | `bt-indexer` | 53 |
+| `reqwest` | `0.13.5` | `default-features = false`, `json`, `rustls`. 0.13 renamed `rustls-tls` to `rustls`, which brings the `aws-lc-rs` provider and the platform verifier | `bt-indexer` | 53 |
 
 Three more facts about the table:
 

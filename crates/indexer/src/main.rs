@@ -1,5 +1,6 @@
 //! The `bt-indexer` binary.
 
+mod compat_diff;
 mod config;
 mod fixture;
 mod metadata;
@@ -37,6 +38,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Compare our compat routes with the squid's.
+    Compat {
+        #[command(subcommand)]
+        cmd: CompatCmd,
+    },
     /// Inspect the chain.
     Chain {
         #[command(subcommand)]
@@ -113,6 +119,23 @@ enum ChainCmd {
         /// from the block's storage. The counts go to stderr.
         #[arg(long)]
         stake: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum CompatCmd {
+    /// Compare each route with the squid's at a block both sides served, and print every
+    /// difference. Exits with failure on any difference.
+    Diff {
+        /// The squid's base URL. It is a secret, never printed.
+        #[arg(long, env = "SQUID_URL", hide_env_values = true, value_parser = compat_diff::SquidUrl)]
+        squid: url::Url,
+        /// The route. Omit it to compare every route.
+        #[arg(long, value_enum)]
+        route: Option<compat_diff::Route>,
+        /// Print one JSON line instead of text.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -342,7 +365,7 @@ async fn unless_cancelled<T>(
 #[tokio::main]
 async fn main() -> ExitCode {
     match run(Cli::parse().cmd).await {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(err) => {
             eprintln!("Error: {err:?}");
             ExitCode::FAILURE
@@ -350,8 +373,11 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run(cmd: Cmd) -> anyhow::Result<()> {
+async fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
     match cmd {
+        Cmd::Compat {
+            cmd: CompatCmd::Diff { squid, route, json },
+        } => return compat_diff::run(squid, route, json).await,
         Cmd::Chain {
             cmd: ChainCmd::Spec { block },
         } => {
@@ -454,5 +480,5 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
             status::run(db.database.exposed_url(), watch).await?
         }
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
