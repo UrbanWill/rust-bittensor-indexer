@@ -119,8 +119,6 @@ impl Store {
         block: BlockNumber,
     ) -> Result<Vec<(PoolRow, Option<PoolRow>)>, StoreError> {
         let block = block_to_column(BLOCK_NUMBER, block)?;
-        // `at` is `pools_at_tip`'s `tip` moved to `block`. Its `ts` bound is the one of
-        // `recent_pool_totals`, for the same reason.
         let rows = sqlx::query_as!(
             PoolPairRecord,
             r#"WITH tip AS (
@@ -171,13 +169,12 @@ impl Store {
     }
 
     /// Reads `(netuid, tao_reserve, alpha_reserve + alpha_out)` of every subnet at each block
-    /// above the tip's number minus `depth`, newest block first, then by netuid.
+    /// above the tip's number minus `depth`, newest block first, then by netuid. It reads no
+    /// block more than an hour older than the tip, which is 300 blocks at 12 seconds.
     pub async fn recent_pool_totals(&self, depth: u32) -> Result<Vec<PoolTotals>, StoreError> {
         let depth = fit::<i32, _>(BLOCK_NUMBER, depth)?;
         // The `ts` bound keeps the read to the newest chunk or two, and out of the compressed
-        // ones, which hold no index on `ts`. An hour is 300 blocks at 12 seconds, three times
-        // the 100 that `compat diff` asks for. After a longer stall the read returns fewer
-        // blocks, always the newest. The bound is in a lateral subquery for the reason
+        // ones, which hold no index on `ts`. The bound is in a lateral subquery for the reason
         // `pools_at_tip` gives for `c`.
         let rows = sqlx::query!(
             r#"WITH tip AS (
@@ -213,8 +210,6 @@ impl Store {
     }
 }
 
-/// A row of `pools_at_tip` or `pools_at`: a subnet at the block they read, with the columns of
-/// its day-ago row, which are null when it has none.
 struct PoolPairRecord {
     tip_ts: DateTime<Utc>,
     tip_block: i32,
@@ -231,7 +226,6 @@ struct PoolPairRecord {
     old_lifetime_volume: Option<BigDecimal>,
 }
 
-/// The pools of `rows`, all of one block. `None` when there is no row.
 fn pools_from(rows: Vec<PoolPairRecord>) -> Result<Option<PoolsAtTip>, StoreError> {
     let Some(first) = rows.first() else {
         return Ok(None);

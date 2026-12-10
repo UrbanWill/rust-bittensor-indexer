@@ -13,7 +13,6 @@ pub const ROUTE: SnapshotRoute = SnapshotRoute {
     job: VALIDATORS,
     rows: Rows {
         key: &["hotkey"],
-        // The keys of the `validator` schema in `tests/compat/tda-schemas.mjs`.
         keep: &[
             "hotkey",
             "name",

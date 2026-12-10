@@ -13,7 +13,6 @@ pub const ROUTE: SnapshotRoute = SnapshotRoute {
     job: IDENTITIES,
     rows: Rows {
         key: &["netuid"],
-        // The keys of the `subnetIdentities` row schema in `tests/compat/tda-schemas.mjs`.
         keep: &[
             "netuid",
             "name",

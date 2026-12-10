@@ -12,13 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const ROUTE: &str = "pools";
 
-/// How many of our newest blocks may hold the squid's pools.
 const RECENT_BLOCKS: u32 = 100;
 
-/// Rows by netuid, ordered by netuid.
-const ROWS: Rows = Rows {
+pub(super) const ROWS: Rows = Rows {
     key: &["netuid"],
-    // The keys of the `pool` schema in `tests/compat/tda-schemas.mjs`.
     keep: &[
         "netuid",
         "total_tao",
@@ -32,7 +29,6 @@ const ROWS: Rows = Rows {
     sort: "netuid",
 };
 
-/// One subnet's `(netuid, total_tao, total_alpha)`.
 type Totals = (u64, u128, u128);
 
 /// Fetches the squid's `/pools` and reads our recent blocks at once, then compares the squid's
@@ -92,10 +88,6 @@ fn unaligned(diff: Diff) -> RouteReport {
     }
 }
 
-/// The newest block of `candidates` whose set of `(netuid, total_tao, total_alpha)` equals the
-/// squid's body. `None` when no block does, or when a squid row lacks a usable value.
-///
-/// Takes our rows already read, not the store, so that the read runs alongside the squid's fetch.
 fn align_pools(candidates: &[PoolTotals], squid: &[Value]) -> Option<BlockNumber> {
     let theirs = squid
         .iter()
@@ -132,7 +124,6 @@ fn squid_totals(row: &Value) -> Option<Totals> {
     ))
 }
 
-/// Our body of `GET /pools` as it was at `block`. Empty when `block` has no row.
 async fn pools_at(store: &Store, block: BlockNumber) -> Result<Vec<PoolDto>, StoreError> {
     Ok(bt_api::pool_dtos(&store.pools_at(block).await?))
 }
@@ -152,7 +143,6 @@ mod tests {
         }
     }
 
-    /// Blocks 12 and 10 hold the same pools, and 11 holds others.
     fn candidates() -> Vec<PoolTotals> {
         vec![
             totals(12, 1, 100, 200),

@@ -9,14 +9,11 @@ use std::fmt;
 use std::time::Duration;
 use tokio::time::Instant;
 
-/// How often a closed window is checked again, about one block.
-const POLL: Duration = Duration::from_secs(12);
+const POLL_EVERY: Duration = Duration::from_secs(12);
 
-/// Blocks past the snapshot before the window opens, by which the squid has the snapshot too.
-const OPENS: u32 = 20;
+const OPENS_AFTER_BLOCKS: u32 = 20;
 
-/// Blocks past the snapshot after which the window closes, well before the next snapshot.
-const CLOSES: u32 = 80;
+const CLOSES_AFTER_BLOCKS: u32 = 80;
 
 /// A route whose rows come from one snapshot job.
 pub struct SnapshotRoute {
@@ -41,7 +38,8 @@ pub fn snapshot_window(
 ) -> Option<BlockNumber> {
     let past = head.get().checked_sub(checkpoint.get())?;
 
-    (schedule.selects(checkpoint) && (OPENS..=CLOSES).contains(&past)).then_some(checkpoint)
+    (schedule.selects(checkpoint) && (OPENS_AFTER_BLOCKS..=CLOSES_AFTER_BLOCKS).contains(&past))
+        .then_some(checkpoint)
 }
 
 /// A job's checkpoint and the chain head, read together.
@@ -165,8 +163,6 @@ async fn position(store: &Store, job: &str) -> anyhow::Result<Position> {
     Ok(Position { checkpoint, head })
 }
 
-/// Reads the position with `read` every 12 s until the window opens, and the snapshot then, or
-/// until `deadline`, and the skip then. With a deadline already past, reads once.
 async fn wait_for_window<F, R>(
     schedule: Schedule,
     deadline: Instant,
@@ -185,7 +181,7 @@ where
         if left.is_zero() {
             return Ok(Err(Skip::Closed(at)));
         }
-        tokio::time::sleep(left.min(POLL)).await;
+        tokio::time::sleep(left.min(POLL_EVERY)).await;
     }
 }
 
@@ -225,7 +221,6 @@ mod tests {
         }
     }
 
-    /// A head that moves one block every 12 s from `B + start`, under a checkpoint at `B`.
     fn moving_head(start: u32) -> impl FnMut() -> std::future::Ready<anyhow::Result<Position>> {
         let began = Instant::now();
         move || {

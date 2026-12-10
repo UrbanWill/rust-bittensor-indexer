@@ -132,7 +132,6 @@ pub fn split_deviations(diffs: Vec<Diff>, ctx: &DeviationContext) -> (Vec<Diff>,
     (kept, deviations)
 }
 
-/// The deviation that `diff` is, if the decisions record it.
 fn documented(diff: &Diff, ctx: &DeviationContext) -> Option<Deviation> {
     let on_edge = |row: &Key| {
         [&ctx.epochs, &ctx.baskets]

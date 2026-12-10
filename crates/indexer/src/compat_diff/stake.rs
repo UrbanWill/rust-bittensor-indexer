@@ -20,20 +20,14 @@ use rand::rngs::StdRng;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// How many requests are in flight at once, each sent to both sides.
 const IN_FLIGHT: usize = 4;
 
-/// How many of the highest ranked hotkeys are always asked for.
 const TOP_HOTKEYS: usize = 50;
 
-/// How many of the other hotkeys are drawn at random.
 const RANDOM_HOTKEYS: usize = 50;
 
-/// How far the squid's database clock may be from ours.
-const CLOCK_SLACK: TimeDelta = TimeDelta::seconds(60);
+const SQUID_CLOCK_SLACK: TimeDelta = TimeDelta::seconds(60);
 
-/// A stake row is named by its subnet and its hotkey on both routes. Each route's rows hold one
-/// of the two, and the request names the other.
 const KEY: &[&str] = &["netuid", "hotkey"];
 
 /// One of the two stake routes.
@@ -54,16 +48,13 @@ impl StakeRoute {
         }
     }
 
-    /// Rows by subnet and hotkey, ordered by stake with ties in any order.
-    const fn rows(self) -> Rows {
+    pub(super) const fn rows(self) -> Rows {
         Rows {
             key: KEY,
             keep: match self {
-                // The keys of the `subnetValidator` schema in `tests/compat/tda-schemas.mjs`.
                 StakeRoute::SubnetValidators => {
                     &["hotkey", "stake", "thirty_day_apy", "thirty_day_apy_gross"]
                 }
-                // The keys of its `validatorSubnet` schema.
                 StakeRoute::ValidatorSubnets => {
                     &["netuid", "stake", "thirty_day_apy", "thirty_day_apy_gross"]
                 }
@@ -73,8 +64,6 @@ impl StakeRoute {
         }
     }
 
-    /// The requests of the route, in the order they are reported. `Err` is how our `/validators`
-    /// answered when it gave no hotkeys to sample.
     async fn requests(
         self,
         store: &Store,
@@ -113,8 +102,6 @@ impl StakeRoute {
     }
 }
 
-/// The first 50 of `ranked`, then `random` of the others drawn with `seed`, all in the order of
-/// `ranked`. The same seed draws the same hotkeys from the same `ranked`.
 fn sample_hotkeys(ranked: &[Hotkey], random: usize, seed: u64) -> Vec<Hotkey> {
     let (top, others) = ranked.split_at(TOP_HOTKEYS.min(ranked.len()));
     let mut rng = StdRng::seed_from_u64(seed);
@@ -128,13 +115,9 @@ fn sample_hotkeys(ranked: &[Hotkey], random: usize, seed: u64) -> Vec<Hotkey> {
         .collect()
 }
 
-/// One request of a stake route.
 struct Request {
-    /// Whose stakes it lists.
     of: StakesOf,
-    /// The path, without the leading slash.
     path: String,
-    /// The parameter, as the field and the value that the other route's rows name it by.
     param: (&'static str, Value),
 }
 
@@ -156,17 +139,15 @@ impl Request {
         }
     }
 
-    /// `netuid=5`, or `hotkey=5F...`.
     fn key(&self) -> String {
         let (field, value) = &self.param;
 
         row_key(&json!({ *field: value }), &[field])
     }
 
-    /// Fetches both sides at once. Every row is given the request's parameter, so that a row
-    /// has the same key whichever route lists it.
     async fn exchange(&self, sides: &Sides) -> Exchange {
         let (field, value) = &self.param;
+        // With the parameter in it, a row has the same key whichever route lists it.
         let named = |mut rows: Vec<Value>| {
             for row in &mut rows {
                 if let Value::Object(fields) = row {
@@ -188,7 +169,6 @@ impl Request {
     }
 }
 
-/// The clock and every job's checkpoint at one moment.
 struct Moment {
     clock: DateTime<Utc>,
     checkpoints: Vec<Checkpoint>,
@@ -202,7 +182,6 @@ impl Moment {
         })
     }
 
-    /// Where our 30-day window of the rows of `job` starts. `None` when the job has never run.
     fn window_start(&self, job: &str) -> Option<DateTime<Utc>> {
         let checkpoint = self.checkpoints.iter().find(|c| c.worker == job)?;
 
@@ -210,7 +189,6 @@ impl Moment {
     }
 }
 
-/// Every request of a route with both sides' answers, and the moments around the fetches.
 struct Fetched {
     requests: Vec<Request>,
     exchanges: Vec<Exchange>,
@@ -219,7 +197,6 @@ struct Fetched {
 }
 
 impl Fetched {
-    /// Sends the requests of `route` to both sides, 4 at a time. `Err` as `StakeRoute::requests`.
     async fn fetch(
         route: StakeRoute,
         store: &Store,
@@ -246,11 +223,6 @@ impl Fetched {
         }))
     }
 
-    /// Where the 30-day window of the rows of `job` started on each side during the fetches,
-    /// with no row yet. `None` when the job has never run.
-    ///
-    /// Our window starts 30 days before the job's checkpoint, which moves during the fetches.
-    /// The squid's starts 30 days before its database clock.
     fn edge(&self, job: &str) -> Option<WindowEdge> {
         let (before, after) = (
             self.before.window_start(job)?,
@@ -260,14 +232,12 @@ impl Fetched {
 
         Some(WindowEdge {
             ours: before.min(after)..=before.max(after),
-            squid: squid(self.before.clock) - CLOCK_SLACK..=squid(self.after.clock) + CLOCK_SLACK,
+            squid: squid(self.before.clock) - SQUID_CLOCK_SLACK
+                ..=squid(self.after.clock) + SQUID_CLOCK_SLACK,
             ts: BTreeMap::new(),
         })
     }
 
-    /// Reads what the two APY deviations of `route` are decided from: the epochs and the basket
-    /// snapshots at the edge of their windows, and the requests that the squid answered with a
-    /// 500 where our rows hold one its SQL fails on.
     async fn deviation_context(
         &self,
         store: &Store,
@@ -366,7 +336,6 @@ pub(super) async fn diff(
 mod tests {
     use super::*;
 
-    /// `n` hotkeys in rank order, the first of byte 0.
     fn ranked(n: u8) -> Vec<Hotkey> {
         (0..n).map(|byte| Hotkey::new([byte; 32])).collect()
     }

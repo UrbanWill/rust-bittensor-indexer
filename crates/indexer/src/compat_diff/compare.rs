@@ -251,7 +251,6 @@ pub fn compare_order(
     (diffs, tied)
 }
 
-/// Each key's first row, in the order of `rows`.
 fn first_rows<'a>(rows: &'a [Value], key: &[&str]) -> Vec<(String, &'a Value)> {
     let mut seen = HashSet::new();
     rows.iter()

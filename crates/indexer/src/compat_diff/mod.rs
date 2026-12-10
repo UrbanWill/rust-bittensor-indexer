@@ -48,7 +48,6 @@ pub enum Route {
 }
 
 impl Route {
-    /// Every route, `/pools` first so that it runs before any wait for a snapshot window.
     const ALL: [Route; 5] = [
         Route::Pools,
         Route::Validators,
@@ -181,9 +180,6 @@ pub struct Exchange {
     pub theirs: Result<Vec<Value>, Reply>,
 }
 
-/// Every difference between the two sides of `exchanges`, for each request its fields and then
-/// its order, with the documented deviations split out. `known` holds what the caller knows of
-/// the route's deviations. The ties are found here.
 fn compare(
     route: &'static str,
     exchanges: &[Exchange],
@@ -290,7 +286,6 @@ async fn connect_and_diff(
     diff(&store, &sides, routes, run).await
 }
 
-/// The URL that reaches a server listening on `addr` from this host.
 fn local_url(mut addr: SocketAddr) -> anyhow::Result<Url> {
     if addr.ip().is_unspecified() {
         addr.set_ip(match addr {

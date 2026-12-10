@@ -95,7 +95,6 @@ impl Api {
     }
 }
 
-/// `err` and its sources, without the URL that reqwest keeps in it.
 fn failed(err: reqwest::Error) -> Reply {
     let err = err.without_url();
     let mut text = err.to_string();
