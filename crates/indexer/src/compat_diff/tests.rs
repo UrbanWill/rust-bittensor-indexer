@@ -464,8 +464,8 @@ async fn renders_a_run_with_a_deviation_and_a_skip_as_one_json_line() {
         render_json(tip(), SEED, &Ok(reports)),
         concat!(
             r#"{"at":"2025-11-12T16:00:00Z","seed":7,"routes":["#,
-            r#"{"route":"validators","aligned":9491300,"differences":0,"deviations":2,"skipped":null},"#,
-            r#"{"route":"subnet_identities","aligned":null,"differences":0,"deviations":0,"skipped":"no snapshot window, checkpoint at block 9491200, head at block 9491345"}],"#,
+            r#"{"route":"validators","block":9491300,"differences":0,"deviations":2,"skipped":null},"#,
+            r#"{"route":"subnet_identities","block":null,"differences":0,"deviations":0,"skipped":"no snapshot window, checkpoint at block 9491200, head at block 9491345"}],"#,
             r#""differences":0,"diffs":[],"deviations":2,"documented":["#,
             r#"{"kind":"tie_order","route":"validators","key":"hotkey=5C8etthaGJi5SkQeEDSaK32ABBjkhwDeK9ksQCTLEGM3EH14"},"#,
             r#"{"kind":"tie_order","route":"validators","key":"hotkey=5C7LYpP2ZH3tpKbvVvwiVe54AapxErdPBbvkYhe6y9ZBkqWt"}],"#,

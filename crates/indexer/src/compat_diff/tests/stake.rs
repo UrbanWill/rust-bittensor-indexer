@@ -481,11 +481,11 @@ async fn renders_a_clean_run_of_every_route_as_text_and_as_one_json_line() {
         render_json(tip(), SEED, &Ok(reports)),
         concat!(
             r#"{"at":"2025-11-12T16:00:00Z","seed":7,"routes":["#,
-            r#"{"route":"pools","aligned":11,"differences":0,"deviations":0,"skipped":null},"#,
-            r#"{"route":"validators","aligned":9491300,"differences":0,"deviations":0,"skipped":null},"#,
-            r#"{"route":"subnet_identities","aligned":9491300,"differences":0,"deviations":0,"skipped":null},"#,
-            r#"{"route":"subnet_validators","aligned":9491300,"requests":3,"differences":0,"deviations":0,"skipped":null},"#,
-            r#"{"route":"validator_subnets","aligned":9491300,"requests":3,"differences":0,"deviations":0,"skipped":null}],"#,
+            r#"{"route":"pools","block":11,"differences":0,"deviations":0,"skipped":null},"#,
+            r#"{"route":"validators","block":9491300,"differences":0,"deviations":0,"skipped":null},"#,
+            r#"{"route":"subnet_identities","block":9491300,"differences":0,"deviations":0,"skipped":null},"#,
+            r#"{"route":"subnet_validators","block":9491300,"requests":3,"differences":0,"deviations":0,"skipped":null},"#,
+            r#"{"route":"validator_subnets","block":9491300,"requests":3,"differences":0,"deviations":0,"skipped":null}],"#,
             r#""differences":0,"diffs":[],"deviations":0,"documented":[],"skipped":0}"#,
         )
     );

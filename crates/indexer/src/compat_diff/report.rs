@@ -106,7 +106,7 @@ pub fn render_json(
     #[derive(Serialize)]
     struct RouteLine {
         route: &'static str,
-        aligned: Option<BlockNumber>,
+        block: Option<BlockNumber>,
         #[serde(skip_serializing_if = "Option::is_none")]
         requests: Option<usize>,
         differences: usize,
@@ -124,7 +124,7 @@ pub fn render_json(
                 .iter()
                 .map(|r| RouteLine {
                     route: r.route,
-                    aligned: r.block(),
+                    block: r.block(),
                     requests: r.requests(),
                     differences: r.diffs().len(),
                     deviations: r.deviations().len(),
@@ -244,7 +244,7 @@ mod tests {
         assert_eq!(
             render_json(at(), 7, &reports),
             concat!(
-                r#"{"at":"2025-11-12T16:00:00Z","seed":7,"routes":[{"route":"pools","aligned":11,"differences":0,"deviations":0,"skipped":null}],"#,
+                r#"{"at":"2025-11-12T16:00:00Z","seed":7,"routes":[{"route":"pools","block":11,"differences":0,"deviations":0,"skipped":null}],"#,
                 r#""differences":0,"diffs":[],"deviations":0,"documented":[],"skipped":0}"#,
             )
         );
@@ -275,7 +275,7 @@ mod tests {
         assert_eq!(
             render_json(at(), 7, &reports),
             concat!(
-                r#"{"at":"2025-11-12T16:00:00Z","seed":7,"routes":[{"route":"pools","aligned":null,"differences":3,"deviations":0,"skipped":null}],"differences":3,"#,
+                r#"{"at":"2025-11-12T16:00:00Z","seed":7,"routes":[{"route":"pools","block":null,"differences":3,"deviations":0,"skipped":null}],"differences":3,"#,
                 r#""diffs":[{"kind":"status","route":"pools","key":"","ours":"rows","theirs":{"http":500}},"#,
                 r#"{"kind":"unaligned","route":"pools"},"#,
                 r#"{"kind":"order","route":"pools","key":"netuid=1","ours":1,"theirs":2}],"#,
