@@ -487,6 +487,27 @@ async fn a_failed_validators_of_ours_leaves_no_hotkeys_to_sample() {
 }
 
 #[tokio::test]
+async fn an_empty_validators_of_ours_leaves_no_hotkeys_to_sample() {
+    let store = staked(anchor()).await;
+    let sides = Sides {
+        ours: squid(vec![("/validators", StatusCode::OK, "[]".to_owned())]).await,
+        squid: squid(canned(answers())).await,
+    };
+
+    let reports = diff(&store, &sides, &[Route::ValidatorSubnets], now())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        render_text(&reports),
+        "validator_subnets: snapshot 9491300, 0 requests, 1 difference, 0 documented deviations, \
+         seed 7\n  \
+         no hotkeys to sample, our /validators: failed (the array is empty)\n\
+         total: 1 difference, 0 documented deviations\n"
+    );
+}
+
+#[tokio::test]
 async fn renders_a_clean_run_of_every_route_as_text_and_as_one_json_line() {
     let store = staked(anchor()).await;
     let mut routes = canned(answers());

@@ -98,6 +98,9 @@ impl StakeRoute {
                 let Some(ranked) = ranked.iter().map(hotkey).collect::<Option<Vec<_>>>() else {
                     return Ok(Err(Reply::Failed("a row has no hotkey".to_owned())));
                 };
+                if ranked.is_empty() {
+                    return Ok(Err(Reply::Failed("the array is empty".to_owned())));
+                }
 
                 Ok(Ok(sample_hotkeys(&ranked, RANDOM_HOTKEYS, seed)
                     .into_iter()
