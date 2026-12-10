@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 //! The reads of `subnet_price` at a block that is not the tip, against a real database.
 
 mod support;
