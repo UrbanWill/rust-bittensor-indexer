@@ -128,11 +128,20 @@ enum CompatCmd {
     /// difference. Exits with failure on any difference.
     Diff {
         /// The squid's base URL. It is a secret, never printed.
-        #[arg(long, env = "SQUID_URL", hide_env_values = true, value_parser = compat_diff::SquidUrl)]
+        #[arg(long, env = "SQUID_URL", hide_env_values = true, value_parser = compat_diff::SecretUrl("--squid"))]
         squid: url::Url,
+        /// Our API's base URL, never printed either. Omit it to use `api.listen_addr`, through
+        /// the loopback address when it binds every address.
+        #[arg(long, env = "INDEXER_URL", hide_env_values = true, value_parser = compat_diff::SecretUrl("--indexer"))]
+        indexer: Option<url::Url>,
         /// The route. Omit it to compare every route.
         #[arg(long, value_enum)]
         route: Option<compat_diff::Route>,
+        /// How long, from the start, the validator and identity routes wait for both sides to
+        /// serve the same snapshot. A route whose window stays closed is skipped. `0s` never
+        /// waits.
+        #[arg(long, default_value = "9m", value_parser = humantime::parse_duration)]
+        wait: std::time::Duration,
         /// Print one JSON line instead of text.
         #[arg(long)]
         json: bool,
@@ -376,8 +385,15 @@ async fn main() -> ExitCode {
 async fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
     match cmd {
         Cmd::Compat {
-            cmd: CompatCmd::Diff { squid, route, json },
-        } => return compat_diff::run(squid, route, json).await,
+            cmd:
+                CompatCmd::Diff {
+                    squid,
+                    indexer,
+                    route,
+                    wait,
+                    json,
+                },
+        } => return compat_diff::run(squid, indexer, route, wait, json).await,
         Cmd::Chain {
             cmd: ChainCmd::Spec { block },
         } => {

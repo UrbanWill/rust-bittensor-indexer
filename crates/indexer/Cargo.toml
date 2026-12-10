@@ -30,6 +30,7 @@ url.workspace = true
 figment = { workspace = true, features = ["test"] }
 sqlx.workspace = true
 testcontainers-modules.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

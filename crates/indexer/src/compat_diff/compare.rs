@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 /// How one side answered a request.
@@ -65,6 +65,17 @@ pub enum Diff {
         /// The route.
         route: &'static str,
     },
+    /// Both sides have the row at different positions among the rows both sides have.
+    Order {
+        /// The route.
+        route: &'static str,
+        /// The row's key, as `netuid=5`.
+        key: String,
+        /// Our position, from 1.
+        ours: usize,
+        /// The squid's position, from 1.
+        theirs: usize,
+    },
 }
 
 impl fmt::Display for Diff {
@@ -88,6 +99,9 @@ impl fmt::Display for Diff {
             Diff::Unaligned { .. } => {
                 write!(f, "no block of our last 100 holds the squid's pools")
             }
+            Diff::Order {
+                key, ours, theirs, ..
+            } => write!(f, "{key} order: ours at {ours}, theirs at {theirs}"),
         }
     }
 }
@@ -162,6 +176,78 @@ pub fn compare_rows(
     }
 
     diffs
+}
+
+/// The rows both sides hold whose positions differ, and of those the keys that only traded places
+/// with a row of equal `sort` value.
+///
+/// Positions count only the rows both sides hold, so that one missing row does not move every
+/// row after it. Where our row at a position is not the squid's, our row is out of order. It is
+/// tied when, on both sides, its `sort` value equals that of the row the squid has there. A
+/// repeated key counts at its first row, as in `compare_rows`.
+pub fn compare_order(
+    route: &'static str,
+    ours: &[Value],
+    theirs: &[Value],
+    key: &[&str],
+    sort: &str,
+) -> (Vec<Diff>, BTreeSet<String>) {
+    let ours = first_rows(ours, key);
+    let theirs = first_rows(theirs, key);
+    let our_rows: HashMap<&str, &Value> = ours.iter().map(|(k, row)| (k.as_str(), *row)).collect();
+    let their_rows: HashMap<&str, &Value> =
+        theirs.iter().map(|(k, row)| (k.as_str(), *row)).collect();
+    let shared = |rows: &[(String, &Value)], other: &HashMap<&str, &Value>| -> Vec<String> {
+        rows.iter()
+            .map(|(k, _)| k)
+            .filter(|k| other.contains_key(k.as_str()))
+            .cloned()
+            .collect()
+    };
+    let our_order = shared(&ours, &their_rows);
+    let their_order = shared(&theirs, &our_rows);
+    let their_position: HashMap<&str, usize> = their_order
+        .iter()
+        .enumerate()
+        .map(|(i, k)| (k.as_str(), i))
+        .collect();
+    let sort_of = |rows: &HashMap<&str, &Value>, k: &str| {
+        rows.get(k)
+            .and_then(|row| row.get(sort))
+            .unwrap_or(&Value::Null)
+            .clone()
+    };
+
+    let mut diffs = Vec::new();
+    let mut tied = BTreeSet::new();
+    for (i, (k, at_theirs)) in our_order.iter().zip(&their_order).enumerate() {
+        if k == at_theirs {
+            continue;
+        }
+        let theirs = their_position.get(k.as_str()).copied().unwrap_or(i);
+        diffs.push(Diff::Order {
+            route,
+            key: k.clone(),
+            ours: i + 1,
+            theirs: theirs + 1,
+        });
+        if sort_of(&our_rows, k) == sort_of(&our_rows, at_theirs)
+            && sort_of(&their_rows, k) == sort_of(&their_rows, at_theirs)
+        {
+            tied.insert(k.clone());
+        }
+    }
+
+    (diffs, tied)
+}
+
+/// Each key's first row, in the order of `rows`.
+fn first_rows<'a>(rows: &'a [Value], key: &[&str]) -> Vec<(String, &'a Value)> {
+    let mut seen = HashSet::new();
+    rows.iter()
+        .map(|row| (row_key(row, key), row))
+        .filter(|(k, _)| seen.insert(k.clone()))
+        .collect()
 }
 
 /// Whether our APY `ours` matches the squid's `theirs`: `|a - b| <= 1e-4 × (1 + |b|)`. Never
@@ -338,6 +424,97 @@ mod tests {
                 key: "netuid=1 hotkey=5F".to_owned()
             }]
         );
+    }
+
+    fn order(ours: Value, theirs: Value) -> (Vec<Diff>, BTreeSet<String>) {
+        let (Value::Array(ours), Value::Array(theirs)) = (ours, theirs) else {
+            panic!("arrays only");
+        };
+        compare_order(ROUTE, &ours, &theirs, &["hotkey"], "stake")
+    }
+
+    fn moved(key: &str, ours: usize, theirs: usize) -> Diff {
+        Diff::Order {
+            route: ROUTE,
+            key: key.to_owned(),
+            ours,
+            theirs,
+        }
+    }
+
+    #[test]
+    fn compare_order_finds_nothing_in_the_same_order() {
+        let rows = json!([{ "hotkey": "a", "stake": "9" }, { "hotkey": "b", "stake": "9" }]);
+
+        assert_eq!(order(rows.clone(), rows), (vec![], BTreeSet::new()));
+    }
+
+    #[test]
+    fn compare_order_swap_inside_a_tie_is_tied() {
+        let ours = json!([
+            { "hotkey": "a", "stake": "9" },
+            { "hotkey": "b", "stake": "5" },
+            { "hotkey": "c", "stake": "5" },
+        ]);
+        let theirs = json!([
+            { "hotkey": "a", "stake": "9" },
+            { "hotkey": "c", "stake": "5" },
+            { "hotkey": "b", "stake": "5" },
+        ]);
+
+        assert_eq!(
+            order(ours, theirs),
+            (
+                vec![moved("hotkey=b", 2, 3), moved("hotkey=c", 3, 2)],
+                BTreeSet::from(["hotkey=b".to_owned(), "hotkey=c".to_owned()]),
+            )
+        );
+    }
+
+    #[test]
+    fn compare_order_swap_of_different_values_is_not_tied() {
+        let ours = json!([{ "hotkey": "a", "stake": "9" }, { "hotkey": "b", "stake": "5" }]);
+        let theirs = json!([{ "hotkey": "b", "stake": "5" }, { "hotkey": "a", "stake": "9" }]);
+
+        assert_eq!(
+            order(ours, theirs),
+            (
+                vec![moved("hotkey=a", 1, 2), moved("hotkey=b", 2, 1)],
+                BTreeSet::new(),
+            )
+        );
+    }
+
+    #[test]
+    fn compare_order_tie_on_one_side_only_is_not_tied() {
+        let ours = json!([{ "hotkey": "a", "stake": "5" }, { "hotkey": "b", "stake": "5" }]);
+        let theirs = json!([{ "hotkey": "b", "stake": "6" }, { "hotkey": "a", "stake": "5" }]);
+
+        assert_eq!(
+            order(ours, theirs),
+            (
+                vec![moved("hotkey=a", 1, 2), moved("hotkey=b", 2, 1)],
+                BTreeSet::new(),
+            )
+        );
+    }
+
+    #[test]
+    fn compare_order_a_row_on_one_side_moves_no_other_row() {
+        let ours = json!([
+            { "hotkey": "a", "stake": "9" },
+            { "hotkey": "x", "stake": "8" },
+            { "hotkey": "b", "stake": "7" },
+            { "hotkey": "c", "stake": "6" },
+        ]);
+        let theirs = json!([
+            { "hotkey": "y", "stake": "10" },
+            { "hotkey": "a", "stake": "9" },
+            { "hotkey": "b", "stake": "7" },
+            { "hotkey": "c", "stake": "6" },
+        ]);
+
+        assert_eq!(order(ours, theirs), (vec![], BTreeSet::new()));
     }
 
     #[test]

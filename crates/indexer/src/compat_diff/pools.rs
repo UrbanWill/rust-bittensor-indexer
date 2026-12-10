@@ -1,7 +1,8 @@
 //! `/pools`, compared at the newest of our recent blocks that holds the squid's pools.
 
-use super::compare::{Diff, Reply, compare_rows};
-use super::{RouteReport, Squid};
+use super::client::{Api, Body};
+use super::compare::{Diff, Reply};
+use super::{At, Outcome, RouteReport, Rows, compare};
 use bt_api::PoolDto;
 use bt_domain::BlockNumber;
 use bt_store::{PoolTotals, Store, StoreError};
@@ -13,45 +14,46 @@ const ROUTE: &str = "pools";
 /// How many of our newest blocks may hold the squid's pools.
 const RECENT_BLOCKS: u32 = 100;
 
-/// The keys of the `pool` schema in `tests/compat/tda-schemas.mjs`.
-const KEEP: &[&str] = &[
-    "netuid",
-    "total_tao",
-    "total_alpha",
-    "price",
-    "price_change_1_day",
-    "market_cap",
-    "tao_volume_24_hr",
-];
+/// Rows by netuid, ordered by netuid.
+const ROWS: Rows = Rows {
+    key: &["netuid"],
+    // The keys of the `pool` schema in `tests/compat/tda-schemas.mjs`.
+    keep: &[
+        "netuid",
+        "total_tao",
+        "total_alpha",
+        "price",
+        "price_change_1_day",
+        "market_cap",
+        "tao_volume_24_hr",
+    ],
+    sort: "netuid",
+};
 
 /// One subnet's `(netuid, total_tao, total_alpha)`.
 type Totals = (u64, u128, u128);
 
 /// Fetches the squid's `/pools` and reads our recent blocks at once, then compares the squid's
 /// body with ours at the newest block that holds the same pools.
-pub(super) async fn diff(store: &Store, squid: &Squid) -> anyhow::Result<RouteReport> {
-    let (theirs, candidates) =
-        tokio::join!(squid.rows("pools"), store.recent_pool_totals(RECENT_BLOCKS));
+pub(super) async fn diff(store: &Store, squid: &Api) -> anyhow::Result<RouteReport> {
+    let (theirs, candidates) = tokio::join!(
+        squid.rows(ROUTE, Body::Array),
+        store.recent_pool_totals(RECENT_BLOCKS)
+    );
     let candidates = candidates?;
     let theirs = match theirs {
         Ok(rows) => rows,
         Err(reply) => {
-            return Ok(RouteReport::unaligned(
-                ROUTE,
-                Diff::Status {
-                    route: ROUTE,
-                    key: String::new(),
-                    ours: Reply::Rows,
-                    theirs: reply,
-                },
-            ));
+            return Ok(unaligned(Diff::Status {
+                route: ROUTE,
+                key: String::new(),
+                ours: Reply::Rows,
+                theirs: reply,
+            }));
         }
     };
     let Some(block) = align_pools(&candidates, &theirs) else {
-        return Ok(RouteReport::unaligned(
-            ROUTE,
-            Diff::Unaligned { route: ROUTE },
-        ));
+        return Ok(unaligned(Diff::Unaligned { route: ROUTE }));
     };
 
     let ours = pools_at(store, block)
@@ -60,11 +62,27 @@ pub(super) async fn diff(store: &Store, squid: &Squid) -> anyhow::Result<RouteRe
         .map(serde_json::to_value)
         .collect::<Result<Vec<_>, _>>()?;
 
+    let (diffs, deviations) = compare(ROUTE, &ours, &theirs, &ROWS);
+
     Ok(RouteReport {
         route: ROUTE,
-        aligned: Some(block),
-        diffs: compare_rows(ROUTE, &ours, &theirs, &["netuid"], KEEP, &[]),
+        outcome: Outcome::Compared {
+            at: At::Aligned(block),
+            diffs,
+            deviations,
+        },
     })
+}
+
+fn unaligned(diff: Diff) -> RouteReport {
+    RouteReport {
+        route: ROUTE,
+        outcome: Outcome::Compared {
+            at: At::Unaligned,
+            diffs: vec![diff],
+            deviations: Vec::new(),
+        },
+    }
 }
 
 /// The newest block of `candidates` whose set of `(netuid, total_tao, total_alpha)` equals the
