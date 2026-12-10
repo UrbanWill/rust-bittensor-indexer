@@ -343,6 +343,24 @@ async fn a_body_that_is_not_an_array_is_a_status_difference() {
 }
 
 #[tokio::test]
+async fn a_body_that_is_not_json_is_a_status_difference() {
+    let store = seeded().await;
+    let squid = squid(vec![("/pools", StatusCode::OK, "<html>".to_owned())]).await;
+
+    let report = diff_pools(&store, &squid).await;
+
+    assert_eq!(
+        report.diffs(),
+        [Diff::Status {
+            route: "pools",
+            key: String::new(),
+            ours: Reply::Rows,
+            theirs: Reply::Failed("the body is not JSON".to_owned()),
+        }]
+    );
+}
+
+#[tokio::test]
 async fn snapshot_routes_are_clean_inside_the_window() {
     let store = seeded().await;
     at(&store, SNAPSHOT, SNAPSHOT, SNAPSHOT + 45).await;
@@ -560,15 +578,33 @@ async fn no_output_names_the_squid_url_on_any_request_path() {
     let reports = diff(&store, &sides, Route::value_variants(), now()).await;
 
     let (statuses, unsampled) = replies(reports.as_deref().unwrap());
-    assert_eq!(statuses.len(), 9, "{statuses:?}");
-    for reply in &statuses {
-        assert!(
-            matches!(reply, (Reply::Rows, Reply::Failed(_))),
-            "{reply:?}"
-        );
-    }
+    let refused = Reply::Failed("could not connect, connection refused".to_owned());
+    assert_eq!(statuses, [(&Reply::Rows, &refused); 9]);
     assert!(!unsampled);
     assert_names_no_address(reports, &[theirs.port()]);
+}
+
+/// The stand-in speaks plain HTTP, so the TLS handshake fails inside rustls, whose errors are
+/// free text.
+#[tokio::test]
+async fn a_tls_failure_is_told_apart_from_a_closed_port_and_names_no_host() {
+    let store = seeded().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, Router::new()).await.unwrap() });
+    let squid = Api::new(Url::parse(&format!("https://localhost:{port}/")).unwrap()).unwrap();
+
+    let report = diff_pools(&store, &squid).await;
+
+    assert_eq!(
+        report.diffs(),
+        [Diff::Status {
+            route: "pools",
+            key: String::new(),
+            ours: Reply::Rows,
+            theirs: Reply::Failed("could not connect, other error".to_owned()),
+        }]
+    );
 }
 
 #[test]

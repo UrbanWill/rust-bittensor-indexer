@@ -95,15 +95,28 @@ impl Api {
     }
 }
 
+/// How a request failed, as a fixed text for each kind of failure. No text of the error or of
+/// its sources is printed, because a TLS error names the host it expected.
 fn failed(err: reqwest::Error) -> Reply {
-    let err = err.without_url();
-    let mut text = err.to_string();
-    let mut source = err.source();
-    while let Some(cause) = source {
-        text.push_str(": ");
-        text.push_str(&cause.to_string());
-        source = cause.source();
-    }
+    let text = if err.is_timeout() {
+        "timed out".to_owned()
+    } else if err.is_connect() {
+        let io_kind = std::iter::successors(err.source(), |&cause| cause.source())
+            .find_map(|cause| cause.downcast_ref::<std::io::Error>())
+            .map(std::io::Error::kind);
+        match io_kind {
+            Some(kind) => format!("could not connect, {kind}"),
+            None => "could not connect".to_owned(),
+        }
+    } else if err.is_decode() {
+        "the body is not JSON".to_owned()
+    } else if err.is_body() {
+        "the body could not be read".to_owned()
+    } else if err.is_request() {
+        "the request could not be sent".to_owned()
+    } else {
+        "the request failed".to_owned()
+    };
 
     Reply::Failed(text)
 }
