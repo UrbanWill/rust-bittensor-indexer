@@ -465,7 +465,9 @@ async fn renders_a_clean_run_of_every_route_as_text_and_as_one_json_line() {
         squid: squid(routes).await,
     };
 
-    let reports = diff(&store, &sides, &Route::ALL, now()).await.unwrap();
+    let reports = diff(&store, &sides, Route::value_variants(), now())
+        .await
+        .unwrap();
 
     assert_eq!(
         render_text(&reports),

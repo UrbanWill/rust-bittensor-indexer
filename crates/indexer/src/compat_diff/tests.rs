@@ -522,7 +522,7 @@ async fn no_output_names_either_url() {
         squid: api(theirs),
     };
 
-    let reports = diff(&store, &sides, &Route::ALL, now()).await;
+    let reports = diff(&store, &sides, Route::value_variants(), now()).await;
 
     let (statuses, unsampled) = replies(reports.as_deref().unwrap());
     // `/pools`, the two snapshot routes, and the subnets 0, 1, and 2.
@@ -556,7 +556,7 @@ async fn no_output_names_the_squid_url_on_any_request_path() {
         squid: api(theirs),
     };
 
-    let reports = diff(&store, &sides, &Route::ALL, now()).await;
+    let reports = diff(&store, &sides, Route::value_variants(), now()).await;
 
     let (statuses, unsampled) = replies(reports.as_deref().unwrap());
     assert_eq!(statuses.len(), 9, "{statuses:?}");
@@ -628,4 +628,28 @@ fn every_route_compares_exactly_the_keys_tao_data_api_keeps() {
     ]);
 
     assert_eq!(compared, tda_schema_keys());
+}
+
+#[test]
+fn a_route_is_named_in_a_report_as_its_value_for_the_route_flag() {
+    let flag_values: Vec<String> = Route::value_variants()
+        .iter()
+        .map(|route| route.to_possible_value().unwrap().get_name().to_owned())
+        .collect();
+    let names: Vec<&str> = Route::value_variants()
+        .iter()
+        .map(|route| route.name())
+        .collect();
+
+    assert_eq!(flag_values, names);
+    assert_eq!(
+        names,
+        [
+            "pools",
+            "validators",
+            "subnet_identities",
+            "subnet_validators",
+            "validator_subnets"
+        ]
+    );
 }

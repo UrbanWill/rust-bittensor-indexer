@@ -19,6 +19,7 @@ use crate::config;
 use bt_domain::BlockNumber;
 use bt_store::{PoolSettings, Store};
 use chrono::Utc;
+use clap::ValueEnum;
 use client::Api;
 use compare::{Diff, Reply, compare_order, compare_rows};
 use deviation::{Deviation, DeviationContext, split_deviations};
@@ -34,6 +35,7 @@ use url::Url;
 
 /// A route `compat diff` compares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+#[value(rename_all = "snake_case")]
 pub enum Route {
     /// `GET /pools`.
     Pools,
@@ -48,13 +50,16 @@ pub enum Route {
 }
 
 impl Route {
-    const ALL: [Route; 5] = [
-        Route::Pools,
-        Route::Validators,
-        Route::SubnetIdentities,
-        Route::SubnetValidators,
-        Route::ValidatorSubnets,
-    ];
+    /// The route's name in a report, which is also its value for `--route`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Route::Pools => "pools",
+            Route::Validators => "validators",
+            Route::SubnetIdentities => "subnet_identities",
+            Route::SubnetValidators => "subnet_validators",
+            Route::ValidatorSubnets => "validator_subnets",
+        }
+    }
 }
 
 /// The block one route was compared at.
@@ -234,7 +239,7 @@ pub async fn run(
         deadline: Instant::now() + wait,
         seed: seed.unwrap_or(at.timestamp_millis().unsigned_abs()),
     };
-    let routes = route.map_or(Route::ALL.to_vec(), |route| vec![route]);
+    let routes = route.map_or(Route::value_variants().to_vec(), |route| vec![route]);
     let reports = connect_and_diff(squid, indexer, &routes, run).await;
 
     let differences = if json {

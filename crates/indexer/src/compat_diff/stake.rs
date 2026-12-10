@@ -6,7 +6,7 @@ use super::client::{Api, Body};
 use super::compare::{Diff, Reply, row_key};
 use super::deviation::{APY_FIELDS, DeviationContext, Key, WindowEdge};
 use super::snapshot::in_window;
-use super::{At, Exchange, Outcome, RouteReport, Rows, Run, Sides, compare, validators};
+use super::{At, Exchange, Outcome, Route, RouteReport, Rows, Run, Sides, compare, validators};
 use bt_api::StakesOf;
 use bt_domain::{
     BASKETS, Checkpoint, EPOCHS, Hotkey, NetUid, Timestamp, VALIDATORS, squid_sql_fails,
@@ -43,8 +43,8 @@ pub enum StakeRoute {
 impl StakeRoute {
     const fn name(self) -> &'static str {
         match self {
-            StakeRoute::SubnetValidators => "subnet_validators",
-            StakeRoute::ValidatorSubnets => "validator_subnets",
+            StakeRoute::SubnetValidators => Route::SubnetValidators.name(),
+            StakeRoute::ValidatorSubnets => Route::ValidatorSubnets.name(),
         }
     }
 

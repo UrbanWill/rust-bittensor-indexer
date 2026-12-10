@@ -3,14 +3,14 @@
 use super::client::{Api, Body};
 use super::compare::{Diff, Reply};
 use super::deviation::DeviationContext;
-use super::{At, Exchange, Outcome, RouteReport, Rows, compare};
+use super::{At, Exchange, Outcome, Route, RouteReport, Rows, compare};
 use bt_api::PoolDto;
 use bt_domain::BlockNumber;
 use bt_store::{PoolTotals, Store, StoreError};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-const ROUTE: &str = "pools";
+const ROUTE: &str = Route::Pools.name();
 
 const RECENT_BLOCKS: u32 = 100;
 
@@ -35,7 +35,7 @@ type Totals = (u64, u128, u128);
 /// body with ours at the newest block that holds the same pools.
 pub(super) async fn diff(store: &Store, squid: &Api) -> anyhow::Result<RouteReport> {
     let (theirs, candidates) = tokio::join!(
-        squid.rows(ROUTE, Body::Array),
+        squid.rows("pools", Body::Array),
         store.recent_pool_totals(RECENT_BLOCKS)
     );
     let candidates = candidates?;
