@@ -643,6 +643,8 @@ A test keeps `openapi.json` equal to the generated document. No test compares a 
 
 ### E11. The only benchmark measures the cheapest route
 
+**Status.** Done. `crates/api/benches/routes.rs` sends the stakes of the largest subnet (1,000 rows and 100), the root stakes, the stakes of the validator of rank 1, 1,000 validators, and every subnet through the router with the cache off. It seeds the database `bt_bench` from `scripts/load-seed.sql`, which is rewritten for the current schema with `subnet`, `subnet_epoch`, and the start time of each history, and whose largest subnet holds 598,000 `epoch_dividend` rows in 30 days and 1,000 stakes, among 3,500 ranked validators. It runs with `cargo bench --profile perf`, which builds 1.2 GB into `target/perf`, apart from `target/release`. The first runs found three slow statements, which are not fixed here: the stake statement under a generic plan reads the newest price once per row (114 ms for 1,000 rows, against 4.5 ms with its values in place), the root APR window takes 68 ms for 100 hotkeys, and the subnets page walks the primary key of each chunk for the tip rows (19 ms). The README gives the numbers, and [D60](decisions.md#d60-benchmark-the-data-routes-in-process-on-generated-rows-in-a-profile-of-their-own) records the design.
+
 **P3, testing, read.** `crates/api/benches/pools.rs` builds the `/pools` body with no database. `/pools` is the one route that already meets the latency target. The routes that miss it have no regression guard.
 
 **Fix.** Add a seeded benchmark of each stake route at production-shaped sizes.

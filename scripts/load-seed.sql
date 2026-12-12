@@ -1,25 +1,28 @@
--- Fills an empty, migrated database with generated rows for `scripts/load.sh`.
+-- Fills an empty, migrated database with generated rows shaped like the chain's, for the
+-- benchmark `crates/api/benches/routes.rs` and for `scripts/load.sh`.
 --
--- The row counts are the ones the first backfill measured (README, "Sizes"), and every job's
--- checkpoint is live at the tip, so /readyz answers 200. The rows are shaped like the chain's:
+-- Every job's checkpoint is live at the tip, with the start time of its history, so /readyz
+-- answers 200 and every yield has its 30-day span. The rows:
 --
---   subnet_price     134 subnets, one row per subnet per block over 24,076 blocks (3.3 days).
---   epoch_dividend   128 subnets, an epoch every 361 blocks at (block + netuid + 1) % 361 = 0,
---                    645 epochs each (32 days), 51 to 119 paid hotkeys per epoch.
---   basket_snapshot  193 hotkeys, one row each every 500 blocks, 461 snapshots.
---   validator        32 hotkeys with stake on root and on all 128 subnets, 161 with stake on
---                    root and on 16 subnets, and 3,568 with stake on 1 or 2 subnets.
+--   subnet           128 subnets, registered long before the history starts.
+--   subnet_price     128 subnets, one row per subnet per block over 26.5 hours.
+--   subnet_epoch     one row per epoch: each subnet runs one every 361 blocks, at
+--                    (block + netuid + 1) % 361 = 0, over the 31 days of the `epochs` history.
+--   epoch_dividend   subnet 1, the largest, pays 1,000 hotkeys at each epoch, which is 598,000
+--                    rows in the 30 days a yield covers. Every other subnet pays 8 hotkeys.
+--   basket_snapshot  193 hotkeys, one row each every 500 blocks over 31 days.
+--   validator        3,500 hotkeys with a rank. 32 have stake on root and on all 128 subnets,
+--                    161 on root and on 16 subnets, and the rest on 1 or 2 subnets. Subnet 1
+--                    holds 1,000 stakes.
 --
--- Rows go in by block, as the jobs write them, so one subnet's rows are spread over the heap.
--- Every time ends at the moment this file runs, so no retention policy drops a row. A value is
--- a hash of its key. The same file gives the same rows, apart from the times.
+-- Rows go in by block, as the jobs write them. Every time ends at the moment this file runs,
+-- so no retention policy drops a row. A value is a hash of its key, so the same file gives the
+-- same rows, apart from the times.
 --
--- Run it with psql. `scripts/load.sh seed` does.
-
-\set ON_ERROR_STOP on
-\set tip 9687345
-\set basket_tip 9687000
-\set snapshot_tip 9687300
+-- It is plain SQL in one transaction. Run `VACUUM ANALYZE` after it, as autovacuum would over
+-- the hours the jobs take to write these rows. The sums behind the epoch APYs in `stake_yield`
+-- are not written here: `bt_store::refresh_stake_yields` computes them, as each commit of the
+-- `epochs` job does, and the benchmark calls it.
 
 BEGIN;
 
@@ -33,7 +36,13 @@ $$;
 
 SET LOCAL work_mem = '256MB';
 
-SELECT date_trunc('second', now()) AS tip_ts \gset
+-- The tip block is a multiple of 500, so every job has committed the newest block its schedule
+-- selects. The histories of `epochs` and `baskets` start 31 days before it.
+CREATE TEMP TABLE k ON COMMIT DROP AS
+SELECT 9700000 AS tip, date_trunc('second', now()) AS tip_ts, 9700000 - 223200 AS history_start;
+
+CREATE FUNCTION pg_temp.ts(integer) RETURNS timestamptz
+LANGUAGE sql STABLE AS $$ SELECT tip_ts - (tip - $1) * INTERVAL '12 seconds' FROM k $$;
 
 CREATE FUNCTION pg_temp.h(bigint) RETURNS bigint
 LANGUAGE sql IMMUTABLE AS 'SELECT hashint8extended($1, 0) & 9223372036854775807';
@@ -42,16 +51,11 @@ CREATE TEMP TABLE hk ON COMMIT DROP AS
 SELECT i,
     sha256(convert_to('hotkey-' || i, 'UTF8')) AS hotkey,
     CASE WHEN i <= 32 THEN 'big' WHEN i <= 193 THEN 'mid' ELSE 'tail' END AS class
-FROM generate_series(1, 3761) AS i;
+FROM generate_series(1, 3500) AS i;
 
--- A tail hotkey's subnet. Low netuids get more of them, so subnet 1 holds 211 stakes and the
--- smallest subnet 56.
-CREATE TEMP TABLE tail ON COMMIT DROP AS
-SELECT i, 1 + ((134 * u * floor(sqrt(u * 3571.0))::bigint) / (3571::bigint * 3571))::int AS home
-FROM (SELECT i, ((i - 193) * 7919) % 3571 AS u FROM hk WHERE i > 193) AS t;
-
+-- Each hotkey's subnets. Subnet 1 holds the first 1,000 hotkeys.
 CREATE TEMP TABLE member ON COMMIT DROP AS
-SELECT m.i, m.netuid, hk.hotkey, hk.class,
+SELECT DISTINCT ON (m.i, m.netuid) m.i, m.netuid, hk.hotkey, hk.class,
     CASE hk.class
         WHEN 'big' THEN 100000000000000 + pg_temp.h(m.i * 1000 + m.netuid) % 800000000000000
         WHEN 'mid' THEN 1000000000000 + pg_temp.h(m.i * 1000 + m.netuid) % 49000000000000
@@ -62,20 +66,24 @@ FROM (
     UNION ALL
     SELECT i, n FROM hk, generate_series(1, 128) AS n WHERE i <= 32
     UNION ALL
-    SELECT i, 1 + (i * 7 + j * 17) % 134 FROM hk, generate_series(0, 15) AS j
+    SELECT i, 2 + (i * 7 + j * 17) % 127 FROM hk, generate_series(0, 15) AS j
     WHERE i BETWEEN 33 AND 193
     UNION ALL
-    SELECT i, home FROM tail
+    SELECT i, 2 + (i * 7919) % 127 FROM hk WHERE i > 193
     UNION ALL
-    SELECT i, 1 + (home + i % 133) % 134 FROM tail WHERE i - 193 <= 3016
+    SELECT i, 1 FROM hk WHERE i <= 1000
 ) AS m
-JOIN hk USING (i);
+JOIN hk USING (i)
+ORDER BY m.i, m.netuid;
 
--- The hotkeys an epoch pays: every big one, and 45% of the others.
+-- The hotkeys an epoch pays: every member of subnet 1, and the 8 largest validators elsewhere.
 CREATE TEMP TABLE paid ON COMMIT DROP AS
 SELECT i, netuid, hotkey, alpha_stake FROM member
-WHERE netuid BETWEEN 1 AND 128
-    AND (class = 'big' OR pg_temp.h(i * 1000 + netuid) % 1000 < 451);
+WHERE netuid = 1 OR (netuid > 1 AND i <= 8);
+
+INSERT INTO subnet (netuid, registered_block, seen_block, seen_ts)
+SELECT n, 4000000 + n * 1000, history_start, pg_temp.ts(history_start)
+FROM k, generate_series(1, 128) AS n;
 
 INSERT INTO validator (hotkey, owner_coldkey, name, take, global_weighted_stake,
     global_nominators, active_subnets, snapshot_block)
@@ -95,9 +103,9 @@ SELECT hk.hotkey,
         WHEN 'mid' THEN 50 + pg_temp.h(hk.i + 13) % 1950
         ELSE 1 + pg_temp.h(hk.i + 13) % 50
     END,
-    (SELECT count(*) FROM paid WHERE paid.i = hk.i) + (hk.i <= 193)::int,
-    :snapshot_tip
-FROM hk;
+    (SELECT count(*) FROM paid WHERE paid.i = hk.i),
+    k.tip
+FROM hk, k;
 
 -- The rank of each validator with stake, as the `validators` job stores it.
 UPDATE validator v SET rank = r.rank
@@ -108,7 +116,7 @@ FROM (
 WHERE v.hotkey = r.hotkey;
 
 INSERT INTO validator_subnet (hotkey, netuid, alpha_stake, snapshot_block)
-SELECT hotkey, netuid, alpha_stake, :snapshot_tip FROM member;
+SELECT hotkey, netuid, alpha_stake, k.tip FROM member, k;
 
 INSERT INTO subnet_identity (netuid, name, description, url, github_repo, discord, contact,
     logo_url, additional, updated_block)
@@ -120,23 +128,24 @@ SELECT n,
     CASE WHEN n % 5 <> 0 THEN 'subnet' || n END,
     'team@subnet' || n || '.example.com',
     'https://static.example.com/logos/' || md5(n::text) || '.png',
-    CASE WHEN n % 3 = 0 THEN '' END,
-    :tip - pg_temp.h(n + 17) % 2000000
-FROM generate_series(0, 130) AS n;
+    NULL,
+    k.tip - pg_temp.h(n + 17) % 2000000
+FROM k, generate_series(0, 128) AS n;
 
--- One row per subnet per block. The 32 rows of one older block make the count the measured one.
+-- One row per subnet per block over 26.5 hours, so each subnet has a row 24 to 26 hours old.
 INSERT INTO subnet_price (ts, block_number, netuid, price, tao_reserve, alpha_reserve,
     alpha_out, lifetime_volume)
-SELECT :'tip_ts'::timestamptz - (:tip - b) * INTERVAL '12 seconds', b, n, price, tao_reserve,
+SELECT pg_temp.ts(b), b, n, price, tao_reserve,
     tao_reserve / (price / 1000) * 1000000,
     1000000000000000 + pg_temp.h(n + 2000) % 1000000000000000 + age * 1000000000,
     (5000000000000000 + pg_temp.h(n + 3000) % 5000000000000000)::numeric * (1 + n % 7)
         + age::numeric * step + pg_temp.h(b::bigint * 200 + n) % step
-FROM generate_series(:tip - 24076, :tip) AS b
-CROSS JOIN generate_series(1, 134) AS n
+FROM k
+CROSS JOIN generate_series(k.tip - 7950, k.tip) AS b
+CROSS JOIN generate_series(1, 128) AS n
 CROSS JOIN LATERAL (
     SELECT 2000000 + pg_temp.h(n) % 400000000 AS base,
-        (b - (:tip - 24076))::bigint AS age,
+        (b - (k.tip - 7950))::bigint AS age,
         100000000 + pg_temp.h(n + 4000) % 10000000000 AS step
 ) AS subnet
 CROSS JOIN LATERAL (
@@ -144,78 +153,71 @@ CROSS JOIN LATERAL (
             + pg_temp.h(b::bigint * 200 + n) % (base / 10000) AS price,
         5000000000000 + pg_temp.h(n + 1000) % 50000000000000 + age * 1000000 AS tao_reserve
 ) AS pool
-WHERE b > :tip - 24076 OR n <= 32
 ORDER BY b, n;
 
-SELECT 5216204 / count(*) AS full_epochs, 5216204 % count(*) AS partial_rows FROM paid \gset
+INSERT INTO subnet_epoch (ts, block_number, netuid)
+SELECT pg_temp.ts(b), b, n
+FROM k
+CROSS JOIN generate_series(1, 128) AS n
+CROSS JOIN LATERAL generate_series(k.history_start, k.tip) AS b
+WHERE (b + n + 1) % 361 = 0
+ORDER BY b, n;
 
--- `k` counts epochs back from each subnet's newest one. The oldest epoch is cut short so the
--- count is the measured one.
+-- A dividend of 0.08% to 0.12% of the stake at each epoch, and a stake that shrinks by 0.005%
+-- an epoch back from the tip.
 INSERT INTO epoch_dividend (ts, block_number, netuid, hotkey, dividend, stake_at_epoch)
-SELECT :'tip_ts'::timestamptz - (:tip - b) * INTERVAL '12 seconds', b, netuid, hotkey,
-    stake / 1000000 * (80 + pg_temp.h(b::bigint * 4000 + i) % 40), stake
-FROM (
-    (
-        SELECT paid.i, paid.netuid, paid.hotkey, b,
-            paid.alpha_stake - paid.alpha_stake / 20000 * k AS stake
-        FROM paid
-        CROSS JOIN generate_series(0, :full_epochs - 1) AS k
-        CROSS JOIN LATERAL (SELECT :tip - (:tip + paid.netuid + 1) % 361 - 361 * k AS b) AS epoch
-    )
-    UNION ALL
-    (
-        SELECT paid.i, paid.netuid, paid.hotkey, b,
-            paid.alpha_stake - paid.alpha_stake / 20000 * :full_epochs AS stake
-        FROM paid
-        CROSS JOIN LATERAL (
-            SELECT :tip - (:tip + paid.netuid + 1) % 361 - 361 * :full_epochs AS b
-        ) AS epoch
-        ORDER BY b DESC, paid.netuid, paid.i
-        LIMIT :partial_rows
-    )
-) AS rows
-ORDER BY b, netuid, i;
-
--- The 33 rows of one older snapshot make the count the measured one.
-INSERT INTO basket_snapshot (ts, block_number, hotkey, rate_bits, shares, nav_tao)
-SELECT :'tip_ts'::timestamptz - (:tip - b) * INTERVAL '12 seconds', b, hotkey,
-    1000000000000 + hk.i * 1000000000::bigint
-        + step * (60000 + pg_temp.h(hk.i + 19) % 40000) + pg_temp.h(hk.i * 1000 + k) % 5000,
-    shares,
-    shares / 1000000 * (1000000 + step * 200 + pg_temp.h(hk.i * 1000 + k) % 100)
-FROM hk
-CROSS JOIN generate_series(0, 461) AS k
+SELECT e.ts, e.block_number, e.netuid, paid.hotkey,
+    stake / 1000000 * (800 + pg_temp.h(e.block_number::bigint * 4000 + paid.i) % 400), stake
+FROM subnet_epoch e
+JOIN paid ON paid.netuid = e.netuid
+CROSS JOIN k
 CROSS JOIN LATERAL (
-    SELECT :basket_tip - 500 * k AS b,
-        (461 - k)::bigint AS step,
-        10000000000000 + pg_temp.h(hk.i + 23) % 900000000000000 + (461 - k) * 1000000000::bigint
+    SELECT paid.alpha_stake - paid.alpha_stake / 20000 * ((k.tip - e.block_number) / 361) AS stake
+) AS s
+ORDER BY e.block_number, e.netuid, paid.i;
+
+INSERT INTO basket_snapshot (ts, block_number, hotkey, rate_bits, shares, nav_tao)
+SELECT pg_temp.ts(b), b, hk.hotkey,
+    1000000000000 + hk.i * 1000000000::bigint
+        + step * (60000 + pg_temp.h(hk.i + 19) % 40000) + pg_temp.h(hk.i * 1000 + j) % 5000,
+    shares,
+    shares / 1000000 * (1000000 + step * 200 + pg_temp.h(hk.i * 1000 + j) % 100)
+FROM hk
+CROSS JOIN k
+CROSS JOIN generate_series(0, 446) AS j
+CROSS JOIN LATERAL (
+    SELECT k.tip - 500 * j AS b,
+        (446 - j)::bigint AS step,
+        10000000000000 + pg_temp.h(hk.i + 23) % 900000000000000 + (446 - j) * 1000000000::bigint
             AS shares
 ) AS snapshot
-WHERE hk.i <= 193 AND (k < 461 OR hk.i <= 33)
+WHERE hk.i <= 193
 ORDER BY b, hk.i;
 
 INSERT INTO chain_head (id, finalized_block, finalized_ts)
-VALUES (1, :tip, :'tip_ts');
+SELECT 1, tip, tip_ts FROM k;
 
-INSERT INTO checkpoint (worker, mode, start_block, last_block, last_block_ts, target_block,
-    blocks_per_sec)
-SELECT worker, 'live', start_block, last_block,
-    :'tip_ts'::timestamptz - (:tip - last_block) * INTERVAL '12 seconds', :tip, 0.083
-FROM (VALUES
-    ('prices', :tip - 24076, :tip),
-    ('validators', :snapshot_tip - 2000, :snapshot_tip),
-    ('epochs', :tip - 232848, :tip),
-    ('baskets', :basket_tip - 230000, :basket_tip),
-    ('identities', :snapshot_tip - 2000, :snapshot_tip)
-) AS job (worker, start_block, last_block);
+INSERT INTO checkpoint (worker, mode, start_setting, start_block, start_block_ts, last_block,
+    last_block_ts, target_block, blocks_per_sec)
+SELECT worker, 'live', start_setting, start_block, pg_temp.ts(start_block), k.tip, k.tip_ts,
+    k.tip, 0.083
+FROM k
+CROSS JOIN LATERAL (VALUES
+    ('prices', 'window:2d', k.tip - 14400),
+    ('validators', 'head', k.tip),
+    ('epochs', 'window:31d', k.history_start),
+    ('baskets', 'window:31d', k.history_start - k.history_start % 500 + 500),
+    ('identities', 'head', k.tip)
+) AS job (worker, start_setting, start_block);
 
 DO $$
 DECLARE
-    want CONSTANT jsonb := '{"subnet_price": 3226216, "epoch_dividend": 5216204,
-        "basket_snapshot": 89006, "validator": 3761, "validator_subnet": 13449,
-        "subnet_identity": 131, "checkpoint": 5, "chain_head": 1}';
+    want CONSTANT jsonb := '{"subnet": 128, "subnet_price": 1017728, "subnet_epoch": 79164,
+        "epoch_dividend": 1246368, "basket_snapshot": 86271, "validator": 3500,
+        "subnet_identity": 129, "checkpoint": 5, "chain_head": 1}';
     name text;
     have bigint;
+    largest bigint;
 BEGIN
     FOR name IN SELECT jsonb_object_keys(want) LOOP
         EXECUTE format('SELECT count(*) FROM %I', name) INTO have;
@@ -223,17 +225,12 @@ BEGIN
             RAISE EXCEPTION '% holds % rows, not %', name, have, want ->> name;
         END IF;
     END LOOP;
+    SELECT count(*) INTO largest FROM epoch_dividend, k
+    WHERE netuid = 1 AND ts > k.tip_ts - INTERVAL '30 days';
+    IF largest NOT BETWEEN 590000 AND 610000 THEN
+        RAISE EXCEPTION 'subnet 1 holds % epoch_dividend rows in 30 days', largest;
+    END IF;
 END
 $$;
 
 COMMIT;
-
--- The jobs fill the tables over hours, and autovacuum visits them meanwhile.
-VACUUM ANALYZE;
-
-SELECT name AS hypertable,
-    pg_size_pretty(total_bytes) AS total,
-    pg_size_pretty(table_bytes) AS heap,
-    pg_size_pretty(index_bytes) AS indexes
-FROM (VALUES ('subnet_price'), ('epoch_dividend'), ('basket_snapshot')) AS t (name)
-CROSS JOIN LATERAL hypertable_detailed_size(name::regclass);

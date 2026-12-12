@@ -2,7 +2,8 @@
 # Load-tests the data routes of a release build, then checks that overload is shed.
 #
 #   scripts/load.sh seed   Create the database bt_load on the compose server, migrate it, and
-#                          fill it from scripts/load-seed.sql.
+#                          fill it from scripts/load-seed.sql. The seed writes no epoch APY
+#                          sums, so the stake routes answer a null `net` off root.
 #   scripts/load.sh        Run the load test and the overload run. Exits 1 when a check fails.
 #   scripts/load.sh drop   Drop bt_load.
 #
@@ -74,6 +75,7 @@ seed() {
     fi
     BT_DATABASE__URL=$database_url "$bin" migrate
     psql -d "$db" -f - <scripts/load-seed.sql
+    psql -d "$db" -c 'VACUUM ANALYZE'
 }
 
 drop() {

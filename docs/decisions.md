@@ -1364,3 +1364,20 @@ The three timeouts were constants. An operator whose database answers slowly, or
 - *A key of its own, `api.shutdown_timeout`.* The two commands stop on the same signal in the same deployment, and one key keeps one answer to "how long does a stop take".
 - *Abort the connection tasks at the deadline.* The process exits right after, which ends them, and a test of `serve` keeps them only as long as its runtime runs.
 - *Exit with code 0 on a second signal.* The stop did not finish, and an orchestrator that restarts on failure should know.
+
+## D60. Benchmark the data routes in process, on generated rows, in a profile of their own
+
+**Decision.**
+
+- **`crates/api/benches/routes.rs` is a `criterion` benchmark** of the expensive data routes through the router, with the response cache off. It creates `bt_bench` on the server of `BT_TEST_DATABASE_URL`, fills it from `scripts/load-seed.sql`, and computes the epoch APY sums with `refresh_stake_yields`.
+- **It runs in the `perf` profile,** which inherits `release` and builds into `target/perf`.
+- **The seed is shaped like the largest subnet:** 598,000 `epoch_dividend` rows in its 30 days, 1,000 stakes, and 3,500 ranked validators. It is plain SQL, so `psql` and the benchmark run the same file.
+
+**Reason.** The only benchmark built the `/v1/subnets` body with no database, and the routes that missed the latency target had no guard. A request's cost on these routes is its statements and the encoding of its body, so the router with a real pool measures both and nothing of the network. The cache is off, because a cached answer measures a copy of bytes.
+
+A release build replaces `target/release`, where a running binary may live. The `perf` profile gives the same optimization in its own directory, and it took 1.2 GB.
+
+**Alternatives considered.**
+- *A script that takes a server URL and sends requests with `oha`.* It also measures HTTP, and it needs a built server, which is the release build this avoids. `scripts/load.sh` remains for that.
+- *Seed with the Rust store functions, as the jobs write.* The seed would be slower and would need the chain types for every row. Plain SQL writes 1.2 million rows in 15 s.
+- *Keep the cache on.* It measures a hit, which costs the same on every route.

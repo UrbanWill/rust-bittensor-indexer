@@ -164,7 +164,7 @@ API tests build the real router with a test database and send requests with `tow
 
 ### Benchmark the hot paths
 
-`criterion` benchmarks cover decoding one `TotalHotkeyAlpha` page, building the `/v1/subnets` response for 128 subnets, and writing a 500-block batch of `subnet_price` rows to a test database. The README reports the numbers along with the machine they ran on. CI runs the benchmarks without comparing results, so they keep compiling. Compare results only on the same machine.
+`criterion` benchmarks cover decoding one `TotalHotkeyAlpha` page, building the `/v1/subnets` response for 128 subnets, writing a 500-block batch of `subnet_price` rows to a test database, and the expensive data routes through the router on the rows of `scripts/load-seed.sql`, whose largest subnet holds 598,000 `epoch_dividend` rows in 30 days. Run them with `--profile perf`, which builds into `target/perf`. The README reports the numbers along with the machine they ran on. CI runs the benchmarks without comparing results, so they keep compiling. Compare results only on the same machine.
 
 ## CI checks every pull request
 

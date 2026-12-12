@@ -169,7 +169,8 @@ All four runs used a release build (`cargo build --release`, the default release
 time, `scripts/load.sh seed` filled the database `bt_load` from `scripts/load-seed.sql` with the
 row counts of [Sizes](#sizes). The server, `oha` 1.17.0, and the database ran on one machine. To
 repeat the runs, call `scripts/load.sh seed`, then `scripts/load.sh`, then
-`scripts/load.sh drop`. `LOAD_DB=bt scripts/load.sh` reads the indexed database instead.
+`scripts/load.sh drop`. `scripts/load-seed.sql` has since changed shape for the
+[route benchmark](#benchmark-of-the-data-routes), so a new run does not reproduce these tables. `LOAD_DB=bt scripts/load.sh` reads the indexed database instead.
 
 Since these runs, `api.max_concurrent_requests` defaults to 20, the size of the pool, and not
 to 64. A request over the limit is shed at once, and no request that is let in waits for one of
@@ -351,9 +352,43 @@ one request that runs, so nothing queued. A request whose query waited on a tabl
   after the one before. Both should make the generated database slightly easier to read. That
   was not measured.
 
+## Benchmark of the data routes
+
+`crates/api/benches/routes.rs` sends the expensive data routes through the router, with the
+response cache off, so each request reads the database and encodes its body. It creates the
+database `bt_bench` on the server of `BT_TEST_DATABASE_URL`, fills it from
+`scripts/load-seed.sql`, and computes the epoch APY sums as the `epochs` job does. The largest
+subnet there holds 598,000 `epoch_dividend` rows in its 30 days and 1,000 stakes, and 3,500
+validators have a rank. It needs no release build of the binary. The `perf` profile builds into
+`target/perf`, 1.2 GB, apart from `target/release`:
+
+```sh
+eval "$(BT_TEST_DB_NAME=bt-bench scripts/test-db.sh)"
+cargo bench -p bt-api --bench routes --profile perf
+BT_TEST_DB_NAME=bt-bench scripts/test-db.sh stop
+```
+
+Measured on 2026-12-12 on the machine below, as criterion's median estimate of two runs. The
+load average was 8.0 to 6.6 during run 1, and 5.9 to 12.6 during run 2, from other work on the
+machine.
+
+| Route | Rows | Body | Run 1 | Run 2 | What limits it |
+|---|---|---|---|---|---|
+| `/v1/subnets/1/stakes?limit=1000` | 1,000 | 239,734 bytes | 113.6 ms | 114.8 ms | The stake statement under the generic plan reads the newest `subnet_price` row once per row, 0.09 ms each. The same statement with its values in place takes 4.5 ms |
+| `/v1/subnets/1/stakes` | 100 | 24,703 bytes | 13.8 ms | 14.3 ms | The same read of the newest price per row |
+| `/v1/subnets/0/stakes?limit=1000` | 193 | 44,956 bytes | | 129.8 ms | The window over the basket snapshots behind each root APR, 68 ms for 100 hotkeys in `EXPLAIN ANALYZE` |
+| `/v1/validators/{rank 1}/stakes` | 129 | 25,773 bytes | 5.8 ms | 9.2 ms | Not traced |
+| `/v1/validators?limit=1000` | 1,000 | 164,319 bytes | 4.9 ms | 5.3 ms | Not traced |
+| `/v1/subnets?limit=1000` | 128 | 94,496 bytes | 25.5 ms | 51.7 ms | The rows at the tip block, which the generic plan finds by walking the primary key of each chunk, 19 ms |
+
+Run 1 asked for the root stakes without a `limit`, so it measured 100 rows, in 65.8 ms. The
+three limits named in the table are defects of the statements, not of the benchmark, and are
+not fixed here.
+
 ## Benchmarks of the hot paths
 
-`cargo bench --workspace` runs three `criterion` 0.8.2 benchmarks. Compare their numbers only with
+`cargo bench --workspace --profile perf` runs three more `criterion` 0.8.2 benchmarks, and the
+route benchmark above when `BT_TEST_DATABASE_URL` is set. Compare their numbers only with
 runs on the same machine. Both runs are from 2026-12-09, of the commit that added the benchmarks,
 whose parent is `4f916f0`. Each cell holds run 1, then run 2, as criterion's median estimate.
 

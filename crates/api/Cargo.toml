@@ -40,5 +40,9 @@ tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
 name = "subnets"
 harness = false
 
+[[bench]]
+name = "routes"
+harness = false
+
 [lints]
 workspace = true
