@@ -32,10 +32,10 @@ Every response of a `/v1` route follows these conventions.
 
 The server connects with a PostgreSQL role that has `SELECT` rights only. A bug in a handler cannot change indexed data. The role is granted with `ALTER DEFAULT PRIVILEGES FOR ROLE <migrate role>`, so it can read every table and chunk that later migrations create, and an `INSERT` or `UPDATE` fails with 42501 ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)). [Quality](09-quality.md#run-everything-with-docker-compose) gives the statements.
 
-The server keeps its own `PgPool`, sized by `api.db_max_connections` (default 20). It reads `database.url`, the same key as `ingest`, and the deployment sets it to the read-only role's URL. It binds to `api.listen_addr`, default `0.0.0.0:8080` ([D30](../decisions.md#d30-read-the-node-urls-the-database-url-and-the-api-address-from-config)). `/metrics` is served on a separate port (`telemetry.metrics_addr`) that is not exposed to the public. `serve` overrides its default of `0.0.0.0:9100` to `0.0.0.0:9101`, because `ingest` exports on 9100 ([D31](../decisions.md#d31-export-ingest-metrics-on-9100-and-serve-metrics-on-9101)).
+The server keeps its own `PgPool`, sized by `api.db_max_connections` (default 20). It lets in at most `api.max_concurrent_requests` requests at once (default 20), which is never more than the pool serves ([Shed load instead of queueing](#shed-load-instead-of-queueing)). It reads `database.url`, the same key as `ingest`, and the deployment sets it to the read-only role's URL. It binds to `api.listen_addr`, default `0.0.0.0:8080` ([D30](../decisions.md#d30-read-the-node-urls-the-database-url-and-the-api-address-from-config)). `/metrics` is served on a separate port (`telemetry.metrics_addr`) that is not exposed to the public. `serve` overrides its default of `0.0.0.0:9100` to `0.0.0.0:9101`, because `ingest` exports on 9100 ([D31](../decisions.md#d31-export-ingest-metrics-on-9100-and-serve-metrics-on-9101)).
 
 - Each connection sets `statement_timeout = '5s'`, so one slow query cannot hold a connection for long. `after_connect` with `SET statement_timeout = '5s'` and `PgConnectOptions::options([("statement_timeout", "5s")])` both set it on every pooled connection, and the second needs no extra round trip (`spikes/crates/store`, `statement-timeout-opt`). A query cut by the timeout fails with SQLSTATE 57014 after 5.0 s.
-- `acquire_timeout` is 2 seconds. That is shorter than the 10 second request timeout, so a request that cannot get a connection fails with 503 instead of waiting out its whole budget. [Shed load instead of queueing](#shed-load-instead-of-queueing) explains why.
+- `acquire_timeout` is 2 seconds. That is shorter than the 10 second request timeout, so a request that cannot get a connection fails with 503 instead of waiting out its whole budget. A request that was let in waits for a connection only in the two cases that [Shed load instead of queueing](#shed-load-instead-of-queueing) names.
 
 The server does not depend on the `chain` crate. It keeps serving while the node is down, and `/status` and `/readyz` then report the lag.
 
@@ -381,7 +381,7 @@ The shed part, applied with `.layer(...)` to the compat router, from the outside
 | `HandleErrorLayer::new(middleware_error)` | `axum` | Maps an overload error to `ApiError::Overloaded` (503 with `Retry-After: 1`) and an elapsed timeout to `ApiError::Timeout` (504) |
 | `tower::timeout::TimeoutLayer::new(d)` | `tower` | 10 seconds. The `tower` layer returns an error that `HandleErrorLayer` maps. tower-http's `TimeoutLayer::new` is deprecated since 0.6.7 and answers 408 with no body and no content type, so the stack uses the `tower` layer |
 | `.load_shed()` | `tower` | Rejects a request at once when the concurrency limit is full |
-| `GlobalConcurrencyLimitLayer::new(n)` | `tower` | `api.max_concurrent_requests`, default 64, shared by every compat route |
+| `GlobalConcurrencyLimitLayer::new(n)` | `tower` | `api.max_concurrent_requests`, default 20, shared by every compat route. Config load refuses a value above what the pool serves |
 
 The middleware functions have these signatures: `async fn middleware_error(err: BoxError) -> ApiError`, `fn panic_response(_: Box<dyn Any + Send + 'static>) -> Response`, and `async fn http_metrics(req: axum::extract::Request, next: axum::middleware::Next) -> Response`.
 
@@ -391,12 +391,18 @@ Metrics and traces use the matched route template, such as `/subnets/{netuid}/va
 
 ### Shed load instead of queueing
 
-Without a limit, every request that arrives waits for a database connection, and the waits add up. A burst then holds every request until the request timeout, and most of them fail late. With shedding and a 2 second acquire timeout, at most `api.max_concurrent_requests` requests wait, and the others get 503 at once or within the acquire timeout.
+Without a limit, every request that arrives waits for a database connection, and the waits add up. A burst then holds every request until the request timeout, and most of them fail late. The limit therefore counts database connections, not requests ([D49](../decisions.md#d49-let-in-no-more-requests-than-the-pool-serves)).
 
-The stack therefore fails fast at three points:
+A request holds at most one connection of the pool at a time. Every data route awaits its reads one after another, and each read takes a connection for one statement and gives it back. `CONNECTIONS_PER_REQUEST` in `bt-api` holds that number, and a test sends every data route through a pool of one connection to keep it true. The pool therefore serves `api.db_max_connections / CONNECTIONS_PER_REQUEST` requests at once, which is 20 by default. `ApiConfig::validate` runs when `serve` loads its settings, and `serve` refuses to start when `api.max_concurrent_requests` is above that number. The error names both keys.
 
-- `GlobalConcurrencyLimitLayer` lets at most 64 compat requests run at once, and `LoadShedLayer` answers the next one with 503 instead of queueing it. With N+1 concurrent slow requests, exactly one got 503, at once, and none hung.
-- The pool's `acquire_timeout` of 2 seconds is shorter than the request timeout, so a request that does get in but finds the pool empty also fails with 503 and `Retry-After: 1`. A database server that is down gives the same answer, because sqlx retries the connect until `acquire_timeout`, and the answer comes after 2,002 to 2,004 ms.
+With the two settings in step, the pool is not a queue. A request that is let in finds a free connection, and the next request over the limit gets its 503 at once. With a pool of 2 whose connections were both busy, the third request got `server overloaded` in under a second. With the old limit of 64 requests on the same pool, it waited the 2 seconds of the acquire timeout and got `database unavailable`.
+
+The stack fails fast at three points:
+
+- `GlobalConcurrencyLimitLayer` lets at most `api.max_concurrent_requests` compat requests run at once, and `LoadShedLayer` answers the next one with 503 instead of queueing it. With N+1 concurrent slow requests, exactly one got 503, at once, and none hung.
+- The pool's `acquire_timeout` of 2 seconds is shorter than the request timeout. A request that was let in waits for a connection in two cases, and sqlx reports both as `PoolTimedOut`. `Store::conn` tells them apart by the size of the pool.
+  - *The pool stayed full.* A request whose client hangs up, or that the request timeout ends, frees its place at once. Its connection stays busy until its statement ends, which `statement_timeout` bounds at 5 seconds, because sqlx waits for the statement before it reuses the connection. The next request is let in and finds no connection. It answers `server overloaded`, the same 503 with `Retry-After: 1` as a request over the limit.
+  - *The database gave no connection.* The pool has room, and the connect did not succeed in time. A database server that is down answers this way, because sqlx tries a refused connection again until `acquire_timeout`, and the answer comes after 2,002 to 2,004 ms. It answers `database unavailable`.
 - `statement_timeout` ends any query after 5 seconds. Its SQLSTATE 57014 maps to `ApiError::Unavailable`, a 503 with `Retry-After: 1` ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)), so a slow query reads as an unavailable database (`spikes/crates/api`, `stmt-timeout`).
 
 A fast 503 lets a client retry or fall back at once. A request that waits 10 seconds before it fails holds the client for those 10 seconds and gives the same result.

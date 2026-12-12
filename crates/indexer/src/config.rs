@@ -479,13 +479,20 @@ pub fn load<T: DeserializeOwned>() -> Result<T, Box<figment::Error>> {
     extract(Figment::new(), DEFAULT_FILE)
 }
 
-/// Loads `Serve`, whose default for `telemetry.metrics_addr` is 9101.
+/// Loads `Serve`, whose default for `telemetry.metrics_addr` is 9101. Fails when
+/// `api.max_concurrent_requests` admits more requests than `api.db_max_connections` serves.
 pub fn load_serve() -> Result<Serve, Box<figment::Error>> {
     let defaults = Figment::from(Serialized::default(
         "telemetry.metrics_addr",
         SERVE_METRICS_ADDR,
     ));
-    extract(defaults, DEFAULT_FILE)
+    let serve: Serve = extract(defaults, DEFAULT_FILE)?;
+    serve
+        .api
+        .validate()
+        .map_err(|message| Box::new(figment::Error::from(message)))?;
+
+    Ok(serve)
 }
 
 fn extract<T: DeserializeOwned>(
@@ -662,6 +669,64 @@ mod tests {
             assert_eq!(load_serve().unwrap().database.exposed_url(), DATABASE);
             Ok(())
         });
+    }
+
+    #[test]
+    fn config_serve_refuses_to_admit_more_requests_than_the_pool_serves() {
+        let refused = [
+            (vec![("BT_API__MAX_CONCURRENT_REQUESTS", "21")], (21, 20)),
+            (vec![("BT_API__DB_MAX_CONNECTIONS", "19")], (20, 19)),
+            (
+                vec![
+                    ("BT_API__MAX_CONCURRENT_REQUESTS", "64"),
+                    ("BT_API__DB_MAX_CONNECTIONS", "8"),
+                ],
+                (64, 8),
+            ),
+        ];
+        for (mut vars, (requests, connections)) in refused {
+            vars.push(("BT_DATABASE__URL", DATABASE));
+            with_env(&vars, |_| {
+                let err = load_serve().unwrap_err().to_string();
+                assert_eq!(
+                    err,
+                    format!(
+                        "api.max_concurrent_requests is {requests}, and api.db_max_connections \
+                         is {connections}. One request holds up to 1 of those connections at a \
+                         time, so the pool serves {connections} requests at once. Set \
+                         api.max_concurrent_requests to {connections} or less, or raise \
+                         api.db_max_connections"
+                    )
+                );
+                Ok(())
+            });
+        }
+    }
+
+    #[test]
+    fn config_serve_admits_as_many_requests_as_the_pool_serves_and_fewer() {
+        let accepted = [
+            (vec![], (20, 20)),
+            (vec![("BT_API__MAX_CONCURRENT_REQUESTS", "2")], (2, 20)),
+            (
+                vec![
+                    ("BT_API__MAX_CONCURRENT_REQUESTS", "40"),
+                    ("BT_API__DB_MAX_CONNECTIONS", "40"),
+                ],
+                (40, 40),
+            ),
+        ];
+        for (mut vars, (requests, connections)) in accepted {
+            vars.push(("BT_DATABASE__URL", DATABASE));
+            with_env(&vars, |_| {
+                let api = load_serve().unwrap().api;
+                assert_eq!(
+                    (api.max_concurrent_requests, api.db_max_connections),
+                    (requests, connections)
+                );
+                Ok(())
+            });
+        }
     }
 
     #[test]

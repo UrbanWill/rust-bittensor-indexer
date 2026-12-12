@@ -54,6 +54,9 @@ pub enum StoreError {
          ingest process"
     )]
     IngestRunning,
+    /// Every connection of the pool stayed in use for the whole acquire timeout.
+    #[error("every connection of the pool is in use")]
+    PoolBusy,
     /// The applied migrations differ from the ones this binary embeds.
     #[error("database migrations do not match this binary")]
     Version(#[source] MigrateError),
@@ -89,6 +92,7 @@ impl HasDisposition for StoreError {
             | Self::StaleCommit { .. }
             | Self::IngestRunning
             | Self::Version(_) => Disposition::StopProcess,
+            Self::PoolBusy => Disposition::Retry,
             Self::Db(err) => db_disposition(err),
         }
     }

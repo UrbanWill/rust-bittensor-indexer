@@ -43,6 +43,6 @@ impl Store {
     pub async fn subnet_identities(
         &self,
     ) -> Result<Vec<(BlockNumber, SubnetIdentity)>, StoreError> {
-        read_identities(&self.pool).await
+        read_identities(&mut *self.conn().await?).await
     }
 }

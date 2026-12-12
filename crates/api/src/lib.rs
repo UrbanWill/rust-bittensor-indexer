@@ -13,7 +13,7 @@ pub use compat::{PoolDto, pool_dtos};
 pub use error::ApiError;
 pub use openapi::openapi_json;
 pub use ops::refresh_gauges;
-pub use state::{ApiConfig, AppState};
+pub use state::{ApiConfig, AppState, CONNECTIONS_PER_REQUEST};
 
 use axum::Router;
 use utoipa_axum::router::OpenApiRouter;

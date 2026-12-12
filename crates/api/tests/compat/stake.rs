@@ -19,7 +19,7 @@ const IDLE: Hotkey = Hotkey::new([2; 32]);
 const FULL_TAKE: Hotkey = Hotkey::new([3; 32]);
 const SPARSE: Hotkey = Hotkey::new([4; 32]);
 const YOUNG_SUBNET_EARNER: Hotkey = Hotkey::new([5; 32]);
-const ROOT_FALLING_PRICE: Hotkey = Hotkey::new([6; 32]);
+pub(crate) const ROOT_FALLING_PRICE: Hotkey = Hotkey::new([6; 32]);
 const ROOT_DUST_REDEMPTION: Hotkey = Hotkey::new([7; 32]);
 const ROOT_EMPTIED_MID_WINDOW: Hotkey = Hotkey::new([8; 32]);
 const ROOT_ZERO_NAV_MID_WINDOW: Hotkey = Hotkey::new([9; 32]);
@@ -129,10 +129,15 @@ fn stakes() -> Vec<(Hotkey, i32)> {
 
 /// The rows of every case, with the sums of the yields stored as the `epochs` job stores them.
 async fn seeded() -> Store {
-    let store = seed().await;
+    seeded_at().await.0
+}
+
+/// `seeded`, with the URL of its database, for a test that opens a pool of its own on it.
+pub(crate) async fn seeded_at() -> (Store, String) {
+    let (store, url) = seed_at().await;
     refresh(&store).await;
 
-    store
+    (store, url)
 }
 
 /// The rows of every case. The spans end at the checkpoints, so both checkpoints stand at
@@ -142,7 +147,11 @@ async fn seeded() -> Store {
 /// The sums of the yields are not stored yet. The `epochs` job writes the dividends of an epoch
 /// with the epoch, so a seed adds every dividend of an epoch before it calls `refresh`.
 async fn seed() -> Store {
-    let (store, _) = db::migrated().await;
+    seed_at().await.0
+}
+
+async fn seed_at() -> (Store, String) {
+    let (store, url) = db::migrated().await;
     let mut tx = store.begin().await.unwrap();
 
     checkpoints(&mut tx).await;
@@ -165,7 +174,7 @@ async fn seed() -> Store {
     }
     tx.commit().await.unwrap();
 
-    store
+    (store, url)
 }
 
 /// Brings the stored sums of the yields up to the `epochs` checkpoint, as each commit of the
@@ -340,7 +349,7 @@ fn ss58(hotkey: Hotkey) -> String {
         .to_owned()
 }
 
-fn subnets_of(hotkey: Hotkey) -> String {
+pub(crate) fn subnets_of(hotkey: Hotkey) -> String {
     format!("/validators/{}/subnets", ss58(hotkey))
 }
 

@@ -233,7 +233,7 @@ impl Store {
                  last_block_ts, target_block, blocks_per_sec, updated_at \
              FROM checkpoint ORDER BY worker",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *self.conn().await?)
         .await?;
 
         rows.into_iter().map(Checkpoint::try_from).collect()

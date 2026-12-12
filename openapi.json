@@ -114,7 +114,7 @@
             }
           },
           "503": {
-            "description": "The database is unavailable. Carries `Retry-After: 1`",
+            "description": "The database is unavailable, or every connection of the pool of the ops routes stayed in use. Carries `Retry-After: 1`",
             "content": {
               "application/problem+json": {
                 "schema": {

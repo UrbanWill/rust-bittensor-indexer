@@ -158,7 +158,14 @@ row counts of [Sizes](#sizes). The server, `oha` 1.17.0, and the database ran on
 repeat the runs, call `scripts/load.sh seed`, then `scripts/load.sh`, then
 `scripts/load.sh drop`. `LOAD_DB=bt scripts/load.sh` reads the indexed database instead.
 
-Since these runs, the sums behind the epoch APYs moved from the request to the `epochs` job
+Since these runs, `api.max_concurrent_requests` defaults to 20, the size of the pool, and not
+to 64. A request over the limit is shed at once, and no request that is let in waits for one of
+the 20 connections
+([D49](docs/decisions.md#d49-let-in-no-more-requests-than-the-pool-serves)). The p95 and p99
+near 2 s in the tables below match the wait for a connection under the old default. The load
+test was not repeated with the new one.
+
+Also since these runs, the sums behind the epoch APYs moved from the request to the `epochs` job
 ([D48](docs/decisions.md#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job)).
 The figures below for `/subnets/1/validators` and `/validators/{hotkey}/subnets` are from before
 that change, and the load test was not repeated after it. Measured as prepared statements in

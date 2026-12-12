@@ -24,7 +24,7 @@ impl Store {
              FROM validator WHERE global_weighted_stake > 0 \
              ORDER BY global_weighted_stake DESC, hotkey",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *self.conn().await?)
         .await?;
 
         rows.into_iter()

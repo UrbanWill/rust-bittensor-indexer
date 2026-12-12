@@ -98,8 +98,9 @@ start = "head"
 listen_addr = "0.0.0.0:8080"
 # Connections in the pool of the compat routes. The ops routes read through 2 more.
 db_max_connections = 20
-# Compat requests running at once before the next one is shed with 503.
-max_concurrent_requests = 64
+# Compat requests running at once before the next one is shed with 503. One request holds one
+# connection at a time, so `serve` refuses to start with a value above db_max_connections.
+max_concurrent_requests = 20
 # Lag in blocks, against the schedule, above which /readyz reports a job behind.
 max_lag_blocks = 50
 

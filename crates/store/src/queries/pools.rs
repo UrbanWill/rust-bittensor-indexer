@@ -97,7 +97,7 @@ impl Store {
                ) d ON true
                ORDER BY c.netuid"#,
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *self.conn().await?)
         .await?;
 
         pools_from(rows)

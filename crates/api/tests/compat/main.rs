@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! The compat routes through the router, on seeded rows, with the exact bodies they answer.
 
+mod admission;
 mod identities;
 mod pools;
 mod stake;

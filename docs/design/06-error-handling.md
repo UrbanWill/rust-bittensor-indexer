@@ -135,7 +135,7 @@ impl ChainError {
 
 `StoreError::disposition` returns `Retry` for these errors ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)).
 
-- A pool timeout, `sqlx::Error::PoolTimedOut`.
+- A pool timeout, `sqlx::Error::PoolTimedOut`, and `StoreError::PoolBusy`, which a read of the API returns in its place when every connection of the pool stayed in use.
 - A lost connection, `sqlx::Error::Io`. A connection reset by a database restart arrives this way, and the pool recovers in 262 ms with no new pool (`spikes/crates/store`, `outage`).
 - The PostgreSQL codes `57P01` (admin shutdown), `57P02` (crash shutdown), and `57P03` (cannot connect now), which all mean the server went away. A dropped connection arrives first as `57P01`, then as `Io(UnexpectedEof)`.
 - The PostgreSQL codes `40001` (serialization failure), `40P01` (deadlock), and `57014` (statement timeout).
@@ -446,7 +446,7 @@ That detail is what `ApiPath<u16>` sends for `/subnets/70000/validators` (`spike
 
 The five original routes never return 404 for an unknown netuid or hotkey. They return `200 []`, which is kept from the old goal of compatibility with the reference squid. Finding E6 answers 404.
 
-`From<StoreError> for ApiError` maps `NotFound` to `NotFound`. It maps a lost connection, a pool timeout, and a query cut by `statement_timeout` (SQLSTATE `57014`) to `Unavailable`, which answers 503 with `Retry-After: 1` ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)). Everything else maps to `Internal`. A slow query therefore reads as an unavailable database, not as a 500 `internal error`. The API pool's `acquire_timeout` of 2 s is shorter than the 10 s request timeout, so a pool that cannot serve answers 503 quickly instead of 504 late. [API](05-api.md#shed-load-instead-of-queueing) explains the overload design.
+`From<StoreError> for ApiError` maps `NotFound` to `NotFound`. It maps `PoolBusy`, a pool whose connections all stayed in use for the acquire timeout, to `Overloaded`, the 503 of a request over the limit. It maps a lost connection, a pool timeout with room left in the pool, and a query cut by `statement_timeout` (SQLSTATE `57014`) to `Unavailable`, which answers 503 with `Retry-After: 1` ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)). Everything else maps to `Internal`. A slow query therefore reads as an unavailable database, not as a 500 `internal error`. The API pool's `acquire_timeout` of 2 s is shorter than the 10 s request timeout, so a pool that cannot serve answers 503 quickly instead of 504 late. [API](05-api.md#shed-load-instead-of-queueing) explains the overload design.
 
 `Internal` holds a boxed error, not `anyhow::Error`, so the `api` crate does not depend on `anyhow`. For 500 and 503 responses, `into_response` logs the full error chain at `error` level, inside the request span. The client sees a generic message. SQL text and internal messages never reach the client.
 
@@ -500,7 +500,8 @@ let app = compat
 | The route has no handler for the method | `Router::method_not_allowed_fallback` | 405 |
 | A handler panics | `CatchPanicLayer::custom` | 500 |
 | A compat request takes longer than 10 s | `tower::timeout::TimeoutLayer` through `HandleErrorLayer` | 504 |
-| `api.max_concurrent_requests` compat requests are already in flight | `load_shed` through `HandleErrorLayer` | 503, with `Retry-After: 1` |
+| `api.max_concurrent_requests` compat requests are already in flight | `load_shed` through `HandleErrorLayer` | 503 `server overloaded`, with `Retry-After: 1` |
+| Every connection of the pool stays in use for the acquire timeout | `StoreError::PoolBusy` from `Store::conn` | 503 `server overloaded`, with `Retry-After: 1` |
 | An extractor rejects the input | `ApiPath` and `ApiQuery` | 400 |
 
 The ops routes have no timeout and are never shed.

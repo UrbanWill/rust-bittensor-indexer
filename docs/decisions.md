@@ -452,7 +452,7 @@ The bucket, measured on 2026-11-13:
 
 ## D25. Shed load on the compat routes, and do not rate-limit or cache in process
 
-See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal. [D48](#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job) stores the sums behind the epoch APYs when the `epochs` job writes, so the stake routes no longer sum raw rows per request. This decision left a cache out because tao-data-api cached each route, and that reason is gone. A response cache is still finding E4.
+See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal. [D48](#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job) stores the sums behind the epoch APYs when the `epochs` job writes, so the stake routes no longer sum raw rows per request. This decision left a cache out because tao-data-api cached each route, and that reason is gone. A response cache is still finding E4. [D49](#d49-let-in-no-more-requests-than-the-pool-serves) replaces the limit of 64 requests on 20 connections, and answers a pool that stays full with `server overloaded`.
 
 **Decision.** The API limits concurrent requests on the compat routes and answers the overflow with 503 at once (`spikes/crates/api`, `n-plus-1`). The API pool's `acquire_timeout` is 2 seconds, shorter than the 10 second request timeout. Release 1 has no per-IP rate limit and no in-process response cache.
 
@@ -1073,3 +1073,26 @@ No read uses the `(netuid, ts DESC)` index of `epoch_dividend` any more. Without
 - *One rule per cause: a new epoch, an epoch that leaves, a registration, `checkpoint set`, `checkpoint reset`, a take.* Six rules, each a place for a stored sum to go stale without a test noticing. The comparison is one rule and costs 34 ms per commit.
 - *Keep the sums in the request and add a response cache.* A cache serves the second request fast. The first after each block still sums the raw rows, and finding E4 plans the cache apart from this.
 
+## D49. Let in no more requests than the pool serves
+
+**Decision.**
+
+- `CONNECTIONS_PER_REQUEST` in `bt-api` is the most connections of the data pool that one request holds at a time. It is 1. Every data route awaits its reads one after another, and each read takes a connection for one statement.
+- The pool serves `api.db_max_connections / CONNECTIONS_PER_REQUEST` requests at once. `ApiConfig::validate` fails when `api.max_concurrent_requests` is above that number, with an error that names both keys, and `serve` calls it when it loads its settings.
+- The default of `api.max_concurrent_requests` is 20, the default of `api.db_max_connections`. It was 64.
+- A read of the API takes its connection through `Store::conn`. When no connection comes within the acquire timeout and the pool is at its full size, the read fails with `StoreError::PoolBusy`, and the request answers `server overloaded`, 503 with `Retry-After: 1`. When the pool has room left, the database gave no connection, and the request answers `database unavailable` as before.
+
+**Reason.** The limit let in 64 requests onto 20 connections, so 44 of them waited on the pool for up to the acquire timeout of 2 seconds. The load test of the [README](../README.md#load-test-on-generated-rows) shows that wait as a p99 just above 2 seconds. A request that gave up on the pool answered `database unavailable` while the database was up. On a pool of 2 with both connections busy and the old limit of 64, the third request waited the 2 seconds for that answer. With the limit at 2 it answers `server overloaded` in under a second.
+
+Finding E1 counted 3 connections per request. Since [D48](#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job) a stake route sends its statements one after another, so the number is 1. A test sends every data route through a pool of one connection, with a root stake among the rows. A route that held two connections at once would wait for the second until the acquire timeout and fail the test.
+
+The limit does not make a full pool impossible. A request whose client hangs up is dropped, and its place in the limit is free at once. sqlx does not reuse its connection before the statement on it has ended, which takes up to the `statement_timeout` of 5 seconds. The next request is let in and can find every connection busy. That is load, so it gets the answer of a request over the limit. A test starts two requests on a pool of 2, lets their statements wait for a lock, and drops both. The next request answers `server overloaded` after the acquire timeout.
+
+sqlx reports a full pool and a database that refuses connections as the same `PoolTimedOut`, because it tries a refused connection again until the acquire timeout. Mapping every `PoolTimedOut` to `server overloaded` would tell a client that the server is busy while the database is down. The size of the pool tells the two apart. A caller that timed out while it waited for a busy connection sees the pool at its full size. A caller that timed out while it connected has given its place back before it sees the error, so the pool is below its size.
+
+**Alternatives considered.**
+- *A semaphore with one permit per connection.* Finding E1 rejects it for a request that holds 3 connections. With 1 connection per request it is the limit that exists, set to the size of the pool.
+- *Derive the limit from the pool and drop `api.max_concurrent_requests`.* An operator can want fewer requests at once than connections, for the CPU that encoding takes. The key stays, and the check keeps it within the pool.
+- *Map every pool timeout to `server overloaded`*, as finding E1 proposed. A database that is down would then read as an overloaded server, and no request would log an error.
+- *Keep every pool timeout as `database unavailable`.* The limit removes the queue on the pool, but not the full pool that dropped requests leave behind.
+- *Hold a request's place in the limit until its connection is back in the pool.* The place would have to outlive the request, in a task that waits for the abandoned statement. The acquire timeout already bounds the wait at 2 seconds.

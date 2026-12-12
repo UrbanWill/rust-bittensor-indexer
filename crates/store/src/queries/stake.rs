@@ -145,7 +145,7 @@ impl Store {
             i32::from(netuid.get()),
             EPOCHS.0,
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *self.conn().await?)
         .await?;
 
         rows.into_iter().map(Stake::try_from).collect()
@@ -175,7 +175,7 @@ impl Store {
             hotkey.bytes().as_slice(),
             EPOCHS.0,
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *self.conn().await?)
         .await?;
 
         rows.into_iter().map(Stake::try_from).collect()
@@ -230,7 +230,7 @@ impl Store {
             since.0,
             last_block(anchor)?,
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *self.conn().await?)
         .await?;
 
         rows.into_iter()

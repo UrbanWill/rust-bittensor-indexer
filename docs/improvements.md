@@ -512,6 +512,8 @@ Both stake routes then become one indexed join. Repeat the load test with row co
 
 ### E1. The server admits 64 requests onto a pool of 20 connections
 
+**Status.** Done. A request now holds 1 connection at a time, not 3, because S1 made each stake route send its statements one after another. `CONNECTIONS_PER_REQUEST` holds the number, and a test sends every data route through a pool of one connection. `api.max_concurrent_requests` defaults to 20, and `serve` refuses to start when it is above `api.db_max_connections`, with an error that names both keys. A request over the limit answers `server overloaded` at once. A pool that stays full for the acquire timeout, which requests whose clients hung up can still cause, answers `server overloaded` too. A pool timeout with room left in the pool still answers `database unavailable`, because sqlx reports a database that refuses connections the same way. [D49](decisions.md#d49-let-in-no-more-requests-than-the-pool-serves) records the rule.
+
 **P1, performance, read.** `max_concurrent_requests = 64` and `db_max_connections = 20` (`config/default.toml:63-65`). A stake request runs its statements concurrently and can hold 3 connections. Admitted requests then wait for a connection for up to `acquire_timeout`, which is 2 seconds (`crates/store/src/lib.rs:70`). The README reports a p99 just above 2 seconds for these routes and names the same timeout.
 
 `docs/design/05-api.md:335` has the heading "Shed load instead of queueing". The pool is the queue. A request that times out on the pool is answered 503 `database unavailable`, which tells the client that the database is down.

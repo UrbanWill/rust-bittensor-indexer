@@ -29,8 +29,9 @@ pub use validators::replace_validators;
 pub use yields::refresh_stake_yields;
 
 use sqlx::migrate::{AppliedMigration, Migrate, MigrateError, Migration, Migrator};
+use sqlx::pool::PoolConnection;
 use sqlx::postgres::{PgPoolOptions, PgQueryResult};
-use sqlx::{Connection, PgConnection, PgPool, PgTransaction};
+use sqlx::{Connection, PgConnection, PgPool, PgTransaction, Postgres};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -119,6 +120,25 @@ impl Store {
         for (state, connections) in [("idle", idle), ("used", used)] {
             metrics::gauge!("bt_db_pool_connections", "pool" => pool, "state" => state)
                 .set(connections as f64);
+        }
+    }
+
+    /// Takes a connection for one read of `queries`, and says why when none comes within the
+    /// acquire timeout.
+    ///
+    /// sqlx reports two causes as one `PoolTimedOut`. With every connection open and in use,
+    /// the pool was busy, which is `StoreError::PoolBusy`. With a connection left to open, the
+    /// database did not accept it, because sqlx tries a refused connection again until the
+    /// timeout. A caller that timed out while it connected has given its place back by now, so
+    /// the pool is then below its size.
+    pub(crate) async fn conn(&self) -> Result<PoolConnection<Postgres>, StoreError> {
+        match self.pool.acquire().await {
+            Err(sqlx::Error::PoolTimedOut)
+                if self.pool.size() >= self.pool.options().get_max_connections() =>
+            {
+                Err(StoreError::PoolBusy)
+            }
+            acquired => Ok(acquired?),
         }
     }
 

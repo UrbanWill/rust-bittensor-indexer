@@ -24,13 +24,15 @@ pub enum ApiError {
     /// The route exists and has no handler for the request's method.
     #[error("method not allowed")]
     MethodNotAllowed,
-    /// As many compat requests as `api.max_concurrent_requests` allows are already running.
+    /// As many compat requests as `api.max_concurrent_requests` allows are already running, or
+    /// every connection of the pool stayed in use for the pool's acquire timeout.
     #[error("server overloaded")]
     Overloaded,
     /// The request ran past the request timeout.
     #[error("request timed out")]
     Timeout,
-    /// The database is down, the pool is exhausted, or a query ran past `statement_timeout`.
+    /// The database gave no connection within the pool's acquire timeout, a connection broke, or
+    /// a query ran past `statement_timeout`. A pool that is busy is `Overloaded`.
     #[error("database unavailable")]
     Unavailable(#[source] StoreError),
     /// Any other failure.
@@ -42,6 +44,7 @@ impl From<StoreError> for ApiError {
     fn from(err: StoreError) -> Self {
         match (&err, err.disposition()) {
             (StoreError::NotFound, _) => Self::NotFound { resource: "row" },
+            (StoreError::PoolBusy, _) => Self::Overloaded,
             (_, Disposition::Retry) => Self::Unavailable(err),
             (_, Disposition::StopJob | Disposition::StopProcess) => Self::Internal(Box::new(err)),
         }

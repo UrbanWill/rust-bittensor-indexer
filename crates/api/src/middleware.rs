@@ -26,7 +26,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The layers of the compat routes. At most `cfg.max_concurrent_requests` requests run at once
 /// across every route under it, the next one answers 503 at once, and one that runs past
-/// `REQUEST_TIMEOUT` answers 504.
+/// `REQUEST_TIMEOUT` answers 504. `ApiConfig::validate` holds that count to what the pool serves,
+/// so that requests do not queue on the pool behind the limit.
 pub fn shed(
     cfg: &ApiConfig,
 ) -> impl Layer<
