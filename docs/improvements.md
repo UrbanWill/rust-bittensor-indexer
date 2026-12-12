@@ -649,6 +649,8 @@ A test keeps `openapi.json` equal to the generated document. No test compares a 
 
 ### E12. `serve` has no header-read timeout and no idle timeout
 
+**Status.** Done. `bt_api::serve` runs the accept loop with hyper's HTTP/1.1 builder and a timer. `api.header_read_timeout`, default 10 s, disconnects a client that has not sent a whole request head in that time, and closes a keep-alive connection that sends no next request in that time after a response. hyper runs both on one timer, so they are one setting, not two. `api.max_connections`, default 512, caps the open connections, and a connection over the cap waits in the listen backlog. Both keys are in `config/default.toml` and are refused at load when 0. The server no longer speaks HTTP/2 over cleartext. Three tests on a real listener show the disconnect, the idle close, and the cap. [D58](decisions.md#d58-run-the-accept-loop-with-a-header-read-timeout-and-a-connection-cap) records the choices.
+
 **P2, security, read.** hyper applies its default header-read timeout of 30 seconds only when a timer is set (`hyper-1.13.0/src/common/time.rs:73-79`), and `axum::serve` in axum 0.8.9 sets none. The 10-second request timeout covers the handlers of the data routes, not the time a client takes to send its request. The server also has no limit on open connections. With the default bind to every interface (E7), a client that sends its headers slowly can hold connections open without limit.
 
 One reviewer read this in the dependency sources. No slow client was run against the server.

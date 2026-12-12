@@ -5,6 +5,7 @@ use bt_store::Store;
 use serde::Deserialize;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// The most connections of the data pool that one request holds at a time.
 ///
@@ -31,11 +32,19 @@ pub struct ApiConfig {
     /// The most bytes of encoded bodies the data routes keep in memory,
     /// `api.response_cache_bytes`. With 0 they keep none.
     pub response_cache_bytes: usize,
+    /// How long a connection may take to send a request head in full, counted from its start
+    /// and from the end of each response, `api.header_read_timeout`. It is also how long an
+    /// idle keep-alive connection stays open.
+    #[serde(with = "humantime_serde")]
+    pub header_read_timeout: Duration,
+    /// Connections open at once, `api.max_connections`. The next one waits in the listen
+    /// backlog until one closes.
+    pub max_connections: usize,
 }
 
 impl Default for ApiConfig {
-    /// Binds `0.0.0.0:8080`, with 20 connections, 20 requests at once, a lag limit of 50, and
-    /// 64 MiB of bodies.
+    /// Binds `0.0.0.0:8080`, with 20 connections, 20 requests at once, a lag limit of 50,
+    /// 64 MiB of bodies, a header-read timeout of 10 s, and 512 connections open at once.
     fn default() -> Self {
         ApiConfig {
             listen_addr: SocketAddr::from((Ipv4Addr::UNSPECIFIED, 8080)),
@@ -43,14 +52,30 @@ impl Default for ApiConfig {
             max_concurrent_requests: 20,
             max_lag_blocks: 50,
             response_cache_bytes: 64 * 1024 * 1024,
+            header_read_timeout: Duration::from_secs(10),
+            max_connections: 512,
         }
     }
 }
 
 impl ApiConfig {
     /// Checks that the pool can serve every request the server admits, so that requests do not
-    /// queue on the pool. The error names both keys.
+    /// queue on the pool, and that no limit of a connection is 0. The error names the keys.
     pub fn validate(&self) -> Result<(), String> {
+        if self.header_read_timeout.is_zero() {
+            return Err(
+                "api.header_read_timeout is 0, which closes every connection before its \
+                        first request. Set a time such as `10s`"
+                    .to_owned(),
+            );
+        }
+        if self.max_connections == 0 {
+            return Err(
+                "api.max_connections is 0, which accepts no connection. Set it to 1 or \
+                        more"
+                    .to_owned(),
+            );
+        }
         let served = self.db_max_connections / CONNECTIONS_PER_REQUEST;
         if u64::try_from(self.max_concurrent_requests).is_ok_and(|n| n <= u64::from(served)) {
             return Ok(());

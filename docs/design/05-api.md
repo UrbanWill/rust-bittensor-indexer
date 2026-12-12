@@ -665,6 +665,17 @@ The `/v1` prefix versions every data route. Adding a field or a route does not c
 
 The routes of the first design had no version prefix, apart from `/v1/subnet-identities`. They are gone, and nothing keeps their paths or shapes ([D51](../decisions.md#d51-serve-the-data-routes-under-v1-with-one-row-per-subnet-and-stakes-named-as-stakes)).
 
+## Bound what a connection can hold
+
+`bt_api::serve` runs the accept loop itself, with hyper's HTTP/1.1 connection builder and a timer, where `axum::serve` sets no timer and so no header-read timeout ([D58](../decisions.md#d58-run-the-accept-loop-with-a-header-read-timeout-and-a-connection-cap)).
+
+- **`api.header_read_timeout`**, default 10 s, is the time a connection has to send a request head in full. It counts from the connection's start and from the end of each response. A client that sends half a header is disconnected when it runs out, and so is a keep-alive connection that sends no next request: hyper starts the same timer for the next head as soon as a response ends, so the two are one setting. The 10-second request timeout of the data routes starts only once the head has arrived.
+- **`api.max_connections`**, default 512, is the number of connections open at once. The loop takes a slot before it accepts, so the next connection waits in the kernel's listen backlog until one closes. Keep it below the open-file limit of the process. An `accept` that fails, such as on `EMFILE`, is logged, and the loop tries again 100 ms later.
+- **HTTP/1.1 only.** The loop serves no HTTP/2. A reverse proxy that speaks HTTP/2 to clients speaks HTTP/1.1 to `serve`.
+- A reverse proxy that keeps connections to `serve` open must close an idle one before `api.header_read_timeout`. Otherwise it can send a request on a connection that `serve` closes at that moment, and that request fails.
+
+Both settings are checked at load, and a value of 0 is refused with the key's name. `crates/api/tests/serve.rs` runs the loop on a real listener: a client that sends half a header is disconnected after the timeout, an idle keep-alive connection is closed after it, and a second connection with a cap of 1 is served only when the first closes.
+
 ## Shut down without dropping requests
 
-The server runs with `axum::serve(listener, app).with_graceful_shutdown(token.clone().cancelled_owned())`. On `SIGTERM`, it stops accepting connections and finishes the requests in flight. The 10 second `TimeoutLayer` bounds each data request, so shutdown waits at most about 10 seconds. After a cancel at 200 ms, a new connection at 300 ms was refused, an idle keep-alive connection closed, an in-flight 1,500 ms request answered 200, and `serve` returned `Ok(())` at 1,504 ms. With a 2 s timeout and a hung handler, the client got 504 and `serve` returned at 2,002 ms (`spikes/crates/api`, `shutdown`). The server uses the same `CancellationToken` as the ingest jobs, so when `ingest` and `serve` run in one process, one signal stops both.
+`bt_api::serve` stops on the `CancellationToken` of the process. On `SIGTERM`, it stops accepting connections, closes the idle ones, and finishes the requests in flight. The 10 second `TimeoutLayer` bounds each data request, so shutdown waits at most about 10 seconds. After a cancel at 200 ms, a new connection at 300 ms was refused, an idle keep-alive connection closed, an in-flight 1,500 ms request answered 200, and `serve` returned `Ok(())` at 1,504 ms. With a 2 s timeout and a hung handler, the client got 504 and `serve` returned at 2,002 ms (`spikes/crates/api`, `shutdown`). The server uses the same `CancellationToken` as the ingest jobs, so when `ingest` and `serve` run in one process, one signal stops both.

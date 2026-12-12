@@ -106,6 +106,14 @@ max_lag_blocks = 50
 # The most bytes of encoded response bodies the data routes keep in memory, here 64 MiB. Past
 # it, the answer asked for longest ago is dropped. 0 keeps none.
 response_cache_bytes = 67108864
+# Time a connection has to send a request head in full, counted from its start and from the end
+# of each response. A client that sends half a header is disconnected after it, and so is a
+# keep-alive connection that sends no next request. A reverse proxy that keeps connections to
+# `serve` open must close them sooner, or a request it sends as `serve` closes one fails.
+header_read_timeout = "10s"
+# Connections open at once. The next one waits in the listen backlog until one closes. Keep it
+# below the open-file limit of the process.
+max_connections = 512
 
 [telemetry]
 # "json" in production, "pretty" in development.

@@ -33,6 +33,8 @@ flate2 = "1.1.11"
 futures = "0.3.31"
 hex = "0.4.3"
 humantime-serde = "1.1.1"
+hyper = { version = "1.13.0", features = ["server", "http1"] }
+hyper-util = { version = "0.1.21", features = ["server", "server-graceful", "http1", "tokio", "service"] }
 insta = "1.49.0"
 jsonschema = { version = "0.65.0", default-features = false }
 metrics = "=0.24.6"

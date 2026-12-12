@@ -454,12 +454,11 @@ async fn run_serve(
     let pools = vec![("api", db.clone()), ("ops", ops_db.clone())];
     tokio::spawn(report_pools(pools, token.clone()));
 
+    let api = config.api.clone();
     let state = AppState::new(db, ops_db, config.api);
     tokio::spawn(bt_api::refresh_gauges(state.clone(), token.clone()));
     tracing::info!(addr = %listen_addr, "serving the API");
-    axum::serve(listener, bt_api::router(state))
-        .with_graceful_shutdown(token.cancelled_owned())
-        .await?;
+    bt_api::serve(listener, bt_api::router(state), &api, token).await;
 
     Ok(())
 }

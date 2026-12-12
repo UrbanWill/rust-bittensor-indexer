@@ -730,6 +730,43 @@ mod tests {
     }
 
     #[test]
+    fn config_serve_refuses_a_header_read_timeout_or_a_connection_cap_of_0() {
+        for (var, value, error) in [
+            (
+                "BT_API__HEADER_READ_TIMEOUT",
+                "0s",
+                "api.header_read_timeout is 0, which closes every connection before its first \
+                 request. Set a time such as `10s`",
+            ),
+            (
+                "BT_API__MAX_CONNECTIONS",
+                "0",
+                "api.max_connections is 0, which accepts no connection. Set it to 1 or more",
+            ),
+        ] {
+            with_env(&[("BT_DATABASE__URL", DATABASE), (var, value)], |_| {
+                assert_eq!(load_serve().unwrap_err().to_string(), error);
+                Ok(())
+            });
+        }
+        with_env(
+            &[
+                ("BT_DATABASE__URL", DATABASE),
+                ("BT_API__HEADER_READ_TIMEOUT", "750ms"),
+                ("BT_API__MAX_CONNECTIONS", "3"),
+            ],
+            |_| {
+                let api = load_serve().unwrap().api;
+                assert_eq!(
+                    (api.header_read_timeout, api.max_connections),
+                    (Duration::from_millis(750), 3)
+                );
+                Ok(())
+            },
+        );
+    }
+
+    #[test]
     fn config_serve_metrics_default_is_overridden_by_file_and_environment() {
         let serve_default = SocketAddr::from(([0, 0, 0, 0], 9101));
         let ingest_default = SocketAddr::from(([0, 0, 0, 0], 9100));

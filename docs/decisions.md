@@ -1322,3 +1322,27 @@ A schema without `additionalProperties` accepts any extra key, so an open schema
 - *Close the schemas in the published document,* with `#[serde(deny_unknown_fields)]` on each type. Every new field would then be a breaking change for a strict client.
 - *Compare each body with a snapshot.* A snapshot pins values, not the document, and the route tests already pin values.
 - *Check only the successes.* The problem bodies, the 304, and the headers of a layer are where the document and the server parted before.
+
+## D58. Run the accept loop with a header-read timeout and a connection cap
+
+**Decision.**
+
+- **`bt_api::serve` runs the accept loop,** with hyper's HTTP/1.1 `Builder`, a `TokioTimer`, and `GracefulShutdown` from `hyper-util`, in place of `axum::serve`.
+- **`api.header_read_timeout`,** default 10 s, closes a connection whose request head has not arrived in full within it. It counts from the connection's start and from the end of each response, so it is also the idle timeout of a keep-alive connection.
+- **`api.max_connections`,** default 512, caps the connections open at once. The loop takes a slot before it accepts, so a connection over the cap waits in the listen backlog.
+- **The loop serves HTTP/1.1 only.**
+- Both settings are refused at load when they are 0.
+
+**Reason.** hyper applies a header-read timeout only when a timer is set, and `axum::serve` 0.8.9 sets none. The 10-second request timeout covers a handler, not the time a client takes to send its request. A client that sent its headers one byte at a time held a connection, a task, and a file descriptor for as long as it liked, and nothing capped the count of such connections.
+
+hyper starts the header-read timer for the next request as soon as a response ends, so the idle timeout and the header-read timeout are one timer. A separate idle timeout would need a wrapper around the connection's IO, and a value that differed from the header-read one would not change what a slow client can hold. One setting says what the server does.
+
+The cap is taken before `accept`, so the kernel holds the next connection instead of the server accepting it and closing it. A client then waits for a slot, as it waits for a busy server, and an over-full backlog refuses it.
+
+HTTP/2 over cleartext needs its own timeouts for streams and pings, and no client of this server uses it. A reverse proxy that speaks HTTP/2 to clients speaks HTTP/1.1 to its upstream.
+
+**Alternatives considered.**
+- *Require a reverse proxy, and leave the server without timeouts.* A first run on a laptop, a test deployment, and a proxy that is misconfigured would each be open to a slow client. The proxy is still the place for a per-client limit ([E7](improvements.md#e7-the-defaults-expose-the-server-to-every-interface-with-permissive-cors-and-no-rate-limit)).
+- *`hyper_util::server::conn::auto::Builder`, which serves HTTP/1.1 and HTTP/2.* It needs the HTTP/2 timeouts as well, for a protocol that no client uses here.
+- *Accept every connection, and close one over the cap at once.* The client sees a reset instead of a wait, and the server spends an accept on it.
+- *A default timeout of 30 s, hyper's own.* An idle keep-alive connection would hold its slot three times as long. A proxy that keeps upstream connections closes them sooner than 10 s when told to.

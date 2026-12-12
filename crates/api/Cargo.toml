@@ -10,11 +10,14 @@ bt-domain.workspace = true
 bt-store.workspace = true
 chrono.workspace = true
 flate2.workspace = true
+humantime-serde.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 metrics.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net"] }
 tokio-util.workspace = true
 tower.workspace = true
 tower-http.workspace = true
@@ -31,7 +34,7 @@ jsonschema.workspace = true
 metrics-util.workspace = true
 sqlx.workspace = true
 testcontainers-modules.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
 
 [[bench]]
 name = "subnets"
