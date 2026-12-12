@@ -3,7 +3,7 @@
 
 mod support;
 
-use bt_domain::{Disposition, HasDisposition};
+use bt_domain::{BlockNumber, Disposition, HasDisposition};
 use bt_store::{MigrateReport, PoolSettings, Store, StoreError};
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::{Connection, PgConnection};
@@ -31,6 +31,7 @@ async fn migrate_applies_once_then_reports_up_to_date() {
                 "0007_subnet".to_owned(),
                 "0008_checkpoint_start_ts".to_owned(),
                 "0009_runtime_version_metadata_optional".to_owned(),
+                "0010_job_start".to_owned(),
             ]
         }
     );
@@ -95,7 +96,8 @@ async fn migration_0008_gives_a_job_that_committed_before_it_the_time_of_its_ear
         report.applied,
         [
             "0008_checkpoint_start_ts",
-            "0009_runtime_version_metadata_optional"
+            "0009_runtime_version_metadata_optional",
+            "0010_job_start",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -408,7 +410,10 @@ async fn migration_0009_keeps_the_stored_metadata_and_lets_a_row_hold_none() {
     execute(&url, without_metadata).await.unwrap();
 
     assert!(refused_before.is_err(), "{refused_before:?}");
-    assert_eq!(report.applied, ["0009_runtime_version_metadata_optional"]);
+    assert_eq!(
+        report.applied,
+        ["0009_runtime_version_metadata_optional", "0010_job_start"]
+    );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
     let specs: Vec<(u32, u32)> = store
         .specs()
@@ -426,6 +431,27 @@ async fn migration_0009_keeps_the_stored_metadata_and_lets_a_row_hold_none() {
         .map(|rt| (rt.spec.get(), rt.metadata))
         .collect();
     assert_eq!(with_metadata, [(490, b"meta".to_vec())]);
+}
+
+/// A database the indexer ran on before migration `0010` holds checkpoint rows with no start
+/// setting, and no record of which jobs run.
+#[tokio::test]
+async fn migration_0010_leaves_a_stored_row_without_a_start_setting_and_no_job_disabled() {
+    let url = support::empty().await;
+    migrate_through(&url, 9).await;
+    let row = "INSERT INTO checkpoint \
+                   (worker, mode, start_block, last_block, last_block_ts, target_block, blocks_per_sec) \
+               VALUES ('prices', 'live', 100, 200, to_timestamp(2400), 200, 1)";
+    execute(&url, row).await.unwrap();
+
+    let report = Store::migrate(&url).await.unwrap();
+
+    assert_eq!(report.applied, ["0010_job_start"]);
+    let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
+    let cp = store.checkpoint("prices").await.unwrap();
+    assert_eq!(cp.start, None);
+    assert_eq!(cp.last_block, BlockNumber::new(200));
+    assert_eq!(store.disabled_jobs().await.unwrap(), Vec::<String>::new());
 }
 
 async fn execute(url: &str, sql: &str) -> Result<(), sqlx::Error> {

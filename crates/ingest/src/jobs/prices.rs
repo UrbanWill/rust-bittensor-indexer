@@ -2,7 +2,7 @@
 
 use crate::Job;
 use bt_chain::{BlockSource, Chain, ChainError};
-use bt_domain::{BlockRef, History, PRICES, Prices, Schedule, Timestamp};
+use bt_domain::{BlockRef, Keeps, PRICES, Prices, Schedule, Start, Timestamp};
 use bt_store::{StoreError, insert_prices};
 use sqlx::PgTransaction;
 use std::time::Duration;
@@ -10,34 +10,25 @@ use std::time::Duration;
 const TWO_DAYS: Duration = Duration::from_secs(2 * 24 * 60 * 60);
 
 /// Every subnet's price and reserves at every block.
-#[derive(Clone, Copy, Debug)]
-pub struct PricesJob {
-    history: History,
-}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PricesJob;
 
 impl PricesJob {
-    /// The job with the history that `jobs.prices.history` gives.
-    pub fn new(history: History) -> Self {
-        PricesJob { history }
-    }
-}
-
-impl Default for PricesJob {
-    fn default() -> Self {
-        PricesJob::new(History::Window(TWO_DAYS))
-    }
+    /// The default of `jobs.prices.start`: the last 2 days.
+    pub const DEFAULT_START: Start = Start::Window(TWO_DAYS);
 }
 
 impl Job for PricesJob {
     const NAME: &'static str = PRICES.0;
     type Rows = Prices;
+    const HISTORY_TABLE: Option<&'static str> = Some("subnet_price");
 
     fn schedule(&self) -> Schedule {
         PRICES.1
     }
 
-    fn history(&self) -> History {
-        self.history
+    fn keeps(&self) -> Keeps {
+        Keeps::History
     }
 
     async fn read<S: BlockSource>(
@@ -64,6 +55,6 @@ mod tests {
 
     #[test]
     fn the_schedule_table_lists_the_job() {
-        assert!(schedules().contains(&(PricesJob::NAME, PricesJob::default().schedule())));
+        assert!(schedules().contains(&(PricesJob::NAME, PricesJob.schedule())));
     }
 }

@@ -3,7 +3,7 @@
 use crate::Job;
 use bt_chain::{BlockSource, Chain, ChainError};
 use bt_domain::{
-    BlockRef, History, Schedule, Timestamp, VALIDATORS, Validators, validator_snapshot,
+    BlockRef, Keeps, Schedule, Start, Timestamp, VALIDATORS, Validators, validator_snapshot,
 };
 use bt_store::{StoreError, replace_validators};
 use sqlx::PgTransaction;
@@ -13,6 +13,11 @@ use std::time::Instant;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ValidatorsJob;
 
+impl ValidatorsJob {
+    /// The default of `jobs.validators.start`, and the only start a snapshot job takes.
+    pub const DEFAULT_START: Start = Start::Head;
+}
+
 impl Job for ValidatorsJob {
     const NAME: &'static str = VALIDATORS.0;
     type Rows = Validators;
@@ -21,8 +26,8 @@ impl Job for ValidatorsJob {
         VALIDATORS.1
     }
 
-    fn history(&self) -> History {
-        History::Latest
+    fn keeps(&self) -> Keeps {
+        Keeps::Snapshot
     }
 
     async fn read<S: BlockSource>(

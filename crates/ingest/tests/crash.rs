@@ -5,7 +5,7 @@
 mod support;
 
 use bt_chain::{BlockSource, Chain, ChainError, FixtureSource, RetryPolicy};
-use bt_domain::{BlockNumber, BlockRef, Checkpoint, History, Schedule, Timestamp};
+use bt_domain::{BlockNumber, BlockRef, Checkpoint, Keeps, Schedule, Timestamp};
 use bt_ingest::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, Job, ReadPlan, RunnerDeps, RunnerError, Supervisor,
     run_range,
@@ -47,8 +47,8 @@ impl Job for Numbers {
         Schedule::EveryBlock
     }
 
-    fn history(&self) -> History {
-        History::Full
+    fn keeps(&self) -> Keeps {
+        Keeps::History
     }
 
     async fn read<S: BlockSource>(

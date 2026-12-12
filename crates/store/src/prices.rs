@@ -6,7 +6,6 @@ use bigdecimal::BigDecimal;
 use bt_domain::Prices;
 use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;
-use std::time::Duration;
 
 const BLOCK_NUMBER: &str = "subnet_price.block_number";
 const PRICE: &str = "subnet_price.price";
@@ -42,31 +41,19 @@ pub async fn insert_prices(tx: &mut PgTransaction<'_>, batch: &[Prices]) -> Resu
 }
 
 impl Store {
-    /// The age past which the retention policy of `subnet_price` drops a row. `None` when the
-    /// table has no policy.
-    pub async fn price_retention(&self) -> Result<Option<Duration>, StoreError> {
-        let secs = sqlx::query_scalar!(
-            "SELECT EXTRACT(EPOCH FROM (config->>'drop_after')::interval)::bigint \
-             FROM timescaledb_information.jobs \
-             WHERE proc_name = 'policy_retention' AND hypertable_name = 'subnet_price'",
-        )
-        .fetch_optional(&self.pool)
-        .await?
-        .flatten();
-
-        secs.map(|secs| fit("subnet_price retention", secs).map(Duration::from_secs))
-            .transpose()
-    }
-
-    /// Counts the blocks from the oldest block in `subnet_price` to the `prices` checkpoint's
-    /// `last_block` that have no row. 0 when the table holds no row at or below `last_block`, or
-    /// the job has no checkpoint, because the range to check is then empty.
+    /// Counts the blocks that have no row, from the oldest block in `subnet_price` at or after
+    /// the `prices` checkpoint's `start_block` to its `last_block`. 0 when the table holds no
+    /// row in that range, or the job has no checkpoint, because the range to check is then
+    /// empty.
+    ///
+    /// A row below `start_block` is left from before a `checkpoint reset`. It is not part of
+    /// the job's history, so the blocks between it and `start_block` are not missing.
     pub async fn missing_price_blocks(&self) -> Result<u64, StoreError> {
         // A `SELECT DISTINCT` subquery hashes. `count(DISTINCT block_number)` sorts on disk.
         let missing = sqlx::query_scalar!(
             "SELECT (max(cp.last_block) - min(d.b) + 1 - count(*))::bigint \
              FROM (SELECT DISTINCT block_number AS b FROM subnet_price) d, checkpoint cp \
-             WHERE cp.worker = 'prices' AND d.b <= cp.last_block",
+             WHERE cp.worker = 'prices' AND d.b >= cp.start_block AND d.b <= cp.last_block",
         )
         .fetch_one(&self.pool)
         .await?;

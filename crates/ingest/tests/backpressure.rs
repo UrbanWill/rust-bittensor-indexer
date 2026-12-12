@@ -8,10 +8,10 @@ use bt_chain::{
     BlockSource, Chain, ChainError, DEFAULT_PER_SECOND, DEFAULT_TIMEOUT, FixtureSource,
     RetryPolicy, RpcLimits,
 };
-use bt_domain::{BlockNumber, BlockRef, History, Schedule, Timestamp};
+use bt_domain::{BlockNumber, BlockRef, Keeps, Schedule, Start, Timestamp};
 use bt_ingest::{
     BatchSettings, DEFAULT_CHANNEL_CAPACITY, DEFAULT_SHUTDOWN_TIMEOUT, Job, ReadPlan, RunnerDeps,
-    Supervisor, open_checkpoint,
+    Supervisor,
 };
 use bt_store::StoreError;
 use sqlx::PgTransaction;
@@ -50,8 +50,8 @@ impl Job for JobA {
         Schedule::EveryBlock
     }
 
-    fn history(&self) -> History {
-        History::Full
+    fn keeps(&self) -> Keeps {
+        Keeps::History
     }
 
     async fn read<S: BlockSource>(
@@ -81,8 +81,8 @@ impl Job for JobB {
         Schedule::EveryBlock
     }
 
-    fn history(&self) -> History {
-        History::Full
+    fn keeps(&self) -> Keeps {
+        Keeps::History
     }
 
     async fn read<S: BlockSource>(
@@ -115,9 +115,7 @@ async fn follow<J: Job>(
     capacity: NonZeroUsize,
     token: CancellationToken,
 ) -> Supervisor {
-    let from = open_checkpoint(&deps.store, &job, BlockNumber::new(HEAD), None)
-        .await
-        .unwrap();
+    let from = support::open(&deps.store, &job, Start::Full, HEAD).await;
     let plan = ReadPlan { from, until: None };
     let modes = support::in_every_mode(concurrency, BatchSettings::LIVE);
     let mut supervisor = Supervisor::new(token);

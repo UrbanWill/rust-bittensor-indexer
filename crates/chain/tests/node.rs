@@ -12,7 +12,8 @@ use bt_chain::{
     VersionTable, connect,
 };
 use bt_domain::{
-    BlockHash, BlockNumber, BlockRef, Disposition, HasDisposition, SpecAt, SpecVersion,
+    BlockHash, BlockNumber, BlockRef, BlockState, Disposition, HasDisposition, SpecAt, SpecVersion,
+    Timestamp,
 };
 use jsonrpc::{Node, Reply, Request};
 use serde_json::{Value, json};
@@ -807,4 +808,34 @@ async fn a_search_that_needs_state_a_pruning_node_dropped_is_state_pruned_at_tha
     );
     assert_eq!(err.disposition(), Disposition::StopProcess);
     assert_eq!(node.count("state_getStorageHash"), 2);
+}
+
+#[tokio::test]
+async fn a_window_search_on_a_node_that_dropped_the_state_is_state_pruned_at_the_probed_block() {
+    let node = node_at_head().await;
+    node.script("state_call", [error(4003, DISCARDED)]);
+    let chain = chain(with_seed_specs(source_at_head(&node).await));
+    let head = BlockState {
+        at: head(),
+        ts: Timestamp(Default::default()),
+    };
+    let a_day = Duration::from_secs(86_400);
+
+    let err = chain
+        .first_block_of_window(head, a_day, BlockNumber::new(0))
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        "state_call at block 9692199: the node keeps no state for the block, and answered with \
+         code 4003. Set chain.urls to an archive node"
+    );
+    assert_eq!(variant(&err), "StatePruned");
+    assert_eq!(err.disposition(), Disposition::StopProcess);
+    assert_eq!(
+        looked_up(&node.take_requests()),
+        [9_692_200, 9_692_199],
+        "the first probe, a day of 12 s blocks below the head, and its parent"
+    );
 }

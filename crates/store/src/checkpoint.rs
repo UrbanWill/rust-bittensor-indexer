@@ -2,7 +2,7 @@
 
 use crate::column::{block_from_column, block_to_column};
 use crate::{Store, StoreError};
-use bt_domain::{BlockNumber, Checkpoint, Mode, Timestamp};
+use bt_domain::{BlockNumber, Checkpoint, Mode, Start, Timestamp};
 use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;
 use std::cmp::Ordering;
@@ -102,22 +102,26 @@ impl LockedCheckpoint {
 }
 
 impl Store {
-    /// Creates the job's row on its first run, with nothing committed before `start_block` and
-    /// no `start_block_ts`. A row that exists is kept, so a restart never moves `start_block`.
+    /// Creates the job's row on its first run, with nothing committed before `start_block`, no
+    /// `start_block_ts`, and `start` as the setting that gave the block. A row that exists is
+    /// kept, so a restart never moves `start_block`.
     pub async fn create_checkpoint(
         &self,
         worker: &str,
         mode: Mode,
         start_block: BlockNumber,
+        start: Start,
     ) -> Result<(), StoreError> {
         sqlx::query!(
             "INSERT INTO checkpoint \
-                 (worker, mode, start_block, last_block, last_block_ts, target_block, blocks_per_sec) \
-             VALUES ($1, $2, $3, $3 - 1, to_timestamp(0), $3 - 1, 0) \
+                 (worker, mode, start_block, last_block, last_block_ts, target_block, \
+                  blocks_per_sec, start_setting) \
+             VALUES ($1, $2, $3, $3 - 1, to_timestamp(0), $3 - 1, 0, $4) \
              ON CONFLICT (worker) DO NOTHING",
             worker,
             mode.as_str(),
             block_to_column(START_BLOCK, start_block)?,
+            start.to_string(),
         )
         .execute(&self.pool)
         .await?;
@@ -125,12 +129,93 @@ impl Store {
         Ok(())
     }
 
+    /// Gives the job's row the start setting `start` when the row holds none, as a row from
+    /// before the setting was stored does. Returns whether it changed the row.
+    pub async fn adopt_start(&self, worker: &str, start: Start) -> Result<bool, StoreError> {
+        let adopted = sqlx::query!(
+            "UPDATE checkpoint SET start_setting = $2 \
+             WHERE worker = $1 AND start_setting IS NULL",
+            worker,
+            start.to_string(),
+        )
+        .execute(&self.pool)
+        .await?;
+
+        Ok(adopted.rows_affected() > 0)
+    }
+
+    /// Deletes the job's row, so that the next start of `ingest` creates it again from the
+    /// configured start. The rows the job stored stay. Returns whether a row existed.
+    pub async fn delete_checkpoint(&self, worker: &str) -> Result<bool, StoreError> {
+        let deleted = sqlx::query!("DELETE FROM checkpoint WHERE worker = $1", worker)
+            .execute(&self.pool)
+            .await?;
+
+        Ok(deleted.rows_affected() > 0)
+    }
+
+    /// Moves the job's `last_block` back to `to`, so that the job reads again from the block
+    /// after it. `to` is below the row's `last_block` and not below the block before its
+    /// `start_block`. Returns whether the row was moved, which it is not for any other `to`.
+    ///
+    /// The row loses its `last_block_ts`, as a row with nothing committed has none, because
+    /// the time of `to` is not stored. The next commit sets it.
+    pub async fn rewind_checkpoint(
+        &self,
+        worker: &str,
+        to: BlockNumber,
+    ) -> Result<bool, StoreError> {
+        let moved = sqlx::query!(
+            "UPDATE checkpoint \
+             SET last_block = $2, last_block_ts = to_timestamp(0), mode = $3 \
+             WHERE worker = $1 AND $2 < last_block AND $2 >= start_block - 1",
+            worker,
+            block_to_column(LAST_BLOCK, to)?,
+            Mode::Backfill.as_str(),
+        )
+        .execute(&self.pool)
+        .await?;
+
+        Ok(moved.rows_affected() > 0)
+    }
+
+    /// Records whether `ingest` runs each job, `jobs.<name>.enabled`, for the readers that do
+    /// not load its settings.
+    pub async fn set_jobs_enabled(&self, jobs: &[(&str, bool)]) -> Result<(), StoreError> {
+        let (workers, enabled): (Vec<String>, Vec<bool>) = jobs
+            .iter()
+            .map(|(worker, enabled)| ((*worker).to_owned(), *enabled))
+            .unzip();
+        sqlx::query!(
+            "INSERT INTO job (worker, enabled) SELECT * FROM UNNEST($1::text[], $2::boolean[]) \
+             ON CONFLICT (worker) DO UPDATE \
+             SET enabled = EXCLUDED.enabled, updated_at = now()",
+            &workers,
+            &enabled,
+        )
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    /// The jobs that the last start of `ingest` did not run, ordered by worker. A job that no
+    /// start has recorded is not among them.
+    pub async fn disabled_jobs(&self) -> Result<Vec<String>, StoreError> {
+        let workers =
+            sqlx::query_scalar!("SELECT worker FROM job WHERE NOT enabled ORDER BY worker")
+                .fetch_all(&self.pool)
+                .await?;
+
+        Ok(workers)
+    }
+
     /// Reads the job's row. `StoreError::NotFound` when the job has never run.
     pub async fn checkpoint(&self, worker: &str) -> Result<Checkpoint, StoreError> {
         let row = sqlx::query_as!(
             CheckpointRow,
-            "SELECT worker, mode, start_block, start_block_ts, last_block, last_block_ts, \
-                 target_block, blocks_per_sec, updated_at \
+            "SELECT worker, mode, start_setting, start_block, start_block_ts, last_block, \
+                 last_block_ts, target_block, blocks_per_sec, updated_at \
              FROM checkpoint WHERE worker = $1",
             worker,
         )
@@ -144,8 +229,8 @@ impl Store {
     pub async fn checkpoints(&self) -> Result<Vec<Checkpoint>, StoreError> {
         let rows = sqlx::query_as!(
             CheckpointRow,
-            "SELECT worker, mode, start_block, start_block_ts, last_block, last_block_ts, \
-                 target_block, blocks_per_sec, updated_at \
+            "SELECT worker, mode, start_setting, start_block, start_block_ts, last_block, \
+                 last_block_ts, target_block, blocks_per_sec, updated_at \
              FROM checkpoint ORDER BY worker",
         )
         .fetch_all(&self.pool)
@@ -158,6 +243,7 @@ impl Store {
 struct CheckpointRow {
     worker: String,
     mode: String,
+    start_setting: Option<String>,
     start_block: i32,
     start_block_ts: Option<DateTime<Utc>>,
     last_block: i32,
@@ -178,10 +264,19 @@ impl TryFrom<CheckpointRow> for Checkpoint {
                 index: "mode".to_owned(),
                 source: Box::new(err),
             })?;
+        let start = row
+            .start_setting
+            .map(|text| text.parse::<Start>())
+            .transpose()
+            .map_err(|err| sqlx::Error::ColumnDecode {
+                index: "start_setting".to_owned(),
+                source: Box::new(err),
+            })?;
 
         Ok(Checkpoint {
             worker: row.worker,
             mode,
+            start,
             start_block: block_from_column(START_BLOCK, row.start_block)?,
             start_block_ts: row.start_block_ts.map(Timestamp),
             last_block: block_from_column(LAST_BLOCK, row.last_block)?,

@@ -338,6 +338,8 @@ In the real run, one load-balanced endpoint answered two calls for "the head" fr
 
 ### C1. A job's start cannot be configured, and a changed setting is ignored without a message
 
+**Status.** Done. Every job has `jobs.<name>.start` (`head`, `block:<number>`, `window:<duration>`, `full`) and `jobs.<name>.enabled`. The setting is stored in `checkpoint.start_setting`, and `ingest` exits with an error that names both settings when the configured one differs. A window start is the first block inside the window by chain time, found in 2 to 4 probes, and the margin of 7,200 blocks is gone. `bt-indexer checkpoint show`, `reset`, and `set` replace the SQL. `reset` keeps the stored rows, and `set` only moves a job back inside its history. [D45](decisions.md#d45-configure-each-jobs-start-store-the-setting-with-the-checkpoint-and-find-a-window-by-chain-time) records the rules and why there is no reset flag on `ingest`.
+
 **P1, operability, measured.** `epochs` and `baskets` hard-code `WINDOW` as 31 days (`crates/ingest/src/jobs/epochs.rs:10`, `baskets.rs:13`). `prices` has `jobs.prices.history`, and `start_block` adds one day of margin to every window (`crates/domain/src/plan.rs:14`, `33-35`), so even `"0s"` starts a day back. No setting means "start at the head" or "start at block N". In the real run, the operator inserted `checkpoint` rows with SQL to start at the head.
 
 `create_checkpoint` uses `ON CONFLICT (worker) DO NOTHING` (`crates/store/src/checkpoint.rs:64-67`). A later change to the configured history has no effect and logs nothing.

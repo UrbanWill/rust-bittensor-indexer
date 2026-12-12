@@ -1,8 +1,7 @@
-//! Which blocks a job reads, and how far back it starts.
+//! Which blocks a job reads, and what it keeps of them.
 
 use crate::BlockNumber;
 use std::num::NonZeroU32;
-use std::time::Duration;
 
 /// The blocks a job reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,15 +68,14 @@ pub fn newest_scheduled(schedule: Schedule, head: BlockNumber) -> BlockNumber {
     }
 }
 
-/// Where a job starts on its first run.
+/// What a job's tables hold of the blocks it reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum History {
-    /// From the first dTAO block.
-    Full,
-    /// The last stretch of chain time this long.
-    Window(Duration),
-    /// Only the newest scheduled block. The job never backfills.
-    Latest,
+pub enum Keeps {
+    /// Rows for each block. The job reads every scheduled block after its checkpoint.
+    History,
+    /// The newest snapshot alone. The job reads the newest scheduled block and skips the ones
+    /// it missed, so it never backfills.
+    Snapshot,
 }
 
 #[cfg(test)]

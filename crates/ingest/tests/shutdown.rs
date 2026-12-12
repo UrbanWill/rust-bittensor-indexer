@@ -4,10 +4,10 @@
 mod support;
 
 use bt_chain::{Chain, FixtureError, FixtureSource, RetryPolicy, RpcLimits, VersionTable};
-use bt_domain::{BlockNumber, Checkpoint, History, Schedule};
+use bt_domain::{BlockNumber, Checkpoint, Schedule, Start};
 use bt_ingest::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, HEAD_POLL_INTERVAL, PricesJob, ReadPlan, RunnerDeps,
-    RunnerError, Supervisor, Task, TaskFailed, open_checkpoint, read_stage,
+    RunnerError, Supervisor, Task, TaskFailed, read_stage,
 };
 use std::num::NonZeroUsize;
 use std::path::Path;
@@ -119,8 +119,8 @@ async fn shutdown_failed_job_cancels_the_rest() {
     let slow = recorded().unwrap().with_latency(HOUR..=HOUR);
     let slow = Arc::new(support::chain(slow));
     let broken = FixtureSource::synthetic(HEAD..=HEAD).panic_at(HEAD);
-    let prices = PricesJob::new(History::Latest);
-    let prices_from = open_checkpoint(&store, &prices, HEAD, None).await.unwrap();
+    let prices = PricesJob;
+    let prices_from = support::open(&store, &prices, Start::Head, HEAD.get()).await;
     let failing_from = support::checkpoint_at(&store, HEAD).await;
     let token = CancellationToken::new();
     let mut supervisor = Supervisor::new(token.clone());

@@ -32,9 +32,9 @@ A job logs once when it switches mode, as `worker=prices mode=live block=9491343
 2. `connected to the database, whose schema version matches`
 3. `connected to the node`
 4. `read the finalized head`, with `block` and `spec`
-5. `started a job`, once per job, with `worker`, `interval_blocks`, `history`, `start_block`, `last_block`, and `mode`
+5. `started a job`, once per job, with `worker`, `interval_blocks`, `start`, `start_block`, `last_block`, and `mode`. `start` is the `jobs.<name>.start` setting. A job that `jobs.<name>.enabled` turns off logs one line in its place, which says that the job is turned off and does not start
 
-The head tracker, the gap check, and the metadata store start after step 4 and before the first job, so the head row and `bt_chain_finalized_block` appear while the jobs are set up. Setting up a job reads and creates its checkpoint row, which takes two queries, and calls the node for nothing.
+The head tracker, the gap check, and the metadata store start after step 4 and before the first job, so the head row and `bt_chain_finalized_block` appear while the jobs are set up. Setting up a job reads its checkpoint row and the retention policy of its table. On its first run it also creates the row. A `window` start then reads the node to find the first block of the window, and so does a `block:` start of a job whose table has a retention policy. Every other setup calls the node for nothing ([ingestion](03-ingestion.md#start-each-job-where-its-setting-says)).
 
 ## Log every failure
 

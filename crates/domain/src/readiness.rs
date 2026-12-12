@@ -69,15 +69,18 @@ impl fmt::Display for NotReady {
 /// A job is behind when its `last_block` is below the newest block its schedule selects at or
 /// below `head - max_lag`, so a job every 100 blocks is not behind the moment the head reaches
 /// its next block. A job that is not behind is ready once it holds its `history_need`. A compat
-/// job with no row is not ready, and a row no compat route reads is ignored.
+/// job with no row is not ready, and a row no compat route reads is ignored. So is a job that
+/// `disabled` names, because `ingest` does not run it.
 pub fn readiness(
     jobs: &[Checkpoint],
+    disabled: &[String],
     head: BlockNumber,
     max_lag: u32,
     basket_floor: Option<BlockNumber>,
 ) -> Result<(), Vec<NotReady>> {
     let failing: Vec<NotReady> = schedules()
         .into_iter()
+        .filter(|(worker, _)| !disabled.iter().any(|off| off == worker))
         .filter_map(|(worker, schedule)| {
             let need = history_need(worker, basket_floor)?;
             let reason = match jobs.iter().find(|cp| cp.worker == worker) {
@@ -140,6 +143,7 @@ mod tests {
         Checkpoint {
             worker: worker.to_owned(),
             mode: Mode::Live,
+            start: None,
             start_block: BlockNumber::new(start),
             start_block_ts: None,
             last_block: BlockNumber::new(last),
@@ -172,7 +176,7 @@ mod tests {
     }
 
     fn failing(jobs: &[Checkpoint], head: u32) -> Vec<String> {
-        match readiness(jobs, BlockNumber::new(head), 50, FLOOR) {
+        match readiness(jobs, &[], BlockNumber::new(head), 50, FLOOR) {
             Ok(()) => Vec::new(),
             Err(jobs) => jobs.iter().map(ToString::to_string).collect(),
         }
@@ -250,10 +254,29 @@ mod tests {
 
         assert_eq!(failing(&jobs, 9_490_900), ["baskets: no checkpoint"]);
         assert_eq!(
-            readiness(&[], BlockNumber::new(9_490_900), 50, FLOOR)
+            readiness(&[], &[], BlockNumber::new(9_490_900), 50, FLOOR)
                 .unwrap_err()
                 .len(),
             5
+        );
+    }
+
+    #[test]
+    fn a_disabled_job_is_ignored_whether_it_lags_or_has_no_row() {
+        let head = 9_490_900;
+        let mut jobs = replace(caught_up(head), cp("epochs", 9_260_462, 9_450_000));
+        jobs.retain(|cp| cp.worker != "baskets");
+        let disabled = ["epochs".to_owned(), "baskets".to_owned()];
+
+        let with_both_off = readiness(&jobs, &disabled, BlockNumber::new(head), 50, FLOOR);
+
+        assert_eq!(with_both_off, Ok(()));
+        assert_eq!(
+            failing(&jobs, head),
+            [
+                "epochs: live, 40900 blocks behind",
+                "baskets: no checkpoint"
+            ]
         );
     }
 

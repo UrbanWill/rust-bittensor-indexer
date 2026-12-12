@@ -3,7 +3,7 @@
 mod support;
 
 use bt_chain::{Chain, ChainError, FixtureSource, RetryPolicy};
-use bt_domain::{BlockNumber, BlockState, Mode, Schedule};
+use bt_domain::{BlockNumber, BlockState, Mode, Schedule, Start};
 use bt_ingest::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, ReadPlan, RunnerDeps, RunnerError, Supervisor, Task,
     TaskFailed, ToWriter, run_range, write_stage,
@@ -108,7 +108,12 @@ async fn a_restart_reads_only_the_blocks_after_its_checkpoint() {
 async fn a_job_every_two_blocks_reads_only_even_blocks() {
     let store = support::test_db().await;
     store
-        .create_checkpoint(WORKER, Mode::Live, BlockNumber::new(101))
+        .create_checkpoint(
+            WORKER,
+            Mode::Live,
+            BlockNumber::new(101),
+            Start::Block(BlockNumber::new(101)),
+        )
         .await
         .unwrap();
     let job = Recorder::new(Schedule::Every(NonZeroU32::new(2).unwrap()));

@@ -127,6 +127,23 @@ impl Store {
         Ok(())
     }
 
+    /// The age past which the retention policy of the hypertable `table` drops a row. `None`
+    /// when the table has no policy.
+    pub async fn retention(&self, table: &str) -> Result<Option<Duration>, StoreError> {
+        let secs = sqlx::query_scalar!(
+            "SELECT EXTRACT(EPOCH FROM (config->>'drop_after')::interval)::bigint \
+             FROM timescaledb_information.jobs \
+             WHERE proc_name = 'policy_retention' AND hypertable_name = $1",
+            table,
+        )
+        .fetch_optional(&self.pool)
+        .await?
+        .flatten();
+
+        secs.map(|secs| column::fit("retention", secs).map(Duration::from_secs))
+            .transpose()
+    }
+
     /// Begins a transaction. Dropping it without `commit` rolls it back.
     pub async fn begin(&self) -> Result<PgTransaction<'static>, StoreError> {
         Ok(self.pool.begin().await?)

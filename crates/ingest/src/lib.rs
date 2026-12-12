@@ -16,7 +16,9 @@ pub use head::{HEAD_POLL_INTERVAL, load_specs};
 pub use job::{Job, ToWriter};
 pub use jobs::{BasketsJob, EpochsJob, IdentitiesJob, PricesJob, ValidatorsJob, basket_floor};
 pub use read::{ReadPlan, read_stage, spawn_read};
-pub use runner::{DEFAULT_CHANNEL_CAPACITY, JobModes, ModeSettings, open_checkpoint, run_range};
+pub use runner::{
+    DEFAULT_CHANNEL_CAPACITY, JobModes, Kept, ModeSettings, StartError, open_checkpoint, run_range,
+};
 pub use supervisor::{DEFAULT_SHUTDOWN_TIMEOUT, RunnerDeps, Supervisor};
 pub use writer::{
     BatchSettings, CommitRetry, DEFAULT_COMMIT_RETRY_FOR, commit_policy, write_stage,

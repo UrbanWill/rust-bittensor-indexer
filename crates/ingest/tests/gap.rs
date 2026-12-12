@@ -3,7 +3,7 @@
 
 mod support;
 
-use bt_domain::{BlockNumber, Mode};
+use bt_domain::{BlockNumber, Mode, Start};
 use bt_ingest::{GAP_CHECK_INTERVAL, Supervisor};
 use bt_store::Store;
 use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
@@ -18,7 +18,12 @@ const LAST: u32 = 104;
 async fn prices_through_last() -> Store {
     let store = support::test_db().await;
     store
-        .create_checkpoint("prices", Mode::Live, BlockNumber::new(FIRST))
+        .create_checkpoint(
+            "prices",
+            Mode::Live,
+            BlockNumber::new(FIRST),
+            Start::Block(BlockNumber::new(FIRST)),
+        )
         .await
         .unwrap();
     support::rewind(&store, "prices", BlockNumber::new(LAST)).await;
@@ -95,6 +100,31 @@ async fn gap_check_sees_a_deleted_block() {
     let errors = events.with("blocks are missing below the checkpoint");
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].contains("missing=1 "), "{errors:?}");
+}
+
+/// A `checkpoint reset` keeps the rows the job stored, so rows can lie below the start block of
+/// the job's new history. The blocks between them and the start block are not missing.
+#[tokio::test]
+async fn gap_check_counts_from_the_start_block_and_not_from_a_row_below_it() {
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let _local = metrics::set_default_local_recorder(&recorder);
+    let store = prices_through_last().await;
+    let mut tx = store.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO subnet_price VALUES (now() - INTERVAL '1 hour', 50, 1, 1, 1, 1, 1, 1)",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    delete_block(&store, 102).await;
+    let token = CancellationToken::new();
+
+    let run = start(store, GAP_CHECK_INTERVAL, &token);
+    gauge_reaches(&snapshotter, 1.0).await;
+    token.cancel();
+    within(run).await.unwrap();
 }
 
 #[tokio::test]

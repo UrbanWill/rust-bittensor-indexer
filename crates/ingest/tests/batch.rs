@@ -4,7 +4,7 @@
 mod support;
 
 use bt_chain::{BlockSource, Chain, ChainError};
-use bt_domain::{BlockNumber, BlockRef, History, Mode, Schedule, Timestamp};
+use bt_domain::{BlockNumber, BlockRef, Keeps, Mode, Schedule, Start, Timestamp};
 use bt_ingest::{BatchSettings, Job, RunnerError, ToWriter, write_stage};
 use bt_store::StoreError;
 use sqlx::PgTransaction;
@@ -28,8 +28,8 @@ impl Job for TableJob {
         Schedule::EveryBlock
     }
 
-    fn history(&self) -> History {
-        History::Latest
+    fn keeps(&self) -> Keeps {
+        Keeps::Snapshot
     }
 
     async fn read<S: BlockSource>(
@@ -77,7 +77,12 @@ async fn batch_commits_rows_and_checkpoint_together() {
         .unwrap();
     schema.commit().await.unwrap();
     store
-        .create_checkpoint(WORKER, Mode::Backfill, BlockNumber::new(1))
+        .create_checkpoint(
+            WORKER,
+            Mode::Backfill,
+            BlockNumber::new(1),
+            Start::Block(BlockNumber::new(1)),
+        )
         .await
         .unwrap();
     let job = Arc::new(TableJob {

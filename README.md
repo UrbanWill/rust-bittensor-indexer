@@ -8,6 +8,44 @@ missed ([chain data](docs/design/02-chain-data.md#what-still-needs-the-state-of-
 `bt-indexer status` shows where each job is. The design is in [docs/design](docs/design)
 and the build plan in [docs/plan](docs/plan/README.md).
 
+## Choose where each job starts
+
+Each job has a setting for where it starts the first time it runs, `jobs.<name>.start`, and one
+for whether it runs, `jobs.<name>.enabled`. [config/default.toml](config/default.toml) lists
+the defaults, and a `BT_` variable overrides one.
+
+| Value | The job starts at |
+|---|---|
+| `head` | The newest block it reads at or below the finalized head |
+| `block:<number>` | That block |
+| `window:<duration>` | The first block whose chain time is at most that long before the head's, such as `window:31d` |
+| `full` | The first block the job can read |
+
+By default `prices` starts 2 days back, and `epochs` and `baskets` 31 days back. A window start
+and the backfill after it read old state, so they need an archive node. To start at the head on
+a node that keeps no old state:
+
+```sh
+export BT_JOBS__PRICES__START=head BT_JOBS__EPOCHS__START=head BT_JOBS__BASKETS__START=head
+bt-indexer ingest
+```
+
+A yield is `null` until its job has 7 days of history, so a start at the head serves no yield
+for the first 7 days.
+
+The setting is stored with the job's checkpoint. `ingest` refuses to start when the setting
+differs from the stored one, and its error names both. These commands show and change the
+stored state. `reset` and `set` need `ingest` to be stopped, and do nothing without `--yes`.
+
+```sh
+bt-indexer checkpoint show                      # every job's start setting, start block, and last block
+bt-indexer checkpoint reset epochs --yes        # start epochs again from jobs.epochs.start
+bt-indexer checkpoint set epochs 9400000 --yes  # read epochs again from block 9,400,001
+```
+
+`reset` keeps the rows the job stored. `set` only moves a job back, inside its history.
+[Ingestion](docs/design/03-ingestion.md#start-each-job-where-its-setting-says) gives the rules.
+
 ## Run the tests
 
 `cargo test --workspace` needs Docker, for the test databases. It needs no Node.js.

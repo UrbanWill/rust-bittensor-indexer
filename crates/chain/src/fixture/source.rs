@@ -28,14 +28,22 @@ use crate::{BlockSource, ChainError, RuntimeCall, StoragePage, StorageQuery, Ver
 /// `with_latency`, `panic_at`, and `fail_at` make calls slow, fatal, or failing, and `calls`,
 /// `in_flight`, and `max_in_flight` count the calls. A call is one `BlockSource` method call
 /// about a block, and `take_asked` gives the block of each. `set_head` moves the finalized head.
+/// `with_clock` gives every block a time, and `with_metadata` the metadata to decode it with.
 pub struct FixtureSource {
     blocks: BTreeMap<BlockNumber, Fixture>,
     metadata: HashMap<SpecVersion, Vec<u8>>,
     specs: Option<VersionTable>,
     served: Mutex<Vec<(BlockNumber, SpecVersion)>>,
     head: Mutex<Option<BlockNumber>>,
+    clock: Option<fn(BlockNumber) -> u64>,
     calls: Calls,
 }
+
+/// The storage key of `Timestamp.Now`: `twox128("Timestamp")` then `twox128("Now")`.
+const TIMESTAMP_NOW: [u8; 32] = [
+    0xf0, 0xc3, 0x65, 0xc3, 0xcf, 0x59, 0xd6, 0x71, 0xeb, 0x72, 0xda, 0x0e, 0x7a, 0x41, 0x13, 0xc4,
+    0x9f, 0x1f, 0x05, 0x15, 0xf4, 0x62, 0xcd, 0xcf, 0x84, 0xe0, 0xf1, 0xd6, 0x04, 0x5d, 0xfc, 0xbb,
+];
 
 impl FixtureSource {
     /// The one storage key of a `synthetic` block.
@@ -81,6 +89,7 @@ impl FixtureSource {
             specs: None,
             served: Mutex::default(),
             head: Mutex::default(),
+            clock: None,
             calls: Calls::default(),
         })
     }
@@ -115,6 +124,7 @@ impl FixtureSource {
             specs: None,
             served: Mutex::default(),
             head: Mutex::default(),
+            clock: None,
             calls: Calls::default(),
         }
     }
@@ -127,6 +137,22 @@ impl FixtureSource {
             specs: Some(table),
             ..self
         }
+    }
+
+    /// Gives every block a time: `Timestamp.Now` at block `n` is `ms_at(n)` milliseconds, for a
+    /// block that records no time of its own. With a spec table, that covers each block of the
+    /// table. `Chain::timestamp` decodes the value with the metadata of the block's executing
+    /// spec, which `load` or `with_metadata` gives.
+    pub fn with_clock(mut self, ms_at: fn(BlockNumber) -> u64) -> FixtureSource {
+        self.clock = Some(ms_at);
+        self
+    }
+
+    /// Serves `bytes` as the metadata of `spec`, as `<dir>/metadata/<spec>.scale` holds them.
+    /// A `synthetic` block runs spec 0.
+    pub fn with_metadata(mut self, spec: SpecVersion, bytes: Vec<u8>) -> FixtureSource {
+        self.metadata.insert(spec, bytes);
+        self
     }
 
     /// Answers each call after a wait in `latency`. The wait is fixed for a block and differs
@@ -222,6 +248,13 @@ impl FixtureSource {
         }
     }
 
+    /// Whether a fixture records `key` at block `n`.
+    fn records(&self, n: BlockNumber, key: &[u8]) -> bool {
+        self.blocks
+            .get(&n)
+            .is_some_and(|fixture| fixture.storage.iter().any(|e| e.key.0 == key))
+    }
+
     fn fixture(&self, method: &'static str, at: BlockRef) -> Result<&Fixture, ChainError> {
         self.blocks
             .get(&at.number)
@@ -300,8 +333,17 @@ impl BlockSource for FixtureSource {
         };
         let _call = self.calls.begin(method, at.number).await?;
         self.check_hash(method, at)?;
-        let fixture = self.fixture(method, at)?;
         let pair = |e: &Entry| (e.key.0.clone(), e.value.as_ref().map(|v| v.0.clone()));
+        if let (StorageQuery::Keys(keys), Some(ms_at)) = (&q, self.clock)
+            && keys.as_slice() == [TIMESTAMP_NOW.to_vec()]
+            && !self.records(at.number, &TIMESTAMP_NOW)
+        {
+            let now = ms_at(at.number).encode();
+            return Ok(StoragePage {
+                entries: vec![(TIMESTAMP_NOW.to_vec(), Some(now))],
+            });
+        }
+        let fixture = self.fixture(method, at)?;
         let entries = match q {
             StorageQuery::Keys(keys) => keys
                 .iter()

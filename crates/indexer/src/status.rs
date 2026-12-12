@@ -1,6 +1,6 @@
 //! The `status` subcommand.
 
-use bt_domain::{BlockNumber, Checkpoint, Head, progress_of};
+use bt_domain::{BlockNumber, Checkpoint, Head, progress_of, schedules};
 use bt_store::{PoolSettings, Store};
 use chrono::{DateTime, Utc};
 use std::pin::pin;
@@ -22,6 +22,8 @@ const HEADER: [&str; COLUMNS] = [
 const GAP: &str = "  ";
 const NO_HEAD: &str = "no chain head yet, start `bt-indexer ingest`";
 const NONE: &str = "-";
+/// What the `MODE` column shows for a job that `jobs.<name>.enabled` turns off.
+const DISABLED: &str = "disabled";
 
 type Row = [String; COLUMNS];
 
@@ -38,7 +40,8 @@ pub async fn run(database_url: &str, watch: bool) -> anyhow::Result<()> {
     loop {
         let head = store.chain_head().await?;
         let checkpoints = store.checkpoints().await?;
-        println!("{}", render(&checkpoints, head, Utc::now()));
+        let disabled = store.disabled_jobs().await?;
+        println!("{}", render(&checkpoints, &disabled, head, Utc::now()));
         if !watch {
             return Ok(());
         }
@@ -50,21 +53,43 @@ pub async fn run(database_url: &str, watch: bool) -> anyhow::Result<()> {
 }
 
 /// The head with its age, then one row per job. The head line shows a tracker that has stopped,
-/// which the rows alone cannot.
-fn render(checkpoints: &[Checkpoint], head: Option<Head>, now: DateTime<Utc>) -> String {
+/// which the rows alone cannot. A job that `disabled` names has `disabled` as its mode, and a
+/// row even when it has no checkpoint.
+fn render(
+    checkpoints: &[Checkpoint],
+    disabled: &[String],
+    head: Option<Head>,
+    now: DateTime<Utc>,
+) -> String {
     let Some(head) = head else {
         return NO_HEAD.to_owned();
     };
-    let rows: Vec<Row> = checkpoints
-        .iter()
-        .map(|cp| row(cp, head.number, now))
-        .collect();
+    let is_disabled = |worker: &str| disabled.iter().any(|off| off == worker);
+    let stored = checkpoints.iter().map(|cp| {
+        let mut row = row(cp, head.number, now);
+        if is_disabled(&cp.worker) {
+            row[1] = DISABLED.to_owned();
+        }
+        row
+    });
+    let never_ran = schedules()
+        .into_iter()
+        .map(|(worker, _)| worker)
+        .filter(|worker| is_disabled(worker))
+        .filter(|worker| !checkpoints.iter().any(|cp| cp.worker == *worker))
+        .map(|worker| {
+            let mut row = [NONE; COLUMNS].map(str::to_owned);
+            row[0] = worker.to_owned();
+            row[1] = DISABLED.to_owned();
+            row
+        });
+    let rows: Vec<Row> = stored.chain(never_ran).collect();
 
     format!(
         "HEAD {} finalized {}\n{}",
         thousands(head.number.get()),
         age(now, head.ts.0),
-        table(&rows)
+        table(HEADER, &rows)
     )
 }
 
@@ -92,11 +117,12 @@ fn row(cp: &Checkpoint, head: BlockNumber, now: DateTime<Utc>) -> Row {
     ]
 }
 
-fn table(rows: &[Row]) -> String {
-    let header = HEADER.map(str::to_owned);
+/// `header` and `rows` as lines, each column as wide as its widest cell.
+pub(crate) fn table<const N: usize>(header: [&str; N], rows: &[[String; N]]) -> String {
+    let header = header.map(str::to_owned);
     let widths = std::iter::once(&header)
         .chain(rows)
-        .fold([0; COLUMNS], |mut widths, row| {
+        .fold([0; N], |mut widths, row| {
             for (width, cell) in widths.iter_mut().zip(row) {
                 *width = (*width).max(cell.chars().count());
             }
@@ -117,7 +143,7 @@ fn table(rows: &[Row]) -> String {
         .join("\n")
 }
 
-fn thousands(n: u32) -> String {
+pub(crate) fn thousands(n: u32) -> String {
     let digits = n.to_string();
     let len = digits.len();
     let mut out = String::with_capacity(len.saturating_add(len / 3));
@@ -183,6 +209,7 @@ mod tests {
         Checkpoint {
             worker: worker.to_owned(),
             mode,
+            start: None,
             start_block: BlockNumber::new(start),
             start_block_ts: None,
             last_block: BlockNumber::new(last),
@@ -206,7 +233,7 @@ mod tests {
             ),
         ];
 
-        let table = render(&checkpoints, Some(head(9_491_345)), now());
+        let table = render(&checkpoints, &[], Some(head(9_491_345)), now());
 
         assert_eq!(
             table,
@@ -230,7 +257,7 @@ mod tests {
             1,
         )];
 
-        let table = render(&checkpoints, Some(head(9_491_345)), now());
+        let table = render(&checkpoints, &[], Some(head(9_491_345)), now());
 
         assert_eq!(
             table,
@@ -244,9 +271,32 @@ mod tests {
     }
 
     #[test]
+    fn a_disabled_job_shows_as_disabled_with_or_without_a_checkpoint() {
+        let checkpoints = [
+            checkpoint("epochs", Mode::Live, (9_260_462, 9_450_000), 0.0, 540),
+            checkpoint("prices", Mode::Live, (9_469_262, 9_491_343), 0.1, 4),
+        ];
+        let disabled = ["baskets".to_owned(), "epochs".to_owned()];
+
+        let table = render(&checkpoints, &disabled, Some(head(9_491_345)), now());
+
+        assert_eq!(
+            table,
+            [
+                "HEAD 9,491,345 finalized 34s ago",
+                "WORKER   MODE      BLOCK      HEAD       LAG     DONE    RATE   ETA  COMMITTED",
+                "epochs   disabled  9,450,000  9,491,345  41,345  82.1%   0.0/s  -    9m ago",
+                "prices   live      9,491,343  9,491,345  2       100.0%  0.1/s  -    4s ago",
+                "baskets  disabled  -          -          -       -       -      -    -",
+            ]
+            .join("\n")
+        );
+    }
+
+    #[test]
     fn renders_the_head_and_the_header_when_no_job_has_a_checkpoint() {
         assert_eq!(
-            render(&[], Some(head(9_491_345)), now()),
+            render(&[], &[], Some(head(9_491_345)), now()),
             [
                 "HEAD 9,491,345 finalized 34s ago",
                 "WORKER  MODE  BLOCK  HEAD  LAG  DONE  RATE  ETA  COMMITTED",
@@ -260,7 +310,7 @@ mod tests {
         let checkpoints = [checkpoint("prices", Mode::Live, (1, 2), 0.0, 0)];
 
         assert_eq!(
-            render(&checkpoints, None, now()),
+            render(&checkpoints, &[], None, now()),
             "no chain head yet, start `bt-indexer ingest`"
         );
     }

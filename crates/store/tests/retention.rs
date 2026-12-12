@@ -174,16 +174,20 @@ async fn interval(conn: &mut PgConnection, text: &str) -> TimeDelta {
 }
 
 #[tokio::test]
-async fn price_retention_reads_the_policy_and_none_without_one() {
+async fn retention_reads_the_policy_of_each_table_and_none_without_one() {
     let (store, url) = support::migrated().await;
+    let days = |n: u64| Some(Duration::from_secs(n * 24 * 60 * 60));
 
-    let kept = store.price_retention().await.unwrap();
-    assert_eq!(kept, Some(Duration::from_secs(4 * 24 * 60 * 60)));
+    assert_eq!(store.retention("subnet_price").await.unwrap(), days(4));
+    assert_eq!(store.retention("epoch_dividend").await.unwrap(), days(33));
+    assert_eq!(store.retention("basket_snapshot").await.unwrap(), days(33));
+    assert_eq!(store.retention("validator").await.unwrap(), None);
 
     let mut conn = PgConnection::connect(&url).await.unwrap();
     sqlx::query("SELECT remove_retention_policy('subnet_price')")
         .execute(&mut conn)
         .await
         .unwrap();
-    assert_eq!(store.price_retention().await.unwrap(), None);
+    assert_eq!(store.retention("subnet_price").await.unwrap(), None);
+    assert_eq!(store.retention("epoch_dividend").await.unwrap(), days(33));
 }

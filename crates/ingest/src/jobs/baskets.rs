@@ -3,7 +3,7 @@
 use crate::Job;
 use bt_chain::{BlockSource, Chain, ChainError, VersionTable};
 use bt_domain::{
-    BASKETS, Baskets, BlockNumber, BlockRef, History, Schedule, SpecVersion, Timestamp,
+    BASKETS, Baskets, BlockNumber, BlockRef, Keeps, Schedule, SpecVersion, Start, Timestamp,
 };
 use bt_store::{StoreError, insert_basket_snapshots};
 use sqlx::PgTransaction;
@@ -15,8 +15,7 @@ const WINDOW: Duration = Duration::from_secs(31 * 24 * 60 * 60);
 /// The first spec that declares `BetaBasketRuntimeApi`. Every later spec declares it too.
 const FIRST_BASKET_SPEC: SpecVersion = SpecVersion::new(441);
 
-/// Every validator basket and its rate at each block whose number is a multiple of 500, over the
-/// last 31 days.
+/// Every validator basket and its rate at each block whose number is a multiple of 500.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BasketsJob;
 
@@ -25,18 +24,22 @@ impl BasketsJob {
     /// `get_all_validator_baskets` call, and a node that runs many of them at once slows every
     /// call it serves.
     pub const DEFAULT_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(2).unwrap();
+
+    /// The default of `jobs.baskets.start`: the last 31 days.
+    pub const DEFAULT_START: Start = Start::Window(WINDOW);
 }
 
 impl Job for BasketsJob {
     const NAME: &'static str = BASKETS.0;
     type Rows = Baskets;
+    const HISTORY_TABLE: Option<&'static str> = Some("basket_snapshot");
 
     fn schedule(&self) -> Schedule {
         BASKETS.1
     }
 
-    fn history(&self) -> History {
-        History::Window(WINDOW)
+    fn keeps(&self) -> Keeps {
+        Keeps::History
     }
 
     async fn read<S: BlockSource>(

@@ -53,8 +53,8 @@ pub fn spawn_read<J: Job, S: BlockSource>(
 }
 
 /// Reads the blocks that `next_range` gives `job` after `plan.from`, range after range, each
-/// built from the newest head on `head` once the range before it is read. So a job with a
-/// history reads every block it schedules, and a `Latest` job skips to the newest one. It never
+/// built from the newest head on `head` once the range before it is read. So a job that keeps
+/// a history reads every block it schedules, and a snapshot job skips to the newest one. It never
 /// reads past the head, and sends the rows on `tx` in block order. After the last block of a
 /// plan with an `until` it sends `ToWriter::End` and returns `Ok`.
 ///
@@ -83,12 +83,12 @@ pub async fn read_stage<J: Job, S: BlockSource>(
     tx: mpsc::Sender<ToWriter<J::Rows>>,
     token: CancellationToken,
 ) -> Result<(), RunnerError> {
-    let (history, schedule) = (job.history(), job.schedule());
+    let (keeps, schedule) = (job.keeps(), job.schedule());
     let mut cp = plan.from;
     while plan.until.is_none_or(|until| cp.last_block < until) {
         let planned = |newest: BlockNumber| {
             let target = plan.until.map_or(newest, |until| until.min(newest));
-            next_range(&cp, history, schedule, target)
+            next_range(&cp, keeps, schedule, target)
         };
         let Some(Some((newest, range))) = token
             .run_until_cancelled(range_at(&mut head, planned))

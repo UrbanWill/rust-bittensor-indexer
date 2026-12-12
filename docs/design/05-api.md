@@ -258,7 +258,7 @@ Handlers receive domain types, not strings. Custom extractors parse and validate
 
 ## GET /status
 
-`GET /status` is for operators and for scripts. It is an operations route, so it stays unversioned. It reads the `checkpoint` and `chain_head` tables on every request and returns the same numbers as `bt-indexer status`. [Ingestion](03-ingestion.md#see-where-every-job-is) describes the tables and the other places progress shows up.
+`GET /status` is for operators and for scripts. It is an operations route, so it stays unversioned. It reads the `checkpoint`, `chain_head`, and `job` tables on every request and returns the same numbers as `bt-indexer status`. [Ingestion](03-ingestion.md#see-where-every-job-is) describes the tables and the other places progress shows up.
 
 ```json
 {
@@ -268,10 +268,13 @@ Handlers receive domain types, not strings. Custom extractors parse and validate
     },
     "ready": false,
     "not_ready": ["epochs: backfill, 41345 blocks behind"],
+    "disabled": ["baskets"],
     "workers": [
         {
             "worker": "prices",
+            "enabled": true,
             "mode": "live",
+            "start": "window:2d",
             "start_block": 9469262,
             "last_block": 9491343,
             "last_block_time": "2026-11-12T16:09:48Z",
@@ -285,7 +288,9 @@ Handlers receive domain types, not strings. Custom extractors parse and validate
         },
         {
             "worker": "epochs",
+            "enabled": true,
             "mode": "backfill",
+            "start": "window:31d",
             "start_block": 9260462,
             "last_block": 9450000,
             "last_block_time": "2026-11-06T22:21:36Z",
@@ -305,6 +310,8 @@ Handlers receive domain types, not strings. Custom extractors parse and validate
 - **`percent_done`** is `(last_block − start_block) / (newest_scheduled(schedule, head) − start_block) × 100`, and 100 when that divisor is not positive. Against the raw head, a caught-up `validators` job would print 0 % and a caught-up `baskets` job 99.85 % ([D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule)).
 - **`eta_seconds`** is `lag_blocks / blocks_per_sec` in backfill mode, and `null` in live mode.
 - **`ready`** and **`not_ready`** give the result of the readiness check below, with one reason per failing job.
+- **`disabled`** names the jobs that `jobs.<name>.enabled` turns off. `ingest` does not run them, and the readiness check does not count them. Such a job has an entry in `workers` only when it ran before, and that entry has `"enabled": false`.
+- **`start`** is the `jobs.<name>.start` setting that gave `start_block`. It is `null` for a row from before the setting was stored, until the next start of `ingest` ([ingestion](03-ingestion.md#start-each-job-where-its-setting-says)).
 
 One function in `bt-domain`, `progress(checkpoint, schedule, head)`, computes these fields from a checkpoint row, the job's `Schedule`, and the head row. The checkpoint row does not hold the schedule, so `bt-domain` also holds one table from worker name to `Schedule`, and every caller reads it. `bt-indexer status`, `GET /status`, `/readyz`, and the progress log line all call the same function, so they agree.
 
@@ -323,9 +330,9 @@ A job is behind when `last_block < newest_scheduled(schedule, head − api.max_l
 | `validators` | The current snapshot | The job has committed one snapshot |
 | `identities` | The current snapshot | The job has committed one snapshot |
 
-The spec 441 clause never binds in release 1. The floor is 8,765,684, the block after spec 441's upgrade block, and `basket_floor(&VersionTable)` returns it. `serve` computes it once at start and passes it to the handlers in `AppState`, because `bt-api` does not depend on `bt-chain` ([ingestion](03-ingestion.md#start-each-job-from-its-history-window)). The first scheduled block at or after it is 8,766,000. The 31-day window started much later, at about 9,260,462 at the head measured on 2026-11-12 ([D3](../decisions.md#d3-set-the-milestone-scope-by-what-release-1-reads)). It stays for release 2.
+The spec 441 clause never binds in release 1. The floor is 8,765,684, the block after spec 441's upgrade block, and `basket_floor(&VersionTable)` returns it. `serve` computes it once at start and passes it to the handlers in `AppState`, because `bt-api` does not depend on `bt-chain` ([ingestion](03-ingestion.md#start-each-job-where-its-setting-says)). The first scheduled block at or after it is 8,766,000. The 31-day window started much later, at about 9,260,462 at the head measured on 2026-11-12 ([D3](../decisions.md#d3-set-the-milestone-scope-by-what-release-1-reads)). It stays for release 2.
 
-The block counts assume 12 seconds per block, which matches the measured 12.0 s, so they are approximate. Each windowed job starts one day earlier than its window ([ingestion](03-ingestion.md#start-each-job-from-its-history-window)), so a drift in block time does not leave a gap at the old end.
+The block counts assume 12 seconds per block, which matches the measured 12.0 s, so they are approximate. A window start is found by chain time ([ingestion](03-ingestion.md#start-each-job-where-its-setting-says)). On a chain that misses slots, the default window of 31 days therefore holds a few blocks less than 223,200, and `epochs` passes this test a little after it has caught up, when the head has moved on by those blocks.
 
 A backfill runs from `start_block` toward the head. The last 26 hours or 31 days are complete only when the job reaches the head, so the lag test is what holds `/readyz` at 503 during a backfill.
 

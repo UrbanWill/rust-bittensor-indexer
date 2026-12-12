@@ -23,6 +23,10 @@ pub struct StatusDto {
     /// One line per compat job that is not ready, such as
     /// `"epochs: backfill, 41345 blocks behind"`. Empty when `ready`.
     pub not_ready: Vec<String>,
+    /// The jobs that `jobs.<name>.enabled` turns off, ordered by name. `ingest` does not run
+    /// them, and `ready` does not count them. One of them has an entry in `workers` only when
+    /// it ran before.
+    pub disabled: Vec<String>,
     /// One entry per `checkpoint` row, ordered by worker.
     pub workers: Vec<WorkerDto>,
 }
@@ -43,9 +47,16 @@ pub struct ChainDto {
 pub struct WorkerDto {
     /// The job's name, such as `"prices"`.
     pub worker: String,
+    /// Whether `ingest` runs the job. `false` when `jobs.<name>.enabled` turns it off, and
+    /// the row then stays where the job stopped.
+    pub enabled: bool,
     /// `"backfill"` or `"live"`.
     #[schema(schema_with = mode_schema)]
     pub mode: Mode,
+    /// The `jobs.<name>.start` setting that gave `start_block`, such as `"window:31d"` or
+    /// `"head"`. `null` for a row from before the setting was stored.
+    #[schema(required = true)]
+    pub start: Option<String>,
     /// Where the job's history starts.
     #[schema(value_type = u32)]
     pub start_block: BlockNumber,
@@ -92,11 +103,15 @@ pub struct WorkerDto {
 pub(super) async fn status(State(s): State<AppState>) -> Result<Json<StatusDto>, ApiError> {
     let head = s.ops_db.chain_head().await?;
     let checkpoints = s.ops_db.checkpoints().await?;
-    let not_ready = jobs_ready(head, &checkpoints, &s).err().unwrap_or_default();
+    let disabled = s.ops_db.disabled_jobs().await?;
+    let not_ready = jobs_ready(head, &checkpoints, &disabled, &s)
+        .err()
+        .unwrap_or_default();
 
     Ok(Json(StatusDto::new(
         head,
         &checkpoints,
+        disabled,
         not_ready,
         Utc::now(),
     )))
@@ -113,9 +128,18 @@ impl StatusDto {
     fn new(
         head: Option<Head>,
         checkpoints: &[Checkpoint],
+        disabled: Vec<String>,
         not_ready: Vec<String>,
         now: DateTime<Utc>,
     ) -> StatusDto {
+        let workers = checkpoints
+            .iter()
+            .map(|cp| {
+                let enabled = !disabled.contains(&cp.worker);
+                WorkerDto::new(cp, enabled, head, now)
+            })
+            .collect();
+
         StatusDto {
             chain: head.map(|head| ChainDto {
                 finalized_block: head.number,
@@ -123,22 +147,22 @@ impl StatusDto {
             }),
             ready: not_ready.is_empty(),
             not_ready,
-            workers: checkpoints
-                .iter()
-                .map(|cp| WorkerDto::new(cp, head, now))
-                .collect(),
+            disabled,
+            workers,
         }
     }
 }
 
 impl WorkerDto {
-    fn new(cp: &Checkpoint, head: Option<Head>, now: DateTime<Utc>) -> WorkerDto {
+    fn new(cp: &Checkpoint, enabled: bool, head: Option<Head>, now: DateTime<Utc>) -> WorkerDto {
         let progress = head.and_then(|head| progress_of(cp, head.number));
         let age = now.signed_duration_since(cp.updated_at.0).num_seconds();
 
         WorkerDto {
             worker: cp.worker.clone(),
+            enabled,
             mode: cp.mode,
+            start: cp.start.map(|start| start.to_string()),
             start_block: cp.start_block,
             last_block: cp.last_block,
             last_block_time: cp.last_block_ts,

@@ -93,6 +93,7 @@ CREATE TABLE runtime_version (
 CREATE TABLE checkpoint (
     worker          TEXT PRIMARY KEY,
     mode            TEXT NOT NULL CHECK (mode IN ('backfill', 'live')),
+    start_setting   TEXT,
     start_block     INTEGER NOT NULL,
     start_block_ts  TIMESTAMPTZ,
     last_block      INTEGER NOT NULL,
@@ -109,13 +110,23 @@ CREATE TABLE chain_head (
     finalized_ts     TIMESTAMPTZ NOT NULL,
     updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE TABLE job (
+    worker      TEXT PRIMARY KEY,
+    enabled     BOOLEAN NOT NULL,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 ```
 
 `runtime_version.first_block` is the upgrade block, the first block whose state reports the spec. The spec executes from `first_block + 1` ([D8](../decisions.md#d8-find-the-spec-table-by-bisection-over-code-and-persist-only-the-specs-a-job-window-touches)). [Chain data](02-chain-data.md#give-subxt-the-spec-and-metadata) explains how the decoder uses it. The insert names its conflict column, `ON CONFLICT (spec_version) DO NOTHING`. A bare `ON CONFLICT DO NOTHING` also swallows a second spec at an existing `first_block` without an error (`spikes/crates/store`, `runtime-insert`).
 
 `runtime_version` is the spec table of a run. A row is stored when its upgrade is found, with no metadata. `metadata` is set once, when a read first decodes with the spec, and `fetched_at` is then set to that time. Migration `0009` drops the `NOT NULL` of `metadata`, and the DDL above shows the table after it ([chain data](02-chain-data.md#keep-the-spec-table-in-the-database-and-learn-an-upgrade-from-the-head)).
 
-A job creates its `checkpoint` row on its first run. Every column but `start_block_ts` is `NOT NULL`, so the row needs a value for each before any block is read, and an insert without them fails with 23502. The first row holds `last_block = start_block − 1`, `last_block_ts = to_timestamp(0)`, `target_block = start_block − 1`, and `blocks_per_sec = 0`, inserted with `ON CONFLICT (worker) DO NOTHING`. A restart then inserts nothing and leaves `start_block` unchanged ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests), `spikes/crates/store`, `P12`). No route reads those placeholder values before the first commit. [Ingestion](03-ingestion.md#see-where-every-job-is) describes every column.
+A job creates its `checkpoint` row on its first run. Every column but `start_setting` and `start_block_ts` is `NOT NULL`, so the row needs a value for each before any block is read, and an insert without them fails with 23502. The first row holds `last_block = start_block − 1`, `last_block_ts = to_timestamp(0)`, `target_block = start_block − 1`, and `blocks_per_sec = 0`, inserted with `ON CONFLICT (worker) DO NOTHING`. A restart then inserts nothing and leaves `start_block` unchanged ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests), `spikes/crates/store`, `P12`). No route reads those placeholder values before the first commit. [Ingestion](03-ingestion.md#see-where-every-job-is) describes every column.
+
+`start_setting` is the text of the `jobs.<name>.start` value that the row was created with, such as `window:31d`. Migration `0010` adds it. A row from before the migration holds `NULL` and takes the configured value at the next start of `ingest`. `ingest` refuses to start a job whose configured value differs from the stored one ([ingestion](03-ingestion.md#start-each-job-where-its-setting-says)).
+
+`job` holds one row per job, written by `ingest` at each start from `jobs.<name>.enabled`. Migration `0010` adds it too. `serve` and `bt-indexer status` read it to know which jobs do not run, because they do not load the settings of `ingest`. A job with no row counts as enabled.
 
 `start_block_ts` is the chain time of the first block the job committed. Migration `0008` adds it, and the DDL above shows the table after that migration. It is `NULL` until the job's first commit, which sets it to the time of the first block of that commit. No later commit changes it. The API starts the span of a yield no earlier than this time ([analytics](08-analytics.md#the-covered-span)), so it must tell a job with a short history from a subnet that is new.
 
@@ -149,7 +160,7 @@ SELECT add_retention_policy('subnet_price', INTERVAL '4 days');
 
 TimescaleDB requires the time column in every unique index, so `ts` is part of the primary key. One block has one timestamp, so `(netuid, ts)` is unique. `create_hypertable` also creates an index on `ts DESC`, which finds the newest row for `/pools`.
 
-`/pools` reads the last 26 hours, which are never compressed. Release 2 sets `prices` to `Full` history and removes the retention policy.
+`/pools` reads the last 26 hours, which are never compressed. Release 2 sets the start of `prices` to `full` and removes the retention policy.
 
 ### Validators
 
@@ -258,15 +269,15 @@ Each windowed table drops chunks older than its window plus 2 days. The margin k
 
 Each policy is created once, in the migration that creates its hypertable, as in the DDL above. A second `add_retention_policy` for the same table fails with 42710 ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)).
 
-| Table | Job history | Retention |
+| Table | Default start of its job | Retention |
 |---|---|---|
-| `subnet_price` | `Window(2 days)` | 4 days. None in release 2, where the job keeps `Full` history |
-| `epoch_dividend` | `Window(31 days)` | 33 days |
-| `basket_snapshot` | `Window(31 days)` | 33 days |
-| `validator`, `validator_subnet`, `subnet_identity` | `Latest` | none. The job replaces the rows |
+| `subnet_price` | `window:2d` | 4 days. None in release 2, where the job starts at `full` |
+| `epoch_dividend` | `window:31d` | 33 days |
+| `basket_snapshot` | `window:31d` | 33 days |
+| `validator`, `validator_subnet`, `subnet_identity` | `head` | none. The job keeps its newest snapshot and replaces the rows |
 | `subnet` | written by `epochs` | none. One row per netuid |
 
-If `jobs.prices.history` changes, a new migration changes the policy to match. It calls `remove_retention_policy`, then `add_retention_policy` with the new interval (`spikes/crates/store`, `policy-change`).
+A start of a job that is to reach back further than its table's policy keeps needs a new migration that changes the policy first. `ingest` refuses the start until then ([ingestion](03-ingestion.md#start-each-job-where-its-setting-says)). The migration calls `remove_retention_policy`, then `add_retention_policy` with the new interval (`spikes/crates/store`, `policy-change`).
 
 ### Find gaps with a hashed DISTINCT
 
@@ -275,8 +286,10 @@ The hourly gap check counts the blocks below the checkpoint that have no row. Wr
 ```sql
 SELECT (max(cp.last_block) - min(d.b) + 1 - count(*))::bigint
 FROM (SELECT DISTINCT block_number AS b FROM subnet_price) d, checkpoint cp
-WHERE cp.worker = 'prices' AND d.b <= cp.last_block;
+WHERE cp.worker = 'prices' AND d.b >= cp.start_block AND d.b <= cp.last_block;
 ```
+
+The count starts at the job's `start_block`. A row below it is left from before a `checkpoint reset`, and the blocks between it and `start_block` are not missing.
 
 Over 4.64 million `subnet_price` rows this took about 0.12 s. The same count written as `count(DISTINCT p.block_number)` sorted 80 MB on disk and took 1.6 to 2.4 s, measured on 2026-11-12 (`spikes/crates/store`, `read-gap`).
 

@@ -1,15 +1,14 @@
 #![allow(clippy::unwrap_used, clippy::result_large_err)]
-//! The start of `ingest` against recorded blocks and a test database: the lines it logs.
-
-#[path = "../../ingest/tests/support/mod.rs"]
-mod support;
+//! The start of `ingest` against recorded blocks and a test database: the lines it logs, the
+//! checkpoints it creates, and the starts it refuses.
 
 use super::*;
+use crate::support::{self, Events, within};
 use bt_chain::FixtureSource;
-use bt_domain::Mode;
+use bt_domain::SpecVersion;
 use std::collections::BTreeSet;
+use std::fs;
 use std::path::Path;
-use support::{Events, within};
 use tower::ServiceExt;
 
 const CASES: [&str; 3] = [
@@ -43,9 +42,46 @@ fn ingest_config(database_url: &str, vars: &[(&str, &str)]) -> config::Ingest {
     loaded.unwrap()
 }
 
+/// The recorded head, block 9,490,003, and its recorded time.
+const HEAD: u32 = 9_490_003;
+const HEAD_MS: u64 = 1_794_483_780_000;
+
+/// The three recorded blocks over the seeded spec table. Every other block of the table has
+/// only a time, 12 s before the block after it, so a window start finds its first block.
 fn recorded() -> FixtureSource {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
-    FixtureSource::load(&fixtures, &CASES).unwrap()
+    let metadata = |spec: u32| fs::read(fixtures.join(format!("metadata/{spec}.scale"))).unwrap();
+    let ms_at = |n: BlockNumber| HEAD_MS - 12_000 * u64::from(HEAD - n.get());
+    FixtureSource::load(&fixtures, &CASES)
+        .unwrap()
+        .with_specs(VersionTable::seed().unwrap())
+        .with_metadata(SpecVersion::new(488), metadata(488))
+        .with_metadata(SpecVersion::new(475), metadata(475))
+        .with_clock(ms_at)
+}
+
+/// Starts `ingest` on the recorded blocks with `vars` set, and stops it at once.
+async fn start_with(url: &str, vars: &[(&str, &str)]) -> anyhow::Result<()> {
+    let config = ingest_config(url, vars);
+    let token = CancellationToken::new();
+    let source = recorded();
+    let (_lock, supervisor) =
+        start_ingest(&config, &token, async |_table| anyhow::Ok(source)).await?;
+    token.cancel();
+    let _ = within(supervisor.run(Duration::from_secs(5))).await;
+
+    Ok(())
+}
+
+/// The lines that say a job started or is turned off, in order.
+fn job_lines(events: &Events) -> Vec<String> {
+    let lines = events.all().into_iter();
+    lines
+        .filter(|event| {
+            event.starts_with("message=started a job ")
+                || event.starts_with("message=a job is turned off")
+        })
+        .collect()
 }
 
 #[tokio::test]
@@ -84,18 +120,140 @@ async fn a_start_logs_each_step_and_then_each_job_in_order() {
             "message=connected to the database, whose schema version matches ",
             "message=connected to the node ",
             "message=read the finalized head block=9490003 spec=490 ",
-            "message=started a job worker=\"prices\" interval_blocks=1 \
-             history=Window(172800s) start_block=9468403 last_block=9468402 mode=backfill ",
-            "message=started a job worker=\"validators\" interval_blocks=100 history=Latest \
+            "message=started a job worker=\"prices\" interval_blocks=1 start=window:2d \
+             start_block=9475603 last_block=9475602 mode=backfill ",
+            "message=started a job worker=\"validators\" interval_blocks=100 start=head \
              start_block=9490000 last_block=9489999 mode=backfill ",
-            "message=started a job worker=\"epochs\" interval_blocks=1 \
-             history=Window(2678400s) start_block=9259603 last_block=9259602 mode=backfill ",
-            "message=started a job worker=\"baskets\" interval_blocks=500 \
-             history=Window(2678400s) start_block=9260000 last_block=9259999 mode=backfill ",
-            "message=started a job worker=\"identities\" interval_blocks=100 history=Latest \
+            "message=started a job worker=\"epochs\" interval_blocks=1 start=window:31d \
+             start_block=9266803 last_block=9266802 mode=backfill ",
+            "message=started a job worker=\"baskets\" interval_blocks=500 start=window:31d \
+             start_block=9267000 last_block=9266999 mode=backfill ",
+            "message=started a job worker=\"identities\" interval_blocks=100 start=head \
              start_block=9490000 last_block=9489999 mode=backfill ",
         ]
     );
+}
+
+/// The default windows on a chain with a block every 12 s: 2 days are 14,400 blocks, and 31
+/// days are 223,200.
+#[tokio::test]
+async fn a_first_start_stores_each_job_s_start_setting_with_the_block_it_gave() {
+    let (store, url) = support::test_db_with_url().await;
+
+    start_with(&url, &[("BT_JOBS__PRICES__START", "head")])
+        .await
+        .unwrap();
+
+    let rows: Vec<(String, String, u32)> = store
+        .checkpoints()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|cp| {
+            let start = cp.start.unwrap().to_string();
+            (cp.worker, start, cp.start_block.get())
+        })
+        .collect();
+    let row = |worker: &str, start: &str, block| (worker.to_owned(), start.to_owned(), block);
+    assert_eq!(
+        rows,
+        [
+            row("baskets", "window:31d", 9_267_000),
+            row("epochs", "window:31d", HEAD - 223_200),
+            row("identities", "head", 9_490_000),
+            row("prices", "head", HEAD),
+            row("validators", "head", 9_490_000),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_changed_start_setting_stops_the_start_and_keeps_the_checkpoint() {
+    let (store, url) = support::test_db_with_url().await;
+    start_with(&url, &[]).await.unwrap();
+    let created = store.checkpoint("prices").await.unwrap();
+
+    let changed = start_with(&url, &[("BT_JOBS__PRICES__START", "head")]).await;
+
+    assert_eq!(
+        format!("{:#}", changed.unwrap_err()),
+        "jobs.prices.start is `head`, and the checkpoint of prices was created with \
+         `window:2d`. A start setting takes effect only when a job first runs. To keep the \
+         stored history, set jobs.prices.start back to `window:2d`. To start prices again \
+         from `head`, stop ingest and run `bt-indexer checkpoint reset prices --yes`"
+    );
+    assert_eq!(created.start_block, BlockNumber::new(HEAD - 14_400));
+    assert_eq!(store.checkpoint("prices").await.unwrap(), created);
+}
+
+/// The operator's way out of a changed setting: `checkpoint reset`, and then the next start
+/// takes the new setting.
+#[tokio::test]
+async fn a_start_after_a_reset_takes_the_new_start_setting() {
+    let (store, url) = support::test_db_with_url().await;
+    start_with(&url, &[]).await.unwrap();
+
+    checkpoint::reset(&url, "prices", true).await.unwrap();
+    start_with(&url, &[("BT_JOBS__PRICES__START", "head")])
+        .await
+        .unwrap();
+
+    let prices = store.checkpoint("prices").await.unwrap();
+    assert_eq!(prices.start, Some(bt_domain::Start::Head));
+    assert_eq!(prices.start_block, BlockNumber::new(HEAD));
+}
+
+#[tokio::test]
+async fn a_disabled_job_does_not_start_and_is_recorded_as_off() {
+    let (store, url) = support::test_db_with_url().await;
+    let (events, _recording) = Events::record();
+    let off = [
+        ("BT_JOBS__EPOCHS__ENABLED", "false"),
+        ("BT_JOBS__BASKETS__ENABLED", "false"),
+    ];
+
+    start_with(&url, &off).await.unwrap();
+
+    let started: Vec<String> = store
+        .checkpoints()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|cp| cp.worker)
+        .collect();
+    assert_eq!(started, ["identities", "prices", "validators"]);
+    assert_eq!(store.disabled_jobs().await.unwrap(), ["baskets", "epochs"]);
+    let lines: Vec<String> = job_lines(&events)
+        .iter()
+        .map(|line| line.split(" interval_blocks").next().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "message=started a job worker=\"prices\"",
+            "message=started a job worker=\"validators\"",
+            "message=a job is turned off by its `enabled` setting, and does not start \
+             worker=\"epochs\" ",
+            "message=a job is turned off by its `enabled` setting, and does not start \
+             worker=\"baskets\" ",
+            "message=started a job worker=\"identities\"",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_job_turned_on_again_starts_and_is_no_longer_recorded_as_off() {
+    let (store, url) = support::test_db_with_url().await;
+    start_with(&url, &[("BT_JOBS__EPOCHS__ENABLED", "false")])
+        .await
+        .unwrap();
+    let off = store.disabled_jobs().await.unwrap();
+
+    start_with(&url, &[]).await.unwrap();
+
+    assert_eq!(off, ["epochs"]);
+    assert_eq!(store.disabled_jobs().await.unwrap(), Vec::<String>::new());
+    assert!(store.checkpoint("epochs").await.is_ok());
 }
 
 const OBSERVABILITY: &str = include_str!("../../../docs/design/07-observability.md");
@@ -153,13 +311,9 @@ async fn a_short_run_exports_every_documented_metric_and_no_other() {
     let rendered = recorder.handle();
     let _local = metrics::set_default_local_recorder(&recorder);
     let (store, url) = support::test_db_with_url().await;
-    let config = ingest_config(&url, &[]);
-    let token = CancellationToken::new();
     // `prices` reads the head first, which the recorded blocks hold.
-    store
-        .create_checkpoint("prices", Mode::Backfill, BlockNumber::new(9_490_003))
-        .await
-        .unwrap();
+    let config = ingest_config(&url, &[("BT_JOBS__PRICES__START", "head")]);
+    let token = CancellationToken::new();
 
     let source = recorded();
     let started = start_ingest(&config, &token, async |_table| anyhow::Ok(source)).await;

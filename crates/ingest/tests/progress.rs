@@ -3,7 +3,7 @@
 
 mod support;
 
-use bt_domain::{BlockNumber, Mode, Schedule, progress};
+use bt_domain::{BlockNumber, Mode, Schedule, Start, progress};
 use bt_ingest::{BatchSettings, ToWriter, write_stage};
 use chrono::{TimeZone, Utc};
 use metrics_util::debugging::{DebugValue, DebuggingRecorder};
@@ -84,7 +84,12 @@ async fn progress_commit_age_starts_from_the_stored_updated_at() {
     let _local = metrics::set_default_local_recorder(&recorder);
     let store = support::test_db().await;
     store
-        .create_checkpoint(WORKER, Mode::Live, BlockNumber::new(100))
+        .create_checkpoint(
+            WORKER,
+            Mode::Live,
+            BlockNumber::new(100),
+            Start::Block(BlockNumber::new(100)),
+        )
         .await
         .unwrap();
     let updated_at = Utc.timestamp_opt(1_739_482_836, 0).unwrap();
@@ -97,7 +102,7 @@ async fn progress_commit_age_starts_from_the_stored_updated_at() {
         .unwrap();
     tx.commit().await.unwrap();
 
-    support::checkpoint_at(&store, BlockNumber::new(500)).await;
+    support::checkpoint_at(&store, BlockNumber::new(100)).await;
 
     let metrics = snapshotter.snapshot().into_vec();
     let worker = [("worker", WORKER)];

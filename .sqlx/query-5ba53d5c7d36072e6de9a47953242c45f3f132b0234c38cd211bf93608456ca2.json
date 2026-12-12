@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT worker, mode, start_block, start_block_ts, last_block, last_block_ts, target_block, blocks_per_sec, updated_at FROM checkpoint WHERE worker = $1",
+  "query": "SELECT worker, mode, start_setting, start_block, start_block_ts, last_block, last_block_ts, target_block, blocks_per_sec, updated_at FROM checkpoint WHERE worker = $1",
   "describe": {
     "columns": [
       {
@@ -15,36 +15,41 @@
       },
       {
         "ordinal": 2,
+        "name": "start_setting",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
         "name": "start_block",
         "type_info": "Int4"
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "start_block_ts",
         "type_info": "Timestamptz"
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "last_block",
         "type_info": "Int4"
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "last_block_ts",
         "type_info": "Timestamptz"
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "target_block",
         "type_info": "Int4"
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "blocks_per_sec",
         "type_info": "Float4"
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "updated_at",
         "type_info": "Timestamptz"
       }
@@ -57,6 +62,7 @@
     "nullable": [
       false,
       false,
+      true,
       false,
       true,
       false,
@@ -66,5 +72,5 @@
       false
     ]
   },
-  "hash": "b607c1f22c2c9d6b34678ad0cdb020b4f34300d94c5722ecd1ac695cce827976"
+  "hash": "5ba53d5c7d36072e6de9a47953242c45f3f132b0234c38cd211bf93608456ca2"
 }

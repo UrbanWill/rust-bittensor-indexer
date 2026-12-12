@@ -1,5 +1,6 @@
 //! The `bt-indexer` binary.
 
+mod checkpoint;
 mod config;
 mod fixture;
 mod metadata;
@@ -10,18 +11,22 @@ mod validators;
 
 #[cfg(test)]
 mod start_test;
+#[cfg(test)]
+#[path = "../../ingest/tests/support/mod.rs"]
+mod support;
 
 use anyhow::Context;
 use bt_api::AppState;
 use bt_chain::{BlockSource, Chain, Decodes, Item, RetryPolicy, VersionTable, declares};
-use bt_domain::{BlockNumber, BlockRef, BlockState, next_range, retention_covers};
+use bt_domain::{BlockNumber, BlockRef, BlockState, next_range, schedules};
 use bt_ingest::{
     BasketsJob, EpochsJob, GAP_CHECK_INTERVAL, HEAD_POLL_INTERVAL, IdentitiesJob, Job, JobModes,
-    ReadPlan, RunnerDeps, Supervisor, ValidatorsJob, basket_floor, load_specs, open_checkpoint,
+    PricesJob, ReadPlan, RunnerDeps, Supervisor, ValidatorsJob, basket_floor, load_specs,
+    open_checkpoint,
 };
 use bt_store::{IngestLock, PoolSettings, Store};
+use clap::builder::PossibleValuesParser;
 use clap::{Parser, Subcommand};
-use humantime_serde::re::humantime;
 use std::num::NonZeroUsize;
 use std::process::ExitCode;
 use std::sync::{Arc, PoisonError, RwLock};
@@ -55,6 +60,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: MetadataCmd,
     },
+    /// Show a job's stored checkpoint, or change where a job goes on from.
+    Checkpoint {
+        #[command(subcommand)]
+        cmd: CheckpointCmd,
+    },
     /// Apply the database migrations.
     Migrate,
     /// Follow the finalized head and run every job until interrupted.
@@ -69,6 +79,39 @@ enum Cmd {
         #[arg(long)]
         watch: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum CheckpointCmd {
+    /// Print every job's checkpoint row, with the start setting it was created with.
+    Show,
+    /// Delete a job's checkpoint, so that the next `ingest` starts the job again from
+    /// `jobs.<job>.start`. The rows the job stored stay. It refuses while `ingest` runs.
+    Reset {
+        /// The job.
+        #[arg(value_parser = job_names())]
+        job: String,
+        /// Delete the checkpoint. Without it, the command prints what it would do.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Move a job's checkpoint back to a block inside its history, so that the next `ingest`
+    /// reads the job again from the block after it. It refuses while `ingest` runs.
+    Set {
+        /// The job.
+        #[arg(value_parser = job_names())]
+        job: String,
+        /// The block the job has read up to. It is below the job's last block.
+        block: BlockNumber,
+        /// Move the checkpoint. Without it, the command prints what it would do.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+/// The names a `<job>` argument takes.
+fn job_names() -> PossibleValuesParser {
+    PossibleValuesParser::new(schedules().into_iter().map(|(name, _)| name))
 }
 
 #[derive(Subcommand)]
@@ -225,15 +268,8 @@ async fn start_ingest<S: BlockSource>(
     store.check_version().await?;
     tracing::info!("connected to the database, whose schema version matches");
     tokio::spawn(report_pools(vec![("ingest", store.clone())], token.clone()));
-    let prices = config.jobs.prices();
-    if let Some(kept) = store.price_retention().await? {
-        anyhow::ensure!(
-            retention_covers(prices.history(), Some(kept)),
-            "jobs.prices.history asks for more history than subnet_price keeps. Its retention \
-             policy drops rows older than {}. Change the policy in a migration first.",
-            humantime::format_duration(kept),
-        );
-    }
+    let settings = &config.jobs;
+    store.set_jobs_enabled(&settings.enabled()).await?;
     let (table, runtimes) = load_specs(&store).await?;
     let (runtimes, fetched_metadata) = runtimes.report_fetched();
     let baskets_floor = basket_floor(&table);
@@ -262,11 +298,13 @@ async fn start_ingest<S: BlockSource>(
         HEAD_POLL_INTERVAL,
         node_retry_for,
     );
-    supervisor.spawn_gap_check(store.clone(), GAP_CHECK_INTERVAL);
+    if settings.prices.enabled {
+        supervisor.spawn_gap_check(store.clone(), GAP_CHECK_INTERVAL);
+    }
     supervisor.spawn_metadata_store(fetched_metadata, store.clone());
 
     let jobs = JobStarter {
-        head: head.number,
+        head,
         store,
         table,
         chain,
@@ -275,21 +313,41 @@ async fn start_ingest<S: BlockSource>(
         commit_retry: config.ingest.commit_retry(),
     };
     let modes = config.ingest.modes();
-    let basket_modes = modes.capped(config.jobs.basket_reads());
-    jobs.start(&mut supervisor, prices, modes, None).await?;
-    jobs.start(&mut supervisor, ValidatorsJob, modes, None)
+    let basket_modes = modes.capped(settings.basket_reads());
+    jobs.start(&mut supervisor, PricesJob, settings.prices, modes, None)
         .await?;
-    jobs.start(&mut supervisor, EpochsJob, modes, None).await?;
-    jobs.start(&mut supervisor, BasketsJob, basket_modes, baskets_floor)
+    jobs.start(
+        &mut supervisor,
+        ValidatorsJob,
+        settings.validators,
+        modes,
+        None,
+    )
+    .await?;
+    jobs.start(&mut supervisor, EpochsJob, settings.epochs, modes, None)
         .await?;
-    jobs.start(&mut supervisor, IdentitiesJob, modes, None)
-        .await?;
+    jobs.start(
+        &mut supervisor,
+        BasketsJob,
+        settings.baskets,
+        basket_modes,
+        baskets_floor,
+    )
+    .await?;
+    jobs.start(
+        &mut supervisor,
+        IdentitiesJob,
+        settings.identities,
+        modes,
+        None,
+    )
+    .await?;
 
     Ok((lock, supervisor))
 }
 
 struct JobStarter<S: BlockSource> {
-    head: BlockNumber,
+    head: BlockRef,
     store: Store,
     table: Arc<RwLock<VersionTable>>,
     chain: Chain<S>,
@@ -299,17 +357,29 @@ struct JobStarter<S: BlockSource> {
 }
 
 impl<S: BlockSource> JobStarter<S> {
+    /// Opens the job's checkpoint from `settings.start` and starts the job, or logs that
+    /// `jobs.<name>.enabled` turns it off.
     async fn start<J: Job>(
         &self,
         supervisor: &mut Supervisor,
         job: J,
+        settings: config::JobSettings,
         modes: JobModes,
         spec_floor: Option<BlockNumber>,
     ) -> anyhow::Result<()> {
-        let from = open_checkpoint(&self.store, &job, self.head, spec_floor).await?;
+        if !settings.enabled {
+            tracing::info!(
+                worker = J::NAME,
+                "a job is turned off by its `enabled` setting, and does not start"
+            );
+            return Ok(());
+        }
+        let chain = self.chain.for_worker(J::NAME);
+        let start = settings.start;
+        let from = open_checkpoint(&self.store, &chain, &job, start, self.head, spec_floor).await?;
         // The head tracker completes the table up to each head before it publishes it. Nothing
         // completes it downwards, so a job that goes on below the first row cannot run.
-        if let Some(range) = next_range(&from, job.history(), job.schedule(), self.head) {
+        if let Some(range) = next_range(&from, job.keeps(), job.schedule(), self.head.number) {
             let table = self.table.read().unwrap_or_else(PoisonError::into_inner);
             anyhow::ensure!(
                 table.spec_at(*range.start()).is_some(),
@@ -319,14 +389,14 @@ impl<S: BlockSource> JobStarter<S> {
             );
         }
         let deps = RunnerDeps {
-            chain: Arc::new(self.chain.for_worker(J::NAME)),
+            chain: Arc::new(chain),
             store: self.store.clone(),
             head: self.heads.clone(),
         };
         tracing::info!(
             worker = J::NAME,
             interval_blocks = job.schedule().interval(),
-            history = ?job.history(),
+            start = %start,
             start_block = from.start_block.get(),
             last_block = from.last_block.get(),
             mode = %from.mode,
@@ -543,6 +613,18 @@ async fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
         Cmd::Metadata {
             cmd: MetadataCmd::Diff,
         } => metadata::diff(&config::load::<config::Node>()).await?,
+        Cmd::Checkpoint { cmd } => {
+            let db = config::load::<config::Db>()?;
+            let url = db.database.exposed_url();
+            let done = match cmd {
+                CheckpointCmd::Show => checkpoint::show(url).await?,
+                CheckpointCmd::Reset { job, yes } => checkpoint::reset(url, &job, yes).await?,
+                CheckpointCmd::Set { job, block, yes } => {
+                    checkpoint::set(url, &job, block, yes).await?
+                }
+            };
+            println!("{done}");
+        }
         Cmd::Migrate => {
             let db = config::load::<config::Db>()?;
             let report = Store::migrate(db.database.exposed_url()).await?;

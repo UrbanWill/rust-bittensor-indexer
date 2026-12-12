@@ -25,12 +25,12 @@ fn chain() -> Result<Chain<FixtureSource>, FixtureError> {
 async fn same_blocks_twice_give_identical_tables() {
     let store = support::test_db().await;
 
-    run_range(PricesJob::default(), chain().unwrap(), &store, FIRST..=LAST)
+    run_range(PricesJob, chain().unwrap(), &store, FIRST..=LAST)
         .await
         .unwrap();
     let first = support::dump_tables(&store).await;
     support::rewind(&store, PricesJob::NAME, FIRST.prev().unwrap()).await;
-    run_range(PricesJob::default(), chain().unwrap(), &store, FIRST..=LAST)
+    run_range(PricesJob, chain().unwrap(), &store, FIRST..=LAST)
         .await
         .unwrap();
 
@@ -48,12 +48,12 @@ async fn same_blocks_twice_give_identical_tables() {
 async fn the_first_commit_stores_the_time_of_the_jobs_first_block() {
     let store = support::test_db().await;
 
-    run_range(PricesJob::default(), chain().unwrap(), &store, FIRST..=LAST)
+    run_range(PricesJob, chain().unwrap(), &store, FIRST..=LAST)
         .await
         .unwrap();
     let first_run = store.checkpoint(PricesJob::NAME).await.unwrap();
     support::rewind(&store, PricesJob::NAME, FIRST).await;
-    run_range(PricesJob::default(), chain().unwrap(), &store, FIRST..=LAST)
+    run_range(PricesJob, chain().unwrap(), &store, FIRST..=LAST)
         .await
         .unwrap();
     let second_run = store.checkpoint(PricesJob::NAME).await.unwrap();

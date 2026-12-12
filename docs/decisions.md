@@ -174,7 +174,7 @@ In release 2, `prices` keeps full history (D14). The per-subnet era of specs 290
 
 ## D14. Give each job a history window
 
-See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal.
+See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal. [D45](#d45-configure-each-jobs-start-store-the-setting-with-the-checkpoint-and-find-a-window-by-chain-time) replaces the fixed histories and the margin of one day below with a start setting per job.
 
 **Decision.** Each job declares its history. `Window(d)` starts `d` days plus one day of margin before the head. `Latest` reads only the newest scheduled block at or below the finalized head. `Full` starts at block 4,920,350. The start block is stored in the checkpoint row on the first run, so a restart does not move it. Windowed tables drop chunks older than the window plus 2 days. In release 1, `prices` keeps 2 days, `epochs` and `baskets` keep 31 days, and `validators` and `identities` keep the latest snapshot. Release 2 sets `prices` to `Full` for candles. D3 places the windows in the milestones.
 
@@ -929,3 +929,44 @@ A crash is safe at each step. A row stored without its head is found again as th
 - *Store a fetched metadata inside the read.* `chain` may not depend on `store` (D8).
 - *Keep the two hashes per row at a job's start.* Every restart then reads state at the last upgrade block.
 
+## D45. Configure each job's start, store the setting with the checkpoint, and find a window by chain time
+
+This decision replaces the fixed histories and the margin of [D14](#d14-give-each-job-a-history-window). The windows, as defaults, and the retention policies of D14 stay.
+
+**Decision.**
+
+- Every job has `jobs.<name>.start` and `jobs.<name>.enabled`. A start is `head`, `block:<number>`, `window:<duration>`, or `full`. The defaults give a new database the histories of D14: `window:2d` for `prices`, `window:31d` for `epochs` and `baskets`, and `head` for `validators` and `identities`. `jobs.prices.history` is removed, and a value for it is an error that names the new key.
+- A job keeps a history or a snapshot, which `Job::keeps` says. A snapshot job reads only the newest scheduled block, so it takes `head` alone. Any other start for it is an error when the settings load. So is a `block:` below the first dTAO block.
+- A window start is the first block whose chain time is at most the window before the time of the head. `WindowSearch` in `bt-domain` picks the blocks to read the time of, and `Chain::first_block_of_window` reads them. The first probe assumes 12 s a block. Each later probe takes the block time between the last two blocks read. After 6 probes the search halves what is left. The margin of 7,200 blocks is gone.
+- The setting is stored as text in `checkpoint.start_setting`. Each start compares the configured setting with the stored one. When they differ, `ingest` exits with an error that names the job and both settings and says how to go on. A row from before the column takes the configured setting and logs that it did.
+- `ingest` refuses a start that reaches back further than the retention policy of the job's table keeps, for every job whose table has a policy.
+- `bt-indexer checkpoint show` prints the rows. `checkpoint reset <job>` deletes a job's row, and the rows the job stored stay. `checkpoint set <job> <block>` moves a job back inside its history. `reset` and `set` take the ingest lock of [D41](#d41-allow-one-ingest-process-per-database-and-fail-a-commit-that-is-behind-its-checkpoint), refuse while an `ingest` holds it, and change nothing without `--yes`.
+- `ingest` writes `jobs.<name>.enabled` for every job to the table `job` at each start. A job that is off does not start. `/readyz` does not count it, and `status` and `GET /status` show it as disabled.
+
+**Reason.** A real run needed every job to start at the head, and no setting said so. The operator inserted `checkpoint` rows with SQL. `epochs` and `baskets` held their 31 days as constants, and only `prices` had a setting. The first row of a job was inserted with `ON CONFLICT DO NOTHING`, so a setting that changed later did nothing and logged nothing.
+
+The margin of one day covered the drift of the block time from 12 s. It made the start depend on a guess. It also made a window of `0s` start a day back. The chain holds the time of every block, so the start can be exact. A window of 31 days then starts at the first block of those 31 days, and the history a yield needs is there from the first commit of the backfill's end.
+
+The search costs 2 probes on a chain with a block every 12 s, and 4 on one that misses one slot in 200 or that stood still for 3 days inside the window. Those counts are tests in `bt-domain`. A probe is 2 node requests while the metadata of the block's spec is stored. The three default windows of a new database cost 20 to 40 requests in all, once. The search reads no block far below the window, so it fetches no metadata that the backfill does not need, and a node that keeps a little more state than the window can serve it. A node that keeps no old state fails it with `StatePruned`. That is right, because the backfill that follows needs the same state. `head` is the start for such a node.
+
+The settings are compared, and not the blocks, because `head` and `window` give a new block at every start. A changed setting is an error and not a warning, because the two readings of it disagree about the data. One keeps a history that no longer matches the settings. The other throws work away. The operator has to choose, and the error names both ways.
+
+`reset` keeps the stored rows. Each row is a fact about one block, and it stays true after the job starts again somewhere else. No reader takes a row outside the new history for a part of it. The span of a yield starts at the new `start_block_ts` ([D40](#d40-annualize-a-yield-over-the-span-the-indexer-covers)). The gap check counts from the new `start_block`. A snapshot table is replaced by the next snapshot. When the new start is earlier than the old one, the rows above it save the API from serving nothing for the hours of the backfill, and the backfill meets them with `ON CONFLICT DO NOTHING`. Deleting is the part that cannot be undone, and it would need a rule for `subnet`, which `epochs` writes and every route reads.
+
+`set` only moves a job back, inside its history. A block left unread inside a history would count, in the span of a yield, as a block that earned nothing, and nothing in a response would say so. A move back cannot do that, because writes are idempotent. The time of the block it moves to is not stored. `set` therefore clears `last_block_ts`, and a yield that ends at that time is `null` until the next commit sets it, instead of being measured to a time the rows do not reach.
+
+`reset` and `set` need the ingest lock because a running `ingest` holds each checkpoint in memory. Its next commit locks the row, and fails on a row that is gone or below its own batch.
+
+`serve` and `status` do not load the settings of `ingest`, and may run with another environment. A job that is turned off and never ran has no checkpoint row to mark. So the switch is stored in a table of its own, and one process writes it.
+
+**Alternatives considered.**
+- *Halve the range from the first dTAO block to the head.* It takes 23 probes for any window. It reads state from every part of the chain, so a window of 2 days would need a full archive node, and it fetches the metadata of specs that no job decodes with.
+- *Keep the estimate of 12 s a block and the margin.* The start then depends on the true block time, and no response can say which blocks of the window are missing.
+- *Compare the start blocks.* `head` and `window` give another block at every start, so every restart would look like a change.
+- *A flag of `ingest` that resets the checkpoint.* A flag that stays in a unit file or a compose file would reset the job at every start.
+- *Take a changed setting and log a warning.* The job would keep its old start under a setting that says otherwise.
+- *Delete the job's rows in `reset`.* It cannot be undone. It empties the routes for the time of the next backfill. It would also delete `subnet` rows that bound every read of a netuid ([D39](#d39-record-each-netuids-registration-and-bound-every-read-by-it)).
+- *Let `set` move a job forward.* It leaves a hole inside the history that the span of a yield cannot see. `block:<number>` and `reset` start a new history there, which the span does see.
+- *Read the time of the block in `set` from the node.* The command would need the node URL, the spec table, and the state of an old block, to fill a time that the next commit sets within seconds.
+- *Let `serve` read `jobs.<name>.enabled` from its own settings.* Two processes with different environments would disagree, and `/readyz` would then wait for a job that never starts.
+- *Let a snapshot job take any start.* It skips to the newest scheduled block whatever the start says, so the setting would promise a history that the job never reads.

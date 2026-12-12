@@ -7,11 +7,11 @@ mod db;
 
 use bt_chain::{
     BlockSource, Chain, ChainError, FixtureSource, RetryPolicy, Retrying, RpcLimits, StorageQuery,
-    TokenBucket,
+    TokenBucket, VersionTable,
 };
 use bt_domain::{
-    BlockHash, BlockNumber, BlockRef, BlockState, Checkpoint, History, Mode, Schedule, SpecAt,
-    SpecVersion, Timestamp,
+    BlockHash, BlockNumber, BlockRef, BlockState, Checkpoint, Keeps, Mode, Schedule, SpecAt,
+    SpecVersion, Start, Timestamp,
 };
 use bt_ingest::{BatchSettings, CommitRetry, Job, JobModes, ModeSettings, open_checkpoint};
 use bt_store::{Store, StoreError};
@@ -147,6 +147,29 @@ pub fn chain<S: BlockSource>(source: S) -> Chain<S> {
     Chain::new(source, limits, CancellationToken::new())
 }
 
+/// A chain whose finalized head is block `head`, and whose every block `n` from 2 on has the
+/// time `block_ts(n)`, so a block takes 12 s. It holds no other state.
+pub fn timed_chain(head: u32) -> Chain<FixtureSource> {
+    let every_block = VersionTable::parse("spec,first_block\n0,1\n").unwrap();
+    let metadata = fs::read(fixtures().join("metadata/490.scale")).unwrap();
+    let ms_at = |n: BlockNumber| u64::try_from(block_ts(n).0.timestamp_millis()).unwrap();
+    let source = FixtureSource::synthetic(blocks(head..=head))
+        .with_specs(every_block)
+        .with_metadata(SpecVersion::new(0), metadata)
+        .with_clock(ms_at);
+
+    chain(source)
+}
+
+/// Opens `job`'s checkpoint as `ingest` does at its start, with `start` as `jobs.<name>.start`
+/// and block `head` of a `timed_chain` as the finalized head.
+pub async fn open<J: Job>(store: &Store, job: &J, start: Start, head: u32) -> Checkpoint {
+    let at = block_ref(head);
+    open_checkpoint(store, &timed_chain(head), job, start, at, None)
+        .await
+        .unwrap()
+}
+
 /// The folder of the recorded fixtures.
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
@@ -232,20 +255,25 @@ pub fn blocks(numbers: RangeInclusive<u32>) -> RangeInclusive<BlockNumber> {
     BlockNumber::new(*numbers.start())..=BlockNumber::new(*numbers.end())
 }
 
+/// Block `n` of a `FixtureSource::synthetic`.
+pub fn block_ref(n: u32) -> BlockRef {
+    let spec = SpecVersion::new(0);
+    BlockRef {
+        number: BlockNumber::new(n),
+        hash: BlockHash([0; 32]),
+        spec: SpecAt {
+            executed_by: spec,
+            state: spec,
+        },
+    }
+}
+
 /// Block `n` of a `FixtureSource::synthetic` as the head a `watch` holds.
 pub fn head(n: u32) -> Option<BlockState> {
-    let number = BlockNumber::new(n);
-    let spec = SpecVersion::new(0);
+    let at = block_ref(n);
     Some(BlockState {
-        at: BlockRef {
-            number,
-            hash: BlockHash([0; 32]),
-            spec: SpecAt {
-                executed_by: spec,
-                state: spec,
-            },
-        },
-        ts: block_ts(number),
+        at,
+        ts: block_ts(at.number),
     })
 }
 
@@ -274,6 +302,7 @@ pub fn checkpoint_before(next: BlockNumber) -> Checkpoint {
     Checkpoint {
         worker: WORKER.to_owned(),
         mode: Mode::Live,
+        start: Some(Start::Block(next)),
         start_block: next,
         start_block_ts: None,
         last_block,
@@ -285,22 +314,21 @@ pub fn checkpoint_before(next: BlockNumber) -> Checkpoint {
 }
 
 /// The checkpoint of the job named `WORKER`. Its first run creates the row in live mode with
-/// `start` as its first block, whatever the job's history.
+/// `start` as its first block.
 pub async fn checkpoint_at(store: &Store, start: BlockNumber) -> Checkpoint {
     store
-        .create_checkpoint(WORKER, Mode::Live, start)
+        .create_checkpoint(WORKER, Mode::Live, start, Start::Block(start))
         .await
         .unwrap();
-    open_checkpoint(store, &Recorder::new(Schedule::EveryBlock), start, None)
-        .await
-        .unwrap()
+    let job = Recorder::new(Schedule::EveryBlock);
+    open(store, &job, Start::Block(start), start.get()).await
 }
 
 /// A job over `FixtureSource::synthetic` blocks. Its rows are the block number that the block's
 /// one key holds, and it writes no table.
 pub struct Recorder {
     pub schedule: Schedule,
-    pub history: History,
+    pub keeps: Keeps,
     /// The block whose write fails.
     pub fail_at: Option<BlockNumber>,
     /// The block whose write never returns.
@@ -317,7 +345,7 @@ impl Recorder {
     pub fn new(schedule: Schedule) -> Self {
         Self {
             schedule,
-            history: History::Full,
+            keeps: Keeps::History,
             fail_at: None,
             stall_at: None,
             reads: watch::Sender::new(Vec::new()),
@@ -335,8 +363,8 @@ impl Job for Recorder {
         self.schedule
     }
 
-    fn history(&self) -> History {
-        self.history
+    fn keeps(&self) -> Keeps {
+        self.keeps
     }
 
     async fn read<S: BlockSource>(

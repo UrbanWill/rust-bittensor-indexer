@@ -152,7 +152,7 @@ Release 1 reads only the shape without `weights`. One `get_all_validator_baskets
 
 ## Read subnet snapshots in release 2
 
-Release 2 adds one more state job, `subnets`, for the release 2 analytics. It runs at blocks where `n % 100 == 0` with `Full` history, and writes `subnet_snapshot`. Each sample stands for 100 blocks, so the emission over 24 hours is 100 times the sum of the sampled per-block emissions.
+Release 2 adds one more state job, `subnets`, for the release 2 analytics. It runs at blocks where `n % 100 == 0` with a `full` start, and writes `subnet_snapshot`. Each sample stands for 100 blocks, so the emission over 24 hours is 100 times the sum of the sampled per-block emissions.
 
 It calls `SubtensorRuntimeApi.get_all_dynamic_info` (`pallets/subtensor/runtime-api/src/lib.rs:58`). It then reads the items that the API lacks, for every netuid in `NetworksAdded` except 0.
 

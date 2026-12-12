@@ -2,28 +2,33 @@
 
 use crate::Job;
 use bt_chain::{BlockSource, Chain, ChainError};
-use bt_domain::{BlockRef, EPOCHS, Epochs, History, Schedule, Timestamp};
+use bt_domain::{BlockRef, EPOCHS, Epochs, Keeps, Schedule, Start, Timestamp};
 use bt_store::{StoreError, insert_epoch_dividends, upsert_subnets};
 use sqlx::PgTransaction;
 use std::time::Duration;
 
 const WINDOW: Duration = Duration::from_secs(31 * 24 * 60 * 60);
 
-/// The nonzero dividends of every subnet epoch over the last 31 days, and the newest
-/// registration of each netuid.
+/// The nonzero dividends of every subnet epoch, and the newest registration of each netuid.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EpochsJob;
+
+impl EpochsJob {
+    /// The default of `jobs.epochs.start`: the last 31 days.
+    pub const DEFAULT_START: Start = Start::Window(WINDOW);
+}
 
 impl Job for EpochsJob {
     const NAME: &'static str = EPOCHS.0;
     type Rows = Epochs;
+    const HISTORY_TABLE: Option<&'static str> = Some("epoch_dividend");
 
     fn schedule(&self) -> Schedule {
         EPOCHS.1
     }
 
-    fn history(&self) -> History {
-        History::Window(WINDOW)
+    fn keeps(&self) -> Keeps {
+        Keeps::History
     }
 
     async fn read<S: BlockSource>(

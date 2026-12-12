@@ -5,7 +5,7 @@ mod support;
 
 use bt_chain::{Chain, FixtureSource};
 use bt_domain::BlockNumber;
-use bt_ingest::{EpochsJob, Job, RunnerError, open_checkpoint, run_range};
+use bt_ingest::{EpochsJob, Job, RunnerError, run_range};
 use bt_store::{Store, StoreError};
 use chrono::{DateTime, Utc};
 
@@ -13,7 +13,7 @@ const BEFORE_432: u32 = 8_636_145;
 const POST_261: u32 = 9_260_479;
 /// The block of `epochs_pre_261`, whose spec does not declare `TotalHotkeyAlphaLastEpoch`.
 const PRE_261: u32 = 4_999_997;
-const MEASURED_HEAD: BlockNumber = BlockNumber::new(9_490_862);
+const MEASURED_HEAD: u32 = 9_490_862;
 
 type Row = (DateTime<Utc>, i32, i32, Vec<u8>, i64, i64);
 
@@ -179,13 +179,13 @@ async fn a_dividend_with_no_stake_at_epoch_stops_the_job_and_names_the_block() {
     assert_eq!(cp.last_block, BlockNumber::new(PRE_261 - 1));
 }
 
+/// The default start on a chain with a block every 12 s, which holds 7,200 blocks a day.
 #[tokio::test]
-async fn a_fresh_job_starts_32_days_before_the_head() {
+async fn a_fresh_job_starts_at_the_first_block_of_the_last_31_days() {
     let store = support::test_db().await;
 
-    let cp = open_checkpoint(&store, &EpochsJob, MEASURED_HEAD, None)
-        .await
-        .unwrap();
+    let cp = support::open(&store, &EpochsJob, EpochsJob::DEFAULT_START, MEASURED_HEAD).await;
 
-    assert_eq!(cp.start_block, BlockNumber::new(9_490_862 - 230_400));
+    assert_eq!(cp.start, Some("window:31d".parse().unwrap()));
+    assert_eq!(cp.start_block, BlockNumber::new(9_490_862 - 31 * 7_200));
 }

@@ -1,7 +1,7 @@
 //! The trait every job implements, and the message its read stage sends its writer.
 
 use bt_chain::{BlockSource, Chain, ChainError};
-use bt_domain::{BlockNumber, BlockRef, History, Schedule, Timestamp};
+use bt_domain::{BlockNumber, BlockRef, Keeps, Schedule, Timestamp};
 use bt_store::StoreError;
 use sqlx::PgTransaction;
 use std::future::Future;
@@ -13,11 +13,15 @@ pub trait Job: Send + Sync + 'static {
     /// What `read` returns for one block. `Sync`, because a writer holds `&[Rows]` across `write`.
     type Rows: Send + Sync + 'static;
 
+    /// The hypertable that holds the job's history, when the job keeps one in a table with a
+    /// retention policy. A start that reaches back further than the policy keeps is refused.
+    const HISTORY_TABLE: Option<&'static str> = None;
+
     /// The blocks the job reads.
     fn schedule(&self) -> Schedule;
 
-    /// Where the job starts on its first run.
-    fn history(&self) -> History;
+    /// Whether the job keeps a history of every block it reads, or its newest snapshot alone.
+    fn keeps(&self) -> Keeps;
 
     /// Reads the job's rows at `at`.
     fn read<S: BlockSource>(

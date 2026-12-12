@@ -1,12 +1,14 @@
 //! Reads Bittensor chain data from an archive node.
 
 use bt_domain::{
-    BlockNumber, BlockRef, BlockState, Disposition, HasDisposition, SpecVersion, Timestamp,
+    BlockNumber, BlockRef, BlockState, Disposition, HasDisposition, Head, SpecVersion, Step,
+    Timestamp, WindowSearch,
 };
 use std::future::Future;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 use tokio::time::{self, Instant};
 use tokio_util::sync::CancellationToken;
 
@@ -245,6 +247,40 @@ impl<S: BlockSource> Chain<S> {
     pub async fn block_state(&self, at: BlockRef) -> Result<BlockState, ChainError> {
         let (ts, _) = self.timestamp(at).await?;
         Ok(BlockState { at, ts })
+    }
+
+    /// Returns the first block at or above `floor` whose chain time is at most `window` before
+    /// the time of `head`. `WindowSearch` picks the blocks to probe, which are 2 to 4 on a chain
+    /// that keeps its block time.
+    ///
+    /// A probe reads the time of one block with `block_ref` and `timestamp`. Those are 2 node
+    /// requests, `chain_getBlockHash` and `state_queryStorageAt`, while the spec table covers
+    /// the block and the metadata of its executing spec is cached. The first probe with a spec
+    /// that is not cached fetches its metadata, in 3 more requests.
+    ///
+    /// The probes read old state, so a node that has dropped it fails the search with
+    /// `ChainError::StatePruned`.
+    pub async fn first_block_of_window(
+        &self,
+        head: BlockState,
+        window: Duration,
+        floor: BlockNumber,
+    ) -> Result<BlockNumber, ChainError> {
+        let head = Head {
+            number: head.at.number,
+            ts: head.ts,
+        };
+        let mut search = WindowSearch::new(head, window, floor);
+        loop {
+            match search.step() {
+                Step::Found(block) => return Ok(block),
+                Step::Probe(block) => {
+                    let at = self.block_ref(block).await?;
+                    let (ts, _) = self.timestamp(at).await?;
+                    search.record(block, ts);
+                }
+            }
+        }
     }
 }
 

@@ -5,10 +5,10 @@
 mod support;
 
 use bt_chain::{Chain, FixtureSource, RetryPolicy};
-use bt_domain::{BlockNumber, BlockState, History, Mode, Schedule, progress};
+use bt_domain::{BlockNumber, BlockState, Keeps, Mode, Schedule, Start, progress};
 use bt_ingest::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, JobModes, ModeSettings, ReadPlan, RunnerDeps,
-    Supervisor, open_checkpoint,
+    Supervisor,
 };
 use bt_store::Store;
 use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
@@ -96,7 +96,7 @@ async fn a_job_that_starts_behind_backfills_in_batches_then_switches_to_live_onc
     let job = Recorder::new(Schedule::EveryBlock);
     let batches = job.batches.subscribe();
     let head = BlockNumber::new(4_920_409);
-    let from = open_checkpoint(&store, &job, head, None).await.unwrap();
+    let from = support::open(&store, &job, Start::Full, head.get()).await;
     let created = from.clone();
     let plan = ReadPlan {
         from,
@@ -178,7 +178,7 @@ async fn a_job_every_100_blocks_stays_live_across_a_new_scheduled_block() {
     let (events, _recording) = Events::record();
     let store = support::test_db().await;
     let job = Recorder {
-        history: History::Latest,
+        keeps: Keeps::Snapshot,
         ..Recorder::new(EVERY_100)
     };
     let reads = job.reads.subscribe();

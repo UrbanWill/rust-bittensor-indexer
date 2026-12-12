@@ -66,6 +66,14 @@ async fn insert_checkpoint(
     tx.commit().await.unwrap();
 }
 
+async fn execute(store: &Store, sql: &str) {
+    let mut tx = store.begin().await.unwrap();
+    sqlx::query(sql).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// `prices` runs and has a start setting. `identities` ran before and is turned off, and
+/// `baskets` is turned off and never ran. `newer-job` is a row of a job this binary lacks.
 #[tokio::test]
 async fn status_lists_every_worker() {
     let (store, _) = db::migrated().await;
@@ -94,6 +102,24 @@ async fn status_lists_every_worker() {
         "2026-11-12T16:10:11.250Z",
     )
     .await;
+    insert_checkpoint(
+        &store,
+        ("identities", "live"),
+        (9_480_000, 9_485_000, 9_485_010),
+        "2026-11-11T19:02:36Z",
+        0.0,
+        "2026-11-11T19:02:40Z",
+    )
+    .await;
+    execute(
+        &store,
+        "UPDATE checkpoint SET start_setting = 'window:2d' WHERE worker = 'prices'",
+    )
+    .await;
+    store
+        .set_jobs_enabled(&[("prices", true), ("identities", false), ("baskets", false)])
+        .await
+        .unwrap();
 
     let before = Utc::now();
     let (status, body) = get(store, "/status").await;
@@ -124,7 +150,12 @@ async fn status_lists_every_worker() {
 async fn status_before_the_first_head_has_no_chain_and_no_lag() {
     let (store, _) = db::migrated().await;
     store
-        .create_checkpoint("prices", bt_domain::Mode::Live, BlockNumber::new(9_491_345))
+        .create_checkpoint(
+            "prices",
+            bt_domain::Mode::Live,
+            BlockNumber::new(9_491_345),
+            bt_domain::Start::Head,
+        )
         .await
         .unwrap();
 
@@ -210,6 +241,52 @@ async fn readyz_answers_200_once_every_window_is_covered() {
     assert_eq!(
         readiness_of(&status),
         (Value::Bool(true), serde_json::json!([]))
+    );
+}
+
+/// `epochs` is far behind and `baskets` has no row, and `ingest` runs neither.
+#[tokio::test]
+async fn readyz_does_not_count_a_job_that_is_turned_off() {
+    let (store, _) = db::migrated().await;
+    backfilling_epochs(&store).await;
+    execute(&store, "DELETE FROM checkpoint WHERE worker = 'baskets'").await;
+    let (with_both_on, body) = get(store.clone(), "/readyz").await;
+
+    store
+        .set_jobs_enabled(&[("epochs", false), ("baskets", false)])
+        .await
+        .unwrap();
+    let (with_both_off, _) = get(store.clone(), "/readyz").await;
+    let (_, status) = get(store, "/status").await;
+
+    assert_eq!(with_both_on, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        body,
+        r#"{"detail":"epochs: backfill, 41345 blocks behind; baskets: no checkpoint","status":503,"title":"Service Unavailable","type":"about:blank"}"#
+    );
+    assert_eq!(with_both_off, StatusCode::OK);
+    let json: Value = serde_json::from_str(&status).unwrap();
+    assert_eq!(json["ready"], true);
+    assert_eq!(json["disabled"], serde_json::json!(["baskets", "epochs"]));
+    let enabled: Vec<(&str, bool)> = json["workers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| {
+            (
+                w["worker"].as_str().unwrap(),
+                w["enabled"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        enabled,
+        [
+            ("epochs", false),
+            ("identities", true),
+            ("prices", true),
+            ("validators", true),
+        ]
     );
 }
 

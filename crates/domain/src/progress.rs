@@ -1,6 +1,6 @@
 //! Where each job is.
 
-use crate::{BlockNumber, JobStart, Schedule, Timestamp, newest_scheduled, schedule_of};
+use crate::{BlockNumber, JobStart, Schedule, Start, Timestamp, newest_scheduled, schedule_of};
 use std::fmt;
 use std::str::FromStr;
 use std::time::Duration;
@@ -63,6 +63,9 @@ pub struct Checkpoint {
     pub worker: String,
     /// The job's mode.
     pub mode: Mode,
+    /// The `jobs.<name>.start` setting the row was created with. `None` for a row from before
+    /// the setting was stored.
+    pub start: Option<Start>,
     /// Where the job's history starts, fixed on its first run.
     pub start_block: BlockNumber,
     /// The chain time of the first block the job committed, which is `start_block` or the first
@@ -185,6 +188,7 @@ mod tests {
         Checkpoint {
             worker: "job".to_owned(),
             mode,
+            start: None,
             start_block: BlockNumber::new(start),
             start_block_ts: None,
             last_block: BlockNumber::new(last),

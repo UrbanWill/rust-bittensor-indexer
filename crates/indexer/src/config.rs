@@ -12,10 +12,11 @@ use bt_chain::{
     DEFAULT_IN_FLIGHT, DEFAULT_PER_SECOND, DEFAULT_RETRY_FOR, DEFAULT_TIMEOUT, RetryPolicy,
     RpcLimits,
 };
-use bt_domain::History;
+use bt_domain::Start;
 use bt_ingest::{
     BasketsJob, BatchSettings, DEFAULT_CHANNEL_CAPACITY, DEFAULT_COMMIT_RETRY_FOR,
-    DEFAULT_SHUTDOWN_TIMEOUT, Job, JobModes, ModeSettings, PricesJob, commit_policy,
+    DEFAULT_SHUTDOWN_TIMEOUT, EpochsJob, IdentitiesJob, Job, JobModes, ModeSettings, PricesJob,
+    ValidatorsJob, commit_policy,
 };
 use bt_store::PoolSettings;
 use bt_telemetry::TelemetryConfig;
@@ -276,63 +277,131 @@ impl IngestConfig {
     }
 }
 
-/// The `jobs.*` settings.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
+/// One job's settings: `jobs.<name>.start` and `jobs.<name>.enabled`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JobSettings {
+    /// Where the job starts on its first run.
+    pub start: Start,
+    /// Whether `ingest` runs the job.
+    pub enabled: bool,
+}
+
+/// The `jobs.*` settings. A key that is missing takes the job's default.
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "RawJobs")]
 pub struct JobsConfig {
-    prices: PricesConfig,
-    baskets: BasketsConfig,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(default)]
-struct BasketsConfig {
-    concurrency: NonZeroUsize,
-}
-
-impl Default for BasketsConfig {
-    fn default() -> Self {
-        BasketsConfig {
-            concurrency: BasketsJob::DEFAULT_CONCURRENCY,
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(default)]
-struct PricesConfig {
-    #[serde(deserialize_with = "history")]
-    history: History,
-}
-
-impl Default for PricesConfig {
-    fn default() -> Self {
-        PricesConfig {
-            history: PricesJob::default().history(),
-        }
-    }
-}
-
-fn history<'de, D: Deserializer<'de>>(deserializer: D) -> Result<History, D::Error> {
-    let text = String::deserialize(deserializer)?;
-    if text == "full" {
-        return Ok(History::Full);
-    }
-    humantime_serde::re::humantime::parse_duration(&text)
-        .map(History::Window)
-        .map_err(|_| de::Error::custom("is not `full` or a duration such as `2d`"))
+    /// `jobs.prices.*`.
+    pub prices: JobSettings,
+    /// `jobs.validators.*`.
+    pub validators: JobSettings,
+    /// `jobs.epochs.*`.
+    pub epochs: JobSettings,
+    /// `jobs.baskets.*`.
+    pub baskets: JobSettings,
+    /// `jobs.identities.*`.
+    pub identities: JobSettings,
+    basket_reads: NonZeroUsize,
 }
 
 impl JobsConfig {
-    /// The `prices` job, with its history.
-    pub fn prices(&self) -> PricesJob {
-        PricesJob::new(self.prices.history)
-    }
-
     /// The most snapshots the `baskets` job reads at once, `jobs.baskets.concurrency`.
     pub fn basket_reads(&self) -> NonZeroUsize {
-        self.baskets.concurrency
+        self.basket_reads
     }
+
+    /// Each job's name with whether `ingest` runs it.
+    pub fn enabled(&self) -> [(&'static str, bool); 5] {
+        [
+            (PricesJob::NAME, self.prices.enabled),
+            (ValidatorsJob::NAME, self.validators.enabled),
+            (EpochsJob::NAME, self.epochs.enabled),
+            (BasketsJob::NAME, self.baskets.enabled),
+            (IdentitiesJob::NAME, self.identities.enabled),
+        ]
+    }
+}
+
+impl Default for JobsConfig {
+    fn default() -> Self {
+        let job = |start| JobSettings {
+            start,
+            enabled: true,
+        };
+        JobsConfig {
+            prices: job(PricesJob::DEFAULT_START),
+            validators: job(ValidatorsJob::DEFAULT_START),
+            epochs: job(EpochsJob::DEFAULT_START),
+            baskets: job(BasketsJob::DEFAULT_START),
+            identities: job(IdentitiesJob::DEFAULT_START),
+            basket_reads: BasketsJob::DEFAULT_CONCURRENCY,
+        }
+    }
+}
+
+/// The `jobs.*` keys as a file or the environment gives them, before each takes its default.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawJobs {
+    prices: RawJob,
+    validators: RawJob,
+    epochs: RawJob,
+    baskets: RawBaskets,
+    identities: RawJob,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawJob {
+    start: Option<String>,
+    enabled: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawBaskets {
+    start: Option<String>,
+    enabled: Option<bool>,
+    concurrency: Option<NonZeroUsize>,
+}
+
+impl TryFrom<RawJobs> for JobsConfig {
+    type Error = String;
+
+    fn try_from(raw: RawJobs) -> Result<Self, String> {
+        let defaults = JobsConfig::default();
+        let baskets = RawJob {
+            start: raw.baskets.start,
+            enabled: raw.baskets.enabled,
+        };
+        Ok(JobsConfig {
+            prices: job(&PricesJob, &raw.prices, defaults.prices)?,
+            validators: job(&ValidatorsJob, &raw.validators, defaults.validators)?,
+            epochs: job(&EpochsJob, &raw.epochs, defaults.epochs)?,
+            baskets: job(&BasketsJob, &baskets, defaults.baskets)?,
+            identities: job(&IdentitiesJob, &raw.identities, defaults.identities)?,
+            basket_reads: raw.baskets.concurrency.unwrap_or(defaults.basket_reads),
+        })
+    }
+}
+
+/// The settings of `job`: each key of `raw` that is set, and `default` for the rest. A start
+/// that is no start, or that does not fit the job, is an error that names the key.
+fn job<J: Job>(job: &J, raw: &RawJob, default: JobSettings) -> Result<JobSettings, String> {
+    let name = J::NAME;
+    let start = match &raw.start {
+        Some(text) => text
+            .parse::<Start>()
+            .map_err(|err| format!("jobs.{name}.start: {err}"))?,
+        None => default.start,
+    };
+    start
+        .fits(job.keeps())
+        .map_err(|err| format!("jobs.{name}.start is `{start}`: {err}"))?;
+
+    Ok(JobSettings {
+        start,
+        enabled: raw.enabled.unwrap_or(default.enabled),
+    })
 }
 
 /// What a command that only calls the node reads.
@@ -389,9 +458,20 @@ pub struct Serve {
 
 const SECRETS: [&str; 2] = ["chain.urls", "database.url"];
 
-/// Keys that no longer exist, each with the key that took its place. A value for one is an
-/// error, so a setting is never dropped without a message.
-const REMOVED: [(&str, &str); 1] = [("chain.rpc_max_retries", "chain.rpc_retry_for")];
+/// Keys that no longer exist, each with what to set in its place. A value for one is an error,
+/// so a setting is never dropped without a message.
+const REMOVED: [(&str, &str); 2] = [
+    (
+        "chain.rpc_max_retries",
+        "A call is now retried for a time, not for a count of attempts. Set \
+         chain.rpc_retry_for to that time, such as `10m`",
+    ),
+    (
+        "jobs.prices.history",
+        "Set jobs.prices.start in its place: `window:2d` for a history of `2d`, and `full` as \
+         before",
+    ),
+];
 
 /// Loads the sections `T` reads, and fails with the key's name for a missing or invalid value.
 /// A secret in a file is an error, because secrets come only from the environment.
@@ -426,11 +506,8 @@ fn extract<T: DeserializeOwned>(
         return Err(Box::new(figment::Error::from(message)));
     }
     let layers = layers.merge(Env::prefixed("BT_").split("__").ignore(&["config"]));
-    if let Some((removed, replacement)) = REMOVED.iter().find(|(key, _)| layers.contains(key)) {
-        let message = format!(
-            "{removed} was removed. A call is now retried for a time, not for a count of \
-             attempts. Set {replacement} to that time, such as `10m`"
-        );
+    if let Some((removed, instead)) = REMOVED.iter().find(|(key, _)| layers.contains(key)) {
+        let message = format!("{removed} was removed. {instead}");
         return Err(Box::new(figment::Error::from(message)));
     }
     layers.extract().map_err(Box::new)
@@ -440,6 +517,7 @@ fn extract<T: DeserializeOwned>(
 #[allow(clippy::result_large_err)]
 mod tests {
     use super::*;
+    use bt_domain::BlockNumber;
     use figment::Jail;
 
     const NODE: &str = "wss://example.invalid:443";
@@ -754,24 +832,170 @@ mod tests {
         });
     }
 
+    const INGEST_VARS: [(&str, &str); 2] =
+        [("BT_DATABASE__URL", DATABASE), ("BT_CHAIN__URLS", NODE)];
+
+    fn jobs() -> Result<JobsConfig, String> {
+        load::<Ingest>()
+            .map(|ingest| ingest.jobs)
+            .map_err(|err| err.to_string())
+    }
+
+    fn started(start: &str) -> JobSettings {
+        JobSettings {
+            start: start.parse().unwrap(),
+            enabled: true,
+        }
+    }
+
     #[test]
-    fn config_prices_history_is_a_window_or_full() {
-        let vars = [("BT_DATABASE__URL", DATABASE), ("BT_CHAIN__URLS", NODE)];
-        let history = || load::<Ingest>().map(|ingest| ingest.jobs.prices().history());
-        with_env(&vars, |jail| {
-            let two_days = Duration::from_secs(2 * 24 * 60 * 60);
-            assert_eq!(history().unwrap(), History::Window(two_days));
+    fn config_each_job_starts_where_it_did_before_the_setting_existed() {
+        with_env(&INGEST_VARS, |_| {
+            let jobs = jobs().unwrap();
+            assert_eq!(jobs.prices, started("window:2d"));
+            assert_eq!(jobs.validators, started("head"));
+            assert_eq!(jobs.epochs, started("window:31d"));
+            assert_eq!(jobs.baskets, started("window:31d"));
+            assert_eq!(jobs.identities, started("head"));
+            assert_eq!(jobs.enabled().map(|(_, enabled)| enabled), [true; 5]);
+            Ok(())
+        });
+    }
 
-            jail.set_env("BT_JOBS__PRICES__HISTORY", "full");
-            assert_eq!(history().unwrap(), History::Full);
+    #[test]
+    fn config_a_job_start_takes_each_of_the_four_forms() {
+        with_env(&INGEST_VARS, |jail| {
+            for (text, start) in [
+                ("head", Start::Head),
+                ("full", Start::Full),
+                ("block:9490000", Start::Block(BlockNumber::new(9_490_000))),
+                (
+                    "window:36h",
+                    Start::Window(Duration::from_secs(36 * 60 * 60)),
+                ),
+            ] {
+                jail.set_env("BT_JOBS__EPOCHS__START", text);
+                assert_eq!(jobs().unwrap().epochs.start, start, "{text}");
+            }
+            Ok(())
+        });
+        with_env(&INGEST_VARS, |jail| {
+            jail.create_file("c.toml", "[jobs.baskets]\nstart = \"block:9260000\"")?;
+            jail.set_env("BT_CONFIG", "c.toml");
+            let from_file = jobs().unwrap();
+            assert_eq!(from_file.baskets, started("block:9260000"));
+            assert_eq!(from_file.epochs, started("window:31d"));
+            Ok(())
+        });
+    }
 
-            jail.set_env("BT_JOBS__PRICES__HISTORY", "36h");
-            let a_day_and_a_half = Duration::from_secs(36 * 60 * 60);
-            assert_eq!(history().unwrap(), History::Window(a_day_and_a_half));
+    #[test]
+    fn config_a_start_that_is_no_start_names_the_key_and_the_forms() {
+        with_env(&INGEST_VARS, |jail| {
+            for (text, reason) in [
+                (
+                    "latest",
+                    "jobs.prices.start: `latest` is not `head`, `block:<number>`, \
+                     `window:<duration>`, or `full`",
+                ),
+                (
+                    "2d",
+                    "jobs.prices.start: `2d` is not `head`, `block:<number>`, \
+                     `window:<duration>`, or `full`",
+                ),
+                (
+                    "window:2 days",
+                    "jobs.prices.start: `2 days` is not a duration such as `31d`, `36h`, `90m`, \
+                     or `45s`",
+                ),
+                (
+                    "window:0s",
+                    "jobs.prices.start: a window of no time is the start `head`",
+                ),
+                (
+                    "block:x",
+                    "jobs.prices.start: `x` is not a block number, as in `block:9490000`",
+                ),
+                (
+                    "block:4920349",
+                    "jobs.prices.start is `block:4920349`: no job reads below block 4920350, \
+                     the first dTAO block. Use `full`",
+                ),
+            ] {
+                jail.set_env("BT_JOBS__PRICES__START", text);
+                let err = jobs().unwrap_err();
+                assert!(err.starts_with(reason), "{text}: {err}");
+            }
+            Ok(())
+        });
+    }
 
-            jail.set_env("BT_JOBS__PRICES__HISTORY", "latest");
-            let err = history().unwrap_err().to_string();
-            assert!(err.contains("JOBS.PRICES.HISTORY"), "{err}");
+    #[test]
+    fn config_a_snapshot_job_takes_only_the_start_head() {
+        with_env(&INGEST_VARS, |jail| {
+            for (var, name) in [
+                ("BT_JOBS__VALIDATORS__START", "validators"),
+                ("BT_JOBS__IDENTITIES__START", "identities"),
+            ] {
+                jail.set_env(var, "head");
+                assert_eq!(jobs().unwrap().validators.start, Start::Head);
+                for start in ["full", "window:2d", "block:9490000"] {
+                    jail.set_env(var, start);
+                    let err = jobs().unwrap_err();
+                    let reason = format!(
+                        "jobs.{name}.start is `{start}`: the job keeps only its newest \
+                         snapshot, so its start is always `head`"
+                    );
+                    assert!(err.starts_with(&reason), "{err}");
+                }
+                jail.set_env(var, "head");
+            }
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn config_a_job_is_enabled_unless_its_key_says_no() {
+        with_env(&INGEST_VARS, |jail| {
+            jail.set_env("BT_JOBS__BASKETS__ENABLED", "false");
+            jail.set_env("BT_JOBS__EPOCHS__START", "head");
+            let jobs = jobs().unwrap();
+            assert_eq!(
+                jobs.enabled(),
+                [
+                    ("prices", true),
+                    ("validators", true),
+                    ("epochs", true),
+                    ("baskets", false),
+                    ("identities", true),
+                ]
+            );
+            assert_eq!(jobs.baskets.start, started("window:31d").start);
+            assert_eq!(jobs.epochs, started("head"));
+            assert_eq!(jobs.basket_reads().get(), 2);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn config_rejects_the_removed_prices_history_and_names_its_replacement() {
+        with_env(&INGEST_VARS, |jail| {
+            jail.set_env("BT_JOBS__PRICES__HISTORY", "2d");
+            assert_eq!(
+                jobs().unwrap_err(),
+                "jobs.prices.history was removed. Set jobs.prices.start in its place: \
+                 `window:2d` for a history of `2d`, and `full` as before"
+            );
+            Ok(())
+        });
+        with_env(&INGEST_VARS, |jail| {
+            jail.create_file("c.toml", "[jobs.prices]\nhistory = \"full\"")?;
+            jail.set_env("BT_CONFIG", "c.toml");
+            let from_file = jobs().unwrap_err();
+            assert!(
+                from_file.starts_with("jobs.prices.history was removed"),
+                "{from_file}"
+            );
             Ok(())
         });
     }

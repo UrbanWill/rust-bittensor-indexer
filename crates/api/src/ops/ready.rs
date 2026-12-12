@@ -15,8 +15,9 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 
 const GAUGE_PERIOD: Duration = Duration::from_secs(10);
 
-/// 200 when the database answers and every compat job is ready. Otherwise 503, whose problem
-/// `detail` lists each failure, separated by `; `.
+/// 200 when the database answers and every compat job that `ingest` runs is ready. Otherwise
+/// 503, whose problem `detail` lists each failure, separated by `; `. A job that
+/// `jobs.<name>.enabled` turns off does not count.
 #[utoipa::path(
     get,
     path = "/readyz",
@@ -57,12 +58,14 @@ pub async fn refresh_ready_gauge(state: AppState, token: CancellationToken) {
 pub(super) fn jobs_ready(
     head: Option<Head>,
     checkpoints: &[Checkpoint],
+    disabled: &[String],
     s: &AppState,
 ) -> Result<(), Vec<String>> {
     let head = head.ok_or_else(|| vec!["chain: no finalized head yet".to_owned()])?;
 
     readiness(
         checkpoints,
+        disabled,
         head.number,
         s.config.max_lag_blocks,
         s.basket_floor,
@@ -71,22 +74,26 @@ pub(super) fn jobs_ready(
 }
 
 async fn check(s: &AppState) -> Result<(), Vec<String>> {
-    let (head, checkpoints) = read(s)
+    let (head, checkpoints, disabled) = read(s)
         .await
         .map_err(|reason| vec![format!("database: {reason}")])?;
 
-    jobs_ready(head, &checkpoints, s)
+    jobs_ready(head, &checkpoints, &disabled, s)
 }
 
-async fn read(s: &AppState) -> Result<(Option<Head>, Vec<Checkpoint>), &'static str> {
+/// The head, every checkpoint row, and the jobs that `ingest` does not run.
+type Jobs = (Option<Head>, Vec<Checkpoint>, Vec<String>);
+
+async fn read(s: &AppState) -> Result<Jobs, &'static str> {
     tokio::time::timeout(PROBE_TIMEOUT, s.ops_db.ping())
         .await
         .map_err(|_| "no answer to SELECT 1 within 1 s")?
         .map_err(unavailable)?;
     let head = s.ops_db.chain_head().await.map_err(unavailable)?;
     let checkpoints = s.ops_db.checkpoints().await.map_err(unavailable)?;
+    let disabled = s.ops_db.disabled_jobs().await.map_err(unavailable)?;
 
-    Ok((head, checkpoints))
+    Ok((head, checkpoints, disabled))
 }
 
 fn unavailable(err: StoreError) -> &'static str {

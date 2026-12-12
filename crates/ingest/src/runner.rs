@@ -4,12 +4,17 @@ use crate::writer::{DEFAULT_COMMIT_RETRY_FOR, commit_policy, report_start};
 use crate::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, Job, ReadPlan, RunnerDeps, RunnerError, Supervisor,
 };
-use bt_chain::{BlockSource, Chain};
-use bt_domain::{BlockNumber, BlockState, Checkpoint, Mode, Timestamp, start_block};
+use bt_chain::{BlockSource, Chain, ChainError};
+use bt_domain::{
+    BlockNumber, BlockRef, BlockState, Checkpoint, Mode, Start, Timestamp, first_readable,
+    newest_scheduled, retention_covers, start_block,
+};
 use bt_store::{Store, StoreError};
+use std::fmt;
 use std::num::NonZeroUsize;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
@@ -78,24 +83,221 @@ impl Default for JobModes {
     }
 }
 
-/// Returns `job`'s checkpoint, which its reads go on from. On the job's first run it creates the
-/// row, with the `start_block` that the job's history and schedule give at the finalized head
-/// `head`, and never below `spec_floor`. A later run keeps the stored row, so `start_block`
-/// never moves. Sets the job's progress metrics from the row, so the age of its last commit
-/// carries over a restart.
-pub async fn open_checkpoint<J: Job>(
-    store: &Store,
-    job: &J,
-    head: BlockNumber,
-    spec_floor: Option<BlockNumber>,
-) -> Result<Checkpoint, StoreError> {
-    let start = start_block(job.history(), job.schedule(), head, spec_floor);
-    open::<J>(store, start).await
+/// Why a job cannot start.
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    /// The configured start differs from the one the job's checkpoint was created with.
+    #[error(
+        "jobs.{worker}.start is `{configured}`, and the checkpoint of {worker} was created with \
+         `{stored}`. A start setting takes effect only when a job first runs. To keep the \
+         stored history, set jobs.{worker}.start back to `{stored}`. To start {worker} again \
+         from `{configured}`, stop ingest and run `bt-indexer checkpoint reset {worker} --yes`"
+    )]
+    Changed {
+        /// The job.
+        worker: &'static str,
+        /// The setting in the job's checkpoint row.
+        stored: Start,
+        /// The setting `jobs.<name>.start` holds now.
+        configured: Start,
+    },
+    /// The configured block is below the first block the job can read.
+    #[error(
+        "jobs.{worker}.start is `{start}`, and {worker} reads no block below {first}. Set it \
+         to `full` to start there"
+    )]
+    BelowFirstBlock {
+        /// The job.
+        worker: &'static str,
+        /// The configured start.
+        start: Start,
+        /// The first block the job can read.
+        first: BlockNumber,
+    },
+    /// The start reaches back further than the retention policy of the job's table keeps.
+    #[error(
+        "jobs.{worker}.start is `{start}`, which starts further back than {table} keeps rows. \
+         Its retention policy drops rows older than {kept}. Change the policy in a migration \
+         first"
+    )]
+    PastRetention {
+        /// The job.
+        worker: &'static str,
+        /// The configured start.
+        start: Start,
+        /// The table that holds the job's history.
+        table: &'static str,
+        /// The age past which the table's retention policy drops a row.
+        kept: Kept,
+    },
+    /// A read of the checkpoint or of the retention policy failed.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    /// A node call that resolves the start failed.
+    #[error(transparent)]
+    Chain(#[from] ChainError),
 }
 
-async fn open<J: Job>(store: &Store, start: BlockNumber) -> Result<Checkpoint, StoreError> {
+/// The age past which a retention policy drops a row. It prints as `4 days`, or in seconds
+/// when it is no whole number of days.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kept(pub Duration);
+
+const DAY_SECS: u64 = 24 * 60 * 60;
+
+impl fmt::Display for Kept {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let secs = self.0.as_secs();
+        if secs.is_multiple_of(DAY_SECS) {
+            write!(f, "{} days", secs / DAY_SECS)
+        } else {
+            write!(f, "{secs} s")
+        }
+    }
+}
+
+/// Returns `job`'s checkpoint, which its reads go on from. `start` is `jobs.<name>.start`, and
+/// `head` the finalized head.
+///
+/// On the job's first run it resolves `start` to a block, never below `spec_floor`, and creates
+/// the row with that `start_block` and with `start` as its setting. A `Window` start reads the
+/// time of the head and searches the chain for the first block of the window, which
+/// `Chain::first_block_of_window` describes. Every other start makes no node call, except a
+/// `Block` start of a job whose table has a retention policy, which reads the time of the head
+/// and of that block.
+///
+/// A later run keeps the stored row, so `start_block` never moves. It fails with
+/// `StartError::Changed` when `start` is not the setting the row was created with. A row from
+/// before the setting was stored takes `start` and logs that it did.
+///
+/// A start that reaches back further than the job's table keeps rows fails on every run. Sets
+/// the job's progress metrics from the row, so the age of its last commit carries over a
+/// restart.
+pub async fn open_checkpoint<J: Job, S: BlockSource>(
+    store: &Store,
+    chain: &Chain<S>,
+    job: &J,
+    start: Start,
+    head: BlockRef,
+    spec_floor: Option<BlockNumber>,
+) -> Result<Checkpoint, StartError> {
+    let kept = match J::HISTORY_TABLE {
+        Some(table) => store.retention(table).await?.map(|kept| (table, kept)),
+        None => None,
+    };
+    let past_retention = |(table, kept)| StartError::PastRetention {
+        worker: J::NAME,
+        start,
+        table,
+        kept: Kept(kept),
+    };
+    if let Some(policy) = kept.filter(|&(_, kept)| !retention_covers(start, Some(kept))) {
+        return Err(past_retention(policy));
+    }
+
+    let cp = match store.checkpoint(J::NAME).await {
+        Ok(cp) => stored_start::<J>(store, cp, start).await?,
+        Err(StoreError::NotFound) => {
+            let block = resolve(chain, job, start, head, spec_floor).await?;
+            if let (Start::Block(_), Some(policy)) = (start, kept)
+                && block < head.number
+                && age(chain, head, block).await? > policy.1
+            {
+                return Err(past_retention(policy));
+            }
+            store
+                .create_checkpoint(J::NAME, Mode::Backfill, block, start)
+                .await?;
+            store.checkpoint(J::NAME).await?
+        }
+        Err(err) => return Err(err.into()),
+    };
+    report_start(J::NAME, &cp);
+
+    Ok(cp)
+}
+
+/// The stored row `cp` when it was created with `start`, or once it has adopted `start`.
+async fn stored_start<J: Job>(
+    store: &Store,
+    cp: Checkpoint,
+    start: Start,
+) -> Result<Checkpoint, StartError> {
+    match cp.start {
+        Some(stored) if stored == start => Ok(cp),
+        Some(stored) => Err(StartError::Changed {
+            worker: J::NAME,
+            stored,
+            configured: start,
+        }),
+        None => {
+            store.adopt_start(J::NAME, start).await?;
+            tracing::info!(
+                worker = J::NAME,
+                start = %start,
+                start_block = cp.start_block.get(),
+                "the checkpoint is from before start settings were stored, and took the \
+                 configured one. Its start block stays"
+            );
+            Ok(Checkpoint {
+                start: Some(start),
+                ..cp
+            })
+        }
+    }
+}
+
+/// The block `job` starts at on its first run.
+async fn resolve<J: Job, S: BlockSource>(
+    chain: &Chain<S>,
+    job: &J,
+    start: Start,
+    head: BlockRef,
+    spec_floor: Option<BlockNumber>,
+) -> Result<BlockNumber, StartError> {
+    let schedule = job.schedule();
+    let first = first_readable(spec_floor);
+    let from = match start {
+        Start::Head => newest_scheduled(schedule, head.number),
+        Start::Full => first,
+        Start::Block(block) if block < first => {
+            return Err(StartError::BelowFirstBlock {
+                worker: J::NAME,
+                start,
+                first,
+            });
+        }
+        Start::Block(block) => block,
+        Start::Window(window) => {
+            let head = chain.block_state(head).await?;
+            chain.first_block_of_window(head, window, first).await?
+        }
+    };
+
+    Ok(start_block(from, schedule, spec_floor))
+}
+
+/// The chain time from `block` to `head`.
+async fn age<S: BlockSource>(
+    chain: &Chain<S>,
+    head: BlockRef,
+    block: BlockNumber,
+) -> Result<Duration, ChainError> {
+    let head = chain.block_state(head).await?;
+    let (ts, _) = chain.timestamp(chain.block_ref(block).await?).await?;
+
+    Ok(head
+        .ts
+        .0
+        .signed_duration_since(ts.0)
+        .to_std()
+        .unwrap_or_default())
+}
+
+/// The job's row, created on its first run with `first` as its `start_block`.
+async fn open_at<J: Job>(store: &Store, first: BlockNumber) -> Result<Checkpoint, StoreError> {
     store
-        .create_checkpoint(J::NAME, Mode::Backfill, start)
+        .create_checkpoint(J::NAME, Mode::Backfill, first, Start::Block(first))
         .await?;
     let cp = store.checkpoint(J::NAME).await?;
     report_start(J::NAME, &cp);
@@ -105,8 +307,8 @@ async fn open<J: Job>(store: &Store, start: BlockNumber) -> Result<Checkpoint, S
 
 /// Indexes `job` over `range`, in order, with the default settings of each mode, and returns
 /// once the last block is committed. The range's last block stands for the head, so the run
-/// looks it up first, and fails at once when the node does not have it. A job with a
-/// history reads each block its schedule selects in the range, and a `Latest` job only the
+/// looks it up first, and fails at once when the node does not have it. A job that keeps a
+/// history reads each block its schedule selects in the range, and a snapshot job only the
 /// newest one. On its first run the job starts at the range's first block. A later run
 /// continues from the job's checkpoint.
 pub async fn run_range<J: Job, S: BlockSource>(
@@ -117,7 +319,7 @@ pub async fn run_range<J: Job, S: BlockSource>(
 ) -> Result<(), RunnerError> {
     let (first, last) = range.into_inner();
     let plan = ReadPlan {
-        from: open::<J>(store, first).await?,
+        from: open_at::<J>(store, first).await?,
         until: Some(last),
     };
     let head = BlockState {
@@ -166,6 +368,12 @@ mod tests {
         assert_eq!(reads(cap(2)), (2, 2));
         assert_eq!(reads(cap(6)), (6, 4));
         assert_eq!(reads(cap(16)), (8, 4));
+    }
+
+    #[test]
+    fn a_retention_age_prints_in_days_or_in_seconds() {
+        assert_eq!(Kept(Duration::from_secs(4 * 86_400)).to_string(), "4 days");
+        assert_eq!(Kept(Duration::from_secs(90_000)).to_string(), "90000 s");
     }
 
     #[test]

@@ -75,7 +75,7 @@
         "tags": [
           "ops"
         ],
-        "summary": "200 when the database answers and every compat job is ready. Otherwise 503, whose problem\n`detail` lists each failure, separated by `; `.",
+        "summary": "200 when the database answers and every compat job that `ingest` runs is ready. Otherwise\n503, whose problem `detail` lists each failure, separated by `; `. A job that\n`jobs.<name>.enabled` turns off does not count.",
         "operationId": "readyz",
         "responses": {
           "200": {
@@ -460,6 +460,7 @@
           "chain",
           "ready",
           "not_ready",
+          "disabled",
           "workers"
         ],
         "properties": {
@@ -473,6 +474,13 @@
                 "type": "null"
               }
             ]
+          },
+          "disabled": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The jobs that `jobs.<name>.enabled` turns off, ordered by name. `ingest` does not run\nthem, and `ready` does not count them. One of them has an entry in `workers` only when\nit ran before."
           },
           "not_ready": {
             "type": "array",
@@ -696,7 +704,9 @@
         "description": "One job's `checkpoint` row, with its progress measured against its schedule.",
         "required": [
           "worker",
+          "enabled",
           "mode",
+          "start",
           "start_block",
           "last_block",
           "last_block_time",
@@ -713,6 +723,10 @@
             "type": "number",
             "format": "float",
             "description": "Blocks of chain covered per second."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether `ingest` runs the job. `false` when `jobs.<name>.enabled` turns it off, and\nthe row then stays where the job stopped."
           },
           "eta_seconds": {
             "type": [
@@ -768,6 +782,13 @@
             ],
             "format": "double",
             "description": "The share of the job's range committed, to one decimal. `null` when `lag_blocks` is."
+          },
+          "start": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `jobs.<name>.start` setting that gave `start_block`, such as `\"window:31d\"` or\n`\"head\"`. `null` for a row from before the setting was stored."
           },
           "start_block": {
             "type": "integer",

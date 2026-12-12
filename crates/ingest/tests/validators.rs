@@ -6,11 +6,11 @@ mod support;
 use bt_chain::{Chain, FixtureSource};
 use bt_domain::{
     BlockHash, BlockNumber, BlockRef, BlockState, Coldkey, Hotkey, NetUid, SpecAt, SpecVersion,
-    ValidatorRow, ValidatorSnapshot, ValidatorSubnetRow, Validators, validator_snapshot,
+    Start, ValidatorRow, ValidatorSnapshot, ValidatorSubnetRow, Validators, validator_snapshot,
 };
 use bt_ingest::{
     DEFAULT_SHUTDOWN_TIMEOUT, Job, JobModes, ReadPlan, RunnerDeps, RunnerError, Supervisor, Task,
-    TaskFailed, ValidatorsJob, open_checkpoint, run_range,
+    TaskFailed, ValidatorsJob, run_range,
 };
 use bt_store::{Store, StoreError};
 use std::collections::BTreeSet;
@@ -162,9 +162,7 @@ async fn a_writer_that_fell_behind_fails_and_the_newer_snapshot_stays() {
     let later = expected(&chain(), &HEAD).await;
     let store = support::test_db().await;
     let behind = BlockNumber::new(BEFORE_432.block);
-    let opened_behind = open_checkpoint(&store, &ValidatorsJob, behind, None)
-        .await
-        .unwrap();
+    let opened_behind = support::open(&store, &ValidatorsJob, Start::Head, behind.get()).await;
     support::within(run_range(
         ValidatorsJob,
         chain(),

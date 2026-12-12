@@ -4,13 +4,13 @@
 mod support;
 
 use bt_chain::{Chain, FixtureSource, VersionTable};
-use bt_domain::BlockNumber;
+use bt_domain::{BlockNumber, Checkpoint};
 use bt_ingest::{BasketsJob, Job, basket_floor, open_checkpoint, run_range};
 use bt_store::Store;
 use serde_json::Value;
 
 const HEAD: u32 = 9_490_000;
-const MEASURED_HEAD: BlockNumber = BlockNumber::new(9_490_862);
+const MEASURED_HEAD: u32 = 9_490_862;
 /// The storage prefix of every `SubtensorModule` entry. The fixture's other key is `Timestamp.Now`.
 const SUBTENSOR_PREFIX: &str = "0x658faa385070e074c85bf6b568cf0555";
 
@@ -116,26 +116,37 @@ async fn a_basket_with_no_stored_rate_stores_the_metadata_default_of_0() {
     assert!(rows.iter().any(|row| row.1 == hotkey));
 }
 
-#[tokio::test]
-async fn a_fresh_job_starts_at_the_first_multiple_of_500_in_its_window() {
+/// Opens the job's checkpoint with its default start, at block `head` of a chain with a block
+/// every 12 s.
+async fn opened_at(head: u32) -> Checkpoint {
     let store = support::test_db().await;
     let floor = basket_floor(&VersionTable::seed().unwrap());
+    let at = support::block_ref(head);
+    let chain = support::timed_chain(head);
 
-    let cp = open_checkpoint(&store, &BasketsJob, MEASURED_HEAD, floor)
-        .await
-        .unwrap();
+    open_checkpoint(
+        &store,
+        &chain,
+        &BasketsJob,
+        BasketsJob::DEFAULT_START,
+        at,
+        floor,
+    )
+    .await
+    .unwrap()
+}
 
-    assert_eq!(cp.start_block, BlockNumber::new(9_260_500));
+#[tokio::test]
+async fn a_fresh_job_starts_at_the_first_multiple_of_500_in_the_last_31_days() {
+    let cp = opened_at(MEASURED_HEAD).await;
+
+    assert_eq!(MEASURED_HEAD - 31 * 7_200, 9_267_662);
+    assert_eq!(cp.start_block, BlockNumber::new(9_268_000));
 }
 
 #[tokio::test]
 async fn a_fresh_job_never_starts_below_the_first_block_spec_441_executes() {
-    let store = support::test_db().await;
-    let floor = basket_floor(&VersionTable::seed().unwrap());
-
-    let cp = open_checkpoint(&store, &BasketsJob, BlockNumber::new(8_800_000), floor)
-        .await
-        .unwrap();
+    let cp = opened_at(8_800_000).await;
 
     assert_eq!(cp.start_block, BlockNumber::new(8_766_000));
 }

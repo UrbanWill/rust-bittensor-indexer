@@ -2,13 +2,18 @@
 
 use crate::Job;
 use bt_chain::{BlockSource, Chain, ChainError};
-use bt_domain::{BlockRef, History, IDENTITIES, Identities, Schedule, Timestamp};
+use bt_domain::{BlockRef, IDENTITIES, Identities, Keeps, Schedule, Start, Timestamp};
 use bt_store::{StoreError, sync_identities};
 use sqlx::PgTransaction;
 
 /// The newest identity of every subnet that has one.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct IdentitiesJob;
+
+impl IdentitiesJob {
+    /// The default of `jobs.identities.start`, and the only start a snapshot job takes.
+    pub const DEFAULT_START: Start = Start::Head;
+}
 
 impl Job for IdentitiesJob {
     const NAME: &'static str = IDENTITIES.0;
@@ -18,8 +23,8 @@ impl Job for IdentitiesJob {
         IDENTITIES.1
     }
 
-    fn history(&self) -> History {
-        History::Latest
+    fn keeps(&self) -> Keeps {
+        Keeps::Snapshot
     }
 
     async fn read<S: BlockSource>(

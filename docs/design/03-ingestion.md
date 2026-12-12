@@ -6,26 +6,27 @@ This document describes how data moves from the node into the database. Every jo
 
 A job turns a block into rows. The price reader, the validator snapshot, and release 2's event decoder all have that shape, so one runner drives every job.
 
-| Job (`worker` label) | Release | Schedule | History | Writes |
-|---|---|---|---|---|
-| `prices` | 1 | every block | `Window(2 days)`. `Full` in release 2 | `subnet_price` |
-| `validators` | 1 | every 100 blocks | `Latest` | `validator`, `validator_subnet` |
-| `epochs` | 1 | every block | `Window(31 days)` | `epoch_dividend`, `subnet` |
-| `baskets` | 1 | every 500 blocks, from spec 441 | `Window(31 days)` | `basket_snapshot` |
-| `identities` | 1 | every 100 blocks | `Latest` | `subnet_identity` |
-| `events` | 2 | every block | `Full` | `block`, `staking_action`, `transfer`, `basket_flow`, `position_event` |
-| `subnets` | 2 | every 100 blocks | `Full` | `subnet_snapshot` |
+| Job (`worker` label) | Release | Schedule | Keeps | Default start | Writes |
+|---|---|---|---|---|---|
+| `prices` | 1 | every block | a history | `window:2d`. `full` in release 2 | `subnet_price` |
+| `validators` | 1 | every 100 blocks | its newest snapshot | `head` | `validator`, `validator_subnet` |
+| `epochs` | 1 | every block | a history | `window:31d` | `epoch_dividend`, `subnet` |
+| `baskets` | 1 | every 500 blocks, from spec 441 | a history | `window:31d` | `basket_snapshot` |
+| `identities` | 1 | every 100 blocks | its newest snapshot | `head` | `subnet_identity` |
+| `events` | 2 | every block | a history | `full` | `block`, `staking_action`, `transfer`, `basket_flow`, `position_event` |
+| `subnets` | 2 | every 100 blocks | a history | `full` | `subnet_snapshot` |
 
 [Chain data](02-chain-data.md#read-this-chain-state-in-release-1) lists what each release 1 job reads, and [subnet snapshots](02-chain-data.md#read-subnet-snapshots-in-release-2) what `subnets` reads. Release 2 adds two workers that are not jobs, the position folder and the reconciler. [Correct positions from chain state](#correct-positions-from-chain-state) describes them.
 
-The histories in the table take effect in M2. In M1, `prices` starts at the head. `start_block` never moves, so the M1 database is dropped before M2 ([D3](../decisions.md#d3-set-the-milestone-scope-by-what-release-1-reads)).
+The start in the table is the default of `jobs.<name>.start`. [Start each job where its setting says](#start-each-job-where-its-setting-says) gives the other values and what a changed value does.
 
 ```rust
 pub trait Job: Send + Sync + 'static {
     const NAME: &'static str;
     type Rows: Send + Sync + 'static;
+    const HISTORY_TABLE: Option<&'static str> = None;
     fn schedule(&self) -> Schedule;
-    fn history(&self) -> History;
+    fn keeps(&self) -> Keeps;
     fn read<S: BlockSource>(&self, chain: &Chain<S>, at: BlockRef) -> impl Future<Output = Result<Self::Rows, ChainError>> + Send;
     fn block_ts(rows: &Self::Rows) -> Timestamp;
     fn write(&self, tx: &mut PgTransaction<'_>, batch: &[Self::Rows]) -> impl Future<Output = Result<(), StoreError>> + Send;
@@ -36,10 +37,9 @@ pub enum Schedule {
     Every(NonZeroU32),
 }
 
-pub enum History {
-    Full,
-    Window(Duration),
-    Latest,
+pub enum Keeps {
+    History,
+    Snapshot,
 }
 ```
 
@@ -128,17 +128,64 @@ The row lock makes a second commit of the same job wait until the first ends. Th
 
 A replay still converges. A run that restarts reads on from the stored checkpoint, so its batches end above it. A batch that an earlier attempt committed ends exactly at it.
 
-### Start each job from its history window
+### Start each job where its setting says
 
-`History` decides where a job starts the first time it runs. The job stores that block as `start_block` in its `checkpoint` row, so a restart never moves it. The first row holds `last_block_ts = to_timestamp(0)`, `target_block = start_block − 1`, and `blocks_per_sec = 0`, and it is inserted with `ON CONFLICT (worker) DO NOTHING`, so a restart leaves `start_block` alone ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)).
+`jobs.<name>.start` says where a job starts the first time it runs. `jobs.<name>.enabled` says whether `ingest` runs the job at all ([D45](../decisions.md#d45-configure-each-jobs-start-store-the-setting-with-the-checkpoint-and-find-a-window-by-chain-time)).
 
-- `Window(d)` starts at `head − d × 7,200 − 7,200` blocks. The formula counts a day as 7,200 blocks, 12 s each, and the extra 7,200 blocks are a margin of one day. The measured block time is 12.0 s, or 7,197 blocks a day. The API filters by timestamp, so the margin covers that drift. At the head of 9,490,862, measured on 2026-11-12, `Window(31 days)` starts at 9,260,462 (spec 475), and `prices`' `Window(2 days)` at 9,469,262 (spec 488).
-- `Latest` runs only at the newest scheduled block at or below the finalized head. It never backfills. A `Latest` job that restarts after a long stop skips straight to the newest scheduled block.
-- `Full` starts at block 4,920,350, the first dTAO block. It is the upgrade block of spec 233: its state reports 233, but spec 219 executed it, so its events decode with 219's metadata. Its storage is still in the old layout, and the dTAO items have no keys until 4,920,351 ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)).
+| Value | The job starts at |
+|---|---|
+| `head` | The newest block its schedule selects at or below the finalized head |
+| `block:<number>` | That block, or the first block after it that the schedule selects |
+| `window:<duration>` | The first block whose chain time is at most that long before the time of the head. The duration is a whole number and one unit of `s`, `m`, `h`, or `d`, such as `31d` |
+| `full` | The first block the job can read. That is block 4,920,350, the first dTAO block, or the job's spec floor |
 
-A job whose schedule starts at a spec, such as `baskets` at spec 441, starts at the later of its window start and the first block that spec executes. `Schedule` cannot say "from spec 441", so `start_block` carries the floor. Spec 441's upgrade block is 8,765,683, and the floor is 8,765,684, the block after it. The basket runtime API runs at the upgrade block itself, because the node runs the new code there ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)). But `BasketRate` is storage, read with the executing spec, and at 8,765,683 that is 440, which does not declare it. The floor comes from the `VersionTable`, through `basket_floor(&VersionTable)`. It never binds in release 1. The 31-day window starts later, and the first basket block is 9,260,500 at the measured head.
+The job stores the block as `start_block` in its `checkpoint` row, and the setting as `start_setting`. The first row holds `last_block_ts = to_timestamp(0)`, `target_block = start_block − 1`, and `blocks_per_sec = 0`, and it is inserted with `ON CONFLICT (worker) DO NOTHING` ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)).
+
+A job keeps a history or a snapshot, and `Job::keeps` says which.
+
+- A job that keeps a history reads every scheduled block after its checkpoint, so its start decides how much it backfills.
+- A job that keeps a snapshot reads only the newest scheduled block at or below the finalized head. It never backfills. After a long stop it skips straight to the newest scheduled block. Its start is always `head`, and any other value is an error when the settings load.
+
+Block 4,920,350 is the upgrade block of spec 233. Its state reports 233, but spec 219 executed it, so its events decode with 219's metadata. Its storage is still in the old layout, and the dTAO items have no keys until 4,920,351 ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)).
+
+**A window is found by chain time.** `Chain::first_block_of_window` reads the time of the head and then searches for the first block inside the window. Each probe reads `Timestamp.Now` at one block. The first probe is the block that 12 s a block would give. Each later probe takes the block time between the last two blocks it read. After 6 probes the search halves what is left, so it always ends.
+
+| Chain | Probes for a window of 31 days |
+|---|---|
+| A block every 12 s | 2 |
+| One slot in 200 missed | 4 |
+| A halt of 3 days inside the window | 4 |
+| Any chain | At most `6 + ⌈log2(head − first readable block + 1)⌉`, which is 29 at block 9,700,000 |
+
+A probe is 2 node requests, `chain_getBlockHash` and `state_queryStorageAt`. The time of the head is 1 more. The first read with a spec whose metadata is not stored fetches it in 3 more requests. So the three default windows of a new database cost 20 to 40 requests in all, once. The search reads no block far below the window, so a node that keeps 40 days of state can serve a window of 31 days. A node that keeps no old state fails the search with `StatePruned`, whose message names the block. A window start needs archive state, and so does the backfill that follows it. On such a node, set the start to `head`.
+
+The old rule was `head − d × 7,200 − 7,200` blocks: 12 s a block, and one day of blocks as a margin. The margin made a start of `0s` begin a day back, and the true block time decided how much of the margin was left.
+
+**A changed setting stops the start.** A later run compares `jobs.<name>.start` with the row's `start_setting`. It compares the settings and not the blocks, because `head` and `window` give a new block at every start. Two spellings of one window, such as `window:2d` and `window:48h`, are the same setting. When they differ, `ingest` exits with an error that names the job and both settings, and says the two ways on. The operator sets the key back, or stops `ingest` and runs `bt-indexer checkpoint reset <job> --yes`. A row from before the column holds no setting. It takes the configured one, logs that it did, and keeps its `start_block`.
+
+**A start past the retention is refused.** `prices`, `epochs`, and `baskets` each name the hypertable that holds their history. `ingest` reads that table's retention policy at every start. `full` is refused while the table has a policy. A window longer than the policy is refused. A `block:` start is refused when the chain time from that block to the head is longer than the policy, which costs 3 node requests on the job's first run. Without the check, the backfill would read blocks whose rows the policy drops. `block:<number>` below the first block the job can read is refused too.
+
+A job whose schedule starts at a spec, such as `baskets` at spec 441, never starts below the first block that spec executes. `Schedule` cannot say "from spec 441", so the start carries the floor. Spec 441's upgrade block is 8,765,683, and the floor is 8,765,684, the block after it. The basket runtime API runs at the upgrade block itself, because the node runs the new code there ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)). But `BasketRate` is storage, read with the executing spec, and at 8,765,683 that is 440, which does not declare it. The floor comes from the `VersionTable`, through `basket_floor(&VersionTable)`. It does not bind for the default window today, which starts later.
+
+**A job that is turned off does not start.** `ingest` writes `jobs.<name>.enabled` for every job to the `job` table at each start. `serve` and `bt-indexer status` do not load the settings of `ingest`, so they read that table. A job that is off is not counted by `/readyz`, and `status` and `GET /status` show it as disabled. Its checkpoint row, if it has one, stays where the job stopped. The gap check runs only while `prices` is on.
 
 Windowed tables also have a retention policy, so rows older than the window plus 2 days are dropped. [Storage](04-storage.md#drop-old-chunks-with-retention-policies) gives the policies.
+
+### Change where a job goes on from
+
+Three subcommands read and change checkpoint rows, so that no operator writes SQL.
+
+| Command | What it does |
+|---|---|
+| `bt-indexer checkpoint show` | Prints every row, with its start setting, start block, start time, last block, last time, and mode |
+| `bt-indexer checkpoint reset <job> --yes` | Deletes the job's row. The next `ingest` creates it again from `jobs.<job>.start` |
+| `bt-indexer checkpoint set <job> <block> --yes` | Moves the job's `last_block` back to `<block>`. The next `ingest` reads the job again from the block after it |
+
+`reset` and `set` change a row that a running `ingest` holds in memory, and a commit of that process would fail on the changed row. Each therefore takes the [ingest lock](#one-ingest-process-per-database) first, and refuses while an `ingest` holds it. Without `--yes`, each prints what it would do, changes nothing, and exits with code 1.
+
+`reset` keeps the rows the job stored. Each row is a fact about one block, and it stays true. No reader treats a row outside the job's new history as part of it. The span of a yield starts no earlier than the new `start_block_ts`, the gap check counts from the new `start_block`, and a snapshot table is replaced by the next snapshot. A new backfill writes over the rows it meets with `ON CONFLICT DO NOTHING`. The retention policy drops the rest. Deleting them would also need a rule for `subnet`, which `epochs` writes and every route reads.
+
+`set` only moves a job back, and only inside its history: `<block>` is below `last_block` and not below `start_block − 1`. A move forward would leave blocks unread inside the history, and a yield would count them as blocks that earned nothing. To start at a later or an earlier block, set `jobs.<job>.start` to `block:<number>` and run `reset`. The time of `<block>` is not stored, so `set` clears `last_block_ts`. A yield that takes its time from the job is `null` until the first commit of the next run, which takes seconds.
 
 ### Switch each job between backfill and live settings
 
@@ -247,6 +294,7 @@ Every job writes its progress in the same transaction as its rows. "Which block 
 |---|---|
 | `checkpoint.worker` | `prices`, `validators`, `epochs`, `baskets`, `identities`, and in release 2 `events`, `subnets`, and `positions` |
 | `checkpoint.mode` | `backfill` or `live` |
+| `checkpoint.start_setting` | The `jobs.<name>.start` value that gave `start_block`, such as `window:31d`. `NULL` in a row from before the column, until the next start of `ingest` |
 | `checkpoint.start_block` | Where this job's history starts, fixed on its first run |
 | `checkpoint.start_block_ts` | The chain time of the first block the job committed, set by its first commit. `NULL` before it. The span of a yield starts no earlier ([analytics](08-analytics.md#the-covered-span)) |
 | `checkpoint.last_block` | The last block committed |
@@ -255,6 +303,7 @@ Every job writes its progress in the same transaction as its rows. "Which block 
 | `checkpoint.blocks_per_sec` | Blocks of chain covered per second, an EWMA over the last minute |
 | `checkpoint.updated_at` | When the last commit happened |
 | `chain_head.finalized_block`, `finalized_ts` | The newest finalized block and its time |
+| `job.worker`, `job.enabled` | Whether the last start of `ingest` ran the job, from `jobs.<name>.enabled` |
 
 A job's **lag** is the distance from its `last_block` to the newest block its schedule selects at or below the finalized head. For an every-block job that block is the head. For `validators`, which runs at multiples of 100, a job that has committed block 9,491,300 has a lag of 0 until the head reaches 9,491,400. Without this rule a healthy 100-block job would always look up to 99 blocks behind. The lag in `status`, `GET /status`, `bt_lag_blocks`, and the log line all use this definition. The mode switch and `/readyz` ask a different question, whether the job is behind, and answer it with `last_block < newest_scheduled(schedule, head − threshold)`. Lag alone would call a 100-block job behind from the moment the head reaches its next scheduled block until that snapshot commits.
 
@@ -262,7 +311,7 @@ A job's **lag** is the distance from its `last_block` to the newest block its sc
 
 ### The command line
 
-`bt-indexer status` reads the two tables directly, so it works when the API is down. It prints one line per job. Add `--watch` to refresh every 2 seconds.
+`bt-indexer status` reads the tables directly, so it works when the API is down. It prints one line per job. A job that is turned off has `disabled` in the `MODE` column, and a line even when it never ran. Add `--watch` to refresh every 2 seconds.
 
 ```
 WORKER      MODE      BLOCK       HEAD        LAG         DONE    RATE     ETA      COMMITTED
@@ -273,7 +322,7 @@ baskets     backfill  9,440,000   9,491,345   51,000      77.9%   83/s     10m14
 identities  live      9,491,300   9,491,345   0           100.0%  0.1/s    -        9m ago
 ```
 
-In this example, the jobs first ran at the head of 9,490,862, measured on 2026-11-12 (`spikes/crates/chain-specs`, `P29`). `epochs` started at block 9,260,462, its 31-day window plus one day of margin before that head. `baskets` started at 9,260,500, the first multiple of 500 after that. Its newest scheduled block is 9,491,000, so its lag is 51,000, and it is 179,500 of 230,500 blocks done. The `epochs` rate is near the measured 21.95 blocks a second at 8 in flight. The `baskets` rate assumes the mean basket call of 24 s measured at up to 4 in flight. The `prices` row prints 100.0% because 22,081 of 22,083 blocks round up.
+In this example, the jobs first ran at the head of 9,490,862, measured on 2026-11-12 (`spikes/crates/chain-specs`, `P29`), under the old start rule. `epochs` started at block 9,260,462, 32 days of 12 s blocks before that head. `baskets` started at 9,260,500, the first multiple of 500 after that. Its newest scheduled block is 9,491,000, so its lag is 51,000, and it is 179,500 of 230,500 blocks done. The `epochs` rate is near the measured 21.95 blocks a second at 8 in flight. The `baskets` rate assumes the mean basket call of 24 s measured at up to 4 in flight. The `prices` row prints 100.0% because 22,081 of 22,083 blocks round up.
 
 ### The API
 
@@ -337,7 +386,7 @@ One job's slow writer stops only that job's reads. Its spawned reads finish and 
 
 Each job reads its `checkpoint` row at start and continues from the block after `last_block`. `start_block` stays where it is. No worker keeps state in memory that the database does not also hold. The spec table and the metadata cache refill from the `runtime_version` table, and the head tracker goes on from the head in `chain_head`, so a restart searches for an upgrade only in the blocks it missed.
 
-A windowed job that was down longer than its window still continues from its checkpoint. Retention drops the rows it writes outside the window. Only `Latest` jobs skip ahead.
+A job that keeps a history and was down longer than its window still continues from its checkpoint. Retention drops the rows it writes outside the window. Only snapshot jobs skip ahead.
 
 ### Retry node requests
 
@@ -355,10 +404,10 @@ When the gateway rejects every new handshake, a call on the reconnecting client 
 
 The checkpoint cannot skip a block, because one ordered writer commits each job. A gap therefore means a bug, and a check looks for one every hour.
 
-- For `prices`, the check counts the distinct `block_number` values in `subnet_price` between the job's oldest retained block and its `last_block`, and compares the count with the length of that range. It counts the rows of a `SELECT DISTINCT block_number` subquery, which hashes and took about 0.12 s. `count(DISTINCT block_number)` spilled an 80 MB sort to disk and took 1.6 to 2.4 s (`spikes/crates/store`, `read-gap`).
+- For `prices`, the check counts the distinct `block_number` values in `subnet_price` between the job's oldest retained block at or after its `start_block` and its `last_block`, and compares the count with the length of that range. A row below `start_block` is left from before a `checkpoint reset` and is not part of the range. It counts the rows of a `SELECT DISTINCT block_number` subquery, which hashes and took about 0.12 s. `count(DISTINCT block_number)` spilled an 80 MB sort to disk and took 1.6 to 2.4 s (`spikes/crates/store`, `read-gap`).
 - For `events` in release 2, it compares the `block` table with the range from 4,920,350 to the `events` checkpoint.
 
-A gap logs an error and sets `bt_gap_blocks{worker}`, and the alert fires. To repair it, set the job's `last_block` to the block before the gap. Writes are idempotent, so the job rewrites the rows it already has without change.
+A gap logs an error and sets `bt_gap_blocks{worker}`, and the alert fires. To repair it, stop `ingest` and run `bt-indexer checkpoint set <job> <block> --yes` with the block before the gap. Writes are idempotent, so the job rewrites the rows it already has without change.
 
 ## Estimate the backfill time
 
@@ -397,7 +446,7 @@ The release 1 backfill is about 950,765 calls and takes about 8 h 15 min on the 
 **Release 2.** About 4.57 million blocks lie between block 4,920,350 and the head of 9,490,862. The `events` and reconcile counts are estimates.
 
 - `events` needs about 9.1 million calls at about 2 per block.
-- `prices` with `Full` history needs about 14 million calls at 3 per block. That covers every block of the range, 4,570,513 × 3 ≈ 13.7 million, including the blocks of the per-subnet era below.
+- `prices` with a `full` start needs about 14 million calls at 3 per block. That covers every block of the range, 4,570,513 × 3 ≈ 13.7 million, including the blocks of the per-subnet era below.
 - Specs 290 to 390 cost one call per subnet per block. The last spec of that era that mainnet ran is 385. The era ran from block 5,947,548 to 7,782,856, which is 255 days and 1,835,309 blocks. At 128 subnets that is (7,782,856 − 5,947,548 + 1) × 128 = 234,919,552 calls, about 23 days at 120 calls a second. That figure counts the 128 price calls only. With the 3 fixed calls, a block costs 131 calls. The 23 days are a floor. The era's first and last blocks took 375 s and 266 s for their 131 calls at 2 in flight, far below that rate, so release 2 measures this era before it backfills it.
 - The daily reconcile runs at about 650 boundaries, and each reads every coldkey's stake. That is about 3 million calls, depending on the coldkey count.
 
@@ -507,7 +556,8 @@ These settings control ingestion. [Quality](09-quality.md#configuration) describ
 | `ingest.live.concurrency` | 4 | Blocks a job reads at once in live mode |
 | `ingest.live.batch_blocks` | 1 | Blocks per transaction in live mode |
 | `ingest.channel_capacity` | 256 | Blocks in the channel from a job's reads to its writer |
-| `jobs.prices.history` | `2d` | History window for `prices`. Release 2 sets `full` |
+| `jobs.<name>.start` | `window:2d` for `prices`, `window:31d` for `epochs` and `baskets`, `head` for `validators` and `identities` | Where the job starts on its first run: `head`, `block:<number>`, `window:<duration>`, or `full`. A snapshot job takes only `head`. `jobs.prices.history` is removed, and a value for it is an error that names this key ([D45](../decisions.md#d45-configure-each-jobs-start-store-the-setting-with-the-checkpoint-and-find-a-window-by-chain-time)) |
+| `jobs.<name>.enabled` | `true` | Whether `ingest` runs the job |
 | `jobs.baskets.concurrency` | 2 | Snapshots `baskets` reads at once, in either mode, when the mode's own concurrency is higher. One snapshot is one `get_all_validator_baskets` call. With 8 in flight each call took 84 to 90 s and reached `chain.rpc_timeout`, and every other job fell below 1 block a second. With 2 in flight a call took 13 to 17 s |
 | `reconcile.interval_blocks` | 7200 | Blocks between full reconciles (release 2) |
 | `reconcile.coldkeys_per_call` | 64 | Coldkeys per `get_stake_info_for_coldkeys` call (release 2) |

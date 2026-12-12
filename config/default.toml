@@ -49,17 +49,49 @@ concurrency = 4
 # Blocks per transaction in live mode. A live batch never waits.
 batch_blocks = 1
 
+# Every job has two keys.
+#
+# `enabled`: whether `ingest` runs the job. A job that is off does not start, and /readyz,
+# /status and `bt-indexer status` do not count it.
+#
+# `start`: where the job starts the first time it runs. The value is stored with the job's
+# checkpoint. `ingest` refuses to start when the value differs from the stored one, and
+# `bt-indexer checkpoint reset <job>` makes the job start again from the new value.
+#   "head"               the newest block the job reads at or below the finalized head
+#   "block:<number>"     that block
+#   "window:<duration>"  the first block whose chain time is at most that long before the
+#                        head's, such as "window:31d", "window:36h", "window:90m"
+#   "full"               the first block the job can read, which is block 4,920,350 for most
+# A window start reads old state, so it needs an archive node.
+
 [jobs.prices]
-# How far back `prices` starts on its first run: a length of chain time, or "full" for every
-# block from the first dTAO block. A later run never moves the start.
-# `subnet_price` keeps rows for 4 days. `ingest` refuses a longer history until a migration
-# changes that retention policy.
-history = "2d"
+enabled = true
+# `subnet_price` keeps rows for 4 days. `ingest` refuses a start that reaches back further,
+# until a migration changes that retention policy.
+start = "window:2d"
+
+[jobs.validators]
+enabled = true
+# `validators` keeps only its newest snapshot, so it takes no start but "head".
+start = "head"
+
+[jobs.epochs]
+enabled = true
+# `epoch_dividend` keeps rows for 33 days. A yield is measured over the last 30 days.
+start = "window:31d"
 
 [jobs.baskets]
+enabled = true
+# `basket_snapshot` keeps rows for 33 days. The root APR is measured over the last 30 days.
+start = "window:31d"
 # Snapshots `baskets` reads at once, in either mode, when the mode's own concurrency is higher.
 # One snapshot is one heavy runtime call, and a node that runs many at once slows every call.
 concurrency = 2
+
+[jobs.identities]
+enabled = true
+# `identities` keeps only its newest snapshot, so it takes no start but "head".
+start = "head"
 
 [api]
 # Address where `serve` binds the API.

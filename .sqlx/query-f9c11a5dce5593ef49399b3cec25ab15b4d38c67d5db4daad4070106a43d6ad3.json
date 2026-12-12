@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE checkpoint SET start_setting = $2 WHERE worker = $1 AND start_setting IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f9c11a5dce5593ef49399b3cec25ab15b4d38c67d5db4daad4070106a43d6ad3"
+}

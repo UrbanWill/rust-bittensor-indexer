@@ -4,7 +4,7 @@
 mod support;
 
 use bt_chain::{BlockSource, Chain, ChainError, FixtureSource};
-use bt_domain::{BlockHash, BlockNumber, BlockRef, History, Schedule, Timestamp};
+use bt_domain::{BlockHash, BlockNumber, BlockRef, Keeps, Schedule, Timestamp};
 use bt_ingest::{BatchSettings, Job, ReadPlan, RunnerError, ToWriter, read_stage, run_range};
 use bt_store::StoreError;
 use sqlx::PgTransaction;
@@ -102,8 +102,8 @@ impl Job for GivenBlock {
         Schedule::EveryBlock
     }
 
-    fn history(&self) -> History {
-        History::Full
+    fn keeps(&self) -> Keeps {
+        Keeps::History
     }
 
     async fn read<S: BlockSource>(

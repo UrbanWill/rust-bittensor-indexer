@@ -91,7 +91,7 @@ Release 2 adds events, positions, and the analytics built on them. Each mileston
 - The `events` job on the runner, decoding each block's events with the parent block's metadata.
 - The fact tables `staking_action`, `transfer`, and `basket_flow`.
 - Every decoder struct that `docs/shape-changes.md` lists, each with a fixture test.
-- `prices` switched to `Full` history.
+- `prices` switched to a `full` start.
 
 **Check.** The test that indexes the same blocks twice passes. A backfill of `events` from block 4,920,350, whose events decode with spec 219's metadata, finishes with zero decode errors and zero gaps, and the README records the measured time, the blocks per second, and the machine. Run against a node, `events` follows the finalized head with lag below 5 for one hour.
 
