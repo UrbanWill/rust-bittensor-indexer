@@ -442,9 +442,9 @@ pub enum ApiError {
 }
 ```
 
-That detail is what `ApiPath<u16>` sends for `/subnets/70000/validators` (`spikes/crates/api`). A friendlier message would need its own `Deserialize` for `NetUid`.
+That detail is what `ApiPath<u16>` sends for `/v1/subnets/70000/stakes` (`spikes/crates/api`). A friendlier message would need its own `Deserialize` for `NetUid`.
 
-The five original routes never return 404 for an unknown netuid or hotkey. They return `200 []`, which is kept from the old goal of compatibility with the reference squid. Finding E6 answers 404.
+The data routes never return 404 for an unknown netuid or hotkey. They return `200 []`. Finding E6 answers 404. A hotkey that is not an SS58 address with prefix 42 answers 400, with the detail `the hotkey is not an SS58 address with prefix 42`.
 
 `From<StoreError> for ApiError` maps `NotFound` to `NotFound`. It maps `PoolBusy`, a pool whose connections all stayed in use for the acquire timeout, to `Overloaded`, the 503 of a request over the limit. It maps a lost connection, a pool timeout with room left in the pool, and a query cut by `statement_timeout` (SQLSTATE `57014`) to `Unavailable`, which answers 503 with `Retry-After: 1` ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)). Everything else maps to `Internal`. A slow query therefore reads as an unavailable database, not as a 500 `internal error`. The API pool's `acquire_timeout` of 2 s is shorter than the 10 s request timeout, so a pool that cannot serve answers 503 quickly instead of 504 late. [API](05-api.md#shed-load-instead-of-queueing) explains the overload design.
 
@@ -475,7 +475,7 @@ let shed = ServiceBuilder::new()
     .load_shed()
     .layer(GlobalConcurrencyLimitLayer::new(cfg.api.max_concurrent_requests));
 
-let app = compat
+let app = data
     .layer(shed)
     .merge(ops)
     .fallback(|| async { ApiError::NotFound { resource: "route" } })
@@ -492,15 +492,15 @@ let app = compat
     );
 ```
 
-`compat` holds the five original routes, and `ops` holds `/healthz`, `/readyz`, and `/status`. The timeout and the shed layers wrap the compat router only, and the other layers wrap everything ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)). Under overload the compat routes shed while `/healthz` keeps answering, so Docker or Kubernetes does not restart a process that is only busy. With a limit of 4 and 8 requests in flight, `/pools` answered 503 while `/healthz` and `/status` answered 200. [API](05-api.md#shed-load-instead-of-queueing) gives the routes.
+`data` holds the routes under `/v1`, and `ops` holds `/healthz`, `/readyz`, and `/status`. The timeout and the shed layers wrap the data router only, and the other layers wrap everything ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)). Under overload the data routes shed while `/healthz` keeps answering, so Docker or Kubernetes does not restart a process that is only busy. With a limit of 4 and 8 requests in flight, `/v1/subnets` answered 503 while `/healthz` and `/status` answered 200. [API](05-api.md#shed-load-instead-of-queueing) gives the routes.
 
 | Failure | Source | Response |
 |---|---|---|
 | No route matches | `Router::fallback` | 404 |
 | The route has no handler for the method | `Router::method_not_allowed_fallback` | 405 |
 | A handler panics | `CatchPanicLayer::custom` | 500 |
-| A compat request takes longer than 10 s | `tower::timeout::TimeoutLayer` through `HandleErrorLayer` | 504 |
-| `api.max_concurrent_requests` compat requests are already in flight | `load_shed` through `HandleErrorLayer` | 503 `server overloaded`, with `Retry-After: 1` |
+| A data request takes longer than 10 s | `tower::timeout::TimeoutLayer` through `HandleErrorLayer` | 504 |
+| `api.max_concurrent_requests` data requests are already in flight | `load_shed` through `HandleErrorLayer` | 503 `server overloaded`, with `Retry-After: 1` |
 | Every connection of the pool stays in use for the acquire timeout | `StoreError::PoolBusy` from `Store::conn` | 503 `server overloaded`, with `Retry-After: 1` |
 | An extractor rejects the input | `ApiPath` and `ApiQuery` | 400 |
 

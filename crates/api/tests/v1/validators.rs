@@ -1,4 +1,4 @@
-//! `GET /validators`.
+//! `GET /v1/validators`.
 
 use crate::{db, get};
 use axum::http::StatusCode;
@@ -77,7 +77,7 @@ struct Ranked {
 async fn validators_ranks_by_stake_and_leaves_out_a_stake_of_0() {
     let store = seeded(ROWS).await;
 
-    let answer = get(store, "/validators").await;
+    let answer = get(store, "/v1/validators").await;
 
     assert_eq!(answer.status, StatusCode::OK);
     assert_eq!(answer.header("content-type"), Some("application/json"));
@@ -96,7 +96,7 @@ async fn validators_rank_breaks_ties_by_hotkey() {
     ])
     .await;
 
-    let answer = get(store, "/validators").await;
+    let answer = get(store, "/v1/validators").await;
 
     let ranked: Vec<Ranked> = serde_json::from_str(&answer.body).unwrap();
     let ranked: Vec<(&str, u32)> = ranked
@@ -119,7 +119,7 @@ async fn validators_rank_breaks_ties_by_hotkey() {
 async fn validators_answers_an_empty_array_when_no_validator_has_stake() {
     let store = seeded(&[([1; 32], Some("Zero"), "0", 5, 5)]).await;
 
-    let answer = get(store, "/validators").await;
+    let answer = get(store, "/v1/validators").await;
 
     assert_eq!(answer.status, StatusCode::OK);
     assert_eq!(answer.body, "[]");

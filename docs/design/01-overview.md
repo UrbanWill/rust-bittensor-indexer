@@ -5,7 +5,7 @@ The indexer reads the Bittensor chain (subtensor) and stores chain state in Post
 ## Goals
 
 - **Correct numbers from the chain.** Every value we serve is defined from chain data in [analytics](08-analytics.md), and matches what the chain says at the block it was read from. Where a route of release 1 still serves a value in a form kept from the old goal of compatibility with the reference squid, analytics says so and names the finding of [improvements](../improvements.md) that changes it.
-- **One consistent API.** Every data route moves under one `/v1` prefix, with one response envelope, units in field names, and `null` for a missing measurement ([API](05-api.md#move-every-route-under-v1-planned)). This is planned. Until finding E5 lands, `serve` answers the five original routes.
+- **One consistent API.** Every data route moves under one `/v1` prefix, with one response envelope, units in field names, and `null` for a missing measurement ([API](05-api.md#the-data-routes)). The routes are under `/v1`. The envelope and the units in field names are planned, in findings A6 and A5 of [improvements](../improvements.md).
 - **Progress you can see.** An operator can see in one command which block every backfill is on, and which block live mode is on. The same numbers appear in `GET /status`, in the metrics, on the dashboard, and in the logs.
 - **Restart at any point without damage.** A crash, a deploy, or a lost node connection leaves the database in a state the next run continues from. Every job commits its rows and its checkpoint in one transaction.
 - **Every runtime version a job reads.** A job decodes a block's storage and events with the metadata of the runtime that executed the block, and a runtime API result with the metadata of the block's own state ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)). In release 1 the longest window is 31 days. At the head measured on 2026-11-12 it starts at block 9,260,462, so release 1 reads specs 475 to 490 only ([D3](../decisions.md#d3-set-the-milestone-scope-by-what-release-1-reads)). In release 2 the `prices` and `events` jobs reach back to block 4,920,350.
@@ -21,15 +21,15 @@ The indexer reads the Bittensor chain (subtensor) and stores chain state in Post
 
 ## Scope of release 1
 
-Release 1 serves five data routes at the host root, plus the operational endpoints. Their paths and shapes are kept from the old goal until finding E5 moves them under `/v1`. It decodes no events. Five jobs read chain state and write it.
+Release 1 serves four data routes under `/v1`, plus the operational endpoints. It decodes no events. Five jobs read chain state and write it.
 
 | Job | Schedule | History it keeps | Writes | Feeds |
 |---|---|---|---|---|
-| `prices` | every block | 2 days | `subnet_price` | `GET /pools` |
-| `validators` | blocks where `n % 100 == 0` | latest only | `validator`, `validator_subnet` | `GET /validators` and both stake routes |
+| `prices` | every block | 2 days | `subnet_price` | `GET /v1/subnets` |
+| `validators` | blocks where `n % 100 == 0` | latest only | `validator`, `validator_subnet` | `GET /v1/validators` and both stake routes |
 | `epochs` | every block | 31 days | `subnet_epoch`, `epoch_dividend`, `subnet`, `stake_yield`, `yield_span` | the APYs in both stake routes, and the registration that bounds every read of a netuid |
 | `baskets` | blocks where `n % 500 == 0`, from spec 441 | 31 days | `basket_snapshot` | the root APR in both stake routes |
-| `identities` | blocks where `n % 100 == 0` | latest only | `subnet_identity` | `GET /v1/subnet-identities` |
+| `identities` | blocks where `n % 100 == 0` | latest only | `subnet_identity` | `GET /v1/subnets` |
 
 [Ingestion](03-ingestion.md#run-every-job-on-one-runner) lists what each job reads, and [storage](04-storage.md) gives each table. Release 1 leaves out everything that no release 1 route reads. That covers transfers, staking actions, positions, holder counts, candles, and validator history.
 
@@ -91,7 +91,7 @@ crates/
     chain/        subxt client, metadata cache, and decoders from SCALE to domain types.
     ingest/       The runner, the head tracker, and one module per job. Release 2 adds the position folder and the reconciler.
     store/        sqlx repositories, batch writers, migrations, and every query the API runs.
-    api/          Axum router. compat/ holds the five original routes, and ops/ the operational endpoints.
+    api/          Axum router. v1/ holds the data routes, and ops/ the operational endpoints.
     telemetry/    Tracing subscriber and metrics exporter setup.
     indexer/      The bt-indexer binary. It wires the other crates together.
 tools/

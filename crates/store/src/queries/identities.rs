@@ -1,4 +1,4 @@
-//! The `subnet_identity` rows, as `GET /v1/subnet-identities` serves them.
+//! The `subnet_identity` rows, for the tests that check what the `identities` job stored.
 
 use crate::column::{block_from_column, fit};
 use crate::identities::UPDATED_BLOCK;

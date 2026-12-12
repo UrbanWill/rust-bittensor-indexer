@@ -1,11 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! The compat routes through the router, on seeded rows, with the exact bodies they answer.
+//! The data routes through the router, on seeded rows, with the exact bodies they answer.
 
 mod admission;
 mod conditional;
-mod identities;
-mod pools;
 mod stake;
+mod subnets;
 #[path = "../support/mod.rs"]
 mod support;
 mod validators;

@@ -7,7 +7,7 @@ Each milestone ends with a check that someone else can run. A milestone is done 
 | M0 | Prove historic decoding and runtime API calls, including the parent-metadata rule | `cargo test -p bt-chain --offline` decodes the recorded fixtures for every era with no network, and `fixtures/specs.csv` matches `spikes/data/specs.csv` after the base row |
 | M1 | The store, the runner, the checkpoint, `status`, `GET /status`, and the `prices` job live from the head | `bt-indexer status` shows the job live, with lag below 5 for 1 hour, and the same-blocks-twice and crash tests pass |
 | M2 | History windows, then `validators`, `epochs`, `baskets`, and `identities` with backfill | `status` shows each job's backfill progress and each job reaching live, and the README records the backfill time per job |
-| M3 | The five original routes | The route tests in `crates/api/tests/compat/` pass, a load test at 200 requests per second keeps p99 below 100 ms, and an overload run answers with 503 |
+| M3 | The five original routes | The route tests pass, a load test at 200 requests per second keeps p99 below 100 ms, and an overload run answers with 503 |
 | M4 | The `/v1` API | Every `/v1` route answers with the conventions of [API](05-api.md#move-every-route-under-v1-planned), and its route tests check each body against `openapi.json`. The five original routes are gone |
 | M5 | Ship release 1 | On a clean machine, `docker compose up` with a node URL starts every job, `bt-indexer status` shows their progress, and `/readyz` returns 200 once every job has caught up with the head |
 | R2 | Events, positions, then the release 2 analytics | Each release 2 milestone below keeps its own check |
@@ -56,8 +56,8 @@ Release 1 reads only specs 475 to 490, so its jobs exercise only the fixtures of
 
 ### M3. Serve the five original routes
 
-- The five routes in `crates/api/src/compat/`, the other operational endpoints, the middleware stack, and OpenAPI, added to the `bt-api` package that M1 created.
-- Router tests in `crates/api/tests/compat/` that pin each route's body on seeded rows. [Quality](09-quality.md#pin-each-routes-rules-with-a-router-test) describes them.
+- The five original routes, the other operational endpoints, the middleware stack, and OpenAPI, added to the `bt-api` package that M1 created.
+- Router tests that pin each route's body on seeded rows. [Quality](09-quality.md#pin-each-routes-rules-with-a-router-test) describes them.
 
 **Check.** The route tests pass. A load test with `oha` against the five routes at 200 requests per second keeps p99 below 100 ms on the README's machine, and an overload run answers with 503, not with queued requests. [API](05-api.md#do-not-cache-in-process) says what changes if this test fails.
 

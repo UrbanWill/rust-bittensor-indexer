@@ -1,6 +1,6 @@
-//! `GET /pools`.
+//! `GET /v1/subnets`.
 
-use crate::support::{Events, one_connection, prepared_plan};
+use crate::support::{Events, no_database, one_connection, prepared_plan};
 use crate::{db, get};
 use axum::http::StatusCode;
 use bt_store::Store;
@@ -30,7 +30,7 @@ const HOUR: i64 = 3_600;
 ///   third, and the volume counter went down.
 /// - 3: the only older row is 26 hours old, on the window's exclusive end, so there is none.
 /// - 4: no row at the tip block, so it is left out.
-/// - 5: every amount at its column's limit, and a day-ago price of 0.
+/// - 5: every amount at its column's limit, and a day-ago price of 0, so no price change.
 /// - 10: no change, and sorted after 5.
 #[rustfmt::skip]
 const ROWS: &[PriceRow] = &[
@@ -54,15 +54,32 @@ const ROWS: &[PriceRow] = &[
 
 const U128_MAX: &str = "340282366920938463463374607431768211455";
 
-/// The body for `ROWS`. Subnet 3 has no day-ago row, so each value that needs one is `null`.
-/// Subnet 5 has one whose price is 0, and the counter of subnet 2 went down.
-const BODY: &str = concat!(
-    r#"[{"netuid":1,"total_tao":"45000000000000","total_alpha":"4900000000000000","price":"0.0234","price_change_1d":0.058823529411764705,"market_cap":"114660000000000","volume_1d_rao":"654321000000000000","day_ago_block":700},"#,
-    r#"{"netuid":2,"total_tao":"7","total_alpha":"123456789","price":"0.000000001","price_change_1d":-0.6666666666666666,"market_cap":"0.123456789","volume_1d_rao":null,"day_ago_block":720},"#,
-    r#"{"netuid":3,"total_tao":"0","total_alpha":"0","price":"0","price_change_1d":null,"market_cap":"0","volume_1d_rao":null,"day_ago_block":null},"#,
-    r#"{"netuid":5,"total_tao":"9223372036854775807","total_alpha":"18446744073709551614","price":"9223372036.854775807","price_change_1d":null,"market_cap":"170141183460469231694793815568.465002498","volume_1d_rao":"340282366920938463463374607431768211415","day_ago_block":650},"#,
-    r#"{"netuid":10,"total_tao":"1000000000","total_alpha":"2500000000","price":"2","price_change_1d":0.0,"market_cap":"5000000000","volume_1d_rao":"0","day_ago_block":719}]"#,
-);
+/// The rows of the body.
+fn listed(body: &str) -> Vec<serde_json::Value> {
+    serde_json::from_str(body).unwrap()
+}
+
+/// The identities of subnets 1 and 10, and of 64, which has no pool. Subnet 10 has every field
+/// but `additional`, and subnet 1 a name alone.
+const IDENTITIES: &str = "(10, 'Chutes', 'Serverless compute', 'https://chutes.ai', \
+     'https://github.com/chutesai/chutes', 'https://discord.gg/chutes', 'support@chutes.ai', \
+     'https://example.com/logo.png', NULL, 9000), \
+     (1, 'Apex', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 8900), \
+     (64, 'No pool', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 8800)";
+
+async fn identities(store: &Store) {
+    let mut tx = store.begin().await.unwrap();
+    sqlx::query(&format!(
+        "INSERT INTO subnet_identity \
+             (netuid, name, description, url, github_repo, discord, contact, logo_url, additional, \
+              updated_block) \
+         VALUES {IDENTITIES}"
+    ))
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
 
 /// `rows`, and each of `subnets` as `(netuid, registered_block)`.
 async fn seeded(rows: &[PriceRow], subnets: &[(i32, i32)]) -> Store {
@@ -114,17 +131,18 @@ async fn price(
 }
 
 #[tokio::test]
-async fn pools_compares_each_subnet_at_the_tip_with_its_row_a_day_before() {
+async fn subnets_compares_each_subnet_at_the_tip_with_its_row_a_day_before() {
     let from_block_0 = [1, 2, 3, 4, 5, 10].map(|netuid| (netuid, 0));
     let store = seeded(ROWS, &from_block_0).await;
+    identities(&store).await;
     let (events, _guard) = Events::record();
 
-    let answer = get(store.clone(), "/pools").await;
+    let answer = get(store.clone(), "/v1/subnets").await;
 
     assert_eq!(answer.status, StatusCode::OK);
     assert_eq!(answer.header("content-type"), Some("application/json"));
     assert_eq!(answer.header("cache-control"), Some("public, max-age=12"));
-    assert_eq!(answer.body, BODY);
+    insta::assert_snapshot!(answer.body);
     assert_eq!(
         events.with("lifetime volume"),
         [
@@ -132,9 +150,54 @@ async fn pools_compares_each_subnet_at_the_tip_with_its_row_a_day_before() {
           null netuid=2 lifetime_volume=5 day_ago_lifetime_volume=10 "
         ]
     );
-    let pools = store.pools_at_tip().await.unwrap().unwrap();
-    assert_eq!(pools.tip_block.get(), 1_000);
-    assert_eq!(pools.tip_ts.0, tip());
+    let subnets = store.subnets_at_tip().await.unwrap().unwrap();
+    assert_eq!(subnets.tip_block.get(), 1_000);
+    assert_eq!(subnets.tip_ts.0, tip());
+}
+
+/// A subnet is listed when it has a pool at the tip block. Its identity is an object when its
+/// owner set one, and `null` otherwise. An identity with no pool is not listed.
+#[tokio::test]
+async fn subnets_carry_the_identity_the_owner_set_and_null_without_one() {
+    let from_block_0 = [1, 2, 3, 4, 5, 10].map(|netuid| (netuid, 0));
+    let store = seeded(ROWS, &from_block_0).await;
+    identities(&store).await;
+
+    let answer = get(store, "/v1/subnets").await;
+
+    let identities: Vec<serde_json::Value> = listed(&answer.body)
+        .iter()
+        .map(|subnet| json!([subnet["netuid"], subnet["identity"]]))
+        .collect();
+    assert_eq!(
+        identities,
+        [
+            json!([1, {"name": "Apex", "description": null, "url": null, "github_repo": null,
+                "discord": null, "contact": null, "logo_url": null, "additional": null,
+                "updated_at_block": 8900}]),
+            json!([2, null]),
+            json!([3, null]),
+            json!([5, null]),
+            json!([10, {"name": "Chutes", "description": "Serverless compute",
+                "url": "https://chutes.ai", "github_repo": "https://github.com/chutesai/chutes",
+                "discord": "https://discord.gg/chutes", "contact": "support@chutes.ai",
+                "logo_url": "https://example.com/logo.png", "additional": null,
+                "updated_at_block": 9000}]),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn subnets_answers_503_without_cache_control_while_the_database_is_down() {
+    let answer = get(no_database(), "/v1/subnets").await;
+
+    assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        answer.body,
+        r#"{"detail":"database unavailable","status":503,"title":"Service Unavailable","type":"about:blank"}"#
+    );
+    assert_eq!(answer.header("retry-after"), Some("1"));
+    assert_eq!(answer.header("cache-control"), None);
 }
 
 /// Three netuids with the same two rows: one at the tip block, and one 25 hours before it at
@@ -144,7 +207,7 @@ async fn pools_compares_each_subnet_at_the_tip_with_its_row_a_day_before() {
 /// - 7: registered at block 401, so the older row is of the subnet that held the netuid before.
 /// - 8: no stored registration.
 #[tokio::test]
-async fn pools_compares_a_subnet_only_with_rows_from_its_registration_block_on() {
+async fn subnets_compares_a_subnet_only_with_rows_from_its_registration_block_on() {
     let rows: Vec<PriceRow> = [6, 7, 8]
         .into_iter()
         .flat_map(|netuid| {
@@ -156,10 +219,9 @@ async fn pools_compares_a_subnet_only_with_rows_from_its_registration_block_on()
         .collect();
     let store = seeded(&rows, &[(6, 400), (7, 401)]).await;
 
-    let answer = get(store, "/pools").await;
+    let answer = get(store, "/v1/subnets").await;
 
-    let pools: Vec<serde_json::Value> = serde_json::from_str(&answer.body).unwrap();
-    let changes: Vec<serde_json::Value> = pools
+    let changes: Vec<serde_json::Value> = listed(&answer.body)
         .iter()
         .map(|pool| {
             json!([
@@ -181,10 +243,10 @@ async fn pools_compares_a_subnet_only_with_rows_from_its_registration_block_on()
 }
 
 #[tokio::test]
-async fn pools_answers_an_empty_array_for_an_empty_table() {
+async fn subnets_answers_an_empty_array_for_an_empty_table() {
     let (store, _) = db::migrated().await;
 
-    let answer = get(store, "/pools").await;
+    let answer = get(store, "/v1/subnets").await;
 
     assert_eq!(answer.status, StatusCode::OK);
     assert_eq!(answer.body, "[]");
@@ -194,7 +256,7 @@ async fn pools_answers_an_empty_array_for_an_empty_table() {
 /// Reads the plan of the statement the store prepared, with 128 subnets and a row every 12
 /// seconds at the tip and from 23 h 50 min to 26 h 10 min before it, 89,856 rows.
 #[tokio::test]
-async fn pools_reads_each_day_ago_row_through_the_primary_key() {
+async fn subnets_reads_each_day_ago_row_through_the_primary_key() {
     let (_, url) = db::migrated().await;
     let store = Store::connect(&url, one_connection()).await.unwrap();
     let mut tx = store.begin().await.unwrap();
@@ -221,9 +283,9 @@ async fn pools_reads_each_day_ago_row_through_the_primary_key() {
         .unwrap();
     tx.commit().await.unwrap();
 
-    let pools = store.pools_at_tip().await.unwrap().unwrap();
-    assert_eq!(pools.rows.len(), 128);
-    let (_, day_ago) = pools.rows.first().unwrap();
+    let subnets = store.subnets_at_tip().await.unwrap().unwrap();
+    assert_eq!(subnets.rows.len(), 128);
+    let day_ago = subnets.rows.first().unwrap().day_ago;
     assert_eq!(day_ago.unwrap().price, 1000 + 7200);
 
     let plan = prepared_plan(&store, "%LEFT JOIN LATERAL%", "").await;
@@ -232,9 +294,13 @@ async fn pools_reads_each_day_ago_row_through_the_primary_key() {
         .lines()
         .position(|line| line.contains("Limit") && line.contains("loops=128"));
     assert!(lateral_start.is_some(), "{plan}");
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let limit = plan.lines().nth(lateral_start.unwrap()).unwrap();
+    // The lines under the `Limit` node, which are the read of one day-ago row.
     let lateral = plan
         .lines()
-        .skip(lateral_start.unwrap())
+        .skip(lateral_start.unwrap() + 1)
+        .take_while(|line| indent(line) > indent(limit))
         .collect::<Vec<_>>()
         .join("\n");
     assert!(lateral.contains("subnet_price_pkey"), "{plan}");
@@ -245,7 +311,7 @@ async fn pools_reads_each_day_ago_row_through_the_primary_key() {
 /// A compressed chunk has no index on `ts`. A plain join from the tip to the rows at the tip
 /// block then has no way to probe it, and reads every row of every chunk.
 #[tokio::test]
-async fn pools_reads_no_chunk_the_policy_compressed() {
+async fn subnets_reads_no_chunk_the_policy_compressed() {
     let (_, url) = db::migrated().await;
     let store = Store::connect(&url, one_connection()).await.unwrap();
     let mut tx = store.begin().await.unwrap();
@@ -275,11 +341,11 @@ async fn pools_reads_no_chunk_the_policy_compressed() {
         .unwrap();
     tx.commit().await.unwrap();
 
-    let pools = store.pools_at_tip().await.unwrap().unwrap();
-    let prices: Vec<(u64, Option<u64>)> = pools
+    let subnets = store.subnets_at_tip().await.unwrap().unwrap();
+    let prices: Vec<(u64, Option<u64>)> = subnets
         .rows
         .iter()
-        .map(|(cur, day_ago)| (cur.price, day_ago.map(|row| row.price)))
+        .map(|row| (row.pool.price, row.day_ago.map(|day_ago| day_ago.price)))
         .collect();
     assert_eq!(prices, [(5, Some(4)), (6, None)]);
 

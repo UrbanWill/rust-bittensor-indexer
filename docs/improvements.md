@@ -562,6 +562,8 @@ Do E2 after A1 and A2. Today the 503 is the only signal that the served values c
 
 ### E5. Paths, versioning, and casing follow the squid and differ per route
 
+**Status.** Done. The data routes are `GET /v1/subnets`, `GET /v1/validators`, `GET /v1/subnets/{netuid}/stakes`, and `GET /v1/validators/{hotkey}/stakes`, all snake_case. `/v1/subnets` serves what `/pools` and `/v1/subnet-identities` served, one row per subnet with a pool, with `identity` as an object or `null`. The five old paths answer 404, and the module `compat` of `bt-api` is `v1`. A hotkey that is not an SS58 address answers 400. The two single-item routes of the table come with E3. [D51](decisions.md#d51-serve-the-data-routes-under-v1-with-one-row-per-subnet-and-stakes-named-as-stakes) records the choices, among them that an identity with no pool, such as root's, is not served.
+
 **P2, design, read.** Only `/v1/subnet-identities` has a version prefix. It is camelCase and wraps its list in an object, where every other route is snake_case and returns a bare array. `/subnets/{netuid}/validators` returns every hotkey with stake, not only validators. `/pools` is a name that appears nowhere else.
 
 **Fix.** Use one prefix and one model:

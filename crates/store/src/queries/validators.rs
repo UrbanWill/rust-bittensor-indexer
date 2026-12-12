@@ -1,4 +1,4 @@
-//! The `validator` rows of `GET /validators`.
+//! The `validator` rows of `GET /v1/validators`.
 
 use crate::column::{account_from_column, fit, u128_from_column};
 use crate::{Store, StoreError};

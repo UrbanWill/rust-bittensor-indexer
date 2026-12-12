@@ -145,8 +145,21 @@ These numbers replace the estimates in
 
 ## Load test on generated rows
 
-`scripts/load.sh` sends 200 requests a second to each compat route for 60 s. It then sets
-`api.max_concurrent_requests` to 2 and sends 400 a second to one route. The numbers below are not
+`scripts/load.sh` sends 200 requests a second to each data route for 60 s. It then sets
+`api.max_concurrent_requests` to 2 and sends 400 a second to one route.
+
+The runs below are from before the routes moved under `/v1`
+([D51](docs/decisions.md#d51-serve-the-data-routes-under-v1-with-one-row-per-subnet-and-stakes-named-as-stakes)).
+Each table names a route by the path it had in that run, and the load test was not repeated on
+the new paths.
+
+| Path in the runs below | Path now |
+|---|---|
+| `/pools` and `/v1/subnet-identities` | `/v1/subnets`, which serves both in one row per subnet |
+| `/validators` | `/v1/validators` |
+| `/subnets/{netuid}/validators` | `/v1/subnets/{netuid}/stakes` |
+| `/validators/{hotkey}/subnets` | `/v1/validators/{hotkey}/stakes` |
+ The numbers below are not
 the run that closes M3. They come from generated rows on an Apple M1 Pro, not from the indexed
 database on the machine above. That run is still to be done.
 
@@ -347,7 +360,7 @@ whose parent is `4f916f0`. Each cell holds run 1, then run 2, as criterion's med
 | Benchmark | Work | Time | What limits it |
 |---|---|---|---|
 | `decode/total_hotkey_alpha_page` | Decode one recorded `TotalHotkeyAlpha` page, 7 entries | 11.46 µs, 11.32 µs | One core, walking the metadata's type registry for each key and value |
-| `pools_body_128_subnets` | Build and serialize the `/pools` body for 128 subnets | 87.39 µs, 85.97 µs | One core, allocating and formatting the 6 strings of each pool |
+| `pools_body_128_subnets`, now `subnets_body_128_subnets` | Build and serialize the `/pools` body for 128 subnets, which is now the `/v1/subnets` body | 87.39 µs, 85.97 µs | One core, allocating and formatting the 6 strings of each pool |
 | `store/subnet_price_500_blocks` | Commit 500 blocks of `subnet_price`, 64,000 rows | 653.1 ms, 603.1 ms | One PostgreSQL backend in the Docker VM, near 1.1 cores while the bench used under 0.1 |
 
 - **The decode page** is the one page that `fixtures/state/validators_head.json` records, which

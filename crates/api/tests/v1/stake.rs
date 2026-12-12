@@ -1,4 +1,4 @@
-//! `GET /subnets/{netuid}/validators` and `GET /validators/{hotkey}/subnets`, on rows that hold
+//! `GET /v1/subnets/{netuid}/stakes` and `GET /v1/validators/{hotkey}/stakes`, on rows that hold
 //! one case of the yield each.
 
 use crate::{db, get};
@@ -349,8 +349,8 @@ fn ss58(hotkey: Hotkey) -> String {
         .to_owned()
 }
 
-pub(crate) fn subnets_of(hotkey: Hotkey) -> String {
-    format!("/validators/{}/subnets", ss58(hotkey))
+pub(crate) fn stakes_of(hotkey: Hotkey) -> String {
+    format!("/v1/validators/{}/stakes", ss58(hotkey))
 }
 
 fn yield_at<K: PartialEq>(rows: &[Row<K>], key: &K) -> YieldBody {
@@ -416,10 +416,10 @@ fn assert_ten_places(got: Option<f64>, want: f64) {
 }
 
 #[tokio::test]
-async fn stake_subnet_validators_serves_null_below_10_epochs_and_for_the_gross_at_a_full_take() {
+async fn subnet_stakes_serves_null_below_10_epochs_and_for_the_gross_at_a_full_take() {
     let store = seeded().await;
 
-    let answer = get(store, "/subnets/7/validators").await;
+    let answer = get(store, "/v1/subnets/7/stakes").await;
 
     assert_eq!(answer.status, StatusCode::OK);
     assert_eq!(answer.header("content-type"), Some("application/json"));
@@ -442,10 +442,10 @@ async fn stake_subnet_validators_serves_null_below_10_epochs_and_for_the_gross_a
 }
 
 #[tokio::test]
-async fn stake_subnet_validators_serves_the_root_apr_with_a_null_gross_at_netuid_0() {
+async fn subnet_stakes_serves_the_root_apr_with_a_null_gross_at_netuid_0() {
     let store = seeded().await;
 
-    let answer = get(store, "/subnets/0/validators").await;
+    let answer = get(store, "/v1/subnets/0/stakes").await;
 
     assert_eq!(answer.status, StatusCode::OK);
     let rows = rows(&answer.body);
@@ -469,7 +469,7 @@ async fn stake_subnet_validators_serves_the_root_apr_with_a_null_gross_at_netuid
 }
 
 #[tokio::test]
-async fn stake_subnet_validators_orders_by_stake_then_by_hotkey_and_drops_a_stake_of_0() {
+async fn subnet_stakes_orders_by_stake_then_by_hotkey_and_drops_a_stake_of_0() {
     let (store, _) = db::migrated().await;
     let mut tx = store.begin().await.unwrap();
     let above_2_pow_53 = i64::MAX;
@@ -485,7 +485,7 @@ async fn stake_subnet_validators_orders_by_stake_then_by_hotkey_and_drops_a_stak
     stake(&mut tx, YOUNG_SUBNET_EARNER, 4, 9).await;
     tx.commit().await.unwrap();
 
-    let answer = get(store, "/subnets/3/validators").await;
+    let answer = get(store, "/v1/subnets/3/stakes").await;
 
     let listed: Vec<(String, String)> = rows(&answer.body)
         .into_iter()
@@ -504,10 +504,10 @@ async fn stake_subnet_validators_orders_by_stake_then_by_hotkey_and_drops_a_stak
 }
 
 #[tokio::test]
-async fn stake_subnet_validators_answers_an_empty_array_for_an_unknown_netuid() {
+async fn subnet_stakes_answers_an_empty_array_for_an_unknown_netuid() {
     let store = seeded().await;
 
-    let answer = get(store, "/subnets/65535/validators").await;
+    let answer = get(store, "/v1/subnets/65535/stakes").await;
 
     assert_eq!(answer.status, StatusCode::OK);
     assert_eq!(answer.body, "[]");
@@ -515,11 +515,11 @@ async fn stake_subnet_validators_answers_an_empty_array_for_an_unknown_netuid() 
 }
 
 #[tokio::test]
-async fn stake_validator_subnets_serves_0_for_no_dividend_and_the_root_apr_at_netuid_0() {
+async fn validator_stakes_serves_0_for_no_dividend_and_the_root_apr_at_netuid_0() {
     let store = seeded().await;
 
-    let idle = get(store.clone(), &subnets_of(IDLE)).await;
-    let falling = get(store.clone(), &subnets_of(ROOT_FALLING_PRICE)).await;
+    let idle = get(store.clone(), &stakes_of(IDLE)).await;
+    let falling = get(store.clone(), &stakes_of(ROOT_FALLING_PRICE)).await;
 
     assert_eq!(idle.status, StatusCode::OK);
     assert_eq!(idle.header("content-type"), Some("application/json"));
@@ -535,7 +535,7 @@ async fn stake_validator_subnets_serves_0_for_no_dividend_and_the_root_apr_at_ne
         ROOT_EMPTIED_MID_WINDOW,
         ROOT_ZERO_NAV_MID_WINDOW,
     ] {
-        let answer = get(store.clone(), &subnets_of(fund)).await;
+        let answer = get(store.clone(), &stakes_of(fund)).await;
         assert_eq!(apy_at(&rows(&answer.body), &ROOT), (None, None), "{fund:?}");
     }
     insta::assert_snapshot!(to_eight_digits(&idle.body));
@@ -545,7 +545,7 @@ async fn stake_validator_subnets_serves_0_for_no_dividend_and_the_root_apr_at_ne
 /// The measured subnet is older than the jobs, so its span is the 30 days. The young subnet was
 /// registered after the jobs started, so its span starts at its registration.
 #[tokio::test]
-async fn stake_validator_subnets_measures_a_young_subnet_from_its_registration() {
+async fn validator_stakes_measures_a_young_subnet_from_its_registration() {
     let store = seed().await;
     let mut tx = store.begin().await.unwrap();
     let a_fifth = FULL_TAKE_RAW / 5;
@@ -557,9 +557,9 @@ async fn stake_validator_subnets_measures_a_young_subnet_from_its_registration()
     tx.commit().await.unwrap();
     refresh(&store).await;
 
-    let earner = get(store.clone(), &subnets_of(EARNER)).await;
-    let full_take = get(store.clone(), &subnets_of(FULL_TAKE)).await;
-    let sparse = get(store, &subnets_of(SPARSE)).await;
+    let earner = get(store.clone(), &stakes_of(EARNER)).await;
+    let full_take = get(store.clone(), &stakes_of(FULL_TAKE)).await;
+    let sparse = get(store, &stakes_of(SPARSE)).await;
 
     let on = rows(&earner.body);
     let (net, gross) = apy_at(&on, &MEASURED_NETUID);
@@ -584,7 +584,7 @@ async fn stake_validator_subnets_measures_a_young_subnet_from_its_registration()
 }
 
 #[tokio::test]
-async fn stake_validator_subnets_orders_by_stake_then_by_netuid_and_drops_a_stake_of_0() {
+async fn validator_stakes_orders_by_stake_then_by_netuid_and_drops_a_stake_of_0() {
     let (store, _) = db::migrated().await;
     let mut tx = store.begin().await.unwrap();
     let above_2_pow_53 = i64::MAX;
@@ -594,7 +594,7 @@ async fn stake_validator_subnets_orders_by_stake_then_by_netuid_and_drops_a_stak
     stake(&mut tx, EARNER, 3, 8).await;
     tx.commit().await.unwrap();
 
-    let answer = get(store, &format!("/validators/{ALICE_SS58}/subnets")).await;
+    let answer = get(store, &format!("/v1/validators/{ALICE_SS58}/stakes")).await;
 
     let listed: Vec<(i32, String)> = rows(&answer.body)
         .into_iter()
@@ -613,7 +613,7 @@ async fn stake_validator_subnets_orders_by_stake_then_by_netuid_and_drops_a_stak
 }
 
 #[tokio::test]
-async fn stake_validator_subnets_answers_an_empty_array_for_a_hotkey_that_is_not_ss58_prefix_42() {
+async fn validator_stakes_answers_400_for_a_hotkey_that_is_not_ss58_prefix_42() {
     let (store, _) = db::migrated().await;
     let mut tx = store.begin().await.unwrap();
     stake(&mut tx, ALICE, MEASURED_NETUID, 1_000).await;
@@ -623,7 +623,11 @@ async fn stake_validator_subnets_answers_an_empty_array_for_a_hotkey_that_is_not
     let alice_in_hex = "0xd43593c715fdd31c61141abd04a99fd6822c8558854ccde39a5684e7a56da27d";
     let without_stake = ss58(IDLE);
 
-    let alice = get(store.clone(), &format!("/validators/{ALICE_SS58}/subnets")).await;
+    let alice = get(
+        store.clone(),
+        &format!("/v1/validators/{ALICE_SS58}/stakes"),
+    )
+    .await;
     assert_eq!(
         alice.body,
         r#"[{"netuid":7,"stake":"1000","yield":{"kind":"apy","net":null,"gross":null,"window_seconds":0,"points":0}}]"#
@@ -635,15 +639,24 @@ async fn stake_validator_subnets_answers_an_empty_array_for_a_hotkey_that_is_not
         alice_in_hex,
         "hotkey-idle",
     ] {
-        let answer = get(store.clone(), &format!("/validators/{hotkey}/subnets")).await;
+        let answer = get(store.clone(), &format!("/v1/validators/{hotkey}/stakes")).await;
 
-        assert_eq!(answer.status, StatusCode::OK, "{hotkey}");
-        assert_eq!(answer.body, "[]", "{hotkey}");
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{hotkey}");
+        assert_eq!(
+            answer.header("content-type"),
+            Some("application/problem+json"),
+            "{hotkey}"
+        );
+        assert_eq!(
+            answer.body,
+            r#"{"detail":"the hotkey is not an SS58 address with prefix 42","status":400,"title":"Bad Request","type":"about:blank"}"#,
+            "{hotkey}"
+        );
         assert_eq!(answer.header("cache-control"), None, "{hotkey}");
         assert_eq!(answer.header("etag"), None, "{hotkey}");
     }
 
-    let answer = get(store, &format!("/validators/{without_stake}/subnets")).await;
+    let answer = get(store, &format!("/v1/validators/{without_stake}/stakes")).await;
     assert_eq!(answer.status, StatusCode::OK);
     assert_eq!(answer.body, "[]");
     assert_eq!(answer.header("cache-control"), Some("public, max-age=12"));
@@ -653,7 +666,7 @@ async fn stake_validator_subnets_answers_an_empty_array_for_a_hotkey_that_is_not
 #[tokio::test]
 async fn stake_windows_end_at_the_checkpoints() {
     let store = seeded().await;
-    let before = get(store.clone(), "/subnets/7/validators").await;
+    let before = get(store.clone(), "/v1/subnets/7/stakes").await;
     assert_close(apy_of(&rows(&before.body), EARNER).0, EARNER_APY);
 
     let mut tx = store.begin().await.unwrap();
@@ -664,8 +677,8 @@ async fn stake_windows_end_at_the_checkpoints() {
     tx.commit().await.unwrap();
     refresh(&store).await;
 
-    let epochs = get(store.clone(), "/subnets/7/validators").await;
-    let baskets = get(store.clone(), "/subnets/0/validators").await;
+    let epochs = get(store.clone(), "/v1/subnets/7/stakes").await;
+    let baskets = get(store.clone(), "/v1/subnets/0/stakes").await;
     for hotkey in [EARNER, IDLE] {
         assert_eq!(apy_of(&rows(&epochs.body), hotkey), (None, None));
     }
@@ -678,7 +691,7 @@ async fn stake_windows_end_at_the_checkpoints() {
         (IDLE, MEASURED_NETUID),
         (ROOT_FALLING_PRICE, ROOT),
     ] {
-        let answer = get(store.clone(), &subnets_of(hotkey)).await;
+        let answer = get(store.clone(), &stakes_of(hotkey)).await;
         assert_eq!(apy_at(&rows(&answer.body), &netuid), (None, None));
     }
 }
@@ -697,13 +710,13 @@ async fn stake_rows_newer_than_the_checkpoints_do_not_count() {
     tx.commit().await.unwrap();
     refresh(&store).await;
 
-    let measured = get(store.clone(), "/subnets/7/validators").await;
-    let young = get(store.clone(), "/subnets/8/validators").await;
-    let root = get(store.clone(), "/subnets/0/validators").await;
-    let sparse = get(store.clone(), &subnets_of(SPARSE)).await;
-    let idle = get(store.clone(), &subnets_of(IDLE)).await;
-    let earner = get(store.clone(), &subnets_of(EARNER)).await;
-    let falling = get(store, &subnets_of(ROOT_FALLING_PRICE)).await;
+    let measured = get(store.clone(), "/v1/subnets/7/stakes").await;
+    let young = get(store.clone(), "/v1/subnets/8/stakes").await;
+    let root = get(store.clone(), "/v1/subnets/0/stakes").await;
+    let sparse = get(store.clone(), &stakes_of(SPARSE)).await;
+    let idle = get(store.clone(), &stakes_of(IDLE)).await;
+    let earner = get(store.clone(), &stakes_of(EARNER)).await;
+    let falling = get(store, &stakes_of(ROOT_FALLING_PRICE)).await;
 
     // The rows at or before the checkpoints count, so a `None` below is not an empty sum.
     assert_close(apy_of(&rows(&measured.body), EARNER).0, EARNER_APY);
@@ -751,9 +764,9 @@ async fn seeded_with_a_reused_netuid() -> Store {
 async fn stake_yields_read_only_the_epochs_of_the_subnet_that_holds_the_netuid_now() {
     let store = seeded_with_a_reused_netuid().await;
 
-    let on_subnet = get(store.clone(), "/subnets/9/validators").await;
-    let of_earner = get(store.clone(), &subnets_of(REUSED_NETUID_EARNER)).await;
-    let of_first_earner = get(store.clone(), &subnets_of(FIRST_SUBNET_EARNER)).await;
+    let on_subnet = get(store.clone(), "/v1/subnets/9/stakes").await;
+    let of_earner = get(store.clone(), &stakes_of(REUSED_NETUID_EARNER)).await;
+    let of_first_earner = get(store.clone(), &stakes_of(FIRST_SUBNET_EARNER)).await;
 
     let on_subnet = rows(&on_subnet.body);
     let of_earner = rows(&of_earner.body);
@@ -797,9 +810,9 @@ async fn stake_yields_are_0_on_a_subnet_whose_10_epochs_paid_no_hotkey() {
     tx.commit().await.unwrap();
     refresh(&store).await;
 
-    let on_unpaid = rows(&get(store.clone(), "/subnets/10/validators").await.body);
-    let on_barely_run = rows(&get(store.clone(), "/subnets/11/validators").await.body);
-    let of_idle = rows(&get(store, &subnets_of(IDLE)).await.body);
+    let on_unpaid = rows(&get(store.clone(), "/v1/subnets/10/stakes").await.body);
+    let on_barely_run = rows(&get(store.clone(), "/v1/subnets/11/stakes").await.body);
+    let of_idle = rows(&get(store, &stakes_of(IDLE)).await.body);
 
     assert_eq!(apy_of(&on_unpaid, IDLE), (Some(0.0), Some(0.0)));
     assert_eq!(apy_at(&of_idle, &UNPAID_NETUID), (Some(0.0), Some(0.0)));
@@ -828,7 +841,7 @@ async fn stake_yields_of_a_removed_subnet_are_dropped_when_its_netuid_is_registe
     }
     tx.commit().await.unwrap();
     refresh(&store).await;
-    let on_first_subnet = rows(&get(store.clone(), "/subnets/9/validators").await.body);
+    let on_first_subnet = rows(&get(store.clone(), "/v1/subnets/9/stakes").await.body);
     for hotkey in [REUSED_NETUID_EARNER, FIRST_SUBNET_EARNER] {
         // `1.01^(30 × 12.175) − 1`.
         assert_close(apy_of(&on_first_subnet, hotkey).0, 36.877_540_751_204_215);
@@ -851,8 +864,8 @@ async fn stake_yields_of_a_removed_subnet_are_dropped_when_its_netuid_is_registe
     tx.commit().await.unwrap();
     refresh(&store).await;
 
-    let on_second_subnet = rows(&get(store.clone(), "/subnets/9/validators").await.body);
-    let of_earner = rows(&get(store, &subnets_of(REUSED_NETUID_EARNER)).await.body);
+    let on_second_subnet = rows(&get(store.clone(), "/v1/subnets/9/stakes").await.body);
+    let of_earner = rows(&get(store, &stakes_of(REUSED_NETUID_EARNER)).await.body);
     for hotkey in [REUSED_NETUID_EARNER, FIRST_SUBNET_EARNER] {
         assert_eq!(apy_of(&on_second_subnet, hotkey), (None, None));
         assert_eq!(
@@ -883,8 +896,8 @@ async fn stake_sums_count_only_the_epochs_from_the_registration_block_on() {
     tx.commit().await.unwrap();
     refresh(&store).await;
 
-    let on_subnet = rows(&get(store.clone(), "/subnets/9/validators").await.body);
-    let of_earner = rows(&get(store, &subnets_of(REUSED_NETUID_EARNER)).await.body);
+    let on_subnet = rows(&get(store.clone(), "/v1/subnets/9/stakes").await.body);
+    let of_earner = rows(&get(store, &stakes_of(REUSED_NETUID_EARNER)).await.body);
 
     assert_close(apy_of(&on_subnet, REUSED_NETUID_EARNER).0, EARNER_APY);
     assert_eq!(
@@ -903,7 +916,7 @@ async fn stake_sums_count_only_the_epochs_from_the_registration_block_on() {
 #[tokio::test]
 async fn stake_yields_are_null_on_a_netuid_whose_registration_is_not_stored() {
     let store = seeded().await;
-    let before = get(store.clone(), "/subnets/7/validators").await;
+    let before = get(store.clone(), "/v1/subnets/7/stakes").await;
     assert_close(apy_of(&rows(&before.body), EARNER).0, EARNER_APY);
     let mut tx = store.begin().await.unwrap();
     sqlx::query("DELETE FROM subnet WHERE netuid = $1")
@@ -913,8 +926,8 @@ async fn stake_yields_are_null_on_a_netuid_whose_registration_is_not_stored() {
         .unwrap();
     tx.commit().await.unwrap();
 
-    let on_subnet = rows(&get(store.clone(), "/subnets/7/validators").await.body);
-    let of_earner = rows(&get(store, &subnets_of(EARNER)).await.body);
+    let on_subnet = rows(&get(store.clone(), "/v1/subnets/7/stakes").await.body);
+    let of_earner = rows(&get(store, &stakes_of(EARNER)).await.body);
 
     for hotkey in [EARNER, IDLE] {
         assert_eq!(apy_of(&on_subnet, hotkey), (None, None));
@@ -936,8 +949,8 @@ async fn stake_yields_are_null_while_the_start_time_of_the_job_is_unknown() {
         .unwrap();
     tx.commit().await.unwrap();
 
-    let on_subnet = get(store.clone(), "/subnets/7/validators").await;
-    let on_root = get(store, "/subnets/0/validators").await;
+    let on_subnet = get(store.clone(), "/v1/subnets/7/stakes").await;
+    let on_root = get(store, "/v1/subnets/0/stakes").await;
 
     assert_eq!(on_subnet.status, StatusCode::OK);
     assert_eq!(on_root.status, StatusCode::OK);
@@ -972,10 +985,10 @@ async fn stake_yields_are_null_over_the_12_hours_of_a_start_at_the_head() {
     let store = seeded().await;
     start_jobs_at(&store, HEAD_BLOCK - 12).await;
 
-    let on_subnet = rows(&get(store.clone(), "/subnets/7/validators").await.body);
-    let of_earner = rows(&get(store.clone(), &subnets_of(EARNER)).await.body);
-    let on_root = rows(&get(store.clone(), "/subnets/0/validators").await.body);
-    let of_fund = rows(&get(store, &subnets_of(ROOT_FALLING_PRICE)).await.body);
+    let on_subnet = rows(&get(store.clone(), "/v1/subnets/7/stakes").await.body);
+    let of_earner = rows(&get(store.clone(), &stakes_of(EARNER)).await.body);
+    let on_root = rows(&get(store.clone(), "/v1/subnets/0/stakes").await.body);
+    let of_fund = rows(&get(store, &stakes_of(ROOT_FALLING_PRICE)).await.body);
 
     for hotkey in [EARNER, IDLE, FULL_TAKE, SPARSE] {
         assert_eq!(apy_of(&on_subnet, hotkey), (None, None), "{hotkey:?}");
@@ -1007,9 +1020,9 @@ async fn stake_yields_have_a_value_from_a_span_of_7_days() {
     let store = seeded().await;
 
     start_jobs_at(&store, HEAD_BLOCK - 7 * 24).await;
-    let a_week = rows(&get(store.clone(), "/subnets/7/validators").await.body);
+    let a_week = rows(&get(store.clone(), "/v1/subnets/7/stakes").await.body);
     start_jobs_at(&store, HEAD_BLOCK - 7 * 24 + 1).await;
-    let an_hour_short = rows(&get(store, "/subnets/7/validators").await.body);
+    let an_hour_short = rows(&get(store, "/v1/subnets/7/stakes").await.body);
 
     // `1.001^(12 × 31,557,600 / 604,800) − 1`.
     assert_close(apy_of(&a_week, EARNER).0, 0.869_797_234_562_390_1);
@@ -1196,7 +1209,7 @@ async fn stake_apys_equal_the_domain_values_of_the_same_rows() {
     // The subnet ran 12 hourly epochs, and the job covers the 30 days.
     let (subnet_epochs, window_secs) = (12, THIRTY_DAYS_SECS);
 
-    let on_subnet = rows::<String>(&get(store.clone(), "/subnets/7/validators").await.body);
+    let on_subnet = rows::<String>(&get(store.clone(), "/v1/subnets/7/stakes").await.body);
     for (hotkey, take, is_the_case) in cases {
         let take = f64::from(take) / 65_535.0;
         let epochs = epochs_in_the_window(&store, hotkey).await;
@@ -1208,7 +1221,7 @@ async fn stake_apys_equal_the_domain_values_of_the_same_rows() {
         });
         assert!(is_the_case(want), "{hotkey:?}: {want:?}");
 
-        let of_hotkey = rows::<i32>(&get(store.clone(), &subnets_of(hotkey)).await.body);
+        let of_hotkey = rows::<i32>(&get(store.clone(), &stakes_of(hotkey)).await.body);
         for (net, gross) in [
             apy_of(&on_subnet, hotkey),
             apy_at(&of_hotkey, &MEASURED_NETUID),
@@ -1224,7 +1237,7 @@ async fn stake_apys_equal_the_domain_values_of_the_same_rows() {
             .any(|epoch| epoch.stake_at_epoch == 0)
     );
 
-    let on_root = rows::<String>(&get(store.clone(), "/subnets/0/validators").await.body);
+    let on_root = rows::<String>(&get(store.clone(), "/v1/subnets/0/stakes").await.body);
     for (fund, has_an_apr) in [
         (ROOT_FALLING_PRICE, true),
         (ROOT_DUST_REDEMPTION, false),
@@ -1237,7 +1250,7 @@ async fn stake_apys_equal_the_domain_values_of_the_same_rows() {
             RootWindow::of(&snapshots).and_then(|window| root_apr(&window, THIRTY_DAYS_SECS).net);
         assert_eq!(want.is_some(), has_an_apr, "{fund:?}: {want:?}");
 
-        let of_fund = rows::<i32>(&get(store.clone(), &subnets_of(fund)).await.body);
+        let of_fund = rows::<i32>(&get(store.clone(), &stakes_of(fund)).await.body);
         for (net, gross) in [apy_of(&on_root, fund), apy_at(&of_fund, &ROOT)] {
             assert_same(net, want);
             assert_eq!(gross, None);
@@ -1305,9 +1318,9 @@ async fn stake_yields_follow_the_window_as_old_epochs_leave_it() {
             window_secs: THIRTY_DAYS_SECS,
         });
         assert_eq!(want.net.is_some(), epochs_left >= 10, "hour {hours}");
-        let on_subnet = rows::<String>(&get(store.clone(), "/subnets/7/validators").await.body);
+        let on_subnet = rows::<String>(&get(store.clone(), "/v1/subnets/7/stakes").await.body);
         let of_hotkey = rows::<i32>(
-            &get(store.clone(), &subnets_of(PARTIAL_TAKE_EARNER))
+            &get(store.clone(), &stakes_of(PARTIAL_TAKE_EARNER))
                 .await
                 .body,
         );
@@ -1342,13 +1355,13 @@ async fn stake_yields_count_only_the_epochs_up_to_a_checkpoint_that_was_moved_ba
             .await
             .unwrap()
     );
-    let moved_back = rows(&get(store.clone(), "/subnets/7/validators").await.body);
+    let moved_back = rows(&get(store.clone(), "/v1/subnets/7/stakes").await.body);
     assert_eq!(apy_of(&moved_back, EARNER), (None, None));
     assert_eq!(yield_at(&moved_back, &ss58(EARNER)).window_seconds, 0);
 
     commit_epochs_at(&store, -2).await;
-    let on_subnet = rows(&get(store.clone(), "/subnets/7/validators").await.body);
-    let of_sparse = rows(&get(store, &subnets_of(SPARSE)).await.body);
+    let on_subnet = rows(&get(store.clone(), "/v1/subnets/7/stakes").await.body);
+    let of_sparse = rows(&get(store, &stakes_of(SPARSE)).await.body);
 
     // The earner's epochs of the last hour and of the head are above the checkpoint, which
     // leaves 11 of 0.1%: `1.001^(11 × 12.175) − 1`.
@@ -1369,7 +1382,7 @@ async fn stake_yields_count_only_the_epochs_up_to_a_checkpoint_that_was_moved_ba
 #[tokio::test]
 async fn stake_gross_yields_follow_a_take_that_changed() {
     let store = seeded_with_uneven_epochs().await;
-    let before = rows::<String>(&get(store.clone(), "/subnets/7/validators").await.body);
+    let before = rows::<String>(&get(store.clone(), "/v1/subnets/7/stakes").await.body);
     let mut tx = store.begin().await.unwrap();
     sqlx::query("UPDATE validator SET take = $1 WHERE hotkey = $2")
         .bind(2 * PARTIAL_TAKE_RAW)
@@ -1388,8 +1401,8 @@ async fn stake_gross_yields_follow_a_take_that_changed() {
         subnet_epochs: 12,
         window_secs: THIRTY_DAYS_SECS,
     });
-    let after = rows::<String>(&get(store.clone(), "/subnets/7/validators").await.body);
-    let of_hotkey = rows::<i32>(&get(store, &subnets_of(PARTIAL_TAKE_EARNER)).await.body);
+    let after = rows::<String>(&get(store.clone(), "/v1/subnets/7/stakes").await.body);
+    let of_hotkey = rows::<i32>(&get(store, &stakes_of(PARTIAL_TAKE_EARNER)).await.body);
     let (net_before, gross_before) = apy_of(&before, PARTIAL_TAKE_EARNER);
     for (net, gross) in [
         apy_of(&after, PARTIAL_TAKE_EARNER),

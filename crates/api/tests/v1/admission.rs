@@ -1,7 +1,7 @@
 //! How many requests the data routes let in, against the connections of their pool.
 
 use crate::db;
-use crate::stake::{ROOT_FALLING_PRICE, seeded_at, subnets_of};
+use crate::stake::{ROOT_FALLING_PRICE, seeded_at, stakes_of};
 use crate::support::{self, Answer};
 use axum::Router;
 use axum::http::StatusCode;
@@ -95,12 +95,11 @@ async fn every_data_route_answers_through_a_pool_of_one_connection() {
     let app = serving(&url, one_connection).await;
 
     for path in [
-        "/pools".to_owned(),
-        "/validators".to_owned(),
-        "/subnets/7/validators".to_owned(),
-        "/subnets/0/validators".to_owned(),
-        subnets_of(ROOT_FALLING_PRICE),
-        "/v1/subnet-identities".to_owned(),
+        "/v1/subnets".to_owned(),
+        "/v1/validators".to_owned(),
+        "/v1/subnets/7/stakes".to_owned(),
+        "/v1/subnets/0/stakes".to_owned(),
+        stakes_of(ROOT_FALLING_PRICE),
     ] {
         let answer = support::get(app.clone(), &path).await;
 
@@ -114,11 +113,11 @@ async fn a_request_beyond_the_pool_is_shed_at_once_while_the_pool_is_busy() {
     let acquire_timeout = PoolSettings::api(2).acquire_timeout;
     let app = serving(&url, PoolSettings::api(2)).await;
     let lock = lock_the_stakes(&admin).await;
-    let busy = ["/subnets/1/validators", "/subnets/2/validators"];
+    let busy = ["/v1/subnets/1/stakes", "/v1/subnets/2/stakes"];
     let busy = waiting_requests(&app, &admin, &busy).await;
 
     let asked = Instant::now();
-    let extra = support::get(app.clone(), "/subnets/3/validators").await;
+    let extra = support::get(app.clone(), "/v1/subnets/3/stakes").await;
     let answered_after = asked.elapsed();
 
     assert_eq!(extra.status, StatusCode::SERVICE_UNAVAILABLE);
@@ -150,14 +149,14 @@ async fn a_pool_kept_full_by_requests_whose_clients_hung_up_answers_overloaded()
     };
     let app = serving(&url, pool).await;
     let lock = lock_the_stakes(&admin).await;
-    let hung_up = ["/subnets/1/validators", "/subnets/2/validators"];
+    let hung_up = ["/v1/subnets/1/stakes", "/v1/subnets/2/stakes"];
     for request in waiting_requests(&app, &admin, &hung_up).await {
         request.abort();
         assert!(request.await.is_err_and(|ended| ended.is_cancelled()));
     }
 
     let asked = Instant::now();
-    let answer = support::get(app.clone(), "/pools").await;
+    let answer = support::get(app.clone(), "/v1/subnets").await;
     let answered_after = asked.elapsed();
 
     assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE);
@@ -170,6 +169,6 @@ async fn a_pool_kept_full_by_requests_whose_clients_hung_up_answers_overloaded()
     );
 
     lock.commit().await.unwrap();
-    let after = support::get(app, "/pools").await;
+    let after = support::get(app, "/v1/subnets").await;
     assert_eq!(after.status, StatusCode::OK, "{}", after.body);
 }

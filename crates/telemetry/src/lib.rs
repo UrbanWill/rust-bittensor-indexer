@@ -210,7 +210,7 @@ mod tests {
     fn every_seconds_histogram_and_the_batch_rows_are_exported_with_buckets() {
         let recorder = exporter().unwrap().build_recorder();
         metrics::with_local_recorder(&recorder, || {
-            metrics::histogram!("bt_http_request_seconds", "route" => "/pools").record(0.02);
+            metrics::histogram!("bt_http_request_seconds", "route" => "/v1/subnets").record(0.02);
             metrics::histogram!("bt_rpc_request_seconds", "method" => "state_call").record(45.0);
             metrics::histogram!("bt_rpc_permit_wait_seconds", "worker" => "prices").record(0.0);
             metrics::histogram!("bt_batch_rows", "table" => "subnet_price").record(64.0);
@@ -220,9 +220,9 @@ mod tests {
 
         for line in [
             "# TYPE bt_http_request_seconds histogram",
-            r#"bt_http_request_seconds_bucket{route="/pools",le="0.005"} 0"#,
-            r#"bt_http_request_seconds_bucket{route="/pools",le="0.025"} 1"#,
-            r#"bt_http_request_seconds_bucket{route="/pools",le="+Inf"} 1"#,
+            r#"bt_http_request_seconds_bucket{route="/v1/subnets",le="0.005"} 0"#,
+            r#"bt_http_request_seconds_bucket{route="/v1/subnets",le="0.025"} 1"#,
+            r#"bt_http_request_seconds_bucket{route="/v1/subnets",le="+Inf"} 1"#,
             "# TYPE bt_rpc_request_seconds histogram",
             r#"bt_rpc_request_seconds_bucket{method="state_call",le="30"} 0"#,
             r#"bt_rpc_request_seconds_bucket{method="state_call",le="90"} 1"#,

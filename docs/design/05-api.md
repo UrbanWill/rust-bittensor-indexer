@@ -1,32 +1,46 @@
 # API
 
-`bt-indexer serve` runs an Axum 0.8 HTTP server that reads from the database. Today it serves five data routes at the host root, plus the operational endpoints. Their paths and shapes were chosen for compatibility with the reference squid, a goal that [D38](../decisions.md#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal) drops. They stay until finding E5 of [improvements](../improvements.md) moves the API under `/v1`. This document covers the planned `/v1` API, the five routes served today and their response types, readiness, the middleware stack, and shutdown. [Error handling](06-error-handling.md) covers the error types behind the error responses.
+`bt-indexer serve` runs an Axum 0.8 HTTP server that reads from the database. It serves four data routes under `/v1`, plus the operational endpoints. This document covers the routes and their response types, readiness, the middleware stack, and shutdown. [Error handling](06-error-handling.md) covers the error types behind the error responses.
 
-## Move every route under `/v1` (planned)
+<a id="move-every-route-under-v1-planned"></a>
+<a id="the-five-routes-served-today"></a>
 
-Nothing in this section is built yet. Section E of [improvements](../improvements.md) gives the findings that build it, with A5 and A6 for the field names and the envelope.
+## The data routes
 
-The data routes move under one `/v1` prefix. The operations routes stay unversioned.
+The data routes sit under one `/v1` prefix. The operations routes have no version ([D51](../decisions.md#d51-serve-the-data-routes-under-v1-with-one-row-per-subnet-and-stakes-named-as-stakes)).
 
-| Route | Returns |
-|---|---|
-| `GET /v1/subnets` | Every subnet, with pool fields and identity, paginated |
-| `GET /v1/subnets/{netuid}` | One subnet, 404 if unknown |
-| `GET /v1/subnets/{netuid}/stakes` | The hotkeys with stake on the subnet, with yield, paginated |
-| `GET /v1/validators` | Validators, paginated, filterable |
-| `GET /v1/validators/{hotkey}` | One validator, 404 if unknown |
-| `GET /v1/validators/{hotkey}/stakes` | Its stake per subnet, with yield |
-| `/healthz`, `/readyz`, `/status`, `/openapi.json`, `/docs` | Unversioned |
+| Route | Returns | State |
+|---|---|---|
+| `GET /v1/subnets` | Every subnet with a pool, with its pool fields and its identity | Served |
+| `GET /v1/subnets/{netuid}` | One subnet, 404 if unknown | Planned, finding E3 |
+| `GET /v1/subnets/{netuid}/stakes` | The hotkeys with stake on the subnet, with yield | Served |
+| `GET /v1/validators` | The validators with stake, by rank | Served |
+| `GET /v1/validators/{hotkey}` | One validator, 404 if unknown | Planned, finding E3 |
+| `GET /v1/validators/{hotkey}/stakes` | The hotkey's stake per subnet, with yield | Served |
+| `/healthz`, `/readyz`, `/status`, `/openapi.json`, `/docs` | The operations routes | Served, with no version |
 
-Every response of a `/v1` route follows these conventions.
+No other data path answers. The first design served `/pools`, `/validators`, `/subnets/{netuid}/validators`, `/validators/{hotkey}/subnets`, and `/v1/subnet-identities`. Those paths are gone, with no alias and no redirect, and each answers 404 like any unknown path.
 
-- Keys are snake_case.
-- A list is `{"data": [...], "as_of": {"block": n, "time": "RFC 3339"}, "next_cursor": string or null}`. A single item is `{"data": {...}, "as_of": {...}}`.
-- An integer amount is a decimal string, and its field name ends in its unit, such as `_rao` or `_alpha_raw`.
-- A ratio or a rate is a JSON number.
-- A missing measurement is `null`, never `0`.
-- A yield is an object, `{"kind": "apy" or "apr", "net": number or null, "gross": number or null, "window_seconds": n, "points": n}`. `net` and `gross` are `null` when the covered span is under 7 days or the points are under the minimum. The two stake routes already serve it ([analytics](08-analytics.md#the-yield-object)).
-- An error is an RFC 9457 problem document with one `type` URI per kind: `/problems/invalid-parameter`, `/problems/not-found`, `/problems/overloaded`, `/problems/unavailable`, `/problems/timeout`, and `/problems/internal`.
+[Analytics](08-analytics.md#numbers-the-data-routes-serve) defines how each value is computed.
+
+### Conventions of every data route
+
+These hold for every response of a data route.
+
+- **Keys are snake_case.**
+- **Each field has one JSON type.** An integer amount is a JSON string of decimal digits, so a JavaScript client does not lose digits above 2^53. A count, a ratio, or a rate is a JSON number.
+- **A missing measurement is `null`, never `0`.** Every key is always present, also when its value is `null`.
+- **A yield is an object,** `{"kind": "apy" or "apr", "net": number or null, "gross": number or null, "window_seconds": n, "points": n}`. `net` and `gross` are `null` when the covered span is under 7 days or the points are under the minimum ([analytics](08-analytics.md#the-yield-object)).
+- **Accounts are SS58 strings with prefix 42.**
+- **Ties break by a second key.** Equal rows are ordered by `hotkey`, or by `netuid` where the hotkey is fixed, so the order and `rank` are the same on every request ([D28](../decisions.md#d28-anchor-apy-on-the-indexed-head-and-break-rank-ties-by-hotkey)).
+- **Every error is a problem body.** An error answers `application/problem+json` with the RFC 9457 fields. `type` is `about:blank` for every error until finding E9 gives each kind its own URI.
+- **No query parameters.** The routes declare none and ignore any that arrive. Finding E6 answers 400 for an unknown parameter.
+
+These are planned and not served yet.
+
+- **One envelope.** A list will be `{"data": [...], "as_of": {"block": n, "time": "RFC 3339"}, "next_cursor": string or null}`, and a single item `{"data": {...}, "as_of": {...}}` (finding A6). Today a list is a bare JSON array.
+- **Units in field names.** The name of an amount will end in its unit, such as `_rao` or `_alpha_raw` (finding A5). Today only `volume_1d_rao` does.
+- **Pagination and single items.** The lists will take `limit` and a cursor, and two routes will return one item (finding E3). Today a list returns every row.
 
 ## The API reads and never writes
 
@@ -43,36 +57,16 @@ The server does not depend on the `chain` crate. It keeps serving while the node
 
 These forms used the indexes in `EXPLAIN` at synthetic release 1 sizes (4,644,000 price rows, 3,072,000 epoch rows, 28,000 basket rows, 5,000 validators and 40,000 validator-subnet rows), measured on 2026-11-12 (`spikes/crates/store`, `read-pools-dayago`, `read-root-apr`).
 
-- **The `/pools` day-ago row.** Take each netuid at the tip, then `CROSS JOIN LATERAL (SELECT ... FROM subnet_price p WHERE p.netuid = c.netuid AND p.ts > tip − 26 h AND p.ts <= tip − 24 h ORDER BY p.ts DESC LIMIT 1)`. It reads one row per netuid through the primary key in 1.3 to 2.1 ms. The statement also joins `subnet` and keeps only rows with `p.block_number >= registered_block`, which was added after the measurement. `DISTINCT ON (netuid)` read 77,400 rows and sorted them, 31 to 44 ms.
+- **The day-ago row of `/v1/subnets`.** Take each netuid at the tip, then `CROSS JOIN LATERAL (SELECT ... FROM subnet_price p WHERE p.netuid = c.netuid AND p.ts > tip − 26 h AND p.ts <= tip − 24 h ORDER BY p.ts DESC LIMIT 1)`. It reads one row per netuid through the primary key in 1.3 to 2.1 ms. The statement also joins `subnet` and keeps only rows with `p.block_number >= registered_block`, and joins `subnet_identity` by its primary key. Both were added after the measurement. `DISTINCT ON (netuid)` read 77,400 rows and sorted them, 31 to 44 ms.
 - **The tip.** The newest `subnet_price` row comes from the `ts DESC` index that `create_hypertable` adds, in 0.22 ms.
-- **`/validators`** uses the `(global_weighted_stake DESC, hotkey)` index, 0.72 ms. **`/subnets/{netuid}/validators`** uses `(netuid, alpha_stake DESC, hotkey)`, 1.2 ms. **`/validators/{hotkey}/subnets`** uses the `validator_subnet` primary key, 0.04 ms.
+- **`/v1/validators`** uses the `(global_weighted_stake DESC, hotkey)` index, 0.72 ms. **`/v1/subnets/{netuid}/stakes`** uses `(netuid, alpha_stake DESC, hotkey)`, 1.2 ms. **`/v1/validators/{hotkey}/stakes`** uses the `validator_subnet` primary key, 0.04 ms.
 - **Stake and take in one statement.** The subnet and hotkey routes read `alpha_stake` from `validator_subnet` and `take` from `validator`. Read both in one statement with a join. Two statements can straddle a `validators` commit and pair a new stake with an old take. The same statement reads everything the epoch APY of the row is computed from, so those parts cannot straddle a commit of `epochs` either.
 - **The sums behind an epoch APY** are not computed by a request. The `epochs` job stores them in `stake_yield` and `yield_span` in each of its commits ([storage](04-storage.md#stake-yields)). The stake statement joins `checkpoint`, `subnet`, `yield_span`, and `stake_yield` by their primary keys, so a route off the root subnet sends one statement. On generated rows where one subnet holds 598,000 `epoch_dividend` rows in its span, 1,000 paid hotkeys, and 594 stakes, that statement took 1.4 ms. The four statements it replaces took 372 ms together, of which the sums took 370 ms. For a hotkey with stake on 128 subnets it took 0.5 ms, against 68 ms for the sums it replaces. Each figure is the median of runs 7 to 12 of a prepared statement in `psql`, in three sessions, with the rows in memory ([D48](../decisions.md#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job)).
 - **Root APR rows** use the `basket_snapshot` primary key `(hotkey, ts)`, 0.31 ms.
 
-## The five routes served today
+### `GET /v1/subnets`
 
-`serve` answers these five data routes today. They sit at the host root, and only `/v1/subnet-identities` has a version prefix. Their paths, shapes, and number formats are kept from the old goal of compatibility with the reference squid ([D38](../decisions.md#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal)). Finding E5 replaces them with the [`/v1` routes](#move-every-route-under-v1-planned). [Analytics](08-analytics.md#numbers-the-five-routes-serve) defines how each value is computed.
-
-| Route | Handler |
-|---|---|
-| `GET /pools` | `crates/api/src/compat/pools.rs` |
-| `GET /validators` | `crates/api/src/compat/validators.rs` |
-| `GET /subnets/{netuid}/validators` | `crates/api/src/compat/subnet_validators.rs` |
-| `GET /validators/{hotkey}/subnets` | `crates/api/src/compat/validator_subnets.rs` |
-| `GET /v1/subnet-identities` | `crates/api/src/compat/subnet_identities.rs` |
-
-### Rules the five routes share
-
-- **Each field has one JSON type.** An integer amount is a JSON string, so a JavaScript client does not lose digits above 2^53. A count, a ratio, or an APY is a JSON number.
-- **Every error is a problem body.** An error answers `application/problem+json`, the same format as every other route.
-- **Accounts are SS58 strings with prefix 42.**
-- **No query parameters.** The routes declare none and ignore any that arrive. Finding E6 answers 400 for an unknown parameter.
-- **Ties break by a second key.** Equal rows are ordered by `hotkey`, or by `netuid` where the hotkey is fixed, so the order and `rank` are the same on every request ([D28](../decisions.md#d28-anchor-apy-on-the-indexed-head-and-break-rank-ties-by-hotkey)).
-
-### `GET /pools`
-
-The body is a bare JSON array with one object per subnet.
+The body is a JSON array with one object per subnet that has a pool.
 
 | Field | JSON type | Unit and format | Null |
 |---|---|---|---|
@@ -84,19 +78,23 @@ The body is a bare JSON array with one object per subnet.
 | `market_cap` | string | Rao, not TAO, as a decimal with at most 9 fraction digits and trailing zeros stripped | Never |
 | `volume_1d_rao` | string or null | Rao, an integer. The rise of the chain's lifetime volume since the day-ago row. `"0"` means nothing traded | When the subnet has no day-ago row, and when the lifetime volume went down |
 | `day_ago_block` | number or null | The block of the day-ago row | When the subnet has no day-ago row |
+| `identity` | object or null | The identity the subnet's owner set, with the fields below | When the subnet has no `SubnetIdentitiesV3` entry |
+| `identity.name`, `.description`, `.url`, `.github_repo`, `.discord`, `.contact`, `.logo_url`, `.additional` | string or null | The identity text, decoded as in [text fields](08-analytics.md#text-fields) | When the field is empty after trimming |
+| `identity.updated_at_block` | number | The block at which the identity last changed | Never |
 
 Rows and windows:
 
 - **The tip** is the newest `subnet_price` row by `ts`. It gives the tip block and the tip time.
-- **One row per subnet** comes from the rows at exactly the tip block. A subnet with no row at the tip block is left out. Root (netuid 0) never has a row, so it never appears.
+- **One row per subnet** comes from the rows at exactly the tip block. A subnet with no row at the tip block is left out. Root (netuid 0) has no pool, so it never appears.
 - **The day-ago row** for a subnet is its newest row with `tip time − 26 h < ts ≤ tip time − 24 h`. The window is anchored on the tip time, not on the wall clock.
 - **Order** is `netuid` ascending.
-- A subnet younger than about 24 hours, or one with a gap in the 24 to 26 hour window, has no day-ago row. Its `price_change_1d`, `volume_1d_rao`, and `day_ago_block` are `null`, so a client can tell a missing measurement from a flat day. Every key is always present.
+- A subnet younger than about 24 hours, or one with a gap in the 24 to 26 hour window, has no day-ago row. Its `price_change_1d`, `volume_1d_rao`, and `day_ago_block` are `null`, so a client can tell a missing measurement from a flat day.
 - The chain only adds to a subnet's lifetime volume. When the day-ago row holds a larger value than the tip row, `volume_1d_rao` is `null`, and the handler logs one warning with the netuid and both values.
+- **The identity** comes from `subnet_identity`, which the `identities` job replaces every 100 blocks. A subnet whose identity fields are all empty has an `identity` object with every text field null. A subnet with no entry has `"identity": null`. An identity whose netuid has no pool at the tip block is not served, which holds for root and for a subnet removed since the last `identities` snapshot.
 
-### `GET /validators`
+### `GET /v1/validators`
 
-The body is a bare JSON array.
+The body is a JSON array.
 
 | Field | JSON type | Unit and format | Null |
 |---|---|---|---|
@@ -113,9 +111,9 @@ Rows and order:
 - **Order.** `global_weighted_stake` descending, then `hotkey` ascending.
 - **Rank.** The row's position in that order, after the filter.
 
-### `GET /subnets/{netuid}/validators`
+### `GET /v1/subnets/{netuid}/stakes`
 
-The body is a bare JSON array. It lists every hotkey with stake on the subnet, not only validators.
+The body is a JSON array. It lists every hotkey with stake on the subnet.
 
 | Field | JSON type | Unit and format | Null |
 |---|---|---|---|
@@ -143,51 +141,35 @@ Input, rows, and order:
 - **Order.** Stake descending, then `hotkey` ascending.
 - A `net` of `0` means the subnet is measurable and the validator earned nothing. `null` means there is not enough data. [Analytics](08-analytics.md#the-covered-span) defines the span, the 7-day minimum, the 10-epoch rule, and the root APR rules.
 
-**How fresh a yield is.** Every part of a yield is as of the last commit of its job, `epochs` for an `apy` and `baskets` for an `apr`. The span ends at the last block of that commit. An epoch counts when it lies inside the span at that block, so an epoch that has left the 30 days no longer counts, also when its subnet ran no new epoch since. The gross sum uses the take that `validator` held at that commit, and gross is `null` when the take that the request reads is 100%. `window_seconds` is computed from the job's checkpoint row when the request is read. The sums behind an `apy` are stored, and the `epochs` job brings them up to date in the transaction of every commit, so a request never reads a sum that is behind the checkpoint it reads ([storage](04-storage.md#stake-yields)). While `epochs` is stopped, its yields stay as of its last commit, as its checkpoint does. The same rule holds for `GET /validators/{hotkey}/subnets`.
+**How fresh a yield is.** Every part of a yield is as of the last commit of its job, `epochs` for an `apy` and `baskets` for an `apr`. The span ends at the last block of that commit. An epoch counts when it lies inside the span at that block, so an epoch that has left the 30 days no longer counts, also when its subnet ran no new epoch since. The gross sum uses the take that `validator` held at that commit, and gross is `null` when the take that the request reads is 100%. `window_seconds` is computed from the job's checkpoint row when the request is read. The sums behind an `apy` are stored, and the `epochs` job brings them up to date in the transaction of every commit, so a request never reads a sum that is behind the checkpoint it reads ([storage](04-storage.md#stake-yields)). While `epochs` is stopped, its yields stay as of its last commit, as its checkpoint does. The same rule holds for `GET /v1/validators/{hotkey}/stakes`.
 
-### `GET /validators/{hotkey}/subnets`
+### `GET /v1/validators/{hotkey}/stakes`
 
-The body is a bare JSON array.
+The body is a JSON array.
 
 | Field | JSON type | Unit and format | Null |
 |---|---|---|---|
 | `netuid` | number | The subnet id | Never |
 | `stake` | **string** | Raw alpha, an integer. At netuid 0 it is rao of root TAO | Never |
-| `yield` | object | As in `GET /subnets/{netuid}/validators`. Each row has the span of its own subnet | As there |
+| `yield` | object | As in `GET /v1/subnets/{netuid}/stakes`. Each row has the span of its own subnet | As there |
 
 Input, rows, and order:
 
-- **`hotkey`** is decoded as an SS58 prefix-42 account. A value that does not decode returns `200 []`, not 400, so a typo looks like a hotkey with no stake. This is kept from the old goal. Finding E6 answers 400.
+- **`hotkey`** must be an SS58 address with prefix 42. Any other value gets 400, with the detail `the hotkey is not an SS58 address with prefix 42`, so a typo does not look like a hotkey with no stake.
 - **An unknown hotkey** returns `200 []`.
 - **Filter.** Only rows with stake above 0.
-- **Order.** Stake descending, then `netuid` ascending. The order compares raw alpha across subnets with different prices, so it is not an order by value. This is kept from the old goal. Finding A5 orders by value.
+- **Order.** Stake descending, then `netuid` ascending. The order compares raw alpha across subnets with different prices, so it is not an order by value. Finding A5 orders by value.
 - If the hotkey has root stake, the netuid 0 row appears, with a yield of kind `apr` and a null `gross`.
-
-### `GET /v1/subnet-identities`
-
-The body is an object, `{"subnets": [...]}`, not a bare array, and the keys are camelCase. Both are kept from the old goal, and finding E5 replaces this route with `GET /v1/subnets`.
-
-| Field | JSON type | Unit and format | Null |
-|---|---|---|---|
-| `netuid` | number | An integer subnet id | Never |
-| `name`, `description`, `url`, `githubRepo`, `discord`, `contact`, `logoUrl`, `additional` | string or null | The identity text, decoded as in [text fields](08-analytics.md#text-fields) | When the field is empty after trimming. The key is always present |
-| `updatedAtBlock` | number | The block at which the identity last changed | Never |
-
-Rows and order:
-
-- **One object per subnet** that has a `SubnetIdentitiesV3` entry. A subnet whose fields are all empty is still listed, with every field null. A subnet with no entry, or one that was deregistered, is left out.
-- **netuid 0** appears if root has an identity entry.
-- **Order** is `netuid` ascending.
 
 <a id="freeze-the-compat-dtos"></a>
 
 ## Write the response types by hand
 
-The five routes live in `crates/api/src/compat/`, one module per route. Each response type is a plain struct with `Serialize`, written by hand to match the tables above. The `/v1` routes will have their own types and will not reuse these.
+The data routes live in `crates/api/src/v1/`, one module per route. Each response type is a plain struct with `Serialize`, written by hand to match the tables above.
 
 ```rust
 #[derive(Serialize, ToSchema)]
-pub struct SubnetValidatorDto {
+pub struct SubnetStakeDto {
     pub hotkey: Hotkey,                      // serializes as the SS58 prefix-42 string
     pub stake: AmountString,                 // integer as a JSON string
     #[serde(rename = "yield")]
@@ -207,11 +189,10 @@ pub struct YieldDto {
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
-        .routes(routes!(pools::list))
+        .routes(routes!(subnets::list))
+        .routes(routes!(subnet_stakes::list))
         .routes(routes!(validators::list))
-        .routes(routes!(subnet_validators::list))
-        .routes(routes!(validator_subnets::list))
-        .routes(routes!(subnet_identities::list))
+        .routes(routes!(validator_stakes::list))
 }
 
 /// What every data handler returns: 304, or the body with its `ETag` and `Cache-Control`.
@@ -225,12 +206,12 @@ async fn answer<T: Serialize, F: Future<Output = Result<T, ApiError>>>(
 
 pub fn router(state: AppState) -> Router {
     let cfg = &state.config;
-    let (compat, compat_doc) = compat::routes().split_for_parts();
+    let (data, data_doc) = v1::routes().split_for_parts();
     let (ops, ops_doc) = ops::routes().split_for_parts(); // /status, /healthz, /readyz
-    compat
-        .layer(middleware::shed(cfg))            // compat routes only
+    data
+        .layer(middleware::shed(cfg))            // data routes only
         .merge(ops)
-        .merge(docs(compat_doc, ops_doc))        // /docs and /openapi.json
+        .merge(docs(data_doc, ops_doc))          // /docs and /openapi.json
         .fallback(|| async { ApiError::NotFound { resource: "route" } })
         .method_not_allowed_fallback(|| async { ApiError::MethodNotAllowed })
         .layer(middleware::common())             // every route
@@ -244,20 +225,20 @@ pub struct AppState {
 }
 ```
 
-`OpenApiRouter`, `routes!` and `split_for_parts` come from `utoipa-axum` 0.3.0. [Middleware stack](#middleware-stack) gives the layers inside `shed` and `common`. The two-part router, with shed compat routes and unshed ops routes, compiles and serves with axum 0.8.9 (`spikes/crates/api`, `healthz-shed`).
+`OpenApiRouter`, `routes!` and `split_for_parts` come from `utoipa-axum` 0.3.0. [Middleware stack](#middleware-stack) gives the layers inside `shed` and `common`. The two-part router, with shed data routes and unshed ops routes, compiles and serves with axum 0.8.9 (`spikes/crates/api`, `healthz-shed`).
 
 - `AmountString` wraps a `u128`, with `From<u64>`, and serializes it as a string, so no amount can reach JSON as a number ([D27](../decisions.md#d27-hold-amounts-in-u128-and-write-the-format-helpers-lint-clean)). `global_weighted_stake` is a `u128`, and the `u64` stakes share the same type. A stored `NUMERIC(39,0)` of 18,446,744,073,709,551,620 serves only through it. A plain `u128` field serializes as a JSON number, and a JavaScript client reads a number above 2^53 with its last digits wrong (`spikes/crates/api`, `P27`).
 - `Option<f64>` serializes `None` as `null`. No field carries `skip_serializing_if`, so every key is always present.
 - serde prints a float in the shortest form that reads back to the same value. The APY sums run in an order that SQL does not fix, so a value can differ between two plans in the last digit. Tests compare floats with a tolerance.
 
-Router tests in `crates/api/tests/compat/` pin each route's body on seeded rows. [Quality](09-quality.md#pin-each-routes-rules-with-a-router-test) describes them.
+Router tests in `crates/api/tests/v1/` pin each route's body on seeded rows. [Quality](09-quality.md#pin-each-routes-rules-with-a-router-test) describes them.
 
 ## Parse input into domain types at the boundary
 
 Handlers receive domain types, not strings. Custom extractors parse and validate the path before the handler runs.
 
 - `NetUid` accepts 0 to 65,535. Any other value fails with 400. It is stored as `INTEGER`, so no value in that range can overflow a column.
-- On `GET /validators/{hotkey}/subnets`, a value that does not decode as an SS58 prefix-42 account returns `200 []`, as described above. On the planned `/v1` routes, a malformed address fails with 400.
+- `HotkeyPath` accepts an SS58 address with prefix 42. Any other value fails with 400, and the handler writes the detail.
 - `ApiPath<T>` and `ApiQuery<T>` wrap Axum's `Path` and `Query` and turn their rejections into `ApiError`. Axum's own rejections return plain text, so without the wrappers a bad path would not return the same error format as every other error. Both implement `FromRequestParts<S>` with `type Rejection = ApiError`, for `T: DeserializeOwned + Send` and `S: Send + Sync`.
 
 ## GET /status
@@ -356,7 +337,7 @@ An operator reads the history of each job in three places:
 
 | Job | What its `history_seconds` tells |
 |---|---|
-| `prices` | The 24-hour change of `/pools` reads a row from 24 to 26 hours before the newest one, so it needs 86,400 |
+| `prices` | The 24-hour change of `/v1/subnets` reads a row from 24 to 26 hours before the newest one, so it needs 86,400 |
 | `epochs` | The APY of a subnet stake is `null` under 604,800 (7 days), and its window is whole at 2,592,000 (30 days) |
 | `baskets` | The same two values for the APR of a root stake |
 | `validators`, `identities` | Nothing. Each keeps only its newest snapshot |
@@ -365,7 +346,7 @@ The value counts chain time, not rows. A table with a retention policy holds les
 
 ## Middleware stack
 
-The stack has two parts ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)). The common part wraps every route, the ops routes `/healthz`, `/readyz` and `/status` included, and is applied with `Router::layer` after `.fallback(...)` and `.method_not_allowed_fallback(...)`. The shed part wraps the compat router only, inside the common part. A compat request therefore passes through every layer of the common part and then every layer of the shed part, in the order of the two tables below. Under overload the compat routes shed while the ops routes keep answering, so Docker or Kubernetes does not restart a process that is only busy. With a limit of 4 and 8 requests in flight, `/pools` answered 503, `/healthz` 200, `/status` 200, `/nope` a 404 problem body, and a slow compat request 504 (`spikes/crates/api`, `healthz-shed`).
+The stack has two parts ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)). The common part wraps every route, the ops routes `/healthz`, `/readyz` and `/status` included, and is applied with `Router::layer` after `.fallback(...)` and `.method_not_allowed_fallback(...)`. The shed part wraps the data router only, inside the common part. A data request therefore passes through every layer of the common part and then every layer of the shed part, in the order of the two tables below. Under overload the data routes shed while the ops routes keep answering, so Docker or Kubernetes does not restart a process that is only busy. With a limit of 4 and 8 requests in flight, the first design's `/pools` answered 503, `/healthz` 200, `/status` 200, `/nope` a 404 problem body, and a slow data request 504 (`spikes/crates/api`, `healthz-shed`).
 
 The common part, from the outside in:
 
@@ -379,20 +360,20 @@ The common part, from the outside in:
 | `CatchPanicLayer::custom(panic_response)` | `tower-http` | Turns a handler panic into `ApiError::Internal`, a 500 problem response. A panic does not leak a concurrency permit |
 | `CompressionLayer::new()` | `tower-http` | gzip, for a body that is not encoded yet. A data route sends its body already in gzip, from the cache, and the layer passes it on |
 
-The shed part, applied with `.layer(...)` to the compat router, from the outside in:
+The shed part, applied with `.layer(...)` to the data router, from the outside in:
 
 | Layer | Crate | Setting |
 |---|---|---|
 | `HandleErrorLayer::new(middleware_error)` | `axum` | Maps an overload error to `ApiError::Overloaded` (503 with `Retry-After: 1`) and an elapsed timeout to `ApiError::Timeout` (504) |
 | `tower::timeout::TimeoutLayer::new(d)` | `tower` | 10 seconds. The `tower` layer returns an error that `HandleErrorLayer` maps. tower-http's `TimeoutLayer::new` is deprecated since 0.6.7 and answers 408 with no body and no content type, so the stack uses the `tower` layer |
 | `.load_shed()` | `tower` | Rejects a request at once when the concurrency limit is full |
-| `GlobalConcurrencyLimitLayer::new(n)` | `tower` | `api.max_concurrent_requests`, default 20, shared by every compat route. Config load refuses a value above what the pool serves |
+| `GlobalConcurrencyLimitLayer::new(n)` | `tower` | `api.max_concurrent_requests`, default 20, shared by every data route. Config load refuses a value above what the pool serves |
 
 The middleware functions have these signatures: `async fn middleware_error(err: BoxError) -> ApiError`, `fn panic_response(_: Box<dyn Any + Send + 'static>) -> Response`, and `async fn http_metrics(req: axum::extract::Request, next: axum::middleware::Next) -> Response`.
 
 Use `GlobalConcurrencyLimitLayer`, not the plain `ConcurrencyLimitLayer`. The plain layer creates a new semaphore each time it wraps a service (`tower-0.5.3/src/limit/concurrency/layer.rs:24-25`), so under `Router::layer` each route gets its own semaphore. It still sheds within one route, but the total concurrency becomes the limit times the number of routes. With the plain layer and a limit of 4, 50 concurrent requests on one route gave 4 × 200 and 46 × 503, and other routes stayed at 200 (`spikes/crates/api`, `per-route-limit`).
 
-Metrics and traces use the matched route template, such as `/subnets/{netuid}/validators`, and never the raw path. Raw paths would create one time series per subnet and per hotkey.
+Metrics and traces use the matched route template, such as `/v1/subnets/{netuid}/stakes`, and never the raw path. Raw paths would create one time series per subnet and per hotkey.
 
 ### Shed load instead of queueing
 
@@ -404,7 +385,7 @@ With the two settings in step, the pool is not a queue. A request that is let in
 
 The stack fails fast at three points:
 
-- `GlobalConcurrencyLimitLayer` lets at most `api.max_concurrent_requests` compat requests run at once, and `LoadShedLayer` answers the next one with 503 instead of queueing it. With N+1 concurrent slow requests, exactly one got 503, at once, and none hung.
+- `GlobalConcurrencyLimitLayer` lets at most `api.max_concurrent_requests` data requests run at once, and `LoadShedLayer` answers the next one with 503 instead of queueing it. With N+1 concurrent slow requests, exactly one got 503, at once, and none hung.
 - The pool's `acquire_timeout` of 2 seconds is shorter than the request timeout. A request that was let in waits for a connection in two cases, and sqlx reports both as `PoolTimedOut`. `Store::conn` tells them apart by the size of the pool.
   - *The pool stayed full.* A request whose client hangs up, or that the request timeout ends, frees its place at once. Its connection stays busy until its statement ends, which `statement_timeout` bounds at 5 seconds, because sqlx waits for the statement before it reuses the connection. The next request is let in and finds no connection. It answers `server overloaded`, the same 503 with `Retry-After: 1` as a request over the limit.
   - *The database gave no connection.* The pool has room, and the connect did not succeed in time. A database server that is down answers this way, because sqlx tries a refused connection again until `acquire_timeout`, and the answer comes after 2,002 to 2,004 ms. It answers `database unavailable`.
@@ -418,16 +399,15 @@ We do not rate-limit per client IP. Behind a reverse proxy every client shares t
 
 <a id="do-not-cache-in-process"></a>
 
-An answer changes only when a job commits. `/validators` and `/v1/subnet-identities` change every 100 blocks, and the others change with a job that commits every block. Decision [D50](../decisions.md#d50-tag-each-answer-with-the-commits-it-was-computed-from-and-keep-its-encoded-bodies) records the design below.
+An answer changes only when a job commits. `/v1/validators` changes every 100 blocks, and the others change with a job that commits every block. Decision [D50](../decisions.md#d50-tag-each-answer-with-the-commits-it-was-computed-from-and-keep-its-encoded-bodies) records the design below.
 
 **A resource and its version.** `Resource` in `bt-api` names one answer: the route, with the parameters that select its rows. It does not hold the path, so a renamed route keeps its cache key. A query parameter that selects rows, as a later route will take, becomes a field of its `Resource`. A query string on a route that takes none selects nothing, so it changes neither the key nor the tag. `Resource::feeds` lists the jobs whose rows the answer reads.
 
 | Resource | Jobs | Why |
 |---|---|---|
-| `Pools` | `prices`, `epochs` | The `subnet_price` rows, and each registration in `subnet`, which `epochs` writes |
+| `Subnets` | `prices`, `epochs`, `identities` | The `subnet_price` rows, each registration in `subnet`, which `epochs` writes, and the `subnet_identity` rows |
 | `Validators` | `validators` | The `validator` rows |
 | `SubnetStakes(netuid)`, `HotkeyStakes(hotkey)` | `validators`, `epochs`, `baskets` | The stake and the take, the epoch sums, and at netuid 0 the basket snapshots |
-| `SubnetIdentities` | `identities` | The `subnet_identity` rows |
 
 The version of an answer is, for each of those jobs, the last block of its `checkpoint` row and the time of that commit, `updated_at`. A job with no row counts as its own state. A job writes its rows and its checkpoint in one transaction, so no row of the answer changes while the version stays. The time is part of the version because `checkpoint set` moves a job back to a block it has committed before, over rows that differ from the ones it had then.
 
@@ -450,12 +430,11 @@ The version is read before the rows. A commit that lands between the two puts ne
 | `Content-Encoding` | `gzip`, when the client reads gzip and the body has 32 bytes or more |
 
 - **The tag is weak.** The same tag goes with the JSON and with its gzip, which are two byte sequences for one answer. `If-None-Match` compares weakly, so a client may send the tag with or without `W/`. A list of tags and `*` match as RFC 9110 says.
-- **The tag differs per resource.** `/subnets/7/validators` and `/subnets/8/validators` have different tags at the same version.
+- **The tag differs per resource.** `/v1/subnets/7/stakes` and `/v1/subnets/8/stakes` have different tags at the same version.
 - **Every process of one build gives the same tag.** The hash has a fixed key, and takes the crate version and the API document. A client that revalidates at another replica, or after a restart, gets its 304. A build that changes the shape of a body changes the API document, so it gives other tags and no client keeps a body of the old shape.
-- **`max-age`** is the time until the answer is due to change. `Schedule::fresh_secs` in `bt-domain` takes the chain time of the job's last block, adds 12 seconds for each block up to the next one the job reads, and subtracts the server's clock. The result is at least 12, also when the next block is overdue, and at most the job's interval times 12, also when the server's clock runs behind. A route with several jobs takes the smallest. A route that an every-block job feeds therefore says 12. `/validators` and `/v1/subnet-identities` say up to 1,200 right after a commit, and 12 near the next one. A fixed 1,200 would let a client serve a snapshot for 20 minutes after the next one landed.
+- **`max-age`** is the time until the answer is due to change. `Schedule::fresh_secs` in `bt-domain` takes the chain time of the job's last block, adds 12 seconds for each block up to the next one the job reads, and subtracts the server's clock. The result is at least 12, also when the next block is overdue, and at most the job's interval times 12, also when the server's clock runs behind. A route with several jobs takes the smallest. A route that an every-block job feeds therefore says 12. `/v1/validators` says up to 1,200 right after a commit, and 12 near the next one. A fixed 1,200 would let a client serve a snapshot for 20 minutes after the next one landed.
 - **A 304** carries the same `ETag`, `Cache-Control`, and `Vary`.
 - **An error carries none of them.** A 400, a 404, a 503, or a 504 has no `ETag` and no `Cache-Control`, so a client never stores an error ([D26](../decisions.md#d26-set-cache-control-on-successful-compat-responses-only)). A read that fails leaves nothing in the cache.
-- **A hotkey that does not decode** answers `200 []` with neither header, because the answer reads no row. Finding E6 answers 400.
 - **The ops routes** `/healthz`, `/readyz`, and `/status` send `Cache-Control: no-store` on every answer. `/metrics` is served by the exporter's own listener on its own port, which sets no such header.
 
 **The cache.** `ResponseCache` holds, for each resource, the bodies of one version: the JSON, and its gzip once a client has asked for it.
@@ -474,7 +453,7 @@ The load test of the [roadmap](10-roadmap.md#m3-serve-the-five-original-routes) 
 
 Every handler carries a `#[utoipa::path]` attribute, and every response type derives `ToSchema`. `utoipa-axum` builds the router and the OpenAPI document from the same functions. Swagger UI serves the document at `/docs` through `SwaggerUi::new("/docs").url("/openapi.json", doc)`, and the raw document is at `/openapi.json`. The document is OpenAPI 3.1.0.
 
-The versions are `utoipa` 6.0.0, `utoipa-axum` 0.3.0, and `utoipa-swagger-ui` 10.0.2 with feature `axum`, which compile together with axum 0.8.9 (`spikes/crates/api`, `openapi`). The emitted document lists the five data paths and `/healthz`, `/readyz` and `/status`.
+The versions are `utoipa` 6.0.0, `utoipa-axum` 0.3.0, and `utoipa-swagger-ui` 10.0.2 with feature `axum`, which compile together with axum 0.8.9 (`spikes/crates/api`, `openapi`). The emitted document lists the data paths and `/healthz`, `/readyz` and `/status`.
 
 utoipa does not keep the document true on its own. Three rules close the gaps it leaves (`spikes/crates/api`, `openapi-nullable`).
 
@@ -488,7 +467,7 @@ utoipa does not keep the document true on its own. Three rules close the gaps it
 
 ## Add the release 2 routes under `/v1`
 
-Release 2 adds routes for the data of the event pipeline, positions, and the release 2 analytics. They join the [`/v1` routes](#move-every-route-under-v1-planned) and follow their conventions. `GET /v1/subnets` and `GET /v1/subnets/{netuid}` gain the emission share.
+Release 2 adds routes for the data of the event pipeline, positions, and the release 2 analytics. They join the [data routes](#the-data-routes) and follow their conventions. `GET /v1/subnets` and `GET /v1/subnets/{netuid}` gain the emission share.
 
 | Method and path | Returns |
 |---|---|
@@ -529,7 +508,7 @@ Time-series endpoints take `from`, `to`, and `resolution`, and return at most 5,
 
 The `/v1` prefix versions every data route. Adding a field or a route does not change the version. Removing or renaming a field, or changing a unit, needs `/v2`, and `/v1` keeps serving until its users have moved.
 
-The five original routes have no version prefix of their own, apart from the `/v1` in `/v1/subnet-identities`. Finding E5 removes them, and nothing keeps their paths or shapes.
+The routes of the first design had no version prefix, apart from `/v1/subnet-identities`. They are gone, and nothing keeps their paths or shapes ([D51](../decisions.md#d51-serve-the-data-routes-under-v1-with-one-row-per-subnet-and-stakes-named-as-stakes)).
 
 ## Shut down without dropping requests
 

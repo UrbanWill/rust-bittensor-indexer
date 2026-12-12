@@ -1,7 +1,7 @@
 //! The OpenAPI document of the routes, which `/openapi.json` serves, `/docs` renders, and
 //! `openapi.json` at the repository root holds. `/metrics` serves on its own port and is not in it.
 
-use crate::{ApiConfig, AppState, compat, documented};
+use crate::{ApiConfig, AppState, documented, v1};
 use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
 
@@ -9,14 +9,14 @@ use utoipa_axum::router::OpenApiRouter;
 #[openapi(
     info(
         title = "bt-indexer",
-        description = "The compat routes that tao-data-api calls, and the operational routes."
+        description = "The data routes under `/v1`, and the operational routes."
     ),
     servers((url = "/", description = "The server that serves this document")),
     // An empty requirement says that every route is public.
     security(()),
     tags(
-        (name = "compat", description = "A contract with tao-data-api. A change needs a matching \
-            change there first"),
+        (name = "v1", description = "The data routes. A field or a route can be added. A \
+            removal, a rename, or a change of unit needs `/v2`"),
         (name = "ops", description = "Health, readiness, and progress"),
     ),
 )]
@@ -33,7 +33,7 @@ pub(crate) fn root() -> OpenApiRouter<AppState> {
 /// The document as `bt-indexer openapi` prints it: pretty JSON with a trailing newline. Every map
 /// in it is ordered by key, so the same handlers always print the same bytes.
 pub fn openapi_json() -> Result<String, serde_json::Error> {
-    let doc = documented(compat::routes(), &ApiConfig::default()).into_openapi();
+    let doc = documented(v1::routes(), &ApiConfig::default()).into_openapi();
     let mut json = doc.to_pretty_json()?;
     json.push('\n');
     Ok(json)
@@ -62,7 +62,7 @@ mod tests {
     /// path as a quoted string, the routes first and then the fallback's.
     #[test]
     fn the_document_has_every_route_and_only_the_routes() {
-        let (router, doc) = documented(compat::routes(), &ApiConfig::default()).split_for_parts();
+        let (router, doc) = documented(v1::routes(), &ApiConfig::default()).split_for_parts();
         let debug = format!("{router:?}");
         let (routes, _fallback) = debug.split_once("fallback_router").unwrap();
 
@@ -79,13 +79,12 @@ mod tests {
             documented,
             BTreeSet::from([
                 "/healthz",
-                "/pools",
                 "/readyz",
                 "/status",
-                "/subnets/{netuid}/validators",
-                "/v1/subnet-identities",
-                "/validators",
-                "/validators/{hotkey}/subnets",
+                "/v1/subnets",
+                "/v1/subnets/{netuid}/stakes",
+                "/v1/validators",
+                "/v1/validators/{hotkey}/stakes",
             ])
         );
     }

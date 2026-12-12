@@ -1,27 +1,26 @@
-//! `GET /validators/{hotkey}/subnets`: every subnet one hotkey has stake on, from
+//! `GET /v1/subnets/{netuid}/stakes`: every hotkey with stake on one subnet, from
 //! `validator_subnet`, with its yield.
 
 use super::yields::{YieldDto, Yields};
 use crate::amount::AmountString;
 use crate::error::Problem;
-use crate::extract::{ApiPath, CompatHotkey};
+use crate::extract::ApiPath;
 use crate::resource::Resource;
 use crate::respond::{Asked, answer};
 use crate::{ApiError, AppState};
-use axum::Json;
 use axum::extract::State;
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use bt_domain::{Checkpoint, Hotkey, NetUid};
 use bt_store::Store;
 use serde::Serialize;
 use utoipa::ToSchema;
 
-/// The hotkey's stake on one subnet. Every key is always present.
+/// One hotkey's stake on the subnet. Every key is always present.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct ValidatorSubnetDto {
-    /// The subnet.
-    #[schema(value_type = u16)]
-    pub netuid: NetUid,
+pub struct SubnetStakeDto {
+    /// The hotkey, as an SS58 address with prefix 42.
+    #[schema(value_type = String)]
+    pub hotkey: Hotkey,
     /// The stake in raw alpha. At netuid 0 it is rao of TAO.
     pub stake: AmountString,
     /// The stake's yield. At netuid 0 it is the APR of the validator's root basket, and on
@@ -30,17 +29,16 @@ pub struct ValidatorSubnetDto {
     pub stake_yield: YieldDto,
 }
 
-/// Every subnet one hotkey has stake on, with its yield.
+/// Every hotkey with stake on one subnet, with its yield.
 #[utoipa::path(
     get,
-    path = "/validators/{hotkey}/subnets",
-    tag = "compat",
-    operation_id = "validator_subnets",
-    params(("hotkey" = String, Path, description = "The hotkey, as an SS58 address with prefix 42")),
+    path = "/v1/subnets/{netuid}/stakes",
+    tag = "v1",
+    operation_id = "subnet_stakes",
+    params(("netuid" = u16, Path, description = "The subnet")),
     responses(
-        (status = 200, description = "One row per subnet the hotkey has stake on. Empty for a \
-            hotkey that is not an SS58 address with prefix 42, as the squid answers, and then \
-            with neither header", body = Vec<ValidatorSubnetDto>,
+        (status = 200, description = "One row per hotkey with stake on the subnet. Empty for a \
+            subnet with none", body = Vec<SubnetStakeDto>,
             headers(
                 ("ETag" = String, description = "A weak validator of the answer. Send it back in \
                     `If-None-Match`"),
@@ -49,6 +47,8 @@ pub struct ValidatorSubnetDto {
             )),
         (status = 304, description = "The answer that `If-None-Match` names is still the newest. \
             No body. Carries the `ETag` and `Cache-Control` of the 200"),
+        (status = 400, description = "The netuid is not a `u16`", body = Problem,
+            content_type = "application/problem+json"),
         (status = 503, description = "The database is unavailable, or the server is overloaded. \
             Carries `Retry-After: 1`", body = Problem, content_type = "application/problem+json"),
         (status = 504, description = "The request ran past 10 seconds", body = Problem,
@@ -56,32 +56,29 @@ pub struct ValidatorSubnetDto {
     ),
 )]
 pub(super) async fn list(
-    ApiPath(CompatHotkey(hotkey)): ApiPath<CompatHotkey>,
+    ApiPath(netuid): ApiPath<NetUid>,
     State(s): State<AppState>,
     asked: Asked,
 ) -> Result<Response, ApiError> {
-    let Some(hotkey) = hotkey else {
-        return Ok(Json(Vec::<ValidatorSubnetDto>::new()).into_response());
-    };
-    let resource = Resource::HotkeyStakes(hotkey);
+    let resource = Resource::SubnetStakes(netuid);
 
     answer(&s, resource, &asked, |checkpoints| {
-        rows(&s.db, checkpoints, hotkey)
+        rows(&s.db, checkpoints, netuid)
     })
     .await
 }
 
-/// The body: the stakes of `hotkey`, each with its yield as of `checkpoints`.
+/// The body: the stakes on `netuid`, each with its yield as of `checkpoints`.
 async fn rows(
     db: &Store,
     checkpoints: Vec<Checkpoint>,
-    hotkey: Hotkey,
-) -> Result<Vec<ValidatorSubnetDto>, ApiError> {
-    let stakes = db.hotkey_stakes(hotkey).await?;
+    netuid: NetUid,
+) -> Result<Vec<SubnetStakeDto>, ApiError> {
+    let stakes = db.subnet_stakes(netuid).await?;
     let yields = Yields::read(db, &checkpoints, &stakes).await?;
 
-    let rows = stakes.iter().map(|stake| ValidatorSubnetDto {
-        netuid: stake.netuid,
+    let rows = stakes.iter().map(|stake| SubnetStakeDto {
+        hotkey: stake.hotkey,
         stake: stake.alpha_stake.into(),
         stake_yield: yields.of(stake).into(),
     });

@@ -1,9 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! Builds the `GET /pools` body for 128 subnets, with no database and no HTTP.
+//! Builds the `GET /v1/subnets` body for 128 subnets, with no database and no HTTP.
 
-use bt_api::pool_dtos;
+use bt_api::subnet_dtos;
 use bt_domain::{BlockNumber, NetUid};
-use bt_store::PoolRow;
+use bt_store::{PoolRow, SubnetRow};
 use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 
@@ -24,23 +24,22 @@ fn row(netuid: u16, block: u32, drift: u64) -> PoolRow {
     }
 }
 
-fn pools_body(c: &mut Criterion) {
-    let rows: Vec<(PoolRow, Option<PoolRow>)> = (1..=SUBNETS)
-        .map(|netuid| {
-            (
-                row(netuid, 9_007_200, 51_234),
-                Some(row(netuid, 9_000_000, 0)),
-            )
+fn subnets_body(c: &mut Criterion) {
+    let rows: Vec<SubnetRow> = (1..=SUBNETS)
+        .map(|netuid| SubnetRow {
+            pool: row(netuid, 9_007_200, 51_234),
+            day_ago: Some(row(netuid, 9_000_000, 0)),
+            identity: None,
         })
         .collect();
-    let body = serde_json::to_vec(&pool_dtos(&rows)).unwrap();
+    let body = serde_json::to_vec(&subnet_dtos(&rows)).unwrap();
     let parsed: Vec<serde_json::Value> = serde_json::from_slice(&body).unwrap();
     assert_eq!(parsed.len(), usize::from(SUBNETS));
 
-    c.bench_function("pools_body_128_subnets", |b| {
-        b.iter(|| serde_json::to_vec(&pool_dtos(black_box(&rows))).unwrap());
+    c.bench_function("subnets_body_128_subnets", |b| {
+        b.iter(|| serde_json::to_vec(&subnet_dtos(black_box(&rows))).unwrap());
     });
 }
 
-criterion_group!(benches, pools_body);
+criterion_group!(benches, subnets_body);
 criterion_main!(benches);

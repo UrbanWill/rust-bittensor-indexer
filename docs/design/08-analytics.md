@@ -2,17 +2,21 @@
 
 This document defines every derived number the API serves. Each definition gives the formula, the tables it reads, and the cases where the number is undefined. A number with no definition here does not ship.
 
-Release 1 serves only the numbers in [numbers the five routes serve](#numbers-the-five-routes-serve). Release 2 adds the [release 2 analytics](#release-2-analytics).
+Release 1 serves only the numbers in [numbers the data routes serve](#numbers-the-data-routes-serve). Release 2 adds the [release 2 analytics](#release-2-analytics).
 
 All amounts are integers in rao or raw alpha units (10^9 per whole alpha) until the last step. Ratios are computed in `f64` (or `float8` in SQL) at query time and are never stored as amounts.
 
-## Numbers the five routes serve
+<a id="numbers-the-five-routes-serve"></a>
 
-These numbers feed the five routes in [API](05-api.md#the-five-routes-served-today). Each one is defined here from chain data. Some of them keep a form chosen for the old goal of compatibility with the reference squid, which [D38](../decisions.md#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal) drops. Where a definition does, it says that this is current behaviour and names the finding of [improvements](../improvements.md) that changes it.
+## Numbers the data routes serve
 
-### `/pools`
+These numbers feed the routes in [API](05-api.md#the-data-routes). Each one is defined here from chain data. Some of them keep a form chosen for the old goal of compatibility with the reference squid, which [D38](../decisions.md#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal) drops. Where a definition does, it says that this is current behaviour and names the finding of [improvements](../improvements.md) that changes it.
 
-`/pools` reads `subnet_price`, which the `prices` job writes every block for every netuid in `NetworksAdded` except 0. Root therefore never appears.
+<a id="pools"></a>
+
+### `/v1/subnets`
+
+`/v1/subnets` reads `subnet_price`, which the `prices` job writes every block for every netuid in `NetworksAdded` except 0. A subnet is listed when it has a row at the tip block. Root therefore never appears. Each row also carries the subnet's identity from `subnet_identity`, which the `identities` job writes, or `null` when the owner set none ([text fields](#text-fields)). An identity of a netuid with no row at the tip block is not served.
 
 **The tip block.** The response describes one block, the tip.
 
@@ -77,13 +81,15 @@ The lint rejects plain `/` and `%` in `fmt_scaled`, the `u128` product in `marke
 - `fmt_scaled` divides by `const { NonZeroU128::new(10u128.pow(SCALE)).unwrap() }`. The divisor is computed at compile time, so a `SCALE` above 38 fails the build.
 - `market_cap` multiplies with `u128::strict_mul`. Two `u64` values always fit a `u128` product.
 - `price_change_1d` drops an `old` of 0, divides `cur.abs_diff(old) as f64` by `old as f64`, and negates the result when `cur < old`.
-- `volume_1d` is `Ok(None)` with no `old`, `Ok(Some(cur − old))` from `checked_sub`, and `Err(VolumeWentDown { cur, old })` when the subtraction underflows. The caller decides what a counter that went down becomes, and `/pools` serves `null` and logs.
+- `volume_1d` is `Ok(None)` with no `old`, `Ok(Some(cur − old))` from `checked_sub`, and `Err(VolumeWentDown { cur, old })` when the subtraction underflows. The caller decides what a counter that went down becomes, and `/v1/subnets` serves `null` and logs.
 
 The unit tests in `crates/domain/src/format.rs` pin each case above.
 
-### `/validators`
+<a id="validators"></a>
 
-`/validators` reads `validator`, which the `validators` job replaces as a whole set at every block where `n % 100 == 0`.
+### `/v1/validators`
+
+`/v1/validators` reads `validator`, which the `validators` job replaces as a whole set at every block where `n % 100 == 0`.
 
 **Which hotkeys have a row.** A hotkey has a row when it is a key of `Delegates` and has a nonzero `TotalHotkeyAlpha` on at least one netuid. The response then keeps only rows with `global_weighted_stake > 0`.
 
@@ -109,12 +115,12 @@ Compute the sum in `u128` with `checked_mul` and `checked_add`. An overflow is a
 
 **`rank`.** The 1-based position after the filter, ordered by `global_weighted_stake` descending, then by hotkey ascending. The hotkey order compares the 32-byte account IDs. The response rows use the same order. The tiebreaker makes `rank` the same on every request ([D28](../decisions.md#d28-anchor-apy-on-the-indexed-head-and-break-rank-ties-by-hotkey)).
 
-### `/subnets/{netuid}/validators` and `/validators/{hotkey}/subnets`
+### `/v1/subnets/{netuid}/stakes` and `/v1/validators/{hotkey}/stakes`
 
 Both routes read `validator_subnet`, which the same `validators` job writes. A row exists for every pair of a hotkey with a `validator` row and a netuid with nonzero `TotalHotkeyAlpha`.
 
-- `/subnets/{netuid}/validators` returns that netuid's rows with `alpha_stake > 0`, ordered by `alpha_stake` descending, then by hotkey.
-- `/validators/{hotkey}/subnets` returns that hotkey's rows with `alpha_stake > 0`, ordered by `alpha_stake` descending, then by netuid. The order compares raw alpha across subnets with different prices, so it is not an order by value. This is current behaviour. Finding A5 orders by value.
+- `/v1/subnets/{netuid}/stakes` returns that netuid's rows with `alpha_stake > 0`, ordered by `alpha_stake` descending, then by hotkey.
+- `/v1/validators/{hotkey}/stakes` returns that hotkey's rows with `alpha_stake > 0`, ordered by `alpha_stake` descending, then by netuid. The order compares raw alpha across subnets with different prices, so it is not an order by value. This is current behaviour. Finding A5 orders by value.
 
 | Field | JSON | Definition |
 |---|---|---|
@@ -232,7 +238,7 @@ The rate is annualized over `W` and not over the time from the first snapshot to
 
 ### Text fields
 
-The validator `name` and the eight `/v1/subnet-identities` text fields decode chain bytes the same way.
+The validator `name` and the eight text fields of a subnet's `identity` in `/v1/subnets` decode chain bytes the same way.
 
 1. Decode the bytes as UTF-8, replacing each invalid sequence with U+FFFD.
 2. Remove every NUL character.
@@ -257,7 +263,7 @@ Volume does not come from stake events. Both swap functions add to `SubnetVolume
 
 ### Market cap
 
-The `/v1` API uses the [`/pools` formula](#pools), `price × (alpha_reserve + alpha_out) / 10^9` in rao, with the product in `u128`, or `numeric` in SQL. A `BIGINT` product overflows, for example `(500 × 10^9) × (20 × 10^6)`. The API also returns `alpha_out` alone, for clients that count only the alpha that stakers hold.
+The `/v1` API uses the [`/v1/subnets` formula](#pools), `price × (alpha_reserve + alpha_out) / 10^9` in rao, with the product in `u128`, or `numeric` in SQL. A `BIGINT` product overflows, for example `(500 × 10^9) × (20 × 10^6)`. The API also returns `alpha_out` alone, for clients that count only the alpha that stakers hold.
 
 ### Emission share
 

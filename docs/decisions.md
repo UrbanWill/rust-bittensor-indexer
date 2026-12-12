@@ -1145,3 +1145,29 @@ The root APR is now computed at the `baskets` checkpoint of that first read, whi
 - *Let `CompressionLayer` compress each response.* It keeps one code path, and it compresses the same 576,372 bytes for every request.
 - *Keep each cached answer for a fixed time, without reading the checkpoints.* A hit would need no statement. A body would then be served after its rows changed, for up to that time.
 - *No sharing between requests at once.* The cache stays simpler by one `OnceCell`. Every commit of `validators` then costs up to 20 reads and compressions of the same list.
+
+## D51. Serve the data routes under `/v1`, with one row per subnet and stakes named as stakes
+
+**Decision.** Every data route sits under `/v1`, and the operations routes have no version. Four routes replace the five of the first design, and the old paths answer 404, with no alias and no redirect.
+
+| First design | Now |
+|---|---|
+| `GET /pools`, `GET /v1/subnet-identities` | `GET /v1/subnets` |
+| `GET /validators` | `GET /v1/validators` |
+| `GET /subnets/{netuid}/validators` | `GET /v1/subnets/{netuid}/stakes` |
+| `GET /validators/{hotkey}/subnets` | `GET /v1/validators/{hotkey}/stakes` |
+
+- **A subnet row.** `GET /v1/subnets` lists each netuid that has a `subnet_price` row at the newest block. The row holds the pool fields, and `identity`, an object with snake_case keys, or `null` for a subnet whose owner set none. One statement reads both, and the join to `subnet_identity` goes through its primary key.
+- **An identity with no pool is not served.** That holds for root, which has no pool, and for a subnet that was removed since the last `identities` snapshot, for up to 100 blocks.
+- **A malformed hotkey answers 400.** `GET /v1/validators/{hotkey}/stakes` answered `200 []` for a string that is not an SS58 address with prefix 42. It now answers 400 with a problem body.
+- **The module is `v1`.** `crates/api/src/compat` is `crates/api/src/v1`, and the code and the documents say "data routes" where they said "compat routes".
+
+**Reason.** [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal) dropped the old client, so nothing needs the old paths. One prefix gives every route the same version rule. `/subnets/{netuid}/validators` listed every hotkey with stake, validator or not, so the name said the wrong thing. `/pools` named a table of the chain and not a resource of the API, and a client that lists subnets had to join two routes by netuid to print a name next to a price.
+
+**Alternatives considered.**
+- *Keep the old paths as aliases or redirects.* Each alias is a second contract to test and document, for a client that no longer exists.
+- *List the union of pools and identities, with every pool field nullable.* Root would appear when it has an identity. Every amount of every row would then be `string or null` in the schema, for a row that almost never occurs, and the list could not be read through one index.
+- *Put `pool` and `identity` in two nested objects, both nullable.* It serves the union without nullable amounts. It moves every pool field one level down for the same rare row.
+- *Identity fields at the top level of the row.* A subnet with no entry and a subnet whose owner left every field empty would both show eight nulls.
+- *Answer 400 for a malformed hotkey later, with finding E6.* The new routes have no client yet, so the stricter answer costs nothing now, and E6 has less to change.
+

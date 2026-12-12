@@ -1,4 +1,4 @@
-//! The operational routes, which are not part of any compat contract.
+//! The operational routes. They have no version prefix.
 
 mod health;
 mod ready;

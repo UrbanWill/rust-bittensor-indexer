@@ -20,13 +20,13 @@ async fn requests_are_recorded_by_route_template_method_and_status() {
     let recorder = DebuggingRecorder::new();
     let snapshotter = recorder.snapshotter();
     let _local = metrics::set_default_local_recorder(&recorder);
-    let compat = Router::new().route("/subnets/{netuid}/validators", get(|| async {}));
+    let data = Router::new().route("/v1/subnets/{netuid}/stakes", get(|| async {}));
     let state = support::state(support::no_database(), ApiConfig::default());
-    let app = router_with(compat, state);
+    let app = router_with(data, state);
 
     for (method, path) in [
-        ("GET", "/subnets/1/validators"),
-        ("GET", "/subnets/2/validators"),
+        ("GET", "/v1/subnets/1/stakes"),
+        ("GET", "/v1/subnets/2/stakes"),
         ("POST", "/healthz"),
         ("GET", "/nope"),
         ("PURGE", "/nope"),
@@ -64,7 +64,7 @@ async fn requests_are_recorded_by_route_template_method_and_status() {
                 1
             ),
             series(
-                "bt_http_requests_total{route=/subnets/{netuid}/validators,method=GET,status=200}",
+                "bt_http_requests_total{route=/v1/subnets/{netuid}/stakes,method=GET,status=200}",
                 2
             ),
             series(
@@ -82,7 +82,7 @@ async fn requests_are_recorded_by_route_template_method_and_status() {
         [
             series("bt_http_request_seconds{route=/healthz,method=POST}", 1),
             series(
-                "bt_http_request_seconds{route=/subnets/{netuid}/validators,method=GET}",
+                "bt_http_request_seconds{route=/v1/subnets/{netuid}/stakes,method=GET}",
                 2
             ),
             series("bt_http_request_seconds{route=unmatched,method=GET}", 1),

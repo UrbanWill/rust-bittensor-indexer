@@ -136,18 +136,18 @@ A test that checks only that each channel stays within its capacity cannot fail,
 
 ### Test the API through the router
 
-API tests build the real router with a test database and send requests with `tower::ServiceExt::oneshot`. No port is opened. An overload test holds every compat permit and checks that a compat route answers 503 while `/healthz`, `/readyz` and `/status` still answer ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)). Each test checks the status, the headers, and the body. Response bodies are `insta` JSON snapshots. Error tests check that each failure in the [middleware table](06-error-handling.md#map-every-middleware-failure-to-apierror) returns a problem body with the right status.
+API tests build the real router with a test database and send requests with `tower::ServiceExt::oneshot`. No port is opened. An overload test holds every permit of the data routes and checks that a data route answers 503 while `/healthz`, `/readyz` and `/status` still answer ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)). Each test checks the status, the headers, and the body. Response bodies are `insta` JSON snapshots. Error tests check that each failure in the [middleware table](06-error-handling.md#map-every-middleware-failure-to-apierror) returns a problem body with the right status.
 
 <a id="port-the-squids-golden-tests"></a>
 
 ### Pin each route's rules with a router test
 
-`crates/api/tests/compat/` holds the router tests of the five data routes. Most tests seed rows in their own test database, send a request through the router, and assert the status, the headers, and the exact body. Each test's name states the rule it checks. Together they cover these rules.
+`crates/api/tests/v1/` holds the router tests of the data routes. Most tests seed rows in their own test database, send a request through the router, and assert the status, the headers, and the exact body. Each test's name states the rule it checks. Together they cover these rules.
 
-- `/pools` compares each subnet at the tip with its row a day before, prints every number as [analytics](08-analytics.md#pools) defines, serves `null` for a subnet with no day-ago row beside one that has it, and answers `[]` for an empty table. Two tests read the query plan. The day-ago row comes through the primary key, and the read touches no chunk that the compression policy compressed.
-- `/validators` ranks by stake, leaves out a stake of 0, and breaks a tie in rank by hotkey.
-- `/v1/subnet-identities` lists each subnet by netuid, with null for a field that was never set. While the database is down it answers 503 without `Cache-Control`.
-- The stake routes serve a null APY below 10 epochs, a null gross APY at a take of 100 %, 0 for no dividend on a measurable subnet, and the root APR with a null gross APY at netuid 0. They order by stake and then by hotkey or netuid, and drop a stake of 0. They answer `[]` for an unknown netuid and for a hotkey that is not an SS58 prefix-42 address.
+- `/v1/subnets` compares each subnet at the tip with its row a day before, prints every number as [analytics](08-analytics.md#pools) defines, serves `null` for a subnet with no day-ago row beside one that has it, and answers `[]` for an empty table. Two tests read the query plan. The day-ago row comes through the primary key, and the read touches no chunk that the compression policy compressed.
+- `/v1/validators` ranks by stake, leaves out a stake of 0, and breaks a tie in rank by hotkey.
+- `/v1/subnets` gives each subnet the identity its owner set, with null for a field that was never set and a null `identity` for a subnet with none. It does not list an identity whose netuid has no pool. While the database is down it answers 503 without `Cache-Control`.
+- The stake routes serve a null APY below 10 epochs, a null gross APY at a take of 100 %, 0 for no dividend on a measurable subnet, and the root APR with a null gross APY at netuid 0. They order by stake and then by hotkey or netuid, and drop a stake of 0. They answer `[]` for an unknown netuid, and 400 for a hotkey that is not an SS58 prefix-42 address.
 - The stake windows end at the `epochs` and `baskets` checkpoints, and rows newer than a checkpoint do not count. The seeds sit relative to the checkpoints' `last_block_ts`, because the APY windows anchor there.
 - `stake_apys_equal_the_domain_values_of_the_same_rows` checks that the sums the `epochs` job stores give the same APYs as the functions of `bt-domain` on the same rows, and `stake_yields_follow_the_window_as_old_epochs_leave_it` checks the same while epochs leave the 30 days ([D36](../decisions.md#d36-sum-the-apy-and-apr-terms-in-sql), [D48](../decisions.md#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job)).
 
@@ -161,7 +161,7 @@ API tests build the real router with a test database and send requests with `tow
 
 ### Benchmark the hot paths
 
-`criterion` benchmarks cover decoding one `TotalHotkeyAlpha` page, building the `/pools` response for 128 subnets, and writing a 500-block batch of `subnet_price` rows to a test database. The README reports the numbers along with the machine they ran on. CI runs the benchmarks without comparing results, so they keep compiling. Compare results only on the same machine.
+`criterion` benchmarks cover decoding one `TotalHotkeyAlpha` page, building the `/v1/subnets` response for 128 subnets, and writing a 500-block batch of `subnet_price` rows to a test database. The README reports the numbers along with the machine they ran on. CI runs the benchmarks without comparing results, so they keep compiling. Compare results only on the same machine.
 
 ## CI checks every pull request
 

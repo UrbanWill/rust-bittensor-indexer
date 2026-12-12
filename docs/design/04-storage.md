@@ -158,9 +158,9 @@ SELECT add_retention_policy('subnet_price', INTERVAL '4 days');
 
 `price` is rao per whole alpha. `tao_reserve` is `SubnetTAO` plus `SubnetTaoProvided`, and `alpha_reserve` is `SubnetAlphaIn` plus `SubnetAlphaInProvided`. The provided terms exist only in specs 290 to 422. The sum has no provided term when the spec that executed the block does not declare those items, which holds for every spec release 1 reads (475 to 490). An item that the metadata in use does not declare is absent. The two provided items are optional ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)), so their absence only drops the provided term. A subnet whose `SubnetTAO` or `SubnetAlphaIn` is not declared gets no row. A declared item with no stored key reads as its metadata default. Our code applies that default on the raw decode path, as shown for `Delegates` (`spikes/crates/chain-decode`, `default-from-metadata`). [D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec) and [chain data](02-chain-data.md#storage-items-and-runtime-apis) give the rule. `lifetime_volume` is the `u128` `SubnetVolume` counter. Root has no rows, so `netuid` starts at 1. `current_alpha_price_all` returns root at 10^9, and the job drops that entry.
 
-TimescaleDB requires the time column in every unique index, so `ts` is part of the primary key. One block has one timestamp, so `(netuid, ts)` is unique. `create_hypertable` also creates an index on `ts DESC`, which finds the newest row for `/pools`.
+TimescaleDB requires the time column in every unique index, so `ts` is part of the primary key. One block has one timestamp, so `(netuid, ts)` is unique. `create_hypertable` also creates an index on `ts DESC`, which finds the newest row for `/v1/subnets`.
 
-`/pools` reads the last 26 hours, which are never compressed. Release 2 sets the start of `prices` to `full` and removes the retention policy.
+`/v1/subnets` reads the last 26 hours, which are never compressed. Release 2 sets the start of `prices` to `full` and removes the retention policy.
 
 ### Validators
 
@@ -316,7 +316,7 @@ A netuid is given to a new subnet after the subnet that held it is removed ([cha
 
 The `epochs` job writes the table in the transaction that commits its dividends. A row moves only forward: to a later `registered_block`, or to a lower `seen_block` for the same registration. A batch that is written twice, or after a newer one, changes nothing, so the table depends only on the set of blocks the job has read. The job reduces a batch to one registration per netuid and writes only the rows that change, so a block with no new registration writes nothing. No row is deleted. A removed subnet keeps its row until its netuid is registered again.
 
-Every value of a netuid counts only the rows with `block_number >= registered_block`. That holds for the sums and the epoch count that the `epochs` job stores for both stake routes ([stake yields](#stake-yields)), and for the day-ago row of `/pools`. A netuid with no `subnet` row has no rows that count, so the value is `null` and never a value of an unknown subnet. The table is as fresh as the `epochs` checkpoint. While `epochs` is behind `prices`, a registration that `epochs` has not committed yet does not bound `/pools`.
+Every value of a netuid counts only the rows with `block_number >= registered_block`. That holds for the sums and the epoch count that the `epochs` job stores for both stake routes ([stake yields](#stake-yields)), and for the day-ago row of `/v1/subnets`. A netuid with no `subnet` row has no rows that count, so the value is `null` and never a value of an unknown subnet. The table is as fresh as the `epochs` checkpoint. While `epochs` is behind `prices`, a registration that `epochs` has not committed yet does not bound `/v1/subnets`.
 
 ### Drop old chunks with retention policies
 

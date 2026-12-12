@@ -24,7 +24,7 @@ pub enum ApiError {
     /// The route exists and has no handler for the request's method.
     #[error("method not allowed")]
     MethodNotAllowed,
-    /// As many compat requests as `api.max_concurrent_requests` allows are already running, or
+    /// As many data requests as `api.max_concurrent_requests` allows are already running, or
     /// every connection of the pool stayed in use for the pool's acquire timeout.
     #[error("server overloaded")]
     Overloaded,

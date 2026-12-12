@@ -1,9 +1,10 @@
-//! The `subnet_price` rows of `GET /pools`: each subnet at the tip block, and a day before it.
+//! The rows of `GET /v1/subnets`: each subnet's pool at the tip block and a day before it, from
+//! `subnet_price`, with the subnet's identity, from `subnet_identity`.
 
 use crate::column::{amount_from_column, block_from_column, fit, u128_from_column};
 use crate::{Store, StoreError};
 use bigdecimal::BigDecimal;
-use bt_domain::{BlockNumber, NetUid, Timestamp};
+use bt_domain::{BlockNumber, NetUid, SubnetIdentity, Timestamp};
 use chrono::{DateTime, Utc};
 
 const BLOCK_NUMBER: &str = "subnet_price.block_number";
@@ -13,6 +14,7 @@ const TAO_RESERVE: &str = "subnet_price.tao_reserve";
 const ALPHA_RESERVE: &str = "subnet_price.alpha_reserve";
 const ALPHA_OUT: &str = "subnet_price.alpha_out";
 const LIFETIME_VOLUME: &str = "subnet_price.lifetime_volume";
+const UPDATED_BLOCK: &str = "subnet_identity.updated_block";
 
 /// One subnet's pool at one block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,21 +35,33 @@ pub struct PoolRow {
     pub lifetime_volume: u128,
 }
 
-/// Every subnet's pool at the newest block in `subnet_price`.
+/// One subnet with a pool at the tip block.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PoolsAtTip {
+pub struct SubnetRow {
+    /// The subnet's row at the tip block.
+    pub pool: PoolRow,
+    /// Its newest row from 26 to 24 hours before the tip that is not older than its
+    /// registration.
+    pub day_ago: Option<PoolRow>,
+    /// The identity its owner set, with the block at which it last changed. `None` when the
+    /// subnet has no `subnet_identity` row.
+    pub identity: Option<(BlockNumber, SubnetIdentity)>,
+}
+
+/// Every subnet with a pool at the newest block in `subnet_price`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SubnetsAtTip {
     /// The block of the newest row.
     pub tip_block: BlockNumber,
     /// The time of the newest row.
     pub tip_ts: Timestamp,
-    /// Each subnet with a row at the tip block, sorted by netuid, with its newest row from 26 to
-    /// 24 hours before the tip that is not older than its registration.
-    pub rows: Vec<(PoolRow, Option<PoolRow>)>,
+    /// Each subnet with a row at the tip block, sorted by netuid.
+    pub rows: Vec<SubnetRow>,
 }
 
 impl Store {
-    /// Reads every subnet's pool at the tip block and a day before it. `None` when the table has
-    /// no row.
+    /// Reads every subnet's pool at the tip block and a day before it, with the subnet's
+    /// identity. `None` when `subnet_price` has no row.
     ///
     /// One statement reads the tip and both sets of rows, so a commit of the `prices` job cannot
     /// fall between them. The day-ago window ends at the tip's time, not at the clock.
@@ -55,7 +69,7 @@ impl Store {
     /// A day-ago row counts only at or after the netuid's `subnet.registered_block`, so a subnet
     /// is never compared with the subnet that held its netuid before. A netuid with no `subnet`
     /// row has no day-ago row.
-    pub async fn pools_at_tip(&self) -> Result<Option<PoolsAtTip>, StoreError> {
+    pub async fn subnets_at_tip(&self) -> Result<Option<SubnetsAtTip>, StoreError> {
         // `DISTINCT ON (netuid)` over the window reads and sorts every row of those two hours.
         // The `d` subquery reads one row per subnet through the primary key.
         //
@@ -64,7 +78,7 @@ impl Store {
         // the tip's time, and reads every row of every chunk instead. As a subquery, `c` skips
         // the chunks that end before that time.
         let rows = sqlx::query_as!(
-            PoolPairRecord,
+            SubnetRecord,
             r#"WITH tip AS (
                    SELECT ts, block_number FROM subnet_price ORDER BY ts DESC LIMIT 1
                )
@@ -74,7 +88,9 @@ impl Store {
                    d.block_number AS "old_block?",
                    d.price AS "old_price?", d.tao_reserve AS "old_tao_reserve?",
                    d.alpha_reserve AS "old_alpha_reserve?", d.alpha_out AS "old_alpha_out?",
-                   d.lifetime_volume AS "old_lifetime_volume?"
+                   d.lifetime_volume AS "old_lifetime_volume?",
+                   i.name, i.description, i.url, i.github_repo, i.discord, i.contact,
+                   i.logo_url, i.additional, i.updated_block AS "updated_block?"
                FROM tip
                CROSS JOIN LATERAL (
                    SELECT s.netuid, s.price, s.tao_reserve, s.alpha_reserve, s.alpha_out,
@@ -85,6 +101,7 @@ impl Store {
                    ORDER BY s.netuid
                ) c
                LEFT JOIN subnet r ON r.netuid = c.netuid
+               LEFT JOIN subnet_identity i ON i.netuid = c.netuid
                LEFT JOIN LATERAL (
                    SELECT p.block_number, p.price, p.tao_reserve, p.alpha_reserve, p.alpha_out,
                        p.lifetime_volume
@@ -100,11 +117,11 @@ impl Store {
         .fetch_all(&mut *self.conn().await?)
         .await?;
 
-        pools_from(rows)
+        subnets_from(rows)
     }
 }
 
-struct PoolPairRecord {
+struct SubnetRecord {
     tip_ts: DateTime<Utc>,
     tip_block: i32,
     netuid: i32,
@@ -119,9 +136,18 @@ struct PoolPairRecord {
     old_alpha_reserve: Option<i64>,
     old_alpha_out: Option<i64>,
     old_lifetime_volume: Option<BigDecimal>,
+    name: Option<String>,
+    description: Option<String>,
+    url: Option<String>,
+    github_repo: Option<String>,
+    discord: Option<String>,
+    contact: Option<String>,
+    logo_url: Option<String>,
+    additional: Option<String>,
+    updated_block: Option<i32>,
 }
 
-fn pools_from(rows: Vec<PoolPairRecord>) -> Result<Option<PoolsAtTip>, StoreError> {
+fn subnets_from(rows: Vec<SubnetRecord>) -> Result<Option<SubnetsAtTip>, StoreError> {
     let Some(first) = rows.first() else {
         return Ok(None);
     };
@@ -132,7 +158,7 @@ fn pools_from(rows: Vec<PoolPairRecord>) -> Result<Option<PoolsAtTip>, StoreErro
         .into_iter()
         .map(|r| {
             let netuid = NetUid::new(fit(NETUID, r.netuid)?);
-            let cur = pool_row(
+            let pool = pool_row(
                 netuid,
                 tip_block,
                 r.price,
@@ -155,11 +181,32 @@ fn pools_from(rows: Vec<PoolPairRecord>) -> Result<Option<PoolsAtTip>, StoreErro
                 }
                 _ => None,
             };
-            Ok((cur, day_ago))
+            let identity = match r.updated_block {
+                Some(updated) => Some((
+                    block_from_column(UPDATED_BLOCK, updated)?,
+                    SubnetIdentity {
+                        netuid,
+                        name: r.name,
+                        github_repo: r.github_repo,
+                        contact: r.contact,
+                        url: r.url,
+                        discord: r.discord,
+                        description: r.description,
+                        logo_url: r.logo_url,
+                        additional: r.additional,
+                    },
+                )),
+                None => None,
+            };
+            Ok(SubnetRow {
+                pool,
+                day_ago,
+                identity,
+            })
         })
         .collect::<Result<_, StoreError>>()?;
 
-    Ok(Some(PoolsAtTip {
+    Ok(Some(SubnetsAtTip {
         tip_block,
         tip_ts,
         rows,

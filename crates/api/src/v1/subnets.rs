@@ -1,5 +1,5 @@
-//! `GET /pools`: every subnet's pool at the newest block in `subnet_price`, with its change over
-//! the day before.
+//! `GET /v1/subnets`: every subnet with a pool at the newest block in `subnet_price`, with its
+//! change over the day before and the identity its owner set.
 
 use crate::error::Problem;
 use crate::resource::Resource;
@@ -7,14 +7,17 @@ use crate::respond::{Asked, answer};
 use crate::{ApiError, AppState};
 use axum::extract::State;
 use axum::response::Response;
-use bt_domain::{BlockNumber, NetUid, market_cap, price_change_1d, rao_to_tao, volume_1d};
-use bt_store::PoolRow;
+use bt_domain::{
+    BlockNumber, NetUid, SubnetIdentity, market_cap, price_change_1d, rao_to_tao, volume_1d,
+};
+use bt_store::{PoolRow, SubnetRow};
 use serde::Serialize;
 use utoipa::ToSchema;
 
-/// One subnet's pool. Every amount is a string. Every key is always present.
+/// One subnet: its pool, and its identity. Every amount is a string. Every key is always
+/// present.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct PoolDto {
+pub struct SubnetDto {
     /// The subnet.
     #[schema(value_type = u16)]
     pub netuid: NetUid,
@@ -39,11 +42,66 @@ pub struct PoolDto {
     /// the newest block. `null` when the subnet has no row there.
     #[schema(value_type = Option<u32>, required = true)]
     pub day_ago_block: Option<BlockNumber>,
+    /// The identity the subnet's owner set. `null` when the owner set none.
+    #[schema(required = true)]
+    pub identity: Option<SubnetIdentityDto>,
 }
 
-/// The body row of `cur`, the subnet's row at the tip block, and `day_ago`, its newest row 24 to
-/// 26 hours before the tip.
-fn pool_dto(cur: &PoolRow, day_ago: Option<&PoolRow>) -> PoolDto {
+/// The identity a subnet's owner set. Every key is always present. A field the owner left empty
+/// is `null`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SubnetIdentityDto {
+    /// The subnet's name.
+    #[schema(required = true)]
+    pub name: Option<String>,
+    /// What the subnet does.
+    #[schema(required = true)]
+    pub description: Option<String>,
+    /// The subnet's website.
+    #[schema(required = true)]
+    pub url: Option<String>,
+    /// The repository link.
+    #[schema(required = true)]
+    pub github_repo: Option<String>,
+    /// The Discord link.
+    #[schema(required = true)]
+    pub discord: Option<String>,
+    /// The owner's contact.
+    #[schema(required = true)]
+    pub contact: Option<String>,
+    /// The logo image link.
+    #[schema(required = true)]
+    pub logo_url: Option<String>,
+    /// Anything else the owner added.
+    #[schema(required = true)]
+    pub additional: Option<String>,
+    /// The block at which the identity last changed.
+    #[schema(value_type = u32)]
+    pub updated_at_block: BlockNumber,
+}
+
+impl SubnetIdentityDto {
+    fn new(updated_at_block: BlockNumber, identity: &SubnetIdentity) -> SubnetIdentityDto {
+        let identity = identity.clone();
+
+        SubnetIdentityDto {
+            name: identity.name,
+            description: identity.description,
+            url: identity.url,
+            github_repo: identity.github_repo,
+            discord: identity.discord,
+            contact: identity.contact,
+            logo_url: identity.logo_url,
+            additional: identity.additional,
+            updated_at_block,
+        }
+    }
+}
+
+/// The body row of a subnet: `row.pool` is its row at the tip block, and `row.day_ago` its newest
+/// row 24 to 26 hours before the tip.
+fn subnet_dto(row: &SubnetRow) -> SubnetDto {
+    let (cur, day_ago): (&PoolRow, Option<&PoolRow>) = (&row.pool, row.day_ago.as_ref());
     let total_alpha = cur.alpha_reserve.strict_add(cur.alpha_out);
     let day_ago_volume = day_ago.map(|row| row.lifetime_volume);
     let volume = volume_1d(cur.lifetime_volume, day_ago_volume).unwrap_or_else(|went_down| {
@@ -56,7 +114,7 @@ fn pool_dto(cur: &PoolRow, day_ago: Option<&PoolRow>) -> PoolDto {
         None
     });
 
-    PoolDto {
+    SubnetDto {
         netuid: cur.netuid,
         total_tao: cur.tao_reserve.to_string(),
         total_alpha: total_alpha.to_string(),
@@ -65,17 +123,23 @@ fn pool_dto(cur: &PoolRow, day_ago: Option<&PoolRow>) -> PoolDto {
         market_cap: market_cap(cur.price, total_alpha),
         volume_1d_rao: volume.map(|rao| rao.to_string()),
         day_ago_block: day_ago.map(|row| row.block),
+        identity: row
+            .identity
+            .as_ref()
+            .map(|(updated, identity)| SubnetIdentityDto::new(*updated, identity)),
     }
 }
 
-/// Every subnet's pool at the newest block, with its change over the day before.
+/// Every subnet with a pool at the newest block, with its change over the day before and its
+/// identity.
 #[utoipa::path(
     get,
-    path = "/pools",
-    tag = "compat",
-    operation_id = "pools",
+    path = "/v1/subnets",
+    tag = "v1",
+    operation_id = "subnets",
     responses(
-        (status = 200, description = "One pool per subnet. Empty before the first block", body = Vec<PoolDto>,
+        (status = 200, description = "One row per subnet, by netuid. Empty before the first \
+            block", body = Vec<SubnetDto>,
             headers(
                 ("ETag" = String, description = "A weak validator of the answer. Send it back in \
                     `If-None-Match`"),
@@ -91,19 +155,16 @@ fn pool_dto(cur: &PoolRow, day_ago: Option<&PoolRow>) -> PoolDto {
     ),
 )]
 pub(super) async fn list(State(s): State<AppState>, asked: Asked) -> Result<Response, ApiError> {
-    answer(&s, Resource::Pools, &asked, |_| async {
-        let pools = s.db.pools_at_tip().await?;
+    answer(&s, Resource::Subnets, &asked, |_| async {
+        let subnets = s.db.subnets_at_tip().await?;
 
-        Ok(pools.map_or_else(Vec::new, |pools| pool_dtos(&pools.rows)))
+        Ok(subnets.map_or_else(Vec::new, |subnets| subnet_dtos(&subnets.rows)))
     })
     .await
 }
 
-/// The body of `GET /pools` for `rows`, each subnet's row at the tip block with its day-ago row.
-/// Public for the benchmark that times it.
+/// The body of `GET /v1/subnets` for `rows`. Public for the benchmark that times it.
 #[doc(hidden)]
-pub fn pool_dtos(rows: &[(PoolRow, Option<PoolRow>)]) -> Vec<PoolDto> {
-    rows.iter()
-        .map(|(cur, day_ago)| pool_dto(cur, day_ago.as_ref()))
-        .collect()
+pub fn subnet_dtos(rows: &[SubnetRow]) -> Vec<SubnetDto> {
+    rows.iter().map(subnet_dto).collect()
 }

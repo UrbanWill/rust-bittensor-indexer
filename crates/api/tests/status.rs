@@ -385,18 +385,18 @@ async fn readyz_does_not_count_a_job_that_is_turned_off() {
 }
 
 #[tokio::test]
-async fn readyz_and_status_answer_200_while_compat_requests_hold_every_compat_connection() {
+async fn readyz_and_status_answer_200_while_data_requests_hold_every_data_connection() {
     let (ops, url) = db::migrated().await;
     caught_up(&ops).await;
     let settings = PoolSettings {
         acquire_timeout: Duration::from_millis(200),
         ..PoolSettings::api(1)
     };
-    let compat = Store::connect(&url, settings).await.unwrap();
-    let _held = compat.begin().await.unwrap();
-    let app = router(AppState::new(compat, ops, ApiConfig::default()));
+    let data = Store::connect(&url, settings).await.unwrap();
+    let _held = data.begin().await.unwrap();
+    let app = router(AppState::new(data, ops, ApiConfig::default()));
 
-    let (pools, _) = get_from(app.clone(), "/pools").await;
+    let (pools, _) = get_from(app.clone(), "/v1/subnets").await;
     let (ready, body) = get_from(app.clone(), "/readyz").await;
     let (status, _) = get_from(app, "/status").await;
 

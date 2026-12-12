@@ -15,10 +15,10 @@ use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 use std::collections::BTreeSet;
 use std::io::Read;
 
-const SUBNET_7: &str = "/subnets/7/validators";
-const SUBNET_8: &str = "/subnets/8/validators";
-const HOTKEY_3: &str = "/validators/5C8etthaGJi5SkQeEDSaK32ABBjkhwDeK9ksQCTLEGM3EH14/subnets";
-const HOTKEY_2: &str = "/validators/5C7LYpP2ZH3tpKbvVvwiVe54AapxErdPBbvkYhe6y9ZBkqWt/subnets";
+const SUBNET_7: &str = "/v1/subnets/7/stakes";
+const SUBNET_8: &str = "/v1/subnets/8/stakes";
+const HOTKEY_3: &str = "/v1/validators/5C8etthaGJi5SkQeEDSaK32ABBjkhwDeK9ksQCTLEGM3EH14/stakes";
+const HOTKEY_2: &str = "/v1/validators/5C7LYpP2ZH3tpKbvVvwiVe54AapxErdPBbvkYhe6y9ZBkqWt/stakes";
 
 async fn serving(store: &Store) -> Router {
     router(support::state(store.clone(), ApiConfig::default()))
@@ -93,13 +93,7 @@ fn validator_stakes(answer: &Answer) -> Vec<String> {
 async fn a_success_carries_a_weak_tag_and_says_that_it_varies_by_encoding() {
     let app = serving(&seeded().await).await;
 
-    for path in [
-        "/pools",
-        "/validators",
-        SUBNET_7,
-        HOTKEY_2,
-        "/v1/subnet-identities",
-    ] {
+    for path in ["/v1/subnets", "/v1/validators", SUBNET_7, HOTKEY_2] {
         let answer = support::get(app.clone(), path).await;
 
         assert_eq!(answer.status, StatusCode::OK, "{path}");
@@ -123,7 +117,7 @@ async fn a_success_carries_a_weak_tag_and_says_that_it_varies_by_encoding() {
 #[tokio::test]
 async fn a_request_with_the_tag_of_the_newest_answer_gets_304_and_no_body() {
     let app = serving(&seeded().await).await;
-    let first = support::get(app.clone(), "/validators").await;
+    let first = support::get(app.clone(), "/v1/validators").await;
     let tag = tag(&first);
     let strong = tag.trim_start_matches("W/");
 
@@ -134,7 +128,7 @@ async fn a_request_with_the_tag_of_the_newest_answer_gets_304_and_no_body() {
         "*".to_owned(),
     ] {
         let again =
-            support::get_with(app.clone(), "/validators", &[("if-none-match", &held)]).await;
+            support::get_with(app.clone(), "/v1/validators", &[("if-none-match", &held)]).await;
 
         assert_eq!(again.status, StatusCode::NOT_MODIFIED, "{held}");
         assert_eq!(again.bytes, b"", "{held}");
@@ -152,10 +146,11 @@ async fn a_request_with_the_tag_of_the_newest_answer_gets_304_and_no_body() {
 #[tokio::test]
 async fn a_request_with_another_tag_gets_the_body() {
     let app = serving(&seeded().await).await;
-    let first = support::get(app.clone(), "/validators").await;
+    let first = support::get(app.clone(), "/v1/validators").await;
 
     for held in ["\"an-older-answer\"", "W/\"0000000000000000\"", ""] {
-        let again = support::get_with(app.clone(), "/validators", &[("if-none-match", held)]).await;
+        let again =
+            support::get_with(app.clone(), "/v1/validators", &[("if-none-match", held)]).await;
 
         assert_eq!(again.status, StatusCode::OK, "{held}");
         assert_eq!(again.body, first.body, "{held}");
@@ -167,19 +162,19 @@ async fn a_request_with_another_tag_gets_the_body() {
 async fn a_commit_of_the_feeding_job_gives_a_new_tag_and_the_new_body() {
     let store = seeded().await;
     let app = serving(&store).await;
-    let before = support::get(app.clone(), "/validators").await;
+    let before = support::get(app.clone(), "/v1/validators").await;
     assert_eq!(validator_stakes(&before), ["1000"]);
 
     validator(&store, 2, "2000").await;
     commit(&store, "validators", 100).await;
     let held = [("if-none-match", tag(&before))];
-    let after = support::get_with(app.clone(), "/validators", &held).await;
+    let after = support::get_with(app.clone(), "/v1/validators", &held).await;
 
     assert_eq!(after.status, StatusCode::OK);
     assert_eq!(validator_stakes(&after), ["2000"]);
     assert_ne!(tag(&after), tag(&before));
     let held = [("if-none-match", tag(&after))];
-    let again = support::get_with(app, "/validators", &held).await;
+    let again = support::get_with(app, "/v1/validators", &held).await;
     assert_eq!(again.status, StatusCode::NOT_MODIFIED);
 }
 
@@ -189,12 +184,12 @@ async fn a_commit_of_the_feeding_job_gives_a_new_tag_and_the_new_body() {
 async fn a_job_that_comes_back_to_a_block_gives_a_tag_it_has_not_given_before() {
     let store = seeded().await;
     let app = serving(&store).await;
-    let first = support::get(app.clone(), "/validators").await;
+    let first = support::get(app.clone(), "/v1/validators").await;
 
     commit(&store, "validators", 100).await;
     commit(&store, "validators", -100).await;
     let held = [("if-none-match", tag(&first))];
-    let back = support::get_with(app, "/validators", &held).await;
+    let back = support::get_with(app, "/v1/validators", &held).await;
 
     assert_eq!(back.status, StatusCode::OK);
     assert_ne!(tag(&back), tag(&first));
@@ -206,13 +201,12 @@ async fn the_tag_changes_with_each_job_the_route_reads_and_with_no_other() {
     let app = serving(&store).await;
     let all = ["prices", "validators", "epochs", "baskets", "identities"];
     let stakes = ["validators", "epochs", "baskets"];
-    let routes: [(&str, &[&str]); 6] = [
-        ("/pools", &["prices", "epochs"]),
-        ("/validators", &["validators"]),
+    let routes: [(&str, &[&str]); 5] = [
+        ("/v1/subnets", &["prices", "epochs", "identities"]),
+        ("/v1/validators", &["validators"]),
         (SUBNET_7, &stakes),
-        ("/subnets/0/validators", &stakes),
+        ("/v1/subnets/0/stakes", &stakes),
         (HOTKEY_2, &stakes),
-        ("/v1/subnet-identities", &["identities"]),
     ];
 
     for (path, feeds) in routes {
@@ -239,13 +233,12 @@ async fn the_tag_changes_with_each_job_the_route_reads_and_with_no_other() {
 async fn each_answer_has_a_tag_of_its_own() {
     let app = serving(&seeded().await).await;
     let paths = [
-        "/pools",
-        "/validators",
+        "/v1/subnets",
+        "/v1/validators",
         SUBNET_7,
         SUBNET_8,
         HOTKEY_3,
         HOTKEY_2,
-        "/v1/subnet-identities",
     ];
 
     let mut tags = BTreeSet::new();
@@ -267,9 +260,9 @@ async fn a_query_string_that_selects_nothing_gives_the_same_answer_and_tag() {
     let app = serving(&seeded().await).await;
     let plain = support::get(app.clone(), SUBNET_7).await;
 
-    let with_a_query = support::get(app.clone(), "/subnets/7/validators?page=2").await;
+    let with_a_query = support::get(app.clone(), "/v1/subnets/7/stakes?page=2").await;
     let held = [("if-none-match", tag(&plain))];
-    let conditional = support::get_with(app, "/subnets/7/validators?page=3", &held).await;
+    let conditional = support::get_with(app, "/v1/subnets/7/stakes?page=3", &held).await;
 
     assert_eq!(with_a_query.body, plain.body);
     assert_eq!(tag(&with_a_query), tag(&plain));
@@ -279,10 +272,10 @@ async fn a_query_string_that_selects_nothing_gives_the_same_answer_and_tag() {
 #[tokio::test]
 async fn a_tag_of_another_server_process_of_the_same_release_matches() {
     let store = seeded().await;
-    let one_replica = support::get(serving(&store).await, "/validators").await;
+    let one_replica = support::get(serving(&store).await, "/v1/validators").await;
 
     let held = [("if-none-match", tag(&one_replica))];
-    let another = support::get_with(serving(&store).await, "/validators", &held).await;
+    let another = support::get_with(serving(&store).await, "/v1/validators", &held).await;
 
     assert_eq!(another.status, StatusCode::NOT_MODIFIED);
     assert_eq!(tag(&another), tag(&one_replica));
@@ -298,7 +291,7 @@ async fn an_error_carries_no_tag_and_no_cache_control() {
     let failures = [
         (
             app.clone(),
-            "/subnets/70000/validators",
+            "/v1/subnets/70000/stakes",
             StatusCode::BAD_REQUEST,
         ),
         (app.clone(), "/nope", StatusCode::NOT_FOUND),
@@ -323,9 +316,9 @@ async fn a_read_that_fails_is_not_kept_and_the_next_request_reads_again() {
     let app = serving(&store).await;
 
     execute(&store, "ALTER TABLE validator RENAME TO validator_away").await;
-    let failed = support::get(app.clone(), "/validators").await;
+    let failed = support::get(app.clone(), "/v1/validators").await;
     execute(&store, "ALTER TABLE validator_away RENAME TO validator").await;
-    let answered = support::get(app, "/validators").await;
+    let answered = support::get(app, "/v1/validators").await;
 
     assert_eq!(failed.status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(failed.header("etag"), None);
@@ -340,12 +333,12 @@ async fn a_read_that_fails_is_not_kept_and_the_next_request_reads_again() {
 async fn a_second_request_at_the_same_version_gets_the_kept_body_until_the_next_commit() {
     let store = seeded().await;
     let app = serving(&store).await;
-    let first = support::get(app.clone(), "/validators").await;
+    let first = support::get(app.clone(), "/v1/validators").await;
 
     validator(&store, 2, "2000").await;
-    let kept = support::get(app.clone(), "/validators").await;
+    let kept = support::get(app.clone(), "/v1/validators").await;
     commit(&store, "validators", 100).await;
-    let read_again = support::get(app, "/validators").await;
+    let read_again = support::get(app, "/v1/validators").await;
 
     assert_eq!(validator_stakes(&first), ["1000"]);
     assert_eq!(kept.body, first.body);
@@ -378,11 +371,11 @@ async fn the_cache_counts_each_answer_it_encoded_and_each_it_kept() {
     let recorder = DebuggingRecorder::new();
     let _local = metrics::set_default_local_recorder(&recorder);
 
-    let first = support::get(app.clone(), "/validators").await;
-    support::get(app.clone(), "/validators").await;
-    support::get(app.clone(), "/validators").await;
+    let first = support::get(app.clone(), "/v1/validators").await;
+    support::get(app.clone(), "/v1/validators").await;
+    support::get(app.clone(), "/v1/validators").await;
     let held = [("if-none-match", tag(&first))];
-    let not_modified = support::get_with(app.clone(), "/validators", &held).await;
+    let not_modified = support::get_with(app.clone(), "/v1/validators", &held).await;
     let empty = support::get(app, SUBNET_8).await;
 
     assert_eq!(not_modified.status, StatusCode::NOT_MODIFIED);
@@ -429,13 +422,13 @@ async fn a_request_that_asks_while_another_reads_the_same_answer_waits_for_that_
         .await
         .unwrap();
 
-    let reading = tokio::spawn(support::get(app.clone(), "/validators"));
+    let reading = tokio::spawn(support::get(app.clone(), "/v1/validators"));
     until(
         "the first request's statement waits for the lock",
         async || waiting_for_a_lock(&admin).await == 1,
     )
     .await;
-    let asking = tokio::spawn(support::get(app.clone(), "/validators"));
+    let asking = tokio::spawn(support::get(app.clone(), "/v1/validators"));
     until("the second request has read its version", async || {
         read_the_version_after_the_waiting_statement(&admin).await == 1
             || waiting_for_a_lock(&admin).await == 2
@@ -459,12 +452,16 @@ async fn a_client_that_reads_gzip_gets_the_same_body_and_tag_compressed() {
         validator(&store, byte, "7").await;
     }
     let app = serving(&store).await;
-    let plain = support::get(app.clone(), "/validators").await;
+    let plain = support::get(app.clone(), "/v1/validators").await;
     assert_eq!(plain.header("content-encoding"), None);
 
     for accepted in ["gzip", "br, gzip", "gzip;q=0.5, deflate", "x-gzip", "GZIP"] {
-        let zipped =
-            support::get_with(app.clone(), "/validators", &[("accept-encoding", accepted)]).await;
+        let zipped = support::get_with(
+            app.clone(),
+            "/v1/validators",
+            &[("accept-encoding", accepted)],
+        )
+        .await;
 
         assert_eq!(zipped.status, StatusCode::OK, "{accepted}");
         assert_eq!(
@@ -486,11 +483,15 @@ async fn a_client_that_reads_gzip_gets_the_same_body_and_tag_compressed() {
 #[tokio::test]
 async fn a_client_that_does_not_read_gzip_and_a_small_body_get_no_encoding() {
     let app = serving(&seeded().await).await;
-    let plain = support::get(app.clone(), "/validators").await;
+    let plain = support::get(app.clone(), "/v1/validators").await;
 
     for refused in ["gzip;q=0", "br", "identity, gzip;q=0.5", "gzip;q=2", ""] {
-        let answer =
-            support::get_with(app.clone(), "/validators", &[("accept-encoding", refused)]).await;
+        let answer = support::get_with(
+            app.clone(),
+            "/v1/validators",
+            &[("accept-encoding", refused)],
+        )
+        .await;
 
         assert_eq!(answer.header("content-encoding"), None, "{refused}");
         assert_eq!(answer.body, plain.body, "{refused}");
@@ -518,24 +519,20 @@ async fn max_age_runs_until_the_next_block_the_feeding_job_reads_is_due() {
     let store = seeded().await;
     let committed_200_s_ago = Utc::now() - TimeDelta::seconds(200);
     let mut tx = store.begin().await.unwrap();
-    sqlx::query(
-        "UPDATE checkpoint SET last_block_ts = $1 WHERE worker IN ('validators', 'identities')",
-    )
-    .bind(committed_200_s_ago)
-    .execute(&mut *tx)
-    .await
-    .unwrap();
+    sqlx::query("UPDATE checkpoint SET last_block_ts = $1 WHERE worker = 'validators'")
+        .bind(committed_200_s_ago)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     let app = serving(&store).await;
 
-    for path in ["/validators", "/v1/subnet-identities"] {
-        let answer = support::get(app.clone(), path).await;
-        let held = [("if-none-match", tag(&answer))];
-        let not_modified = support::get_with(app.clone(), path, &held).await;
+    let answer = support::get(app.clone(), "/v1/validators").await;
+    let held = [("if-none-match", tag(&answer))];
+    let not_modified = support::get_with(app.clone(), "/v1/validators", &held).await;
 
-        for max_age in [max_age(&answer), max_age(&not_modified)] {
-            assert!((970..=1_000).contains(&max_age), "{path}: {max_age}");
-        }
+    for max_age in [max_age(&answer), max_age(&not_modified)] {
+        assert!((970..=1_000).contains(&max_age), "{max_age}");
     }
 }
 
@@ -551,7 +548,7 @@ async fn max_age_is_one_block_time_for_a_route_that_an_every_block_job_feeds() {
     tx.commit().await.unwrap();
     let app = serving(&store).await;
 
-    for path in ["/pools", SUBNET_7, HOTKEY_2] {
+    for path in ["/v1/subnets", SUBNET_7, HOTKEY_2] {
         assert_eq!(
             max_age(&support::get(app.clone(), path).await),
             12,
@@ -566,7 +563,7 @@ async fn max_age_is_one_block_time_while_the_next_block_is_overdue_or_no_job_has
     let (empty, _) = db::migrated().await;
 
     for store in [lagging, empty] {
-        let answer = support::get(serving(&store).await, "/validators").await;
+        let answer = support::get(serving(&store).await, "/v1/validators").await;
 
         assert_eq!(answer.status, StatusCode::OK);
         assert_eq!(max_age(&answer), 12);
@@ -582,10 +579,10 @@ async fn a_server_that_keeps_no_bodies_answers_the_same() {
     };
     let app = router(support::state(store, config));
 
-    let first = support::get(app.clone(), "/validators").await;
-    let second = support::get(app.clone(), "/validators").await;
+    let first = support::get(app.clone(), "/v1/validators").await;
+    let second = support::get(app.clone(), "/v1/validators").await;
     let held = [("if-none-match", tag(&first))];
-    let third = support::get_with(app, "/validators", &held).await;
+    let third = support::get_with(app, "/v1/validators", &held).await;
 
     assert_eq!(validator_stakes(&first), ["1000"]);
     assert_eq!(second.body, first.body);

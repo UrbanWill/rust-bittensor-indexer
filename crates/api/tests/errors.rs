@@ -18,7 +18,7 @@ use tower::ServiceExt;
 
 const HOUR: Duration = Duration::from_secs(3600);
 
-/// The product router, with routes that fail on purpose in the place of the compat routes.
+/// The product router, with routes that fail on purpose in the place of the data routes.
 struct Failing {
     router: Router,
     /// The `/test/slow` requests that reached the handler, each of which holds a slot.
@@ -30,7 +30,7 @@ impl Failing {
         let slow = Arc::new(AtomicUsize::new(0));
         let entered = Arc::clone(&slow);
         let db = store.clone();
-        let compat = Router::new()
+        let data = Router::new()
             .route(
                 "/test/slow",
                 get(move || async move {
@@ -46,7 +46,7 @@ impl Failing {
         };
 
         Failing {
-            router: router_with(compat, support::state(store, config)),
+            router: router_with(data, support::state(store, config)),
             slow,
         }
     }
@@ -121,6 +121,30 @@ async fn an_unknown_path_answers_404() {
     );
 }
 
+/// The first design served these five paths. None has an alias or a redirect.
+#[tokio::test]
+async fn the_paths_of_the_first_design_answer_404() {
+    let app = router(support::state(no_database(), ApiConfig::default()));
+
+    for path in [
+        "/pools",
+        "/validators",
+        "/subnets/1/validators",
+        "/validators/5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY/subnets",
+        "/v1/subnet-identities",
+    ] {
+        let answer = support::get(app.clone(), path).await;
+
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(
+            answer.body,
+            r#"{"detail":"route not found","status":404,"title":"Not Found","type":"about:blank"}"#,
+            "{path}"
+        );
+        assert_eq!(answer.header("location"), None, "{path}");
+    }
+}
+
 #[tokio::test]
 async fn a_netuid_that_is_not_a_u16_answers_400_before_any_query() {
     let app = router(support::state(no_database(), ApiConfig::default()));
@@ -132,7 +156,7 @@ async fn a_netuid_that_is_not_a_u16_answers_400_before_any_query() {
         ("1.5", "Invalid URL: Cannot parse `1.5` to a `u16`"),
         ("root", "Invalid URL: Cannot parse `root` to a `u16`"),
     ] {
-        let request = Request::get(format!("/subnets/{netuid}/validators"))
+        let request = Request::get(format!("/v1/subnets/{netuid}/stakes"))
             .header("x-request-id", "from-the-client")
             .body(Body::empty())
             .unwrap();
@@ -188,7 +212,7 @@ async fn a_panic_answers_500_frees_its_slot_and_only_the_log_holds_its_message()
 }
 
 #[tokio::test]
-async fn a_request_over_the_limit_answers_503_on_every_compat_route() {
+async fn a_request_over_the_limit_answers_503_on_every_data_route() {
     let app = Failing::new(no_database(), 2);
     app.hold(2).await;
 

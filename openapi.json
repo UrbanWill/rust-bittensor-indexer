@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "bt-indexer",
-    "description": "The compat routes that tao-data-api calls, and the operational routes.",
+    "description": "The data routes under `/v1`, and the operational routes.",
     "version": "0.1.0"
   },
   "servers": [
@@ -22,67 +22,6 @@
         "responses": {
           "200": {
             "description": "The process answers"
-          }
-        }
-      }
-    },
-    "/pools": {
-      "get": {
-        "tags": [
-          "compat"
-        ],
-        "summary": "Every subnet's pool at the newest block, with its change over the day before.",
-        "operationId": "pools",
-        "responses": {
-          "200": {
-            "description": "One pool per subnet. Empty before the first block",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "`public, max-age=N`. N is the seconds until the rows are due to change, and at least 12"
-              },
-              "ETag": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "A weak validator of the answer. Send it back in `If-None-Match`"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/PoolDto"
-                  }
-                }
-              }
-            }
-          },
-          "304": {
-            "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
-          },
-          "503": {
-            "description": "The database is unavailable, or the server is overloaded. Carries `Retry-After: 1`",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "504": {
-            "description": "The request ran past 10 seconds",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
           }
         }
       }
@@ -143,13 +82,74 @@
         }
       }
     },
-    "/subnets/{netuid}/validators": {
+    "/v1/subnets": {
       "get": {
         "tags": [
-          "compat"
+          "v1"
+        ],
+        "summary": "Every subnet with a pool at the newest block, with its change over the day before and its\nidentity.",
+        "operationId": "subnets",
+        "responses": {
+          "200": {
+            "description": "One row per subnet, by netuid. Empty before the first block",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=N`. N is the seconds until the rows are due to change, and at least 12"
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "A weak validator of the answer. Send it back in `If-None-Match`"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SubnetDto"
+                  }
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
+          },
+          "503": {
+            "description": "The database is unavailable, or the server is overloaded. Carries `Retry-After: 1`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The request ran past 10 seconds",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/subnets/{netuid}/stakes": {
+      "get": {
+        "tags": [
+          "v1"
         ],
         "summary": "Every hotkey with stake on one subnet, with its yield.",
-        "operationId": "subnet_validators",
+        "operationId": "subnet_stakes",
         "parameters": [
           {
             "name": "netuid",
@@ -185,7 +185,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/SubnetValidatorDto"
+                    "$ref": "#/components/schemas/SubnetStakeDto"
                   }
                 }
               }
@@ -227,68 +227,10 @@
         }
       }
     },
-    "/v1/subnet-identities": {
+    "/v1/validators": {
       "get": {
         "tags": [
-          "compat"
-        ],
-        "summary": "The owner-set identity of every subnet that has one.",
-        "operationId": "subnet_identities",
-        "responses": {
-          "200": {
-            "description": "One identity per subnet that has one",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "`public, max-age=N`. N is the seconds until the rows are due to change, and at least 12"
-              },
-              "ETag": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "A weak validator of the answer. Send it back in `If-None-Match`"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SubnetIdentitiesBody"
-                }
-              }
-            }
-          },
-          "304": {
-            "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
-          },
-          "503": {
-            "description": "The database is unavailable, or the server is overloaded. Carries `Retry-After: 1`",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "504": {
-            "description": "The request ran past 10 seconds",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/validators": {
-      "get": {
-        "tags": [
-          "compat"
+          "v1"
         ],
         "summary": "Every validator with stake, ranked by its `global_weighted_stake`.",
         "operationId": "validators",
@@ -346,13 +288,13 @@
         }
       }
     },
-    "/validators/{hotkey}/subnets": {
+    "/v1/validators/{hotkey}/stakes": {
       "get": {
         "tags": [
-          "compat"
+          "v1"
         ],
         "summary": "Every subnet one hotkey has stake on, with its yield.",
-        "operationId": "validator_subnets",
+        "operationId": "validator_stakes",
         "parameters": [
           {
             "name": "hotkey",
@@ -366,7 +308,7 @@
         ],
         "responses": {
           "200": {
-            "description": "One row per subnet the hotkey has stake on. Empty for a hotkey that is not an SS58 address with prefix 42, as the squid answers, and then with neither header",
+            "description": "One row per subnet the hotkey has stake on. Empty for a hotkey with none",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -386,7 +328,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/ValidatorSubnetDto"
+                    "$ref": "#/components/schemas/ValidatorStakeDto"
                   }
                 }
               }
@@ -394,6 +336,16 @@
           },
           "304": {
             "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
+          },
+          "400": {
+            "description": "The hotkey is not an SS58 address with prefix 42",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "503": {
             "description": "The database is unavailable, or the server is overloaded. Carries `Retry-After: 1`",
@@ -444,68 +396,6 @@
             "type": "string",
             "format": "date-time",
             "description": "Its chain time, such as `\"2026-11-12T16:10:12Z\"`."
-          }
-        }
-      },
-      "PoolDto": {
-        "type": "object",
-        "description": "One subnet's pool. Every amount is a string. Every key is always present.",
-        "required": [
-          "netuid",
-          "total_tao",
-          "total_alpha",
-          "price",
-          "price_change_1d",
-          "market_cap",
-          "volume_1d_rao",
-          "day_ago_block"
-        ],
-        "properties": {
-          "day_ago_block": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "The block of the day-ago row, which is the subnet's newest row from 26 to 24 hours before\nthe newest block. `null` when the subnet has no row there.",
-            "minimum": 0
-          },
-          "market_cap": {
-            "type": "string",
-            "description": "`price × total_alpha`, in rao, with at most 9 fraction digits."
-          },
-          "netuid": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The subnet.",
-            "minimum": 0
-          },
-          "price": {
-            "type": "string",
-            "description": "TAO per alpha, with at most 9 fraction digits."
-          },
-          "price_change_1d": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "double",
-            "description": "The change of the price since the day-ago row, as the ratio `(price − old) / old`, so a\nrise of 5% is 0.05. `null` with no day-ago row, and when the day-ago price is 0. 0 means\nthe price is the same."
-          },
-          "total_alpha": {
-            "type": "string",
-            "description": "The alpha reserve plus the alpha outside the pool, in the smallest alpha unit."
-          },
-          "total_tao": {
-            "type": "string",
-            "description": "The TAO reserve, in rao."
-          },
-          "volume_1d_rao": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The rao traded since the day-ago row. `null` with no day-ago row, and when the chain's\nlifetime counter went down. `\"0\"` means nothing traded."
           }
         }
       },
@@ -588,36 +478,93 @@
           }
         }
       },
-      "SubnetIdentitiesBody": {
+      "SubnetDto": {
         "type": "object",
-        "description": "The body of `GET /v1/subnet-identities`, an object and not a bare array.",
+        "description": "One subnet: its pool, and its identity. Every amount is a string. Every key is always\npresent.",
         "required": [
-          "subnets"
+          "netuid",
+          "total_tao",
+          "total_alpha",
+          "price",
+          "price_change_1d",
+          "market_cap",
+          "volume_1d_rao",
+          "day_ago_block",
+          "identity"
         ],
         "properties": {
-          "subnets": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SubnetIdentityDto"
-            },
-            "description": "One entry per subnet with an identity, ordered by netuid."
+          "day_ago_block": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The block of the day-ago row, which is the subnet's newest row from 26 to 24 hours before\nthe newest block. `null` when the subnet has no row there.",
+            "minimum": 0
+          },
+          "identity": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SubnetIdentityDto",
+                "description": "The identity the subnet's owner set. `null` when the owner set none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "market_cap": {
+            "type": "string",
+            "description": "`price × total_alpha`, in rao, with at most 9 fraction digits."
+          },
+          "netuid": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The subnet.",
+            "minimum": 0
+          },
+          "price": {
+            "type": "string",
+            "description": "TAO per alpha, with at most 9 fraction digits."
+          },
+          "price_change_1d": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The change of the price since the day-ago row, as the ratio `(price − old) / old`, so a\nrise of 5% is 0.05. `null` with no day-ago row, and when the day-ago price is 0. 0 means\nthe price is the same."
+          },
+          "total_alpha": {
+            "type": "string",
+            "description": "The alpha reserve plus the alpha outside the pool, in the smallest alpha unit."
+          },
+          "total_tao": {
+            "type": "string",
+            "description": "The TAO reserve, in rao."
+          },
+          "volume_1d_rao": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The rao traded since the day-ago row. `null` with no day-ago row, and when the chain's\nlifetime counter went down. `\"0\"` means nothing traded."
           }
         }
       },
       "SubnetIdentityDto": {
         "type": "object",
-        "description": "One subnet's identity. Every key is always present, because tao-data-api's schema fails on a\nmissing key. A field the owner left empty is `null`.",
+        "description": "The identity a subnet's owner set. Every key is always present. A field the owner left empty\nis `null`.",
         "required": [
-          "netuid",
           "name",
           "description",
           "url",
-          "githubRepo",
+          "github_repo",
           "discord",
           "contact",
-          "logoUrl",
+          "logo_url",
           "additional",
-          "updatedAtBlock"
+          "updated_at_block"
         ],
         "properties": {
           "additional": {
@@ -648,14 +595,14 @@
             ],
             "description": "The Discord link."
           },
-          "githubRepo": {
+          "github_repo": {
             "type": [
               "string",
               "null"
             ],
             "description": "The repository link."
           },
-          "logoUrl": {
+          "logo_url": {
             "type": [
               "string",
               "null"
@@ -669,16 +616,10 @@
             ],
             "description": "The subnet's name."
           },
-          "netuid": {
+          "updated_at_block": {
             "type": "integer",
             "format": "int32",
-            "description": "The subnet.",
-            "minimum": 0
-          },
-          "updatedAtBlock": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The block at which the identity last changed. tao-data-api drops it.",
+            "description": "The block at which the identity last changed.",
             "minimum": 0
           },
           "url": {
@@ -690,7 +631,7 @@
           }
         }
       },
-      "SubnetValidatorDto": {
+      "SubnetStakeDto": {
         "type": "object",
         "description": "One hotkey's stake on the subnet. Every key is always present.",
         "required": [
@@ -760,7 +701,7 @@
           }
         }
       },
-      "ValidatorSubnetDto": {
+      "ValidatorStakeDto": {
         "type": "object",
         "description": "The hotkey's stake on one subnet. Every key is always present.",
         "required": [
@@ -964,8 +905,8 @@
   ],
   "tags": [
     {
-      "name": "compat",
-      "description": "A contract with tao-data-api. A change needs a matching change there first"
+      "name": "v1",
+      "description": "The data routes. A field or a route can be added. A removal, a rename, or a change of unit needs `/v2`"
     },
     {
       "name": "ops",

@@ -1,5 +1,5 @@
 ---
-source: crates/api/tests/compat/stake.rs
+source: crates/api/tests/v1/stake.rs
 expression: to_eight_digits(&answer.body)
 ---
 [{"hotkey":"5C62Ck4UrFPiBtoCmeSrgF7x9yv9mn38446dhCpsi2mLHiFT","stake":"1000","yield":{"gross":0.15722743,"kind":"apy","net":0.15722743,"points":12,"window_seconds":2592000}},{"hotkey":"5C7LYpP2ZH3tpKbvVvwiVe54AapxErdPBbvkYhe6y9ZBkqWt","stake":"1000","yield":{"gross":0.0,"kind":"apy","net":0.0,"points":0,"window_seconds":2592000}},{"hotkey":"5C8etthaGJi5SkQeEDSaK32ABBjkhwDeK9ksQCTLEGM3EH14","stake":"1000","yield":{"gross":null,"kind":"apy","net":0.0,"points":0,"window_seconds":2592000}},{"hotkey":"5C9yEy27yLNG5BDMxVwS8RyGBneZB1ouShazFhGZVP8thK5z","stake":"1000","yield":{"gross":null,"kind":"apy","net":null,"points":3,"window_seconds":2592000}}]

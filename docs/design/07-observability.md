@@ -155,7 +155,7 @@ The starvation test in [quality](09-quality.md#prove-that-a-stalled-writer-does-
 | `bt_api_ready` | gauge | 1 when `/readyz` would answer 200, 0 otherwise. The API recomputes it every 10 s |
 | `bt_history_seconds` | gauge | `worker`. The chain time from the first block the job committed to its last, the `history_seconds` of `GET /status`. The API sets it every 10 s from the `checkpoint` table. A job that has committed nothing has no series |
 
-`route` is the matched route template, such as `/subnets/{netuid}/validators`, or `unmatched` when no route matched. Shed requests count as `status="503"` on their route. The exporter renders these names and labels as listed (`spikes/crates/api`, `metrics-names`).
+`route` is the matched route template, such as `/v1/subnets/{netuid}/stakes`, or `unmatched` when no route matched. Shed requests count as `status="503"` on their route. The exporter renders these names and labels as listed (`spikes/crates/api`, `metrics-names`).
 
 The exporter sets explicit buckets for every histogram whose name ends in `_seconds`, and for `bt_batch_rows`. Without set buckets, `metrics-exporter-prometheus` 0.18.3 renders a histogram as a Prometheus summary, with quantile series only (`spikes/crates/api`, `metrics-buckets`). A summary's quantiles cannot be summed across labels or instances, and `ApiLatency` reads the `_bucket` series of `bt_http_request_seconds`.
 

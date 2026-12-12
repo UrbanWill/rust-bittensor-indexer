@@ -32,7 +32,7 @@ testcontainers-modules.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [[bench]]
-name = "pools"
+name = "subnets"
 harness = false
 
 [lints]

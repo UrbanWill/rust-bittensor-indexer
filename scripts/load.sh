@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Load-tests the compat routes of a release build, then checks that overload is shed.
+# Load-tests the data routes of a release build, then checks that overload is shed.
 #
 #   scripts/load.sh seed   Create the database bt_load on the compose server, migrate it, and
 #                          fill it from scripts/load-seed.sql.
@@ -12,9 +12,9 @@
 #   LOAD_DB                The database to read, default bt_load. `LOAD_DB=bt` reads the
 #                          indexed one. `seed` and `drop` take only bt_load, or a name
 #                          that adds a-z, 0-9, or _ to it.
-#   LOAD_NETUID            The subnet of /subnets/{netuid}/validators. Default: the subnet with
+#   LOAD_NETUID            The subnet of /v1/subnets/{netuid}/stakes. Default: the subnet with
 #                          the most epoch_dividend rows.
-#   LOAD_HOTKEY            The hotkey of /validators/{hotkey}/subnets. Default: the validator
+#   LOAD_HOTKEY            The hotkey of /v1/validators/{hotkey}/stakes. Default: the validator
 #                          of rank 1.
 #   LOAD_RATE              Requests a second on each route, default 200.
 #   LOAD_SECONDS           Seconds on each route, default 60.
@@ -157,7 +157,7 @@ report() {
 
 # The items a JSON body holds, to tell a real answer from `[]`.
 items() {
-    jq -r 'if type == "array" then length else .subnets | length end' "$1"
+    jq -r 'length' "$1"
 }
 
 # Prints a FAIL line for each check that route `$1` does not pass, from its oha report `$2` and
@@ -189,14 +189,13 @@ run() {
     start_server "$bin"
     netuid=${LOAD_NETUID:-$(psql -d "$db" -Atc \
         "SELECT netuid FROM epoch_dividend GROUP BY netuid ORDER BY count(*) DESC, netuid LIMIT 1")}
-    hotkey=${LOAD_HOTKEY:-$(curl -fsS "$api/validators" | jq -r '.[0].hotkey')}
+    hotkey=${LOAD_HOTKEY:-$(curl -fsS "$api/v1/validators" | jq -r '.[0].hotkey')}
     local routes=(
-        "/pools"
-        "/validators"
-        "/subnets/$netuid/validators"
-        "/subnets/0/validators"
-        "/validators/$hotkey/subnets"
-        "/v1/subnet-identities"
+        "/v1/subnets"
+        "/v1/validators"
+        "/v1/subnets/$netuid/stakes"
+        "/v1/subnets/0/stakes"
+        "/v1/validators/$hotkey/stakes"
     )
 
     echo "database $db, commit $(git describe --always --dirty), $(oha --version), $(date -u +%FT%TZ)"
@@ -225,7 +224,7 @@ run() {
 
     stop_server
     start_server "$bin" "$overload_limit"
-    route=/subnets/$netuid/validators
+    route=/v1/subnets/$netuid/stakes
     out=$tmp/overload.json
     (while sleep 0.05; do curl -s -o /dev/null -w '%{http_code}\n' "$api/healthz"; done) \
         >"$tmp/healthz" &

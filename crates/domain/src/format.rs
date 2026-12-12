@@ -1,4 +1,4 @@
-//! The numbers of `GET /pools`: the amount strings, and a pool's change over a day.
+//! The numbers of a pool in `GET /v1/subnets`: the amount strings, and a pool's change over a day.
 
 use std::num::NonZeroU128;
 

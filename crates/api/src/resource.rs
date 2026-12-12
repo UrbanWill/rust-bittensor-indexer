@@ -9,31 +9,29 @@ use bt_domain::{
 /// key of the answer in the cache, and it does not hold the route's path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Resource {
-    /// Every subnet's pool.
-    Pools,
+    /// Every subnet with a pool, with its identity.
+    Subnets,
     /// Every validator with stake.
     Validators,
     /// The stakes on one subnet.
     SubnetStakes(NetUid),
     /// The stakes of one hotkey.
     HotkeyStakes(Hotkey),
-    /// Every subnet's identity.
-    SubnetIdentities,
 }
 
 impl Resource {
     /// The jobs whose rows the answer reads, each with its schedule. A commit of any of them can
     /// change the answer, and nothing else does.
     ///
-    /// - The pools join `subnet`, which `epochs` writes, for each registration.
+    /// - A subnet row holds the pool from `prices` and the identity from `identities`. Its
+    ///   day-ago row is bound by the registration in `subnet`, which `epochs` writes.
     /// - A stake row holds the stake and the take from `validators`, the epoch sums from
     ///   `epochs`, and at netuid 0 the snapshots from `baskets`.
     pub(crate) fn feeds(self) -> &'static [(&'static str, Schedule)] {
         match self {
-            Self::Pools => &[PRICES, EPOCHS],
+            Self::Subnets => &[PRICES, EPOCHS, IDENTITIES],
             Self::Validators => &[VALIDATORS],
             Self::SubnetStakes(_) | Self::HotkeyStakes(_) => &[VALIDATORS, EPOCHS, BASKETS],
-            Self::SubnetIdentities => &[IDENTITIES],
         }
     }
 

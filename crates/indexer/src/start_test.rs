@@ -327,7 +327,7 @@ async fn a_short_run_exports_every_documented_metric_and_no_other() {
     let state = AppState::new(store.clone(), store.clone(), Default::default());
     tokio::spawn(bt_api::refresh_gauges(state.clone(), token.clone()));
     // A data route sets the metrics of the response cache.
-    for path in ["/healthz", "/pools"] {
+    for path in ["/healthz", "/v1/subnets"] {
         let request = axum::http::Request::get(path)
             .body(axum::body::Body::empty())
             .unwrap();

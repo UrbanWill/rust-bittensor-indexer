@@ -118,7 +118,7 @@ pub async fn get_with(app: Router, path: &str, headers: &[(&str, &str)]) -> Answ
     Answer::of(app.oneshot(request).await.unwrap()).await
 }
 
-/// The state of a server whose compat routes and ops routes read through the one pool of
+/// The state of a server whose data routes and ops routes read through the one pool of
 /// `store`.
 pub fn state(store: Store, config: ApiConfig) -> AppState {
     AppState::new(store.clone(), store, config)

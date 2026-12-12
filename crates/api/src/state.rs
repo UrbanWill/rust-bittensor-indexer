@@ -20,9 +20,9 @@ pub const CONNECTIONS_PER_REQUEST: u32 = 1;
 pub struct ApiConfig {
     /// Where `serve` binds, `api.listen_addr`.
     pub listen_addr: SocketAddr,
-    /// Connections in the pool of the compat routes, `api.db_max_connections`.
+    /// Connections in the pool of the data routes, `api.db_max_connections`.
     pub db_max_connections: u32,
-    /// Compat requests running at once before the next one is shed, `api.max_concurrent_requests`.
+    /// Data requests running at once before the next one is shed, `api.max_concurrent_requests`.
     /// `validate` holds it to what the pool can serve.
     pub max_concurrent_requests: usize,
     /// Lag in blocks, against the schedule, above which a job counts as behind,
@@ -76,8 +76,8 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// The state over the pool of the compat routes, the pool of the ops routes, and the `api.*`
-    /// settings. The ops routes read through `ops_db` alone, so compat requests that hold every
+    /// The state over the pool of the data routes, the pool of the ops routes, and the `api.*`
+    /// settings. The ops routes read through `ops_db` alone, so data requests that hold every
     /// connection of `db` cannot fail `/readyz`.
     pub fn new(db: Store, ops_db: Store, config: ApiConfig) -> AppState {
         AppState {

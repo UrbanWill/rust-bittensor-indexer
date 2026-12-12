@@ -1,4 +1,4 @@
-//! `GET /validators`: every validator with stake, ranked by its `global_weighted_stake`.
+//! `GET /v1/validators`: every validator with stake, ranked by its `global_weighted_stake`.
 
 use crate::amount::AmountString;
 use crate::error::Problem;
@@ -54,8 +54,8 @@ fn rank(mut rows: Vec<ValidatorRow>) -> Vec<ValidatorDto> {
 /// Every validator with stake, ranked by its `global_weighted_stake`.
 #[utoipa::path(
     get,
-    path = "/validators",
-    tag = "compat",
+    path = "/v1/validators",
+    tag = "v1",
     operation_id = "validators",
     responses(
         (status = 200, description = "One row per validator with stake, by rank", body = Vec<ValidatorDto>,

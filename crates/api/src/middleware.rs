@@ -1,5 +1,5 @@
 //! The layers around the routes: one stack for every route, and one that sheds load for the
-//! compat routes only.
+//! data routes only.
 
 use crate::{ApiConfig, ApiError};
 use axum::BoxError;
@@ -21,10 +21,10 @@ use tower_http::cors::CorsLayer;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::trace::TraceLayer;
 
-/// How long a compat request may run before it answers 504.
+/// How long a data request may run before it answers 504.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The layers of the compat routes. At most `cfg.max_concurrent_requests` requests run at once
+/// The layers of the data routes. At most `cfg.max_concurrent_requests` requests run at once
 /// across every route under it, the next one answers 503 at once, and one that runs past
 /// `REQUEST_TIMEOUT` answers 504. `ApiConfig::validate` holds that count to what the pool serves,
 /// so that requests do not queue on the pool behind the limit.

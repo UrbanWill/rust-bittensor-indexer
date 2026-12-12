@@ -2,6 +2,6 @@
 //! pool that stays busy and a database that gives no connection are two errors.
 
 pub(crate) mod identities;
-pub(crate) mod pools;
 pub(crate) mod stake;
+pub(crate) mod subnets;
 pub(crate) mod validators;
