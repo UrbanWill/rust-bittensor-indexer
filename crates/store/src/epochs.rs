@@ -2,6 +2,7 @@
 
 use crate::StoreError;
 use crate::column::{amount_to_column, block_to_column};
+use crate::wrote;
 use bt_domain::Epochs;
 use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;
@@ -35,7 +36,8 @@ pub async fn insert_epoch_dividends(
         &cols.stake_at_epoch,
     )
     .execute(&mut **tx)
-    .await?;
+    .await
+    .map(wrote("epoch_dividend"))?;
 
     Ok(())
 }

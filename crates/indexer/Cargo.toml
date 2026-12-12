@@ -31,6 +31,7 @@ metrics-util.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 testcontainers-modules.workspace = true
+tower.workspace = true
 
 [lints]
 workspace = true

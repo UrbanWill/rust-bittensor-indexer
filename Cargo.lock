@@ -919,6 +919,7 @@ dependencies = [
  "testcontainers-modules",
  "tokio",
  "tokio-util",
+ "tower",
  "tracing",
  "url",
 ]
@@ -952,6 +953,7 @@ dependencies = [
  "bt-domain",
  "chrono",
  "criterion",
+ "metrics",
  "sqlx",
  "testcontainers-modules",
  "thiserror 2.0.21",

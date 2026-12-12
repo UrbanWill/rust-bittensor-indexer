@@ -4,6 +4,7 @@
 use crate::error::error_chain;
 use crate::gap::check_gaps;
 use crate::head::{store_fetched_metadata, track_head};
+use crate::read::report_concurrency;
 use crate::{
     CommitRetry, Job, JobModes, ReadPlan, RunnerError, Task, TaskFailed, read_stage, write_stage,
 };
@@ -104,7 +105,8 @@ impl Supervisor {
         self.spawn(Task::GapCheck, checking);
     }
 
-    /// Starts `job`'s read stage and its writer, with `channel_capacity` blocks between them.
+    /// Starts `job`'s read stage and its writer, with `channel_capacity` blocks between them, and
+    /// sets `bt_job_interval_blocks{worker}` and `bt_job_concurrency{worker}`.
     /// Each stage takes the settings of the job's mode from `modes`, and a commit that fails
     /// with a retryable error is made again as `commit_retry` says. The waits of those commits
     /// and of the job's node calls show in one `bt_job_retrying` gauge, that of `deps.chain`.
@@ -117,6 +119,9 @@ impl Supervisor {
         channel_capacity: NonZeroUsize,
         commit_retry: RetryPolicy,
     ) {
+        let interval = job.schedule().interval();
+        metrics::gauge!("bt_job_interval_blocks", "worker" => J::NAME).set(interval);
+        report_concurrency(J::NAME, modes.settings(plan.from.mode).concurrency);
         let job = Arc::new(job);
         let retry = CommitRetry {
             policy: commit_retry,

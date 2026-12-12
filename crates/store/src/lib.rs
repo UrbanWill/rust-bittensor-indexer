@@ -27,7 +27,7 @@ pub use subnets::upsert_subnets;
 pub use validators::replace_validators;
 
 use sqlx::migrate::{AppliedMigration, Migrate, MigrateError, Migration, Migrator};
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgPoolOptions, PgQueryResult};
 use sqlx::{Connection, PgConnection, PgPool, PgTransaction};
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -109,6 +109,17 @@ impl Store {
         Ok(Store { pool })
     }
 
+    /// Sets `bt_db_pool_connections{pool, state}` to the pool's idle and used connections now.
+    /// `pool` names the pool: `ingest`, `api`, or `ops`.
+    pub fn report_connections(&self, pool: &'static str) {
+        let idle = self.pool.num_idle();
+        let used = usize::try_from(self.pool.size()).map_or(0, |size| size.saturating_sub(idle));
+        for (state, connections) in [("idle", idle), ("used", used)] {
+            metrics::gauge!("bt_db_pool_connections", "pool" => pool, "state" => state)
+                .set(connections as f64);
+        }
+    }
+
     /// Succeeds once the database answers.
     pub async fn ping(&self) -> Result<(), StoreError> {
         sqlx::query("SELECT 1").execute(&self.pool).await?;
@@ -142,6 +153,13 @@ impl Store {
         }
 
         verify(&applied).map_err(StoreError::Version)
+    }
+}
+
+/// Records the rows one write of a batch changed in `table`, in `bt_batch_rows{table}`.
+fn wrote(table: &'static str) -> impl Fn(PgQueryResult) {
+    move |done| {
+        metrics::histogram!("bt_batch_rows", "table" => table).record(done.rows_affected() as f64)
     }
 }
 

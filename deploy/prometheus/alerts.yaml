@@ -1,0 +1,73 @@
+# The release 1 alerts of docs/design/07-observability.md, "Alert on symptoms".
+# alerts.test.yaml proves that each one fires on a failing series and stays silent on a
+# healthy one: promtool test rules alerts.test.yaml
+groups:
+  - name: bt-indexer
+    rules:
+      - alert: IndexerDown
+        expr: up{job="bt-ingest"} == 0
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: The ingest process cannot be scraped.
+
+      - alert: IndexerStalled
+        expr: time() - bt_last_commit_timestamp_seconds > clamp_min(5 * 12 * bt_job_interval_blocks, 120)
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: "{{ $labels.worker }} has not committed for five of its schedule intervals."
+
+      - alert: IndexerLagging
+        expr: bt_lag_blocks > 50 and on(worker) bt_worker_mode{mode="live"} == 1
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "{{ $labels.worker }} is live and more than 50 blocks behind the head."
+
+      - alert: CompatReadyFalse
+        expr: bt_api_ready == 0 or up{job="bt-api"} == 0
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: The API is not ready, or cannot be scraped.
+
+      - alert: ApiErrorRate
+        expr: |
+          sum(rate(bt_http_requests_total{status=~"5..", status!="503"}[5m]))
+            / sum(rate(bt_http_requests_total[5m])) > 0.01
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: More than 1% of the API responses are 5xx other than 503.
+
+      - alert: ApiOverloaded
+        expr: |
+          sum(rate(bt_http_requests_total{status="503", route!="/readyz"}[5m]))
+            / sum(rate(bt_http_requests_total[5m])) > 0.01
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: The API sheds more than 1% of its requests.
+
+      - alert: BlockGap
+        expr: bt_gap_blocks > 0
+        for: 0m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "The gap check found {{ $value }} blocks missing below the {{ $labels.worker }} checkpoint."
+
+      - alert: ApiLatency
+        expr: histogram_quantile(0.99, sum by (le, route) (rate(bt_http_request_seconds_bucket[5m]))) > 1
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "The p99 latency of {{ $labels.route }} is above 1 s."

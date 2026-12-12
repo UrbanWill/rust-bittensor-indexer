@@ -102,9 +102,9 @@ These metrics carry the same numbers as the `checkpoint` and `chain_head` tables
 | `bt_worker_mode` | gauge | `worker`, `mode` (`backfill` or `live`). 1 for the current mode, 0 for the other |
 | `bt_last_commit_timestamp_seconds` | gauge | `worker`. Wall-clock time of the last commit |
 | `bt_blocks_processed_total` | counter | `worker`. Increases by the checkpoint's advance at each commit |
-| `bt_job_interval_blocks` | gauge | `worker`. The schedule interval in blocks, which is 1 for `prices` and `epochs`, 100 for `validators` and `identities`, and 500 for `baskets` |
-| `bt_job_concurrency` | gauge | `worker`. The job's current `concurrency`, which changes with the mode |
-| `bt_runtime_spec_version` | gauge | The spec of the finalized head |
+| `bt_job_interval_blocks` | gauge | `worker`. The schedule interval in blocks, which is 1 for `prices` and `epochs`, 100 for `validators` and `identities`, and 500 for `baskets`. Set when the job starts |
+| `bt_job_concurrency` | gauge | `worker`. The blocks the job reads at once. Set when the job starts, and again for each range the read stage reads, so it follows the mode |
+| `bt_runtime_spec_version` | gauge | The spec of the state of the finalized head, set each time the head tracker publishes a head |
 | `bt_gap_blocks` | gauge | `worker`. Missing blocks the hourly gap check found below the checkpoint. It should always be 0 |
 | `bt_job_retrying` | gauge | `worker`, a job's name or `head`. 1 while at least one node call or commit of the worker waits for its next attempt after a retryable error, and 0 otherwise |
 
@@ -120,10 +120,10 @@ At start, each job sets `bt_last_commit_timestamp_seconds` from its checkpoint r
 |---|---|---|
 | `bt_pipeline_stage_busy_seconds` | histogram | `worker`, `stage` (`read` or `write`) |
 | `bt_pipeline_send_wait_seconds` | histogram | `worker`, `stage` (`read`) |
-| `bt_batch_rows` | histogram | `table` |
-| `bt_batch_commit_seconds` | histogram | `worker` |
+| `bt_batch_rows` | histogram | `table`. The rows that one write of a batch changed in the table, as PostgreSQL counts them. A row that `ON CONFLICT DO NOTHING` skipped does not count |
+| `bt_batch_commit_seconds` | histogram | `worker`. The time of one batch's commit, its retries included |
 
-Each stage's time splits into three parts. The read stage is busy while it waits for the next ordered read to finish, waits on send while the channel to the writer is full, and is idle while it waits for a new head. The writer is busy while it builds and commits a batch, and idle while it waits on its channel. `rate(…_sum[5m])` of each histogram is therefore the fraction of time in that state, between 0 and 1.
+Each stage's time splits into three parts. The read stage is busy while it waits for the next ordered read to finish, waits on send while the channel to the writer is full, and is idle while it waits for a new head. The writer is busy from the moment it takes a batch to the end of its commit, and idle while it waits on its channel. Each wait is one observation, so `rate(…_sum[5m])` of each histogram is the fraction of time in that state, between 0 and 1.
 
 ### Node and database
 
@@ -133,9 +133,10 @@ Each stage's time splits into three parts. The read stage is busy while it waits
 | `bt_rpc_request_seconds` | histogram | `worker`, `method` |
 | `bt_rpc_in_flight` | gauge | `worker` |
 | `bt_rpc_permit_wait_seconds` | histogram | `worker` |
-| `bt_rpc_disconnects_total` | counter | none. `Chain::call` adds one for each `ChainError::Disconnected` result, one per call in flight when the socket dropped. A reconnect with no call in flight is not counted, because subxt exposes no reconnect counter or callback (`spikes/crates/chain-errors`, `disconnect-counter`) |
-| `bt_db_pool_connections` | gauge | `pool` (`ingest` or `api`), `state` (`idle` or `used`) |
-| `bt_db_query_seconds` | histogram | `query`. A fixed name per repository function |
+| `bt_rpc_disconnects_total` | counter | none. `Chain::new` creates it at 0, and `Chain::call` adds one for each `ChainError::Disconnected` result, one per call in flight when the socket dropped. A reconnect with no call in flight is not counted, because subxt exposes no reconnect counter or callback (`spikes/crates/chain-errors`, `disconnect-counter`) |
+| `bt_db_pool_connections` | gauge | `pool` (`ingest`, or `api` and `ops` for the two pools of `serve`), `state` (`idle` or `used`). Read from the pool every 5 s |
+
+No metric times each query. sqlx has no hook that runs around a query with a name the code chose, so a `bt_db_query_seconds{query}` would need a wrapper around each of the repository's queries by hand. `bt_batch_commit_seconds` times the writes, and the span of each API request holds the time of its queries.
 
 `bt_rpc_in_flight` and `bt_rpc_permit_wait_seconds` carry `worker`, so the dashboard shows which job is making calls and which one waits. `bt_rpc_permit_wait_seconds` covers the whole wait in front of a call, first for a `chain.rpc_max_in_flight` permit (default 16) and then for a token from the `chain.rpc_max_per_second` bucket (default 120), as [D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight) sets them. In a test capped at 1 call a second, the second call's wait read 1 s (`spikes/crates/runner-live`, `wait-metric`). That wait is outside `chain.rpc_timeout`, which covers the call only. A timed-out call is recorded with `outcome="timeout"` and its full duration, so a hung node shows up in the latency histogram.
 
@@ -153,14 +154,17 @@ The starvation test in [quality](09-quality.md#prove-that-a-stalled-writer-does-
 
 `route` is the matched route template, such as `/subnets/{netuid}/validators`, or `unmatched` when no route matched. Shed requests count as `status="503"` on their route. The exporter renders these names and labels as listed (`spikes/crates/api`, `metrics-names`).
 
-The exporter sets explicit buckets for `bt_http_request_seconds`, because `ApiLatency` reads its `_bucket` series. Without set buckets, `metrics-exporter-prometheus` 0.18.3 renders a histogram as a Prometheus summary, with quantile series only (`spikes/crates/api`, `metrics-buckets`).
+The exporter sets explicit buckets for every histogram whose name ends in `_seconds`, and for `bt_batch_rows`. Without set buckets, `metrics-exporter-prometheus` 0.18.3 renders a histogram as a Prometheus summary, with quantile series only (`spikes/crates/api`, `metrics-buckets`). A summary's quantiles cannot be summed across labels or instances, and `ApiLatency` reads the `_bucket` series of `bt_http_request_seconds`.
 
 ```rust
 PrometheusBuilder::new()
-    .set_buckets_for_metric(Matcher::Full("bt_http_request_seconds".into()), &[0.005, 0.025, 0.1, 0.5, 1.0, 2.5, 10.0])?
+    .set_buckets_for_metric(Matcher::Suffix("_seconds".into()), &[0.005, 0.025, 0.1, 0.5, 1.0, 2.5, 10.0, 30.0, 90.0, 300.0, 600.0])?
+    .set_buckets_for_metric(Matcher::Full("bt_batch_rows".into()), &[0.0, 10.0, 100.0, 1_000.0, 10_000.0, 100_000.0, 1_000_000.0])
 ```
 
-The runner histograms are read through `_sum`, which a summary also has. A rule that reads another histogram by `_bucket`, such as `bt_position_drift_alpha` in release 2, needs its own `set_buckets_for_metric` call with a bucket at the bound that rule uses.
+The second bounds reach `chain.rpc_timeout` (90 s) and the 10 minutes a node call is retried. A rule that reads another histogram by `_bucket`, such as `bt_position_drift_alpha` in release 2, needs its own `set_buckets_for_metric` call with a bucket at the bound that rule uses.
+
+The test `a_short_run_exports_every_documented_metric_and_no_other` in `crates/indexer` starts `ingest` against recorded blocks and a test database, serves one API request, and compares the names that the exporter renders with the names in the tables above, release 2 left out. A metric that the code adds or drops without this document fails it.
 
 ### Release 2
 
@@ -175,11 +179,15 @@ The runner histograms are read through `_sum`, which a summary also has. A rule 
 
 Grafana loads its data source and its dashboards from `deploy/grafana/provisioning/` at start. The dashboard JSON lives in the repository, so `docker compose up` shows the dashboards with no clicks, and a change to a panel is a reviewed diff.
 
-There are three dashboards.
+One dashboard, `deploy/grafana/dashboards/indexer.json`, has five rows.
 
-1. **Indexer.** It opens with the Progress row. Below that are blocks per second per job, the runner panels, node request rate and latency per job, the total node request rate against `chain.rpc_max_per_second`, and RPC calls in flight per job.
-2. **API.** Requests per second and p50, p95, and p99 latency per route, error rate by status, 503 responses from load shedding, and `bt_api_ready`.
-3. **Database.** Pool use, query latency per query, hypertable size, and compression ratio. The last two come from `postgres_exporter` with a custom query on `hypertable_detailed_size`.
+1. **Progress.** One stat panel per job, described below.
+2. **Runner.** The fraction of time each stage is busy, the fraction of time each read stage waits to send, and the blocks each job reads at once.
+3. **API.** Requests per second by route, errors per second by status, and p50 and p99 latency by route.
+4. **Node.** Requests per second by method and outcome, p99 latency by method, calls in flight per job, and `bt_job_retrying` with the rate of disconnects.
+5. **Database.** Pool connections by pool and state, p99 commit time per job, and rows per batch by table.
+
+The test `every_dashboard_panel_queries_documented_metrics` in `crates/indexer` checks that each panel has the Prometheus data source and a query, and that each query reads only metrics that this document lists.
 
 ### The Progress row shows every job at a glance
 
@@ -194,8 +202,6 @@ The Progress row has one stat panel per job. Each panel shows five values, from 
 | ETA | `bt_lag_blocks / rate(bt_blocks_processed_total[5m])` for `worker="$w"` |
 
 `bt-indexer status` is the reference for percent done. It follows [D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule), which gives 100 when the divisor is not positive, as it is for a job that has committed exactly its first snapshot with no lag. The panel's expression clamps that divisor to 1 and shows 0 % in that case.
-
-The panel turns red when the job's `IndexerStalled` or `IndexerLagging` alert fires.
 
 ## Find the slow stage
 
@@ -214,7 +220,7 @@ Change one setting at a time, and compare blocks per second over at least 10 min
 
 ## Alert on symptoms
 
-Prometheus loads the rules from `deploy/prometheus/alerts.yaml`. The scrape configuration names the ingest process `bt-ingest` and the API process `bt-api`. Each alert ships with a section in `docs/runbook.md` that says what to check first. An alert without a runbook section does not merge.
+Prometheus loads the rules from `deploy/prometheus/alerts.yaml`, which `prometheus.yml` names and `deploy/compose.yaml` mounts. The scrape configuration names the ingest process `bt-ingest` and the API process `bt-api`. `deploy/prometheus/alerts.test.yaml` holds one `promtool test rules` case per alert, which shows that it fires on a failing series and stays silent on a healthy one, and CI runs it with the Prometheus image that compose pins. The test `every_alert_reads_documented_metrics` in `crates/indexer` checks that each rule reads only metrics that this document lists. No rule is routed to a receiver yet, and no alert has a runbook section yet ([plan step 59](../plan/08-ship.md#step-59-featdeploy-add-alert-rules-and-a-runbook-section-per-alert)).
 
 | Alert | Expression | For | Severity |
 |---|---|---|---|

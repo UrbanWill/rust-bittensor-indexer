@@ -8,6 +8,7 @@ use futures::{StreamExt, future, stream};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
 use tracing::{Instrument, Span, field};
@@ -64,6 +65,11 @@ pub fn spawn_read<J: Job, S: BlockSource>(
 /// it builds the range. That mode comes from the last block the stage went through and the head
 /// alone, so the stage shares no mode with the writer.
 ///
+/// It sets `bt_job_concurrency{worker}` to each range's `concurrency`. It records each wait for
+/// the next ordered read in `bt_pipeline_stage_busy_seconds{stage="read"}`, and each wait to send
+/// a block to the writer in `bt_pipeline_send_wait_seconds{stage="read"}`, so the rate of each
+/// sum is the fraction of the time the stage spends in that state.
+///
 /// A failed read returns its error, and a read that panicked is `RunnerError::ReadPanicked` at
 /// its block. Both drop `tx` with no `End`. So do the three ways the stage stops early with `Ok`:
 /// `token` is cancelled, the sender of `head` is gone, or the writer dropped its receiver. A read
@@ -95,6 +101,13 @@ pub async fn read_stage<J: Job, S: BlockSource>(
             .mode
             .next(schedule, cp.last_block, newest.number, modes.live_threshold);
         let concurrency = modes.settings(cp.mode).concurrency;
+        report_concurrency(J::NAME, concurrency);
+        let busy = metrics::histogram!(
+            "bt_pipeline_stage_busy_seconds", "worker" => J::NAME, "stage" => "read"
+        );
+        let send_wait = metrics::histogram!(
+            "bt_pipeline_send_wait_seconds", "worker" => J::NAME, "stage" => "read"
+        );
 
         let mut reads = stream::iter(first.get()..=target.get())
             .map(BlockNumber::new)
@@ -106,9 +119,11 @@ pub async fn read_stage<J: Job, S: BlockSource>(
             })
             .buffered(concurrency.get());
         loop {
+            let waited = Instant::now();
             let Some(read) = token.run_until_cancelled(reads.next()).await else {
                 return Ok(());
             };
+            busy.record(waited.elapsed());
             let Some((n, joined)) = read else { break };
             let rows = match joined {
                 Ok(Ok(rows)) => rows,
@@ -116,10 +131,12 @@ pub async fn read_stage<J: Job, S: BlockSource>(
                 Ok(Err(err)) => return Err(err.into()),
                 Err(source) => return Err(RunnerError::ReadPanicked { block: n, source }),
             };
-            match token
+            let sending = Instant::now();
+            let sent = token
                 .run_until_cancelled(tx.send(ToWriter::Rows(n, rows)))
-                .await
-            {
+                .await;
+            send_wait.record(sending.elapsed());
+            match sent {
                 Some(Ok(())) => {}
                 None | Some(Err(_)) => return Ok(()),
             }
@@ -129,6 +146,11 @@ pub async fn read_stage<J: Job, S: BlockSource>(
 
     let _ = token.run_until_cancelled(tx.send(ToWriter::End)).await;
     Ok(())
+}
+
+/// Sets `bt_job_concurrency{worker}`, the blocks the job reads at once.
+pub(crate) fn report_concurrency(worker: &'static str, concurrency: std::num::NonZeroUsize) {
+    metrics::gauge!("bt_job_concurrency", "worker" => worker).set(concurrency.get() as f64);
 }
 
 /// Waits for a head that gives `planned` a range, and returns that head with the range.

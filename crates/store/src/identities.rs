@@ -3,6 +3,7 @@
 use crate::StoreError;
 use crate::column::block_to_column;
 use crate::queries::identities::read_identities;
+use crate::wrote;
 use bt_domain::{Identities, NetUid, SubnetIdentity};
 use sqlx::PgTransaction;
 use std::collections::BTreeMap;
@@ -80,7 +81,8 @@ pub async fn sync_identities(
             block,
         )
         .execute(&mut **tx)
-        .await?;
+        .await
+        .map(wrote("subnet_identity"))?;
     }
     if !changes.deletes.is_empty() {
         let deletes: Vec<i32> = changes

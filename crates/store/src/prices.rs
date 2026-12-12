@@ -1,7 +1,7 @@
 //! The `subnet_price` rows.
 
 use crate::column::{amount_to_column, block_to_column, fit};
-use crate::{Store, StoreError};
+use crate::{Store, StoreError, wrote};
 use bigdecimal::BigDecimal;
 use bt_domain::Prices;
 use chrono::{DateTime, Utc};
@@ -35,7 +35,8 @@ pub async fn insert_prices(tx: &mut PgTransaction<'_>, batch: &[Prices]) -> Resu
         &cols.lifetime_volume,
     )
     .execute(&mut **tx)
-    .await?;
+    .await
+    .map(wrote("subnet_price"))?;
 
     Ok(())
 }

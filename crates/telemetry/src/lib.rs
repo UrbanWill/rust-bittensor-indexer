@@ -29,9 +29,16 @@ const NODE_CLIENT_TARGETS: [&str; 3] = [
 
 const SERVICE: &str = "bt-indexer";
 
-/// The upper bounds, in seconds, of the buckets of `bt_http_request_seconds`. A histogram with no
-/// buckets set is exported as a summary, which has no `_bucket` series for an alert to read.
-const HTTP_REQUEST_SECONDS_BUCKETS: [f64; 7] = [0.005, 0.025, 0.1, 0.5, 1.0, 2.5, 10.0];
+/// The upper bounds, in seconds, of the buckets of every histogram whose name ends in
+/// `_seconds`. A histogram with no buckets set is exported as a summary, whose quantiles cannot
+/// be summed across labels or instances, and which has no `_bucket` series for an alert to read.
+/// The bounds reach `chain.rpc_timeout` (90 s) and the 10-minute retry of a node call.
+const SECONDS_BUCKETS: [f64; 11] = [
+    0.005, 0.025, 0.1, 0.5, 1.0, 2.5, 10.0, 30.0, 90.0, 300.0, 600.0,
+];
+
+/// The upper bounds of the buckets of `bt_batch_rows`, the rows one batch writes to a table.
+const BATCH_ROWS_BUCKETS: [f64; 7] = [0.0, 10.0, 100.0, 1_000.0, 10_000.0, 100_000.0, 1_000_000.0];
 
 /// How log lines are written.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -148,11 +155,14 @@ pub fn init(config: &TelemetryConfig) -> Result<Guard, TelemetryError> {
     Ok(Guard { provider })
 }
 
-fn exporter() -> Result<PrometheusBuilder, BuildError> {
-    PrometheusBuilder::new().set_buckets_for_metric(
-        Matcher::Full("bt_http_request_seconds".to_owned()),
-        &HTTP_REQUEST_SECONDS_BUCKETS,
-    )
+/// The exporter that `init` installs, with the buckets of every histogram set.
+pub fn exporter() -> Result<PrometheusBuilder, BuildError> {
+    PrometheusBuilder::new()
+        .set_buckets_for_metric(Matcher::Suffix("_seconds".to_owned()), &SECONDS_BUCKETS)?
+        .set_buckets_for_metric(
+            Matcher::Full("bt_batch_rows".to_owned()),
+            &BATCH_ROWS_BUCKETS,
+        )
 }
 
 /// Holds `NODE_CLIENT_TARGETS` at `info` and lets every other line through. It is a filter of its
@@ -197,22 +207,34 @@ mod tests {
     }
 
     #[test]
-    fn the_http_latency_is_exported_with_buckets() {
+    fn every_seconds_histogram_and_the_batch_rows_are_exported_with_buckets() {
         let recorder = exporter().unwrap().build_recorder();
         metrics::with_local_recorder(&recorder, || {
             metrics::histogram!("bt_http_request_seconds", "route" => "/pools").record(0.02);
+            metrics::histogram!("bt_rpc_request_seconds", "method" => "state_call").record(45.0);
+            metrics::histogram!("bt_rpc_permit_wait_seconds", "worker" => "prices").record(0.0);
+            metrics::histogram!("bt_batch_rows", "table" => "subnet_price").record(64.0);
         });
 
         let rendered = recorder.handle().render();
 
         for line in [
+            "# TYPE bt_http_request_seconds histogram",
             r#"bt_http_request_seconds_bucket{route="/pools",le="0.005"} 0"#,
             r#"bt_http_request_seconds_bucket{route="/pools",le="0.025"} 1"#,
-            r#"bt_http_request_seconds_bucket{route="/pools",le="10"} 1"#,
             r#"bt_http_request_seconds_bucket{route="/pools",le="+Inf"} 1"#,
+            "# TYPE bt_rpc_request_seconds histogram",
+            r#"bt_rpc_request_seconds_bucket{method="state_call",le="30"} 0"#,
+            r#"bt_rpc_request_seconds_bucket{method="state_call",le="90"} 1"#,
+            "# TYPE bt_rpc_permit_wait_seconds histogram",
+            r#"bt_rpc_permit_wait_seconds_bucket{worker="prices",le="0.005"} 1"#,
+            "# TYPE bt_batch_rows histogram",
+            r#"bt_batch_rows_bucket{table="subnet_price",le="10"} 0"#,
+            r#"bt_batch_rows_bucket{table="subnet_price",le="100"} 1"#,
         ] {
-            assert!(rendered.contains(line), "{rendered}");
+            assert!(rendered.contains(line), "{line}\n{rendered}");
         }
+        assert!(!rendered.contains("summary"), "{rendered}");
     }
 
     #[test]

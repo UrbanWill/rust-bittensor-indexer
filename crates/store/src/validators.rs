@@ -4,7 +4,7 @@ use crate::column::{
     account_from_column, amount_from_column, amount_to_column, block_from_column, block_to_column,
     fit, u128_from_column,
 };
-use crate::{Store, StoreError};
+use crate::{Store, StoreError, wrote};
 use bigdecimal::BigDecimal;
 use bt_domain::{
     BlockNumber, Coldkey, Hotkey, NetUid, ValidatorRow, ValidatorSubnetRow, Validators,
@@ -56,7 +56,8 @@ pub async fn replace_validators(
         block,
     )
     .execute(&mut **tx)
-    .await?;
+    .await
+    .map(wrote("validator"))?;
     sqlx::query!(
         "INSERT INTO validator_subnet (hotkey, netuid, alpha_stake, snapshot_block) \
          SELECT *, $4 FROM UNNEST($1::bytea[], $2::integer[], $3::bigint[])",
@@ -66,7 +67,8 @@ pub async fn replace_validators(
         block,
     )
     .execute(&mut **tx)
-    .await?;
+    .await
+    .map(wrote("validator_subnet"))?;
 
     Ok(())
 }

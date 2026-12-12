@@ -2,6 +2,7 @@
 
 use crate::StoreError;
 use crate::column::block_to_column;
+use crate::wrote;
 use bt_domain::{BlockNumber, Epochs, NetUid, Timestamp};
 use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;
@@ -72,7 +73,8 @@ pub async fn upsert_subnets(
         &seen_ts,
     )
     .execute(&mut **tx)
-    .await?;
+    .await
+    .map(wrote("subnet"))?;
 
     Ok(())
 }

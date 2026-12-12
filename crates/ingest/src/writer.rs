@@ -162,7 +162,9 @@ const RATE_WINDOW: Duration = Duration::from_secs(60);
 /// arrived is committed, so a run never ends as a success with part of its range missing.
 ///
 /// Each commit runs in an `info` span `batch`, logs one `info` line with the job's progress, and
-/// moves the job's progress metrics on from its checkpoint row, which must exist.
+/// moves the job's progress metrics on from its checkpoint row, which must exist. The time from taking
+/// a batch to the end of its commit is recorded in `bt_pipeline_stage_busy_seconds{stage="write"}`,
+/// and the time of the commit alone, retries included, in `bt_batch_commit_seconds`.
 pub async fn write_stage<J: Job>(
     job: Arc<J>,
     store: Store,
@@ -189,6 +191,7 @@ pub async fn write_stage<J: Job>(
             Event::End | Event::Cancelled => Some(Ok(())),
             Event::Closed => Some(Err(RunnerError::UpstreamClosed)),
         };
+        let busy_from = Instant::now();
         if let Some((first, last, rows)) = held.take()
             && let (Some(oldest), Some(newest)) = (rows.first(), rows.last())
         {
@@ -213,9 +216,16 @@ pub async fn write_stage<J: Job>(
                 from = first.get(),
                 to = last.get()
             );
+            let committing = Instant::now();
             let committed = commit_batch(&*job, &store, update, &rows, &retry, &token)
                 .instrument(span)
                 .await?;
+            metrics::histogram!("bt_batch_commit_seconds", "worker" => J::NAME)
+                .record(committing.elapsed());
+            metrics::histogram!(
+                "bt_pipeline_stage_busy_seconds", "worker" => J::NAME, "stage" => "write"
+            )
+            .record(busy_from.elapsed());
             match committed {
                 Committed::Done => report_commit(&mut cp, schedule, first, advanced, &update),
                 Committed::Stopped => return Ok(()),

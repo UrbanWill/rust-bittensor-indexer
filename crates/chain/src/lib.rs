@@ -62,6 +62,8 @@ impl<S: BlockSource> Chain<S> {
     ///
     /// Its calls carry the `worker` label `cli` until `for_worker` names the caller.
     pub fn new(source: S, limits: RpcLimits, token: CancellationToken) -> Self {
+        // The counter exists from the start, so that `rate()` over it has a first point.
+        metrics::counter!("bt_rpc_disconnects_total").increment(0);
         Self {
             source: Arc::new(source),
             runtimes: Runtimes::default(),

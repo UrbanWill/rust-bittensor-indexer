@@ -2,6 +2,7 @@
 
 use crate::StoreError;
 use crate::column::{amount_to_column, block_to_column};
+use crate::wrote;
 use bigdecimal::BigDecimal;
 use bt_domain::Baskets;
 use chrono::{DateTime, Utc};
@@ -34,7 +35,8 @@ pub async fn insert_basket_snapshots(
         &cols.nav_tao,
     )
     .execute(&mut **tx)
-    .await?;
+    .await
+    .map(wrote("basket_snapshot"))?;
 
     Ok(())
 }

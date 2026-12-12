@@ -635,6 +635,8 @@ One reviewer read this in the dependency sources. No slow client was run against
 
 ### F1. Nine documented metrics do not exist, and nothing alerts
 
+**Status.** Done. Eight of the nine metrics are exported. `bt_db_query_seconds` is removed from the design with its reason: sqlx has no hook to time a named query, and a wrapper per query is the hand work the finding ruled out. Every `_seconds` histogram, the two RPC ones of F5 included, and `bt_batch_rows` have buckets. A test compares the exported names with the design's tables in both directions, and checks the dashboard and the rules against the same list. `deploy/prometheus/alerts.yaml` has the eight release 1 alerts, each with a `promtool test rules` case that CI runs, and Prometheus loads it. The dashboard has Runner, API, Node, and Database rows, validated by the test but not viewed in Grafana. The runbook, alert routing, and the red Progress panels stay in plan step 59.
+
 **P1, operability, measured.** `docs/design/07-observability.md` lists `bt_job_interval_blocks`, `bt_job_concurrency`, `bt_runtime_spec_version`, `bt_pipeline_stage_busy_seconds`, `bt_pipeline_send_wait_seconds`, `bt_batch_rows`, `bt_batch_commit_seconds`, `bt_db_pool_connections`, and `bt_db_query_seconds`. `grep` finds none of them in `crates` or `deploy`.
 
 The planned `IndexerStalled` alert uses `bt_job_interval_blocks` (`07-observability.md:193`), so it would load and never fire. Prometheus has no rule file and Grafana has no alert rule. The one dashboard has five progress panels and nothing for the API, the node, or the database.

@@ -39,6 +39,12 @@ jobs:
       - name: Tests
         run: cargo test --workspace
 
+      - name: Test the alert rules
+        run: |
+          docker run --rm --entrypoint promtool -v "$PWD/deploy/prometheus:/p:ro" \
+            prom/prometheus:v3.7.3@sha256:49214755b6153f90a597adcbff0252cc61069f8ab69ce8411285cd4a560e8038 \
+            test rules /p/alerts.test.yaml
+
       - uses: actions/setup-node@v5
         with:
           node-version: "24.22.2"

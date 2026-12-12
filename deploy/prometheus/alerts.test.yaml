@@ -1,0 +1,215 @@
+# Each alert of alerts.yaml fires on a failing series and stays silent on a healthy one.
+# Run: promtool test rules alerts.test.yaml
+rule_files:
+  - alerts.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: IndexerDown fires for an ingest target that is down, and for no other
+    interval: 1m
+    input_series:
+      - series: 'up{job="bt-ingest", instance="down"}'
+        values: '0x10'
+      - series: 'up{job="bt-ingest", instance="up"}'
+        values: '1x10'
+      - series: 'up{job="bt-api", instance="api"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: IndexerDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: IndexerDown
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              job: bt-ingest
+              instance: down
+            exp_annotations:
+              summary: The ingest process cannot be scraped.
+
+  - name: IndexerStalled fires for a job past five intervals, and not for a slower job
+    interval: 1m
+    input_series:
+      - series: 'bt_last_commit_timestamp_seconds{worker="prices", instance="stalled"}'
+        values: '0x20'
+      - series: 'bt_job_interval_blocks{worker="prices", instance="stalled"}'
+        values: '1x20'
+      - series: 'bt_last_commit_timestamp_seconds{worker="prices", instance="committing"}'
+        values: '0+60x20'
+      - series: 'bt_job_interval_blocks{worker="prices", instance="committing"}'
+        values: '1x20'
+      - series: 'bt_last_commit_timestamp_seconds{worker="validators", instance="stalled"}'
+        values: '0x20'
+      - series: 'bt_job_interval_blocks{worker="validators", instance="stalled"}'
+        values: '100x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: IndexerStalled
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: IndexerStalled
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              worker: prices
+              instance: stalled
+            exp_annotations:
+              summary: prices has not committed for five of its schedule intervals.
+
+  - name: IndexerLagging fires for a live job that lags, and not for one in backfill
+    interval: 1m
+    input_series:
+      - series: 'bt_lag_blocks{worker="prices"}'
+        values: '100x10'
+      - series: 'bt_worker_mode{worker="prices", mode="live"}'
+        values: '1x10'
+      - series: 'bt_lag_blocks{worker="epochs"}'
+        values: '40000x10'
+      - series: 'bt_worker_mode{worker="epochs", mode="live"}'
+        values: '0x10'
+      - series: 'bt_lag_blocks{worker="validators"}'
+        values: '3x10'
+      - series: 'bt_worker_mode{worker="validators", mode="live"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: IndexerLagging
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: IndexerLagging
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              worker: prices
+            exp_annotations:
+              summary: prices is live and more than 50 blocks behind the head.
+
+  - name: CompatReadyFalse fires for an API that is not ready, and not for one that is
+    interval: 1m
+    input_series:
+      - series: 'bt_api_ready{job="bt-api", instance="behind"}'
+        values: '0x10'
+      - series: 'bt_api_ready{job="bt-api", instance="ready"}'
+        values: '1x10'
+      - series: 'up{job="bt-api", instance="behind"}'
+        values: '1x10'
+      - series: 'up{job="bt-api", instance="ready"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: CompatReadyFalse
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: CompatReadyFalse
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              job: bt-api
+              instance: behind
+            exp_annotations:
+              summary: The API is not ready, or cannot be scraped.
+
+  - name: ApiErrorRate fires on 500 responses
+    interval: 1m
+    input_series:
+      - series: 'bt_http_requests_total{route="/v1/subnets", status="500"}'
+        values: '0+10x20'
+      - series: 'bt_http_requests_total{route="/v1/subnets", status="200"}'
+        values: '0+100x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ApiErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: More than 1% of the API responses are 5xx other than 503.
+
+  - name: ApiErrorRate stays silent on 503 responses
+    interval: 1m
+    input_series:
+      - series: 'bt_http_requests_total{route="/v1/subnets", status="503"}'
+        values: '0+50x20'
+      - series: 'bt_http_requests_total{route="/v1/subnets", status="200"}'
+        values: '0+100x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ApiErrorRate
+        exp_alerts: []
+
+  - name: ApiOverloaded fires when a data route sheds
+    interval: 1m
+    input_series:
+      - series: 'bt_http_requests_total{route="/v1/subnets", status="503"}'
+        values: '0+10x30'
+      - series: 'bt_http_requests_total{route="/v1/subnets", status="200"}'
+        values: '0+100x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: ApiOverloaded
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: The API sheds more than 1% of its requests.
+
+  - name: ApiOverloaded stays silent when only /readyz answers 503
+    interval: 1m
+    input_series:
+      - series: 'bt_http_requests_total{route="/readyz", status="503"}'
+        values: '0+10x30'
+      - series: 'bt_http_requests_total{route="/v1/subnets", status="200"}'
+        values: '0+100x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: ApiOverloaded
+        exp_alerts: []
+
+  - name: BlockGap fires at once on a gap, and not without one
+    interval: 1m
+    input_series:
+      - series: 'bt_gap_blocks{worker="prices", instance="gap"}'
+        values: '3x5'
+      - series: 'bt_gap_blocks{worker="prices", instance="whole"}'
+        values: '0x5'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: BlockGap
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+              worker: prices
+              instance: gap
+            exp_annotations:
+              summary: The gap check found 3 blocks missing below the prices checkpoint.
+
+  - name: ApiLatency fires for a slow route, and not for a fast one
+    interval: 1m
+    input_series:
+      - series: 'bt_http_request_seconds_bucket{route="/slow", le="0.5"}'
+        values: '0x30'
+      - series: 'bt_http_request_seconds_bucket{route="/slow", le="1"}'
+        values: '0x30'
+      - series: 'bt_http_request_seconds_bucket{route="/slow", le="2.5"}'
+        values: '0+10x30'
+      - series: 'bt_http_request_seconds_bucket{route="/slow", le="+Inf"}'
+        values: '0+10x30'
+      - series: 'bt_http_request_seconds_bucket{route="/fast", le="0.5"}'
+        values: '0+10x30'
+      - series: 'bt_http_request_seconds_bucket{route="/fast", le="1"}'
+        values: '0+10x30'
+      - series: 'bt_http_request_seconds_bucket{route="/fast", le="2.5"}'
+        values: '0+10x30'
+      - series: 'bt_http_request_seconds_bucket{route="/fast", le="+Inf"}'
+        values: '0+10x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: ApiLatency
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+              route: /slow
+            exp_annotations:
+              summary: The p99 latency of /slow is above 1 s.

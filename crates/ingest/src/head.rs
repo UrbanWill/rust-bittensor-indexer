@@ -100,6 +100,7 @@ async fn poll_head<S: BlockSource>(
     // `send` returns an error when no receiver is alive. The head must still be published.
     tx.send_replace(Some(head));
     metrics::gauge!("bt_chain_finalized_block").set(at.number.get());
+    metrics::gauge!("bt_runtime_spec_version").set(at.spec.state.get());
 
     Ok(())
 }

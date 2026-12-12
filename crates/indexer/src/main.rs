@@ -224,6 +224,7 @@ async fn start_ingest<S: BlockSource>(
     let store = Store::connect(url, config.ingest.pool()).await?;
     store.check_version().await?;
     tracing::info!("connected to the database, whose schema version matches");
+    tokio::spawn(report_pools(vec![("ingest", store.clone())], token.clone()));
     let prices = config.jobs.prices();
     if let Some(kept) = store.price_retention().await? {
         anyhow::ensure!(
@@ -380,6 +381,8 @@ async fn run_serve(
         return Ok(());
     };
     let (db, ops_db) = stores?;
+    let pools = vec![("api", db.clone()), ("ops", ops_db.clone())];
+    tokio::spawn(report_pools(pools, token.clone()));
 
     let basket_floor = basket_floor(&VersionTable::seed()?);
     let state = AppState::new(db, ops_db, config.api, basket_floor);
@@ -390,6 +393,20 @@ async fn run_serve(
         .await?;
 
     Ok(())
+}
+
+/// How often `bt_db_pool_connections` is read from the pools.
+const POOL_REPORT_INTERVAL: Duration = Duration::from_secs(5);
+
+/// Sets `bt_db_pool_connections` of each named pool now and then every `POOL_REPORT_INTERVAL`,
+/// until `token` is cancelled.
+async fn report_pools(pools: Vec<(&'static str, Store)>, token: CancellationToken) {
+    let mut ticks = tokio::time::interval(POOL_REPORT_INTERVAL);
+    while token.run_until_cancelled(ticks.tick()).await.is_some() {
+        for (pool, store) in &pools {
+            store.report_connections(pool);
+        }
+    }
 }
 
 /// Runs `running` to its end, or until SIGTERM or SIGINT. On a signal it cancels `token` and
