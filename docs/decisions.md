@@ -362,7 +362,7 @@ The runner stages run with this shape on the keyed node, with a `SubxtSource` on
 - `MetadataMissing` comes from the subxt error that means it. subxt's own `BlockNotFound` follows the rule for an unknown block.
 - A decode error carries the spec of the metadata used for the decode. `DecodeError.spec` is `executed_by` for storage and events, and `state` for a runtime API result. `DecodeKind` derives `Debug, Clone, Copy, PartialEq, Eq`. Events decode with subxt 0.50.3's `decode_fields_unchecked_as::<T>()` (`spikes/crates/chain-errors`, `P18`).
 
-The client is subxt's reconnecting client, behind the `reconnecting-rpc-client` feature, which the manifest names. It retries one URL forever and has no failover, so the indexer uses the first URL of `chain.urls` (D30). Our own timeouts bound every wait on it:
+The client is subxt's reconnecting client, behind the `reconnecting-rpc-client` feature, which the manifest names. It retries one URL forever and has no failover, so `chain.urls` holds exactly one URL, and a second one fails at load (D30). Our own timeouts bound every wait on it:
 - Each call runs inside our `tokio::time::timeout` of `chain.rpc_timeout` (D21). A call made during an outage waits until then.
 - `connect` builds the client with `ReconnectingRpcClient::builder().request_timeout(chain.rpc_timeout + 30 s)`, so our timeout fires first, and the `RequestTimeout` arm is a second line of defence.
 - `connect` wraps the build in `tokio::time::timeout(chain.rpc_timeout, builder.build(url))`. On timeout it makes one plain `RpcClient::from_url` attempt and puts that attempt's error in the message. The message names the URL's index in `BT_CHAIN__URLS`, never the URL.
@@ -523,7 +523,7 @@ See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), wh
 ## D30. Read the node URLs, the database URL, and the API address from config
 
 **Decision.**
-- `chain.urls` accepts one bare URL string or a list. A string is split on commas. A test loads the bare form.
+- `chain.urls` holds exactly one URL, as a bare string or as a list of one. A string is split on commas. A value that holds two or more URLs fails at load. The message names `chain.urls`, gives the count, says that failover between nodes does not exist yet, and prints no URL. A test loads the bare form, and a test loads two URLs in both forms and reads the message.
 - `database.url`, set as `BT_DATABASE__URL`, is a config key. `serve` reads the same key. The deployment gives `serve` the URL of the read-only API role, and `ingest` and `migrate` the URL of the writer role.
 - `api.listen_addr`, default `0.0.0.0:8080`, is where `serve` binds.
 - Tests do not call `std::env::set_var`. They use `figment::Jail`.
@@ -531,6 +531,7 @@ See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), wh
 
 **Reason.**
 - With `Env::prefixed("BT_").split("__")` and `urls: Vec<Url>`, `BT_CHAIN__URLS=wss://example.invalid:443` fails with `invalid type: found string "wss://example.invalid:443", expected a sequence for key "CHAIN.URLS"`, and only `BT_CHAIN__URLS=[wss://example.invalid:443]` loads. The key accepts both forms, so a bare URL loads too.
+- The client connects to one URL and never moves to another (D22). The key used to accept several URLs and use only the first, so an operator who set two got no failover and no message (finding B3 of [improvements](improvements.md)). An error at load says so before any job starts. The key keeps its plural name and the config type still holds a list, so failover can come later without a new key.
 - By the `__` rule, `BT_DATABASE__URL` is the key `database.url`. The API connects as a read-only role (D16), so `serve` gets a URL of its own from its environment.
 - `serve` needs a bind address, and the compose table publishes 8080.
 - `std::env::set_var` is `unsafe` in edition 2024, and the workspace sets `unsafe_code = "forbid"`.
@@ -538,6 +539,9 @@ See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), wh
 
 **Alternatives considered.**
 - *A list-only `chain.urls`.* A bare `export BT_CHAIN__URLS=wss://...` then fails at start.
+- *Accept several URLs and use the first.* The second URL is never used, and nothing says so.
+- *Accept several URLs and log a warning.* The process then runs in a state the operator did not ask for, and a warning at start is easy to miss.
+- *Fail over to the next URL.* It is safe only for a block that the second node has finalized, so it waits for the work of finding B11.
 - *A separate key for the API's database URL.* Each process already gets its own environment, so one key serves both roles.
 
 ## D31. Export ingest metrics on 9100 and serve metrics on 9101

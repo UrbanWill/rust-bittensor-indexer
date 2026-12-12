@@ -236,6 +236,8 @@ A run that only follows the head then needs no state older than the previous pol
 
 ### B3. `chain.urls` accepts several URLs, and the second is never used
 
+**Status.** Done. A `chain.urls` with two or more URLs fails at config load. The message names the key, gives the count, says that failover between nodes does not exist yet, and prints no URL. One URL loads as a bare string or as a list of one. `.env.example`, `config/default.toml`, D22, D30, and the two design documents say one URL. Failover itself is not built.
+
 **P2, operability, read.** `crates/indexer/src/node.rs:14` always connects to index 0. `connect` takes the index and reads only that URL (`crates/chain/src/source.rs:158-166`). The config accepts and tests a list, and `.env.example` says "One URL, or several separated by commas". An operator who sets two URLs gets no failover and no warning.
 
 D22 records the limit as one of the reconnecting client, so the code does what its decision says. The defect is that the config and `.env.example` promise more.

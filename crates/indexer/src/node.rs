@@ -5,7 +5,7 @@ use bt_chain::{BlockSource, Chain, ConnectError, SubxtSource, connect};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-/// Connects to the archive node at the first of `chain`'s URLs. A node that gives no answer
+/// Connects to the archive node at the one URL of `chain`. A node that gives no answer
 /// within `rpc_timeout` is an error, so a wrong URL ends the start and does not hang it.
 pub async fn source(
     chain: &ChainConfig,

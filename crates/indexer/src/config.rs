@@ -66,7 +66,8 @@ fn default_retry_for() -> Duration {
 }
 
 impl ChainConfig {
-    /// The node URLs, with their keys. Pass them to the client and nowhere else.
+    /// The node URL, with its key, as the list of one that `connect` takes. Pass it to the
+    /// client and nowhere else.
     pub fn exposed_urls(&self) -> Vec<String> {
         self.urls
             .0
@@ -102,7 +103,7 @@ impl<'de> Deserialize<'de> for Urls {
             type Value = Urls;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a URL, a comma separated string of URLs, or a list of URLs")
+                f.write_str("one URL, as a string or as a list of one")
             }
 
             fn visit_str<E: de::Error>(self, text: &str) -> Result<Urls, E> {
@@ -128,11 +129,16 @@ fn urls<'a, E: de::Error>(items: impl Iterator<Item = &'a str>) -> Result<Urls, 
         Url::parse(item).map_err(|_| E::custom(format!("URL {} is not valid", place + 1)))?;
         valid.push(SecretString::from(item));
     }
-    if valid.is_empty() {
-        return Err(E::custom("holds no URL"));
+    match valid.len() {
+        0 => Err(E::custom("holds no URL")),
+        1 => Ok(Urls(valid)),
+        // The client connects to one URL and never moves to another, so a second URL would
+        // promise a failover that does not exist.
+        held => Err(E::custom(format!(
+            "chain.urls holds {held} URLs. Failover between nodes does not exist yet, so set \
+             exactly one URL"
+        ))),
     }
-
-    Ok(Urls(valid))
 }
 
 /// The `database.*` settings.
@@ -463,25 +469,34 @@ mod tests {
     }
 
     #[test]
-    fn config_url_list_loads() {
-        let two = format!("{NODE},wss://second.invalid:443");
-        with_env(&[("BT_CHAIN__URLS", two.as_str())], |_| {
+    fn config_list_of_one_url_loads() {
+        with_env(&[("BT_CHAIN__URLS", r#"["wss://a.invalid"]"#)], |_| {
             let node = load::<Node>().unwrap();
-            assert_eq!(
-                node.chain.exposed_urls(),
-                [NODE, "wss://second.invalid:443"]
-            );
+            assert_eq!(node.chain.exposed_urls(), ["wss://a.invalid"]);
             Ok(())
         });
-        let list = r#"["wss://a.invalid", "wss://b.invalid"]"#;
-        with_env(&[("BT_CHAIN__URLS", list)], |_| {
-            let node = load::<Node>().unwrap();
-            assert_eq!(
-                node.chain.exposed_urls(),
-                ["wss://a.invalid", "wss://b.invalid"]
-            );
-            Ok(())
-        });
+    }
+
+    #[test]
+    fn config_two_urls_are_rejected_without_printing_either() {
+        let split_on_a_comma = "wss://first.invalid/?apikey=s3cr3t,wss://second.invalid:443/k3y";
+        let list = r#"["wss://first.invalid/?apikey=s3cr3t", "wss://second.invalid:443/k3y"]"#;
+        for two in [split_on_a_comma, list] {
+            with_env(&[("BT_CHAIN__URLS", two)], |_| {
+                let err = load::<Node>().unwrap_err().to_string();
+                assert!(
+                    err.starts_with(
+                        "chain.urls holds 2 URLs. Failover between nodes does not exist yet, \
+                         so set exactly one URL"
+                    ),
+                    "{err}"
+                );
+                for part in ["first", "second", "invalid", "s3cr3t", "k3y", "443"] {
+                    assert!(!err.contains(part), "{err}");
+                }
+                Ok(())
+            });
+        }
     }
 
     #[test]

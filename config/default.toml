@@ -2,7 +2,8 @@
 # override them. A test fails when a value here differs from the default compiled into the code.
 #
 # BT_CHAIN__URLS (chain.urls) and BT_DATABASE__URL (database.url) have no default. They carry
-# secrets, so set them only in the environment.
+# secrets, so set them only in the environment. chain.urls takes exactly one URL. A second URL is
+# an error at start, because the indexer has no failover between nodes yet.
 
 # Time to wait for tasks to finish when the process stops.
 shutdown_timeout = "30s"

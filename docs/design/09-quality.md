@@ -193,11 +193,11 @@ The workspace sets lints once in `Cargo.toml` under `[workspace.lints]`. Each cr
 3. The file in `BT_CONFIG`, if set.
 4. Environment variables with the prefix `BT_`, where `__` separates levels. `BT_CHAIN__URLS` sets `chain.urls`, and `BT_DATABASE__URL` sets `database.url`.
 
-`chain.urls` accepts one bare URL string or a list, and a string is split on commas, so `BT_CHAIN__URLS=wss://...` loads. A test loads the bare form. Config tests use `figment::Jail`, never `std::env::set_var`, which is `unsafe` in edition 2024 and so forbidden by `unsafe_code = "forbid"`. `load()` boxes the figment error, which would otherwise trip `clippy::result_large_err` ([D30](../decisions.md#d30-read-the-node-urls-the-database-url-and-the-api-address-from-config)).
+`chain.urls` holds exactly one URL, as a bare string or a list of one, so `BT_CHAIN__URLS=wss://...` loads. A string is split on commas, and a value with two or more URLs fails at load with a message that says failover does not exist yet. A test loads the bare form, and a test reads that message. Config tests use `figment::Jail`, never `std::env::set_var`, which is `unsafe` in edition 2024 and so forbidden by `unsafe_code = "forbid"`. `load()` boxes the figment error, which would otherwise trip `clippy::result_large_err` ([D30](../decisions.md#d30-read-the-node-urls-the-database-url-and-the-api-address-from-config)).
 
 The result deserializes into one `Config` struct with typed fields, such as `Url`, `Duration`, and `NonZeroU32`. The binary validates the struct at start and exits with a clear message for an invalid value, before any job starts. Jobs receive their part of the struct and never read the environment.
 
-Secrets come only from environment variables. The database URL holds the password and each node URL holds the key, so `chain.urls` and `database.url` are both secrets. `Config` wraps them in `secrecy::SecretString`, so they never appear in `Debug` output or logs. A `chain.urls` held as `Url` would print `apikey=` in its `Debug` output.
+Secrets come only from environment variables. The database URL holds the password and the node URL holds the key, so `chain.urls` and `database.url` are both secrets. `Config` wraps them in `secrecy::SecretString`, so they never appear in `Debug` output or logs. A `chain.urls` held as `Url` would print `apikey=` in its `Debug` output.
 
 ## Build and deploy
 
