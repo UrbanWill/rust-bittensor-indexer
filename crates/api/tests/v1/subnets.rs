@@ -441,6 +441,59 @@ async fn subnets_reads_each_day_ago_row_through_the_primary_key() {
     assert!(!lateral.contains("Sort"), "{plan}");
 }
 
+/// PostgreSQL plans a prepared statement for its values on the first five runs, and may keep one
+/// plan for every value from the sixth. With the tip rows asked for as a range of time from a
+/// minute before the tip, that plan walked the whole primary key in the order of the netuid.
+#[tokio::test]
+async fn subnets_reads_the_tip_rows_by_their_time_on_each_of_seven_runs() {
+    let (_, url) = db::migrated().await;
+    let store = Store::connect(&url, one_connection()).await.unwrap();
+    let mut tx = store.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO subnet_price \
+             (ts, block_number, netuid, price, tao_reserve, alpha_reserve, alpha_out, lifetime_volume) \
+         SELECT $1 - b * INTERVAL '12 seconds', 100000 - b, n, 1000 + b, 1, 1, 1, 9000 - b \
+         FROM generate_series(0, 300) b, generate_series(1, 16) n \
+         ORDER BY b DESC",
+    )
+    .bind(tip())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    for netuid in 1..=16 {
+        subnet(&mut tx, netuid, 0).await;
+    }
+    tx.commit().await.unwrap();
+    let mut tx = store.begin().await.unwrap();
+    sqlx::query("ANALYZE subnet_price")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let subnets = store
+        .subnets_at_tip(Page::first(1_000))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(subnets.rows.len(), 16);
+
+    for run in 1..=7 {
+        let plan = prepared_plan(&store, "%LEFT JOIN LATERAL%", "(-1, 1000)").await;
+
+        let by_time: Vec<&str> = plan
+            .lines()
+            .filter(|line| line.contains("Index Cond: (ts = "))
+            .collect();
+        assert!(!by_time.is_empty(), "run {run}:\n{plan}");
+        // A probe of the primary key names one netuid. A walk of it has a bound on the netuid.
+        assert!(
+            !plan.contains("Index Cond: ((netuid > "),
+            "run {run}:\n{plan}"
+        );
+    }
+}
+
 /// A compressed chunk has no index on `ts`. A plain join from the tip to the rows at the tip
 /// block then has no way to probe it, and reads every row of every chunk.
 #[tokio::test]

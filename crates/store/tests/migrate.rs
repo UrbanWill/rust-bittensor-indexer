@@ -36,6 +36,7 @@ async fn migrate_applies_once_then_reports_up_to_date() {
                 "0011_subnet_epoch".to_owned(),
                 "0012_stake_yield".to_owned(),
                 "0013_validator_rank".to_owned(),
+                "0014_basket_snapshot_covering_key".to_owned(),
             ]
         }
     );
@@ -108,6 +109,7 @@ async fn migration_0008_gives_a_job_that_committed_before_it_the_time_of_its_ear
             "0011_subnet_epoch",
             "0012_stake_yield",
             "0013_validator_rank",
+            "0014_basket_snapshot_covering_key",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -433,6 +435,7 @@ async fn migration_0009_keeps_the_stored_metadata_and_lets_a_row_hold_none() {
             "0011_subnet_epoch",
             "0012_stake_yield",
             "0013_validator_rank",
+            "0014_basket_snapshot_covering_key",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -473,7 +476,8 @@ async fn migration_0010_leaves_a_stored_row_without_a_start_setting_and_no_job_d
             "0010_job_start",
             "0011_subnet_epoch",
             "0012_stake_yield",
-            "0013_validator_rank"
+            "0013_validator_rank",
+            "0014_basket_snapshot_covering_key",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -608,7 +612,10 @@ async fn migration_0013_ranks_the_validators_a_database_already_held() {
 
     let report = Store::migrate(&url).await.unwrap();
 
-    assert_eq!(report.applied, ["0013_validator_rank"]);
+    assert_eq!(
+        report.applied,
+        ["0013_validator_rank", "0014_basket_snapshot_covering_key"]
+    );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
     let listed = store.staked_validators(Page::first(10), 0).await.unwrap();
     let ranked: Vec<(u8, Option<u32>)> = listed
@@ -626,4 +633,37 @@ async fn migration_0013_ranks_the_validators_a_database_already_held() {
     );
     let unranked = store.validator(bt_domain::Hotkey::new([0x11; 32])).await;
     assert_eq!(unranked.unwrap().unwrap().rank, None);
+}
+
+/// Migration 0014 replaces the primary key of `basket_snapshot` with one that holds every
+/// column. The snapshots a database already held stay, and a hotkey still has one row at a time.
+#[tokio::test]
+async fn migration_0014_keeps_the_snapshots_and_one_row_for_a_hotkey_at_a_time() {
+    let url = support::empty().await;
+    migrate_through(&url, 13).await;
+    let snapshot = "INSERT INTO basket_snapshot (ts, block_number, hotkey, rate_bits, shares, nav_tao) \
+                    VALUES (to_timestamp(6000), 500, decode(repeat('01', 32), 'hex'), 7, 1, 1), \
+                           (to_timestamp(12000), 1000, decode(repeat('01', 32), 'hex'), 8, 1, 1)";
+    execute(&url, snapshot).await.unwrap();
+
+    let report = Store::migrate(&url).await.unwrap();
+
+    assert_eq!(report.applied, ["0014_basket_snapshot_covering_key"]);
+    let again = "INSERT INTO basket_snapshot (ts, block_number, hotkey, rate_bits, shares, nav_tao) \
+                 VALUES (to_timestamp(6000), 500, decode(repeat('01', 32), 'hex'), 9, 1, 1)";
+    let refused = execute(&url, again).await;
+    let kept = format!("{again} ON CONFLICT (hotkey, ts) DO NOTHING");
+    execute(&url, &kept).await.unwrap();
+    let mut conn = PgConnection::connect(&url).await.unwrap();
+    let rates: Vec<String> =
+        sqlx::query_scalar("SELECT rate_bits::text FROM basket_snapshot ORDER BY ts")
+            .fetch_all(&mut conn)
+            .await
+            .unwrap();
+    let code = refused
+        .unwrap_err()
+        .as_database_error()
+        .and_then(|error| error.code().map(|code| code.into_owned()));
+    assert_eq!(code.as_deref(), Some("23505"));
+    assert_eq!(rates, ["7", "8"]);
 }

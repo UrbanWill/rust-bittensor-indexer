@@ -368,22 +368,34 @@ cargo bench -p bt-api --bench routes --profile perf
 BT_TEST_DB_NAME=bt-bench scripts/test-db.sh stop
 ```
 
-Measured on 2026-12-12 on the machine below, as criterion's median estimate of two runs. The
-load average was 8.0 to 6.6 during run 1, and 5.9 to 12.6 during run 2, from other work on the
-machine.
+Measured in the night of 2026-12-12 on the machine below, as criterion's median estimate. Four
+runs alternated between the commit `b7ea275`, before three statements were changed, and the
+commit that changed them. The load average was 9 to 18 over the runs, from other work on the
+machine. Every body kept its size to the byte.
 
-| Route | Rows | Body | Run 1 | Run 2 | What limits it |
-|---|---|---|---|---|---|
-| `/v1/subnets/1/stakes?limit=1000` | 1,000 | 239,734 bytes | 113.6 ms | 114.8 ms | The stake statement under the generic plan reads the newest `subnet_price` row once per row, 0.09 ms each. The same statement with its values in place takes 4.5 ms |
-| `/v1/subnets/1/stakes` | 100 | 24,703 bytes | 13.8 ms | 14.3 ms | The same read of the newest price per row |
-| `/v1/subnets/0/stakes?limit=1000` | 193 | 44,956 bytes | | 129.8 ms | The window over the basket snapshots behind each root APR, 68 ms for 100 hotkeys in `EXPLAIN ANALYZE` |
-| `/v1/validators/{rank 1}/stakes` | 129 | 25,773 bytes | 5.8 ms | 9.2 ms | Not traced |
-| `/v1/validators?limit=1000` | 1,000 | 164,319 bytes | 4.9 ms | 5.3 ms | Not traced |
-| `/v1/subnets?limit=1000` | 128 | 94,496 bytes | 25.5 ms | 51.7 ms | The rows at the tip block, which the generic plan finds by walking the primary key of each chunk, 19 ms |
+| Route | Rows | Body | Before, run 1 | Before, run 2 | After, run 1 | After, run 2 | What limits it now |
+|---|---|---|---|---|---|---|---|
+| `/v1/subnets/1/stakes?limit=1000` | 1,000 | 239,734 bytes | 116.7 ms | 132.0 ms | 17.4 ms | 11.3 ms | The stake statement takes 3.2 ms on the server with the transfer of its rows. The rest decodes 1,000 rows and encodes the body. Two runs of this route alone took 8.1 ms and 7.7 ms |
+| `/v1/subnets/1/stakes` | 100 | 24,703 bytes | 14.7 ms | 13.3 ms | 2.9 ms | 3.3 ms | Not traced |
+| `/v1/subnets/0/stakes?limit=1000` | 193 | 44,956 bytes | 143.7 ms | 134.5 ms | 86.1 ms | 70.9 ms | The root APR statement, 0.35 ms for the 432 snapshots of a hotkey. Under a fifth of it reads the index, and the rest is the arithmetic on each snapshot |
+| `/v1/validators/{rank 1}/stakes` | 129 | 25,773 bytes | 9.4 ms | 32.0 ms | 5.5 ms | 4.9 ms | Not traced. Its statement did not change, so the spread is the load on the machine |
+| `/v1/validators?limit=1000` | 1,000 | 164,319 bytes | 6.5 ms | 5.9 ms | 5.7 ms | 9.8 ms | Not traced. Its statement did not change |
+| `/v1/subnets?limit=1000` | 128 | 94,496 bytes | 25.7 ms | 27.4 ms | 5.1 ms | 5.1 ms | Not traced |
 
-Run 1 asked for the root stakes without a `limit`, so it measured 100 rows, in 65.8 ms. The
-three limits named in the table are defects of the statements, not of the benchmark, and are
-not fixed here.
+The first runs of this benchmark found the three statements, and each now has a test that reads
+its plan on seven runs of the prepared statement. The times below are the median of 8 runs of
+`EXPLAIN (ANALYZE, TIMING OFF)` on the same rows, under the plan PostgreSQL keeps for every
+value from the sixth run of a prepared statement:
+
+| Statement | Before | After | What changed |
+|---|---|---|---|
+| The stakes of subnet 1, 1,000 rows | 107 ms | 2.2 ms | That plan expects one stake, and joined to each stake it read the newest `subnet_price` row again, 0.1 ms a row. The statement now reads what every row of the subnet shares once |
+| The root APR sums of 100 hotkeys | 50.5 ms | 34.5 ms | The rows of a hotkey lie on a heap page each, so the read fetched 432 pages per hotkey and then sorted. The primary key of `basket_snapshot` now holds every column, and the read stays in its index |
+| The subnets page, 128 rows | 21.0 ms | 2.1 ms | The tip rows were a range of `ts` from a minute before the tip, which that plan read by walking the whole primary key. The statement now asks for the tip's `ts` itself |
+
+The root APR is still the slowest route. A statement or an index cannot take it much further,
+because what is left is the arithmetic over every snapshot. The next step would be to store the
+sums when the `baskets` job commits, as the `epochs` job does for the epoch APY.
 
 ## Benchmarks of the hot paths
 

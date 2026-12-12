@@ -140,6 +140,11 @@ impl Store {
     ///
     /// The first page comes after a stake no row can exceed and a hotkey below every hotkey, so
     /// one statement with one plan reads every page from its place in the index.
+    ///
+    /// What every row of the subnet shares is read once, in `of_subnet`: the price, the `epochs`
+    /// checkpoint, the registration, and the epochs of the span. Joined to each stake instead,
+    /// the plan PostgreSQL keeps for every value from the sixth run of a prepared statement
+    /// expects one stake, and reads the newest price again for each of them, 0.1 ms a row.
     pub async fn subnet_stakes(
         &self,
         netuid: NetUid,
@@ -156,28 +161,33 @@ impl Store {
             StakeRow,
             r#"WITH tip AS (
                    SELECT ts FROM subnet_price ORDER BY ts DESC LIMIT 1
-               ), price AS (
-                   SELECT p.price FROM tip
-                   CROSS JOIN LATERAL (
-                       SELECT p.price FROM subnet_price p
-                       WHERE p.netuid = $1 AND p.ts = tip.ts
-                       ORDER BY p.ts DESC LIMIT 1
-                   ) p
+               ), of_subnet AS MATERIALIZED (
+                   SELECT price.price, cp.start_block, cp.start_block_ts, cp.last_block_ts,
+                       sn.registered_block, sn.seen_ts, span.epochs
+                   FROM (SELECT) one
+                   LEFT JOIN (
+                       SELECT p.price FROM tip
+                       CROSS JOIN LATERAL (
+                           SELECT p.price FROM subnet_price p
+                           WHERE p.netuid = $1 AND p.ts = tip.ts
+                           ORDER BY p.ts DESC LIMIT 1
+                       ) p
+                   ) price ON true
+                   LEFT JOIN checkpoint cp ON cp.worker = $2
+                   LEFT JOIN subnet sn ON sn.netuid = $1
+                   LEFT JOIN yield_span span ON span.netuid = $1
                )
-               SELECT s.hotkey, s.netuid, s.alpha_stake, price.price AS "price?",
+               SELECT s.hotkey, s.netuid, s.alpha_stake, n.price AS "price?",
                    COALESCE(v.take, 0) AS "take!",
-                   cp.start_block AS "start_block?", cp.start_block_ts,
-                   cp.last_block_ts AS "last_block_ts?",
-                   sn.registered_block AS "registered_block?", sn.seen_ts AS "seen_ts?",
-                   COALESCE(span.epochs, 0) AS "subnet_epochs!",
+                   n.start_block AS "start_block?", n.start_block_ts,
+                   n.last_block_ts AS "last_block_ts?",
+                   n.registered_block AS "registered_block?", n.seen_ts AS "seen_ts?",
+                   COALESCE(n.epochs, 0) AS "subnet_epochs!",
                    y.epochs AS "earning_epochs?", y.log_growth AS "log_growth?",
                    y.log_growth_gross
                FROM validator_subnet s
-               LEFT JOIN price ON true
+               CROSS JOIN of_subnet n
                LEFT JOIN validator v ON v.hotkey = s.hotkey
-               LEFT JOIN checkpoint cp ON cp.worker = $2
-               LEFT JOIN subnet sn ON sn.netuid = s.netuid
-               LEFT JOIN yield_span span ON span.netuid = s.netuid
                LEFT JOIN stake_yield y ON y.netuid = s.netuid AND y.hotkey = s.hotkey
                WHERE s.netuid = $1 AND s.alpha_stake > 0
                    AND s.alpha_stake <= $3 AND (s.alpha_stake < $3 OR s.hotkey > $4)

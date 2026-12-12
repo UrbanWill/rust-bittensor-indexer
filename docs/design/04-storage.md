@@ -276,11 +276,17 @@ CREATE TABLE basket_snapshot (
     rate_bits     NUMERIC(39,0) NOT NULL,
     shares        NUMERIC(39,0) NOT NULL CHECK (shares >= 0),
     nav_tao       BIGINT NOT NULL CHECK (nav_tao >= 0),
-    PRIMARY KEY (hotkey, ts)
+    PRIMARY KEY (hotkey, ts) INCLUDE (block_number, rate_bits, shares, nav_tao)
 );
 SELECT create_hypertable('basket_snapshot', 'ts', chunk_time_interval => INTERVAL '7 days');
 SELECT add_retention_policy('basket_snapshot', INTERVAL '33 days');
+ALTER TABLE basket_snapshot SET (
+    autovacuum_vacuum_insert_scale_factor = 0,
+    autovacuum_vacuum_insert_threshold = 1000
+);
 ```
+
+Migration `0014` put every column in the index of the primary key and set the two autovacuum values ([D62](../decisions.md#d62-keep-every-column-of-a-basket-snapshot-in-the-index-of-its-primary-key)). The job writes one snapshot of every hotkey at a time, so the rows of one hotkey lie on a heap page each. The root APR reads every snapshot of a hotkey in its span, and with every column in the index it reads only the index, where the rows of a hotkey are neighbours in the order of `ts`. Such a read skips the heap only for pages that a vacuum has marked all-visible, so autovacuum comes to a chunk after every 1,000 inserts, about 5 snapshots.
 
 `rate_bits` is the raw `I96F32` of `BasketRate`. A basket with no stored `BasketRate` key reads the item's metadata default, as any declared item does. If the executing spec does not declare `BasketRate`, the job writes no row ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)). `shares` is a `u64` on chain.
 
@@ -605,7 +611,7 @@ Row counts below come from chain measurements on 2026-11-12 where they say so. S
 - **`subnet_price`** has one row per subnet per block. Two days are about 128 × 14,400 = 1.8 million rows. Retention keeps up to 4 days plus one 1-day chunk, about 4.6 million rows. The synthetic 4,644,000 rows took 306 MB with 3 of 6 chunks compressed. One uncompressed 1-day chunk was 117 MB, and 6.3 MB once compressed.
 - **`epoch_dividend`** has one row per validator with a nonzero dividend per subnet epoch. About 128 subnets at a tempo of 360 run about 2,550 epochs per day. About 50 validators are paid per epoch (measured on 2026-11-12), so that is about 130,000 rows per day. The synthetic 3,072,000 rows took about 660 MB, 297 MB of table and 363 MB of indexes, because the table carried three indexes then. Migration `0012` dropped one of them. That is about 215 bytes per row. Retention keeps 33 days plus up to one 7-day chunk, about 5.2 million rows, so about 1.1 GB at that row size.
 - **`subnet_epoch`** has one row per subnet epoch, about 2,550 per day. Retention keeps up to 40 days, about 100,000 rows of 3 small columns, so under 10 MB with its index. This size is an estimate from the row count and is not measured.
-- **`basket_snapshot`** has one row per validator with a basket every 500 blocks, about 14 per day. A snapshot holds about 190 baskets (191 in one measured snapshot), so 40 days hold about 109,000 rows. The synthetic 28,000 rows took 6.5 MB, so this is about 25 MB.
+- **`basket_snapshot`** has one row per validator with a basket every 500 blocks, about 14 per day. A snapshot holds about 190 baskets (191 in one measured snapshot), so 40 days hold about 109,000 rows. The synthetic 28,000 rows took 6.5 MB, so this is about 25 MB. The index of migration `0014` adds about 15%: 86,271 generated rows took 17.8 MB before it and 20.4 MB after.
 - **`validator`**, **`validator_subnet`**, and **`subnet_identity`** hold the current set only. At 9,490,000 the chain had 2,738 validator rows and 121 subnet identities against 128 subnets.
 - **`runtime_version`** holds at most about 0.45 MB of metadata per spec. Release 1 reads only specs 475 to 490, which are 11 specs and about 5 MB ([D3](../decisions.md#d3-set-the-milestone-scope-by-what-release-1-reads)).
 

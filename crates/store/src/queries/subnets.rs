@@ -84,6 +84,11 @@ impl Store {
         // into a join. A compressed chunk has no index on `ts`, so a join cannot probe it with
         // the tip's time, and reads every row of every chunk instead. As a subquery, `c` skips
         // the chunks that end before that time.
+        //
+        // `c` asks for the tip's time itself, which every row of a block shares. The planner
+        // can count the rows of one time, so it reads them through the index on `ts` and sorts
+        // them. It cannot count the rows of a range that starts at a time it does not know, and
+        // for one it walks the whole primary key in the order of the netuid.
         let rows = sqlx::query_as!(
             SubnetRecord,
             r#"WITH tip AS (
@@ -103,7 +108,7 @@ impl Store {
                    SELECT s.netuid, s.price, s.tao_reserve, s.alpha_reserve, s.alpha_out,
                        s.lifetime_volume
                    FROM subnet_price s
-                   WHERE s.ts >= tip.ts - INTERVAL '1 minute'
+                   WHERE s.ts = tip.ts
                        AND s.block_number = tip.block_number
                        AND s.netuid > $1
                    ORDER BY s.netuid

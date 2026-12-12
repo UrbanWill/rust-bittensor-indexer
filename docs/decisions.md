@@ -1403,3 +1403,23 @@ Docker Desktop lets a container reach a loopback listener of the host at `host.d
 - *A global rate limit in requests per second.* The concurrency limit already holds the work to what the database serves, and a rate does not know how long each request takes.
 - *Keep `0.0.0.0` and warn in the log.* A warning does not stop the exposure it describes.
 - *Allow only listed origins.* The data is public, and an allow list would be one more setting that every client's operator asks to change.
+
+## D62. Keep every column of a basket snapshot in the index of its primary key
+
+**Decision.**
+
+- **The primary key of `basket_snapshot` is `(hotkey, ts) INCLUDE (block_number, rate_bits, shares, nav_tao)`.** Migration `0014` replaces the key. It stays one index, and `ON CONFLICT (hotkey, ts)` works as before.
+- **Autovacuum comes to a chunk of the table after every 1,000 inserts,** with `autovacuum_vacuum_insert_scale_factor = 0` and `autovacuum_vacuum_insert_threshold = 1000` on the hypertable. TimescaleDB copies both to every chunk, the existing ones and each new one.
+- **The root APR statement is unchanged.**
+
+**Reason.** The `baskets` job writes one snapshot of every hotkey at a time, so the rows of one hotkey lie on a heap page each. The root APR of a hotkey reads its 432 snapshots of 30 days, which was 432 heap pages and then a sort by `ts`. For 100 hotkeys `EXPLAIN` counted 44,874 buffers and 50.5 ms. In the index the rows of a hotkey are neighbours in the order of `ts`. With every column there, the same read counted 2,298 buffers, needed no sort, and took 34.5 ms. The index grew the table's size by about 15%, from 17.8 MB to 20.4 MB on 86,271 rows.
+
+A read stays in the index only for the heap pages that a vacuum marked all-visible. The table only receives inserts. The default starts a vacuum after 1,000 inserts plus 20% of the chunk's rows. A chunk of 7 days stops growing at about 19,500 rows, so by that rule its last vacuum comes near 16,500 rows, and the rest stays unmarked until retention drops the chunk. With the two values a vacuum came within seconds of 1,200 inserts on the test server, and it marked every page.
+
+What is left of the statement, about 0.35 ms per hotkey, is the arithmetic on each snapshot. Three other forms of it were measured on the same rows and none was faster by more than a tenth: one window over all hotkeys (41 ms), the change of `rate_bits` through `bigint` (33 ms), and arrays of the prices and rates in place of the window (34 ms).
+
+**Alternatives considered.**
+- *A second index with the columns, beside the primary key.* Every insert would maintain two indexes on the same key.
+- *A reorder policy that clusters each chunk by the primary key.* It needs TimescaleDB's background workers, and it never covers the chunk that is being written.
+- *Store the sums when the `baskets` job commits, as D48 does for the epoch APY.* It would take the read to the cost of one row per hotkey. It is a new table and a new step in the job, and it is not done here. It is the next step if the root route must be faster.
+
