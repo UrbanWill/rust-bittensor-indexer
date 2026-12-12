@@ -27,6 +27,7 @@ utoipa-swagger-ui.workspace = true
 [dev-dependencies]
 criterion.workspace = true
 insta.workspace = true
+jsonschema.workspace = true
 metrics-util.workspace = true
 sqlx.workspace = true
 testcontainers-modules.workspace = true

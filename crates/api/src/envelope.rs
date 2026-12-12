@@ -51,6 +51,11 @@ impl<T> List<T> {
 
 /// The blocks a response was computed from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[schema(examples(json!({
+    "block": 9491000, "time": "2026-11-12T15:01:12Z",
+    "sources": {"validators": {"block": 9491300, "time": "2026-11-12T16:01:12Z"},
+        "baskets": {"block": 9491000, "time": "2026-11-12T15:01:12Z"}, "epochs": null}
+})))]
 pub struct AsOf {
     /// The lowest `block` among `sources`. Every value in the response is from this block or a
     /// later one. `null` when no source has committed a block.

@@ -1,7 +1,6 @@
 //! `GET /status`: where each job is, from the `checkpoint` and `chain_head` tables.
 
 use super::ready::{Jobs, other_migrations};
-use crate::error::Problem;
 use crate::{ApiError, AppState};
 use axum::Json;
 use axum::extract::State;
@@ -104,9 +103,6 @@ pub struct WorkerDto {
     tag = "ops",
     responses(
         (status = 200, description = "Every job's checkpoint and the chain head", body = StatusDto),
-        (status = 503, description = "The database is unavailable, or every connection of the \
-            pool of the ops routes stayed in use. Carries `Retry-After: 1`",
-            body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(super) async fn status(State(s): State<AppState>) -> Result<Json<StatusDto>, ApiError> {

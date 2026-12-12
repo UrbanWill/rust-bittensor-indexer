@@ -19,6 +19,15 @@ use utoipa::ToSchema;
 /// One subnet: its pool, and its identity. Every amount is a string of decimal digits whose
 /// field name ends in its unit. Every key is always present.
 #[derive(Debug, Serialize, ToSchema)]
+#[schema(examples(json!({
+    "netuid": 64, "price_rao": "23400000", "price_change_1d": -0.012, "tao_reserve_rao":
+    "250000000000000", "alpha_reserve_alpha_raw": "10683760683760683",
+    "alpha_out_alpha_raw": "3100000000000000", "market_cap_rao": "322539999999999",
+    "volume_1d_rao": "1520000000000", "day_ago_block": 9484145,
+    "identity": {"name": "Chutes", "description": "Serverless compute",
+        "url": "https://chutes.ai", "github_repo": null, "discord": null, "contact": null,
+        "logo_url": null, "additional": null, "updated_at_block": 9000000}
+})))]
 pub struct SubnetDto {
     /// The subnet.
     #[schema(value_type = u16)]
@@ -146,22 +155,12 @@ fn subnet_dto(row: &SubnetRow) -> SubnetDto {
     params(PageQuery),
     responses(
         (status = 200, description = "One row per subnet, by netuid, `limit` rows at most. Empty \
-            before the first block", body = List<SubnetDto>,
-            headers(
-                ("ETag" = String, description = "A weak validator of the answer. Send it back in \
-                    `If-None-Match`"),
-                ("Cache-Control" = String, description = "`public, max-age=N`. N is the seconds \
-                    until the rows are due to change, and at least 12"),
-            )),
+            before the first block", body = List<SubnetDto>),
         (status = 304, description = "The answer that `If-None-Match` names is still the newest. \
             No body. Carries the `ETag` and `Cache-Control` of the 200"),
         (status = 400, description = "`limit` is not from 1 to 1000, `cursor` is not a \
             `next_cursor` of this route, or the query holds another parameter or one twice",
             body = Problem,
-            content_type = "application/problem+json"),
-        (status = 503, description = "The database is unavailable, or the server is overloaded. \
-            Carries `Retry-After: 1`", body = Problem, content_type = "application/problem+json"),
-        (status = 504, description = "The request ran past 10 seconds", body = Problem,
             content_type = "application/problem+json"),
     ),
 )]
@@ -197,16 +196,10 @@ pub(super) async fn list(
     path = "/v1/subnets/{netuid}",
     tag = "v1",
     operation_id = "subnet",
-    params(("netuid" = u16, Path, description = "The subnet")),
+    params(("netuid" = u16, Path, description = "The subnet", maximum = 65535, example = 7)),
     responses(
         (status = 200, description = "The subnet, as a row of `GET /v1/subnets`",
-            body = Item<SubnetDto>,
-            headers(
-                ("ETag" = String, description = "A weak validator of the answer. Send it back in \
-                    `If-None-Match`"),
-                ("Cache-Control" = String, description = "`public, max-age=N`. N is the seconds \
-                    until the rows are due to change, and at least 12"),
-            )),
+            body = Item<SubnetDto>),
         (status = 304, description = "The answer that `If-None-Match` names is still the newest. \
             No body. Carries the `ETag` and `Cache-Control` of the 200"),
         (status = 400, description = "The netuid is not a whole number from 0 to 65535, or the \
@@ -214,10 +207,6 @@ pub(super) async fn list(
             content_type = "application/problem+json"),
         (status = 404, description = "The netuid has no pool at the newest block. Root has \
             none", body = Problem, content_type = "application/problem+json"),
-        (status = 503, description = "The database is unavailable, or the server is overloaded. \
-            Carries `Retry-After: 1`", body = Problem, content_type = "application/problem+json"),
-        (status = 504, description = "The request ran past 10 seconds", body = Problem,
-            content_type = "application/problem+json"),
     ),
 )]
 pub(super) async fn one(

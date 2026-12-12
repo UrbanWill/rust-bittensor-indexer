@@ -164,6 +164,12 @@ impl ProblemType {
 
 /// An RFC 9457 problem body.
 #[derive(Serialize, ToSchema)]
+#[schema(examples(json!({
+    "detail": "limit must be a whole number from 1 to 1000",
+    "invalid_params": [{"name": "limit",
+        "reason": "limit must be a whole number from 1 to 1000"}],
+    "status": 400, "title": "Bad Request", "type": "/problems/invalid-parameter"
+})))]
 pub(crate) struct Problem<'a> {
     /// What went wrong, such as `"database unavailable"`, in a sentence for a person. A client
     /// branches on `type`.

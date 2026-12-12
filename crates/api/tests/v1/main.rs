@@ -4,6 +4,7 @@
 mod admission;
 mod as_of;
 mod conditional;
+mod document;
 mod stake;
 mod subnets;
 #[path = "../support/mod.rs"]

@@ -128,7 +128,7 @@ fn stakes() -> Vec<(Hotkey, i32)> {
 }
 
 /// The rows of every case, with the sums of the yields stored as the `epochs` job stores them.
-async fn seeded() -> Store {
+pub(crate) async fn seeded() -> Store {
     seeded_at().await.0
 }
 

@@ -5,7 +5,7 @@ use super::yields::{YieldDto, Yields, stake_value};
 use crate::amount::AmountString;
 use crate::envelope::List;
 use crate::error::Problem;
-use crate::extract::{ApiQuery, HotkeyPath, NoQuery};
+use crate::extract::{ApiQuery, HotkeyPath, NoQuery, Ss58Address};
 use crate::resource::Resource;
 use crate::respond::{Asked, Reading, answer};
 use crate::{ApiError, AppState};
@@ -18,6 +18,11 @@ use utoipa::ToSchema;
 
 /// The hotkey's stake on one subnet. Every key is always present.
 #[derive(Debug, Serialize, ToSchema)]
+#[schema(examples(json!({
+    "netuid": 0, "stake_alpha_raw": "5000000000000", "stake_value_rao": "5000000000000",
+    "yield": {"kind": "apr", "net": 0.041, "gross": null, "window_seconds": 2592000,
+        "points": 1440}
+})))]
 pub struct ValidatorStakeDto {
     /// The subnet.
     #[schema(value_type = u16)]
@@ -42,26 +47,16 @@ pub struct ValidatorStakeDto {
     path = "/v1/validators/{hotkey}/stakes",
     tag = "v1",
     operation_id = "validator_stakes",
-    params(("hotkey" = String, Path, description = "The hotkey, as an SS58 address with prefix 42")),
+    params(("hotkey" = Ss58Address, Path, description = "The hotkey, as an SS58 address with prefix 42")),
     responses(
         (status = 200, description = "One row per subnet the hotkey has stake on, the \
-            largest `stake_value_rao` first. Empty for a validator with none", body = List<ValidatorStakeDto>,
-            headers(
-                ("ETag" = String, description = "A weak validator of the answer. Send it back in \
-                    `If-None-Match`"),
-                ("Cache-Control" = String, description = "`public, max-age=N`. N is the seconds \
-                    until the rows are due to change, and at least 12"),
-            )),
+            largest `stake_value_rao` first. Empty for a validator with none", body = List<ValidatorStakeDto>),
         (status = 304, description = "The answer that `If-None-Match` names is still the newest. \
             No body. Carries the `ETag` and `Cache-Control` of the 200"),
         (status = 400, description = "The hotkey is not an SS58 address with prefix 42, or the \
             query holds a parameter", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "The hotkey has no stake, and the newest snapshot has no \
             validator with it", body = Problem, content_type = "application/problem+json"),
-        (status = 503, description = "The database is unavailable, or the server is overloaded. \
-            Carries `Retry-After: 1`", body = Problem, content_type = "application/problem+json"),
-        (status = 504, description = "The request ran past 10 seconds", body = Problem,
-            content_type = "application/problem+json"),
     ),
 )]
 pub(super) async fn list(

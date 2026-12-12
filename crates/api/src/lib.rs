@@ -38,7 +38,7 @@ pub fn router_with(data: Router<AppState>, state: AppState) -> Router {
 
 /// `data` sheds load and times out, and the ops routes, `/docs` and `/openapi.json` do not.
 fn around(data: OpenApiRouter<AppState>, state: AppState) -> Router {
-    let (routes, doc) = documented(data, &state.config).split_for_parts();
+    let (routes, doc) = openapi::split(documented(data, &state.config));
 
     routes
         .merge(SwaggerUi::new("/docs").url("/openapi.json", doc))

@@ -1304,3 +1304,21 @@ The request id is in a header that every response carries, so a copy in the body
 - *Absolute URIs under a project domain.* They would tie every error to a domain that this repository does not own.
 - *`unavailable` for a `/readyz` failure.* A client of the data routes and a load balancer would read one URI two ways.
 - *The request id as `instance`.* It needs the request inside `IntoResponse`, and it would copy client text into a field that must be a URI reference.
+
+## D57. Check every served answer against the document, with every object schema closed
+
+**Decision.**
+
+- **One test checks the answers of every route against `openapi.json`:** the status is listed for the route, each listed header is present, the content type is the listed one, and the body matches the schema. It covers a 200 and a 304 of each data route, each 400 and 404 a route lists, the 503 of a database that is down, and every ops route. It fails when a listed route and status was not seen, except a 500 and a 504.
+- **The check closes every object schema** with `additionalProperties: false`. The published document does not.
+- **What every route shares is in `components`:** the headers that a layer sets, and the 500, 503, and 504 problems. `openapi::split` adds them, so a handler's attribute names only its own answers.
+- **The validator is `jsonschema`, as a dev-dependency.**
+
+**Reason.** The document is generated from the handlers' types, and still can differ from what they send: a hand-written `Serialize`, a `value_type` that names another type, a header that a layer sets, or a status that a layer answers. No test compared a served body with the document, so such a difference would reach a client that generated its code from the document.
+
+A schema without `additionalProperties` accepts any extra key, so an open schema would pass a body with a key the document does not name. Closing the schemas in the test catches that key. The published document stays open, because `/v1` allows a new field, and a client that validated strictly against a closed document would break on it.
+
+**Alternatives considered.**
+- *Close the schemas in the published document,* with `#[serde(deny_unknown_fields)]` on each type. Every new field would then be a breaking change for a strict client.
+- *Compare each body with a snapshot.* A snapshot pins values, not the document, and the route tests already pin values.
+- *Check only the successes.* The problem bodies, the 304, and the headers of a layer are where the document and the server parted before.

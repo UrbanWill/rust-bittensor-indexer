@@ -20,6 +20,7 @@ pub(crate) struct PageQuery {
     pub(crate) limit: Option<String>,
     /// The `next_cursor` of the page before. The answer starts after the last row of that
     /// page. Without it the answer starts at the first row.
+    #[param(pattern = "^[0-9a-f]+$", example = "0200000064")]
     pub(crate) cursor: Option<String>,
 }
 

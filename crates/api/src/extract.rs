@@ -99,6 +99,25 @@ impl<S: Send + Sync> FromRequestParts<S> for NetuidPath {
     }
 }
 
+/// The schema of a hotkey: an SS58 address with prefix 42, which is 48 base58 characters
+/// starting with `5`.
+pub(crate) struct Ss58Address;
+
+impl utoipa::PartialSchema for Ss58Address {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        utoipa::openapi::schema::ObjectBuilder::new()
+            .schema_type(utoipa::openapi::schema::Type::String)
+            .pattern(Some("^5[1-9A-HJ-NP-Za-km-z]{47}$"))
+            .description(Some("An SS58 address with prefix 42"))
+            .examples([serde_json::json!(
+                "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY"
+            )])
+            .into()
+    }
+}
+
+impl utoipa::ToSchema for Ss58Address {}
+
 /// The `{hotkey}` of the path. A string that is not an SS58 address with prefix 42 answers 400.
 pub struct HotkeyPath(pub Hotkey);
 

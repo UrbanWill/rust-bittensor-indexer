@@ -4,7 +4,7 @@
 use crate::amount::AmountString;
 use crate::envelope::{Item, List};
 use crate::error::Problem;
-use crate::extract::{ApiQuery, HotkeyPath, NoQuery};
+use crate::extract::{ApiQuery, HotkeyPath, NoQuery, Ss58Address};
 use crate::page::{self, Cursor};
 use crate::resource::Resource;
 use crate::respond::{Asked, answer};
@@ -18,9 +18,14 @@ use utoipa::{IntoParams, ToSchema};
 
 /// One validator. Every key is always present.
 #[derive(Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[schema(examples(json!({
+    "hotkey": "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY", "name": "Validator One",
+    "weighted_stake_rao": "1250000000000000", "nominators": 812, "active_subnets": 47,
+    "rank": 3
+})))]
 pub struct ValidatorDto {
     /// The hotkey, as an SS58 address with prefix 42.
-    #[schema(value_type = String)]
+    #[schema(value_type = Ss58Address)]
     pub hotkey: Hotkey,
     /// The identity name of the hotkey's owner. `null` with no owner, no identity, or an empty
     /// name.
@@ -65,6 +70,7 @@ pub(crate) struct ValidatorsQuery {
     limit: Option<String>,
     /// The `next_cursor` of the page before. The answer starts after the last row of that
     /// page. Without it the answer starts at the first row.
+    #[param(pattern = "^[0-9a-f]+$", example = "0200000064")]
     cursor: Option<String>,
     /// Only validators whose `weighted_stake_rao` is this many rao or more. A string of decimal
     /// digits.
@@ -81,23 +87,13 @@ pub(crate) struct ValidatorsQuery {
     params(ValidatorsQuery),
     responses(
         (status = 200, description = "One row per validator with stake, by rank, `limit` rows at \
-            most", body = List<ValidatorDto>,
-            headers(
-                ("ETag" = String, description = "A weak validator of the answer. Send it back in \
-                    `If-None-Match`"),
-                ("Cache-Control" = String, description = "`public, max-age=N`. N is the seconds \
-                    until the rows are due to change, and at least 12"),
-            )),
+            most", body = List<ValidatorDto>),
         (status = 304, description = "The answer that `If-None-Match` names is still the newest. \
             No body. Carries the `ETag` and `Cache-Control` of the 200"),
         (status = 400, description = "`limit` is not from 1 to 1000, `cursor` is not a \
             `next_cursor` of this route, `min_stake_rao` is not a whole number of rao, or the query \
             holds another parameter or one twice",
             body = Problem, content_type = "application/problem+json"),
-        (status = 503, description = "The database is unavailable, or the server is overloaded. \
-            Carries `Retry-After: 1`", body = Problem, content_type = "application/problem+json"),
-        (status = 504, description = "The request ran past 10 seconds", body = Problem,
-            content_type = "application/problem+json"),
     ),
 )]
 pub(super) async fn list(
@@ -144,26 +140,16 @@ pub(super) async fn list(
     path = "/v1/validators/{hotkey}",
     tag = "v1",
     operation_id = "validator",
-    params(("hotkey" = String, Path, description = "The hotkey, as an SS58 address with prefix 42")),
+    params(("hotkey" = Ss58Address, Path, description = "The hotkey, as an SS58 address with prefix 42")),
     responses(
         (status = 200, description = "The validator, as a row of `GET /v1/validators`",
-            body = Item<ValidatorDto>,
-            headers(
-                ("ETag" = String, description = "A weak validator of the answer. Send it back in \
-                    `If-None-Match`"),
-                ("Cache-Control" = String, description = "`public, max-age=N`. N is the seconds \
-                    until the rows are due to change, and at least 12"),
-            )),
+            body = Item<ValidatorDto>),
         (status = 304, description = "The answer that `If-None-Match` names is still the newest. \
             No body. Carries the `ETag` and `Cache-Control` of the 200"),
         (status = 400, description = "The hotkey is not an SS58 address with prefix 42, or the \
             query holds a parameter", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "The newest snapshot has no validator with this hotkey",
             body = Problem, content_type = "application/problem+json"),
-        (status = 503, description = "The database is unavailable, or the server is overloaded. \
-            Carries `Retry-After: 1`", body = Problem, content_type = "application/problem+json"),
-        (status = 504, description = "The request ran past 10 seconds", body = Problem,
-            content_type = "application/problem+json"),
     ),
 )]
 pub(super) async fn one(

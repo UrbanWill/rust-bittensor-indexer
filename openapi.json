@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "bt-indexer",
-    "description": "The data routes under `/v1`, and the operational routes.",
+    "description": "The data routes under `/v1`, and the operational routes. Every error is an RFC 9457 problem body whose `type` names its kind, one of the values of the `ProblemType` schema.",
     "version": "0.1.0"
   },
   "servers": [
@@ -21,7 +21,12 @@
         "operationId": "healthz",
         "responses": {
           "200": {
-            "description": "The process answers"
+            "description": "The process answers",
+            "headers": {
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            }
           }
         }
       }
@@ -36,10 +41,20 @@
         "operationId": "readyz",
         "responses": {
           "200": {
-            "description": "The database answers, its migrations are those of this binary, and every job that `ingest` runs has committed a block and is at most `api.max_lag_blocks` behind the head"
+            "description": "The database answers, its migrations are those of this binary, and every job that `ingest` runs has committed a block and is at most `api.max_lag_blocks` behind the head",
+            "headers": {
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            }
           },
           "503": {
             "description": "The database does not answer, its migrations differ, or a job lags or has committed nothing. `detail` lists each failure, separated by `; `",
+            "headers": {
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -61,6 +76,11 @@
         "responses": {
           "200": {
             "description": "Every job's checkpoint and the chain head",
+            "headers": {
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -69,15 +89,11 @@
               }
             }
           },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
           "503": {
-            "description": "The database is unavailable, or every connection of the pool of the ops routes stayed in use. Carries `Retry-After: 1`",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/Unavailable"
           }
         }
       }
@@ -109,8 +125,10 @@
             "description": "The `next_cursor` of the page before. The answer starts after the last row of that\npage. Without it the answer starts at the first row.",
             "required": false,
             "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "pattern": "^[0-9a-f]+$"
+            },
+            "example": "0200000064"
           }
         ],
         "responses": {
@@ -118,16 +136,16 @@
             "description": "One row per subnet, by netuid, `limit` rows at most. Empty before the first block",
             "headers": {
               "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "`public, max-age=N`. N is the seconds until the rows are due to change, and at least 12"
+                "$ref": "#/components/headers/Cache-Control"
               },
               "ETag": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "A weak validator of the answer. Send it back in `If-None-Match`"
+                "$ref": "#/components/headers/ETag"
+              },
+              "Vary": {
+                "$ref": "#/components/headers/Vary"
+              },
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
               }
             },
             "content": {
@@ -139,10 +157,29 @@
             }
           },
           "304": {
-            "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
+            "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Vary": {
+                "$ref": "#/components/headers/Vary"
+              },
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            }
           },
           "400": {
             "description": "`limit` is not from 1 to 1000, `cursor` is not a `next_cursor` of this route, or the query holds another parameter or one twice",
+            "headers": {
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -150,26 +187,15 @@
                 }
               }
             }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
           },
           "503": {
-            "description": "The database is unavailable, or the server is overloaded. Carries `Retry-After: 1`",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/Unavailable"
           },
           "504": {
-            "description": "The request ran past 10 seconds",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/Timeout"
           }
         }
       }
@@ -190,8 +216,10 @@
             "schema": {
               "type": "integer",
               "format": "int32",
+              "maximum": 65535,
               "minimum": 0
-            }
+            },
+            "example": 7
           }
         ],
         "responses": {
@@ -199,16 +227,16 @@
             "description": "The subnet, as a row of `GET /v1/subnets`",
             "headers": {
               "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "`public, max-age=N`. N is the seconds until the rows are due to change, and at least 12"
+                "$ref": "#/components/headers/Cache-Control"
               },
               "ETag": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "A weak validator of the answer. Send it back in `If-None-Match`"
+                "$ref": "#/components/headers/ETag"
+              },
+              "Vary": {
+                "$ref": "#/components/headers/Vary"
+              },
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
               }
             },
             "content": {
@@ -220,10 +248,29 @@
             }
           },
           "304": {
-            "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
+            "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Vary": {
+                "$ref": "#/components/headers/Vary"
+              },
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            }
           },
           "400": {
             "description": "The netuid is not a whole number from 0 to 65535, or the query holds a parameter",
+            "headers": {
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -234,6 +281,11 @@
           },
           "404": {
             "description": "The netuid has no pool at the newest block. Root has none",
+            "headers": {
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -241,26 +293,15 @@
                 }
               }
             }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
           },
           "503": {
-            "description": "The database is unavailable, or the server is overloaded. Carries `Retry-After: 1`",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/Unavailable"
           },
           "504": {
-            "description": "The request ran past 10 seconds",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/Timeout"
           }
         }
       }
@@ -281,8 +322,10 @@
             "schema": {
               "type": "integer",
               "format": "int32",
+              "maximum": 65535,
               "minimum": 0
-            }
+            },
+            "example": 7
           },
           {
             "name": "limit",
@@ -303,8 +346,10 @@
             "description": "The `next_cursor` of the page before. The answer starts after the last row of that\npage. Without it the answer starts at the first row.",
             "required": false,
             "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "pattern": "^[0-9a-f]+$"
+            },
+            "example": "0200000064"
           }
         ],
         "responses": {
@@ -312,16 +357,16 @@
             "description": "One row per hotkey with stake on the subnet, the largest stake first, `limit` rows at most. Empty for a subnet with none",
             "headers": {
               "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "`public, max-age=N`. N is the seconds until the rows are due to change, and at least 12"
+                "$ref": "#/components/headers/Cache-Control"
               },
               "ETag": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "A weak validator of the answer. Send it back in `If-None-Match`"
+                "$ref": "#/components/headers/ETag"
+              },
+              "Vary": {
+                "$ref": "#/components/headers/Vary"
+              },
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
               }
             },
             "content": {
@@ -333,10 +378,29 @@
             }
           },
           "304": {
-            "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
+            "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Vary": {
+                "$ref": "#/components/headers/Vary"
+              },
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            }
           },
           "400": {
             "description": "The netuid is not a whole number from 0 to 65535, `limit` is not from 1 to 1000, `cursor` is not a `next_cursor` of this route, or the query holds another parameter or one twice",
+            "headers": {
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -347,6 +411,11 @@
           },
           "404": {
             "description": "The subnet has no stake, and `GET /v1/subnets/{netuid}` answers 404 for it. Root always exists",
+            "headers": {
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -354,26 +423,15 @@
                 }
               }
             }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
           },
           "503": {
-            "description": "The database is unavailable, or the server is overloaded. Carries `Retry-After: 1`",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/Unavailable"
           },
           "504": {
-            "description": "The request ran past 10 seconds",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/Timeout"
           }
         }
       }
@@ -405,8 +463,10 @@
             "description": "The `next_cursor` of the page before. The answer starts after the last row of that\npage. Without it the answer starts at the first row.",
             "required": false,
             "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "pattern": "^[0-9a-f]+$"
+            },
+            "example": "0200000064"
           },
           {
             "name": "min_stake_rao",
@@ -424,16 +484,16 @@
             "description": "One row per validator with stake, by rank, `limit` rows at most",
             "headers": {
               "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "`public, max-age=N`. N is the seconds until the rows are due to change, and at least 12"
+                "$ref": "#/components/headers/Cache-Control"
               },
               "ETag": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "A weak validator of the answer. Send it back in `If-None-Match`"
+                "$ref": "#/components/headers/ETag"
+              },
+              "Vary": {
+                "$ref": "#/components/headers/Vary"
+              },
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
               }
             },
             "content": {
@@ -445,10 +505,29 @@
             }
           },
           "304": {
-            "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
+            "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Vary": {
+                "$ref": "#/components/headers/Vary"
+              },
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            }
           },
           "400": {
             "description": "`limit` is not from 1 to 1000, `cursor` is not a `next_cursor` of this route, `min_stake_rao` is not a whole number of rao, or the query holds another parameter or one twice",
+            "headers": {
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -456,26 +535,15 @@
                 }
               }
             }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
           },
           "503": {
-            "description": "The database is unavailable, or the server is overloaded. Carries `Retry-After: 1`",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/Unavailable"
           },
           "504": {
-            "description": "The request ran past 10 seconds",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/Timeout"
           }
         }
       }
@@ -494,7 +562,7 @@
             "description": "The hotkey, as an SS58 address with prefix 42",
             "required": true,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/Ss58Address"
             }
           }
         ],
@@ -503,16 +571,16 @@
             "description": "The validator, as a row of `GET /v1/validators`",
             "headers": {
               "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "`public, max-age=N`. N is the seconds until the rows are due to change, and at least 12"
+                "$ref": "#/components/headers/Cache-Control"
               },
               "ETag": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "A weak validator of the answer. Send it back in `If-None-Match`"
+                "$ref": "#/components/headers/ETag"
+              },
+              "Vary": {
+                "$ref": "#/components/headers/Vary"
+              },
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
               }
             },
             "content": {
@@ -524,10 +592,29 @@
             }
           },
           "304": {
-            "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
+            "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Vary": {
+                "$ref": "#/components/headers/Vary"
+              },
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            }
           },
           "400": {
             "description": "The hotkey is not an SS58 address with prefix 42, or the query holds a parameter",
+            "headers": {
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -538,6 +625,11 @@
           },
           "404": {
             "description": "The newest snapshot has no validator with this hotkey",
+            "headers": {
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -545,26 +637,15 @@
                 }
               }
             }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
           },
           "503": {
-            "description": "The database is unavailable, or the server is overloaded. Carries `Retry-After: 1`",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/Unavailable"
           },
           "504": {
-            "description": "The request ran past 10 seconds",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/Timeout"
           }
         }
       }
@@ -583,7 +664,7 @@
             "description": "The hotkey, as an SS58 address with prefix 42",
             "required": true,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/Ss58Address"
             }
           }
         ],
@@ -592,16 +673,16 @@
             "description": "One row per subnet the hotkey has stake on, the largest `stake_value_rao` first. Empty for a validator with none",
             "headers": {
               "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "`public, max-age=N`. N is the seconds until the rows are due to change, and at least 12"
+                "$ref": "#/components/headers/Cache-Control"
               },
               "ETag": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "A weak validator of the answer. Send it back in `If-None-Match`"
+                "$ref": "#/components/headers/ETag"
+              },
+              "Vary": {
+                "$ref": "#/components/headers/Vary"
+              },
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
               }
             },
             "content": {
@@ -613,10 +694,29 @@
             }
           },
           "304": {
-            "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
+            "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/Cache-Control"
+              },
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Vary": {
+                "$ref": "#/components/headers/Vary"
+              },
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            }
           },
           "400": {
             "description": "The hotkey is not an SS58 address with prefix 42, or the query holds a parameter",
+            "headers": {
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -627,6 +727,11 @@
           },
           "404": {
             "description": "The hotkey has no stake, and the newest snapshot has no validator with it",
+            "headers": {
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -634,26 +739,15 @@
                 }
               }
             }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
           },
           "503": {
-            "description": "The database is unavailable, or the server is overloaded. Carries `Retry-After: 1`",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/Unavailable"
           },
           "504": {
-            "description": "The request ran past 10 seconds",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/Timeout"
           }
         }
       }
@@ -696,7 +790,24 @@
             "format": "date-time",
             "description": "The chain time of `block`. `null` where `block` is, and while the time of that block is\nnot stored."
           }
-        }
+        },
+        "examples": [
+          {
+            "block": 9491000,
+            "sources": {
+              "baskets": {
+                "block": 9491000,
+                "time": "2026-11-12T15:01:12Z"
+              },
+              "epochs": null,
+              "validators": {
+                "block": 9491300,
+                "time": "2026-11-12T16:01:12Z"
+              }
+            },
+            "time": "2026-11-12T15:01:12Z"
+          }
+        ]
       },
       "ChainDto": {
         "type": "object",
@@ -830,7 +941,31 @@
                   }
                 ]
               }
-            }
+            },
+            "examples": [
+              {
+                "alpha_out_alpha_raw": "3100000000000000",
+                "alpha_reserve_alpha_raw": "10683760683760683",
+                "day_ago_block": 9484145,
+                "identity": {
+                  "additional": null,
+                  "contact": null,
+                  "description": "Serverless compute",
+                  "discord": null,
+                  "github_repo": null,
+                  "logo_url": null,
+                  "name": "Chutes",
+                  "updated_at_block": 9000000,
+                  "url": "https://chutes.ai"
+                },
+                "market_cap_rao": "322539999999999",
+                "netuid": 64,
+                "price_change_1d": -0.012,
+                "price_rao": "23400000",
+                "tao_reserve_rao": "250000000000000",
+                "volume_1d_rao": "1520000000000"
+              }
+            ]
           }
         }
       },
@@ -865,7 +1000,7 @@
                 "minimum": 0
               },
               "hotkey": {
-                "type": "string",
+                "$ref": "#/components/schemas/Ss58Address",
                 "description": "The hotkey, as an SS58 address with prefix 42."
               },
               "name": {
@@ -894,7 +1029,17 @@
                 "$ref": "#/components/schemas/AmountString",
                 "description": "The hotkey's stake over every subnet as one figure in rao: each subnet's stake at the\nsubnet's moving price, and the root stake times the chain's TAO weight. It is not the\nsum of the `stake_value_rao` of its stakes, which use the pool price."
               }
-            }
+            },
+            "examples": [
+              {
+                "active_subnets": 47,
+                "hotkey": "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY",
+                "name": "Validator One",
+                "nominators": 812,
+                "rank": 3,
+                "weighted_stake_rao": "1250000000000000"
+              }
+            ]
           }
         }
       },
@@ -994,7 +1139,31 @@
                     }
                   ]
                 }
-              }
+              },
+              "examples": [
+                {
+                  "alpha_out_alpha_raw": "3100000000000000",
+                  "alpha_reserve_alpha_raw": "10683760683760683",
+                  "day_ago_block": 9484145,
+                  "identity": {
+                    "additional": null,
+                    "contact": null,
+                    "description": "Serverless compute",
+                    "discord": null,
+                    "github_repo": null,
+                    "logo_url": null,
+                    "name": "Chutes",
+                    "updated_at_block": 9000000,
+                    "url": "https://chutes.ai"
+                  },
+                  "market_cap_rao": "322539999999999",
+                  "netuid": 64,
+                  "price_change_1d": -0.012,
+                  "price_rao": "23400000",
+                  "tao_reserve_rao": "250000000000000",
+                  "volume_1d_rao": "1520000000000"
+                }
+              ]
             },
             "description": "The rows."
           },
@@ -1033,7 +1202,7 @@
               ],
               "properties": {
                 "hotkey": {
-                  "type": "string",
+                  "$ref": "#/components/schemas/Ss58Address",
                   "description": "The hotkey, as an SS58 address with prefix 42."
                 },
                 "stake_alpha_raw": {
@@ -1055,7 +1224,21 @@
                   "$ref": "#/components/schemas/YieldDto",
                   "description": "The stake's yield. At netuid 0 it is the APR of the validator's root basket, and on\nevery other subnet the APY of the stake's dividends."
                 }
-              }
+              },
+              "examples": [
+                {
+                  "hotkey": "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY",
+                  "stake_alpha_raw": "1000000000000",
+                  "stake_value_rao": "23400000000",
+                  "yield": {
+                    "gross": 0.2,
+                    "kind": "apy",
+                    "net": 0.157,
+                    "points": 120,
+                    "window_seconds": 2592000
+                  }
+                }
+              ]
             },
             "description": "The rows."
           },
@@ -1102,7 +1285,7 @@
                   "minimum": 0
                 },
                 "hotkey": {
-                  "type": "string",
+                  "$ref": "#/components/schemas/Ss58Address",
                   "description": "The hotkey, as an SS58 address with prefix 42."
                 },
                 "name": {
@@ -1131,7 +1314,17 @@
                   "$ref": "#/components/schemas/AmountString",
                   "description": "The hotkey's stake over every subnet as one figure in rao: each subnet's stake at the\nsubnet's moving price, and the root stake times the chain's TAO weight. It is not the\nsum of the `stake_value_rao` of its stakes, which use the pool price."
                 }
-              }
+              },
+              "examples": [
+                {
+                  "active_subnets": 47,
+                  "hotkey": "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY",
+                  "name": "Validator One",
+                  "nominators": 812,
+                  "rank": 3,
+                  "weighted_stake_rao": "1250000000000000"
+                }
+              ]
             },
             "description": "The rows."
           },
@@ -1194,7 +1387,21 @@
                   "$ref": "#/components/schemas/YieldDto",
                   "description": "The stake's yield. At netuid 0 it is the APR of the validator's root basket, and on\nevery other subnet the APY of the stake's dividends."
                 }
-              }
+              },
+              "examples": [
+                {
+                  "netuid": 0,
+                  "stake_alpha_raw": "5000000000000",
+                  "stake_value_rao": "5000000000000",
+                  "yield": {
+                    "gross": null,
+                    "kind": "apr",
+                    "net": 0.041,
+                    "points": 1440,
+                    "window_seconds": 2592000
+                  }
+                }
+              ]
             },
             "description": "The rows."
           },
@@ -1242,7 +1449,21 @@
             "$ref": "#/components/schemas/ProblemType",
             "description": "The kind of problem."
           }
-        }
+        },
+        "examples": [
+          {
+            "detail": "limit must be a whole number from 1 to 1000",
+            "invalid_params": [
+              {
+                "name": "limit",
+                "reason": "limit must be a whole number from 1 to 1000"
+              }
+            ],
+            "status": 400,
+            "title": "Bad Request",
+            "type": "/problems/invalid-parameter"
+          }
+        ]
       },
       "ProblemType": {
         "type": "string",
@@ -1295,6 +1516,14 @@
             }
           ]
         }
+      },
+      "Ss58Address": {
+        "type": "string",
+        "description": "An SS58 address with prefix 42",
+        "examples": [
+          "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY"
+        ],
+        "pattern": "^5[1-9A-HJ-NP-Za-km-z]{47}$"
       },
       "StatusDto": {
         "type": "object",
@@ -1426,7 +1655,31 @@
               }
             ]
           }
-        }
+        },
+        "examples": [
+          {
+            "alpha_out_alpha_raw": "3100000000000000",
+            "alpha_reserve_alpha_raw": "10683760683760683",
+            "day_ago_block": 9484145,
+            "identity": {
+              "additional": null,
+              "contact": null,
+              "description": "Serverless compute",
+              "discord": null,
+              "github_repo": null,
+              "logo_url": null,
+              "name": "Chutes",
+              "updated_at_block": 9000000,
+              "url": "https://chutes.ai"
+            },
+            "market_cap_rao": "322539999999999",
+            "netuid": 64,
+            "price_change_1d": -0.012,
+            "price_rao": "23400000",
+            "tao_reserve_rao": "250000000000000",
+            "volume_1d_rao": "1520000000000"
+          }
+        ]
       },
       "SubnetIdentityDto": {
         "type": "object",
@@ -1518,7 +1771,7 @@
         ],
         "properties": {
           "hotkey": {
-            "type": "string",
+            "$ref": "#/components/schemas/Ss58Address",
             "description": "The hotkey, as an SS58 address with prefix 42."
           },
           "stake_alpha_raw": {
@@ -1540,7 +1793,21 @@
             "$ref": "#/components/schemas/YieldDto",
             "description": "The stake's yield. At netuid 0 it is the APR of the validator's root basket, and on\nevery other subnet the APY of the stake's dividends."
           }
-        }
+        },
+        "examples": [
+          {
+            "hotkey": "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY",
+            "stake_alpha_raw": "1000000000000",
+            "stake_value_rao": "23400000000",
+            "yield": {
+              "gross": 0.2,
+              "kind": "apy",
+              "net": 0.157,
+              "points": 120,
+              "window_seconds": 2592000
+            }
+          }
+        ]
       },
       "ValidatorDto": {
         "type": "object",
@@ -1561,7 +1828,7 @@
             "minimum": 0
           },
           "hotkey": {
-            "type": "string",
+            "$ref": "#/components/schemas/Ss58Address",
             "description": "The hotkey, as an SS58 address with prefix 42."
           },
           "name": {
@@ -1590,7 +1857,17 @@
             "$ref": "#/components/schemas/AmountString",
             "description": "The hotkey's stake over every subnet as one figure in rao: each subnet's stake at the\nsubnet's moving price, and the root stake times the chain's TAO weight. It is not the\nsum of the `stake_value_rao` of its stakes, which use the pool price."
           }
-        }
+        },
+        "examples": [
+          {
+            "active_subnets": 47,
+            "hotkey": "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY",
+            "name": "Validator One",
+            "nominators": 812,
+            "rank": 3,
+            "weighted_stake_rao": "1250000000000000"
+          }
+        ]
       },
       "ValidatorStakeDto": {
         "type": "object",
@@ -1627,7 +1904,21 @@
             "$ref": "#/components/schemas/YieldDto",
             "description": "The stake's yield. At netuid 0 it is the APR of the validator's root basket, and on\nevery other subnet the APY of the stake's dividends."
           }
-        }
+        },
+        "examples": [
+          {
+            "netuid": 0,
+            "stake_alpha_raw": "5000000000000",
+            "stake_value_rao": "5000000000000",
+            "yield": {
+              "gross": null,
+              "kind": "apr",
+              "net": 0.041,
+              "points": 1440,
+              "window_seconds": 2592000
+            }
+          }
+        ]
       },
       "WorkerDto": {
         "type": "object",
@@ -1800,6 +2091,88 @@
           "apy",
           "apr"
         ]
+      }
+    },
+    "responses": {
+      "Internal": {
+        "description": "Any other failure, of type `/problems/internal`. The log holds the cause, and the body never does",
+        "headers": {
+          "x-request-id": {
+            "$ref": "#/components/headers/x-request-id"
+          }
+        },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Timeout": {
+        "description": "The request ran past the request timeout, of type `/problems/timeout`",
+        "headers": {
+          "x-request-id": {
+            "$ref": "#/components/headers/x-request-id"
+          }
+        },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "The server runs as many requests as it admits, of type `/problems/overloaded`, or the database does not answer, of type `/problems/unavailable`",
+        "headers": {
+          "Retry-After": {
+            "$ref": "#/components/headers/Retry-After"
+          },
+          "x-request-id": {
+            "$ref": "#/components/headers/x-request-id"
+          }
+        },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      }
+    },
+    "headers": {
+      "Cache-Control": {
+        "schema": {
+          "type": "string"
+        },
+        "description": "`public, max-age=N`. N is the seconds until the rows are due to change, and at least 12"
+      },
+      "ETag": {
+        "schema": {
+          "type": "string"
+        },
+        "description": "A weak validator of the answer, such as `W/\"5d1c0e5f9a3b7c21\"`. Send it back in `If-None-Match`"
+      },
+      "Retry-After": {
+        "schema": {
+          "type": "string"
+        },
+        "description": "`1`: the seconds to wait before the next try"
+      },
+      "Vary": {
+        "schema": {
+          "type": "string"
+        },
+        "description": "`accept-encoding`"
+      },
+      "x-request-id": {
+        "schema": {
+          "type": "string"
+        },
+        "description": "The id of the request: the client's `x-request-id`, or a UUID when it sent none"
       }
     }
   },

@@ -154,7 +154,7 @@ API tests build the real router with a test database and send requests with `tow
 - The stake windows end at the `epochs` and `baskets` checkpoints, and rows newer than a checkpoint do not count. The seeds sit relative to the checkpoints' `last_block_ts`, because the APY windows anchor there.
 - `stake_apys_equal_the_domain_values_of_the_same_rows` checks that the sums the `epochs` job stores give the same APYs as the functions of `bt-domain` on the same rows, and `stake_yields_follow_the_window_as_old_epochs_leave_it` checks the same while epochs leave the 30 days ([D36](../decisions.md#d36-sum-the-apy-and-apr-terms-in-sql), [D48](../decisions.md#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job)).
 
-`openapi_is_current` in `crates/api/src/openapi.rs` fails when the committed `openapi.json` differs from the document that the handlers generate. CI also lints the committed file with Redocly from `tools/openapi/`.
+`openapi_is_current` in `crates/api/src/openapi.rs` fails when the committed `openapi.json` differs from the document that the handlers generate. `crates/api/tests/v1/document.rs` checks the answers of every route, the failures included, against that document, with every object schema closed, so a body that differs from its schema by one key fails ([API](05-api.md#describe-the-api-with-openapi)). CI also lints the committed file with Redocly from `tools/openapi/`.
 
 ### Check the analytics against the chain
 

@@ -614,7 +614,17 @@ utoipa does not keep the document true on its own. Three rules close the gaps it
 - **Mark every `Option` field `#[schema(required = true)]`.** Without it, utoipa documents the key as nullable but leaves it out of `required`, while the routes always send the key. `Option<f64>` renders `{"type":["number","null"],"format":"double"}`.
 - **Give every `responses(...)` entry a `description = "..."`.** OpenAPI 3.1 requires it, and utoipa emits none by default.
 
-`AmountString` and `Hotkey` get their schemas from a hand-written `impl utoipa::PartialSchema` plus an empty `impl utoipa::ToSchema {}`. They render `{"type":"string","pattern":"^[0-9]+$"}` and `{"type":"string"}`. A `u16` path parameter renders `minimum: 0` with no maximum.
+`AmountString` and `Ss58Address` get their schemas from a hand-written `impl utoipa::PartialSchema` plus an empty `impl utoipa::ToSchema {}`. They render `{"type":"string","pattern":"^[0-9]+$"}` and `{"type":"string","pattern":"^5[1-9A-HJ-NP-Za-km-z]{47}$"}`. A hotkey field and the `{hotkey}` parameter take `Ss58Address` as their `value_type`. The `{netuid}` parameter states `maximum: 65535`, and `cursor` states its hex pattern.
+
+**What every route shares is written once.** `openapi::split` builds the router and the document, and `share` adds to the document what no handler's attribute names ([D57](../decisions.md#d57-check-every-served-answer-against-the-document-with-every-object-schema-closed)):
+
+- `components.headers` holds `x-request-id`, `ETag`, `Cache-Control`, `Vary`, and `Retry-After`. Every response refers to `x-request-id`, and every 200 and 304 of a data route to `ETag`, `Cache-Control`, and `Vary`.
+- `components.responses` holds `Internal` (500), `Unavailable` (503, with `Retry-After`), and `Timeout` (504). Every data route refers to all three, and `/status` to the first two.
+- A handler's attribute names only what is its own: the 200 with its body, the 304, and its 400 and 404 with what causes them.
+
+**Examples.** Each response type of a data route, `AsOf`, `Problem`, and `Ss58Address` carry an example in `examples`.
+
+**A test checks what the server sends against the document.** `crates/api/tests/v1/document.rs` sends requests to every route on seeded rows, on a database that is down, and with bad input, and checks each answer: its status is one the document lists for the route, it carries each header the response lists, its content type is the one listed, and its body matches the schema. Every object schema is closed with `additionalProperties: false` for the check, so a key that a handler adds, drops, or retypes without the document fails it. The test also fails when a listed route and status was not seen, except a 500 and a 504, which no route answers on purpose. A second test checks every example against its schema. `jsonschema` is a dev-dependency only. The published document leaves the objects open, because a field can be added within `/v1`.
 
 `openapi.json` is committed at the repository root. A CI step generates it again and fails if the result differs. A change to a response type therefore shows up in review as a diff of the specification.
 

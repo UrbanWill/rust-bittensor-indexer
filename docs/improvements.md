@@ -611,6 +611,8 @@ The data is public and read-only, so this is not a leak. The cost is that the ex
 
 ### E8. The OpenAPI document is thin, and no test checks a response against it
 
+**Status.** Done. The document now gives `{netuid}` a maximum of 65535, a hotkey the pattern of an SS58 address with prefix 42, and `cursor` its hex pattern. It has examples on the response types, the error type, and the address. Every response lists `x-request-id`, every 200 and 304 of a data route lists `ETag`, `Cache-Control`, and `Vary`, and every data route lists a shared 500, 503 with `Retry-After`, and 504 from `components`. The description no longer names another project. `crates/api/tests/v1/document.rs` checks real answers of every route, 200, 304, 400, 404, and 503, against the document with every object schema closed, and fails on a listed status it did not see, except 500 and 504, which no route answers on purpose. A second test checks every example. `jsonschema` is a dev-dependency only. [D57](decisions.md#d57-check-every-served-answer-against-the-document-with-every-object-schema-closed) records the design.
+
 **P2, schema, read.** `openapi.json` has no examples. `netuid` has no maximum and `hotkey` has no pattern. No route documents 500, and no response header is declared. The descriptions still call the routes "a contract with tao-data-api" (`crates/api/src/openapi.rs:13-20`).
 
 A test keeps `openapi.json` equal to the generated document. No test compares a served body with it. The schema test checks a hand copy of another project's Zod schemas (`tests/compat/tda-schemas.mjs`), through Node.

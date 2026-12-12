@@ -6,7 +6,7 @@ use super::yields::{YieldDto, Yields, stake_value};
 use crate::amount::AmountString;
 use crate::envelope::List;
 use crate::error::Problem;
-use crate::extract::{ApiQuery, NetuidPath};
+use crate::extract::{ApiQuery, NetuidPath, Ss58Address};
 use crate::page::{self, Cursor, PageQuery};
 use crate::resource::Resource;
 use crate::respond::{Asked, Reading, answer};
@@ -20,9 +20,15 @@ use utoipa::ToSchema;
 
 /// One hotkey's stake on the subnet. Every key is always present.
 #[derive(Debug, Serialize, ToSchema)]
+#[schema(examples(json!({
+    "hotkey": "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY",
+    "stake_alpha_raw": "1000000000000", "stake_value_rao": "23400000000",
+    "yield": {"kind": "apy", "net": 0.157, "gross": 0.2, "window_seconds": 2592000,
+        "points": 120}
+})))]
 pub struct SubnetStakeDto {
     /// The hotkey, as an SS58 address with prefix 42.
-    #[schema(value_type = String)]
+    #[schema(value_type = Ss58Address)]
     pub hotkey: Hotkey,
     /// The stake in raw alpha, of which 10^9 make one alpha. At netuid 0 the stake is TAO, and
     /// this is its rao.
@@ -44,16 +50,10 @@ pub struct SubnetStakeDto {
     path = "/v1/subnets/{netuid}/stakes",
     tag = "v1",
     operation_id = "subnet_stakes",
-    params(("netuid" = u16, Path, description = "The subnet"), PageQuery),
+    params(("netuid" = u16, Path, description = "The subnet", maximum = 65535, example = 7), PageQuery),
     responses(
         (status = 200, description = "One row per hotkey with stake on the subnet, the \
-            largest stake first, `limit` rows at most. Empty for a subnet with none", body = List<SubnetStakeDto>,
-            headers(
-                ("ETag" = String, description = "A weak validator of the answer. Send it back in \
-                    `If-None-Match`"),
-                ("Cache-Control" = String, description = "`public, max-age=N`. N is the seconds \
-                    until the rows are due to change, and at least 12"),
-            )),
+            largest stake first, `limit` rows at most. Empty for a subnet with none", body = List<SubnetStakeDto>),
         (status = 304, description = "The answer that `If-None-Match` names is still the newest. \
             No body. Carries the `ETag` and `Cache-Control` of the 200"),
         (status = 400, description = "The netuid is not a whole number from 0 to 65535, `limit` \
@@ -62,10 +62,6 @@ pub struct SubnetStakeDto {
             content_type = "application/problem+json"),
         (status = 404, description = "The subnet has no stake, and `GET /v1/subnets/{netuid}` \
             answers 404 for it. Root always exists", body = Problem,
-            content_type = "application/problem+json"),
-        (status = 503, description = "The database is unavailable, or the server is overloaded. \
-            Carries `Retry-After: 1`", body = Problem, content_type = "application/problem+json"),
-        (status = 504, description = "The request ran past 10 seconds", body = Problem,
             content_type = "application/problem+json"),
     ),
 )]
