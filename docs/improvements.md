@@ -123,6 +123,8 @@ Do not require the update to change one row. A commit that is retried after a lo
 
 ### A4. A paged storage read ends on the first short page
 
+**Status.** Done. `read_all_pages` ends only on a page with no key, so each read of a whole map sends one more `state_getKeysPaged`. A page that does not start after the last key of the page before is an error, where it would repeat without end. `FixtureSource::with_page_cap` caps a page, and a test reads the 400 recorded `Delegates` through pages of 7. On the recorded blocks the change costs `prices` and `identities` 1 more call, `epochs` 1 at every block and 1 for each subnet epoch, and `validators` 5. [D63](decisions.md#d63-end-a-paged-read-only-on-a-page-with-no-key) records the rule and the cost.
+
 **P2, bug, read, not observed.** `crates/chain/src/paging.rs:35-47` treats a page with fewer keys than the page size as the last page. Substrate returns full pages until the map ends. A provider or proxy that caps `state_getKeysPaged` below 1,000 would make the first page look like the end, and the validator snapshot or the dividends would lose entries with no error. The audit has no evidence that any endpoint in use does this.
 
 **Fix.** End a paged read only on an empty page. Add a fixture mode that caps the page size, so a test covers it.

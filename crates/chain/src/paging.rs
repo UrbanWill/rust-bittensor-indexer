@@ -16,25 +16,39 @@ use crate::{BlockSource, Chain, ChainError, DecodeError, Decodes, StoragePage, S
 pub(crate) const PAGE: NonZeroU32 = NonZeroU32::new(1000).unwrap();
 
 /// Reads every key under `prefix` with its value, in the node's key order.
+///
+/// Only a page with no key ends the read. A node returns full pages until the map ends, and a
+/// provider that caps a page below the size asked for returns short ones before that, so a short
+/// page says nothing. Each page must start after the last key of the page before it. A page that
+/// does not would repeat without end.
 pub(crate) async fn read_all_pages<S: BlockSource>(
     chain: &Chain<S>,
     at: BlockRef,
     prefix: Vec<u8>,
     page: NonZeroU32,
 ) -> Result<Vec<(Vec<u8>, Vec<u8>)>, ChainError> {
-    let size = usize::try_from(page.get()).unwrap_or(usize::MAX);
     let mut entries = Vec::new();
-    let mut start = None;
+    let mut start: Option<Vec<u8>> = None;
     loop {
         let query = StorageQuery::Prefix {
             prefix: prefix.clone(),
-            start,
+            start: start.clone(),
             page: page.get(),
         };
         let read = chain.storage(at, query).await?;
-        let full = read.entries.len() >= size;
-        start = read.entries.last().map(|(key, _)| key.clone());
+        let Some((last, _)) = read.entries.last() else {
+            return Ok(entries);
+        };
+        let next = last.clone();
         for (key, value) in read.entries {
+            if start.as_ref().is_some_and(|start| key <= *start) {
+                return Err(ChainError::unexpected(format!(
+                    "block {} lists key 0x{} in the page after key 0x{}",
+                    at.number,
+                    hex::encode(&key),
+                    hex::encode(start.unwrap_or_default())
+                )));
+            }
             let value = value.ok_or_else(|| {
                 ChainError::unexpected(format!(
                     "block {} lists key 0x{} with no value",
@@ -44,9 +58,7 @@ pub(crate) async fn read_all_pages<S: BlockSource>(
             })?;
             entries.push((key, value));
         }
-        if !full {
-            return Ok(entries);
-        }
+        start = Some(next);
     }
 }
 
@@ -125,6 +137,8 @@ mod tests {
     struct Map {
         len: u8,
         fail_after: Option<u8>,
+        /// Whether a page holds its start key, where a node starts after it.
+        from_start: bool,
         starts: Mutex<Vec<Option<Vec<u8>>>>,
     }
 
@@ -133,6 +147,7 @@ mod tests {
             Self {
                 len,
                 fail_after,
+                from_start: false,
                 starts: Mutex::default(),
             }
         }
@@ -163,7 +178,11 @@ mod tests {
             }
             let entries = (0..self.len)
                 .map(Self::key)
-                .filter(|key| start.as_ref().is_none_or(|start| key > start))
+                .filter(|key| {
+                    start
+                        .as_ref()
+                        .is_none_or(|start| key > start || (self.from_start && key == start))
+                })
                 .take(page as usize)
                 .map(|key| (key, Some(vec![1])))
                 .collect();
@@ -202,21 +221,51 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn read_all_pages_ends_on_a_short_page() {
+    async fn read_all_pages_asks_for_a_page_after_a_short_one() {
         let (read, starts) = read(Map::new(7, None)).await;
         assert_eq!(read.unwrap(), 7);
         assert_eq!(
             starts,
-            [None, Some(Map::key(2)), Some(Map::key(5))],
-            "three pages: 3, 3, then 1"
+            [
+                None,
+                Some(Map::key(2)),
+                Some(Map::key(5)),
+                Some(Map::key(6))
+            ],
+            "four pages: 3, 3, 1, and then none"
         );
     }
 
     #[tokio::test]
-    async fn read_all_pages_reads_an_empty_page_after_an_exact_multiple() {
+    async fn read_all_pages_ends_on_the_empty_page_after_an_exact_multiple() {
         let (read, starts) = read(Map::new(6, None)).await;
         assert_eq!(read.unwrap(), 6);
         assert_eq!(starts, [None, Some(Map::key(2)), Some(Map::key(5))]);
+    }
+
+    #[tokio::test]
+    async fn read_all_pages_of_an_empty_map_asks_once() {
+        let (read, starts) = read(Map::new(0, None)).await;
+        assert_eq!(read.unwrap(), 0);
+        assert_eq!(starts, [None]);
+    }
+
+    /// A source that returns the start key again would otherwise be asked for the same page
+    /// without end.
+    #[tokio::test]
+    async fn read_all_pages_fails_on_a_page_that_starts_at_its_start_key() {
+        let map = Map {
+            from_start: true,
+            ..Map::new(7, None)
+        };
+
+        let (read, starts) = read(map).await;
+
+        assert_eq!(
+            read.unwrap_err().to_string(),
+            "block 9490000 lists key 0x0902 in the page after key 0x0902"
+        );
+        assert_eq!(starts, [None, Some(Map::key(2))]);
     }
 
     #[tokio::test]

@@ -621,3 +621,21 @@ async fn delegates_at_432_first() -> TestResult {
     insta::assert_debug_snapshot!(take_counts(&delegates));
     Ok(())
 }
+
+/// A node returns full pages until a map ends. A provider that caps a page below the size the
+/// read asks for returns short pages before the end, and a short page does not end the read.
+#[tokio::test]
+async fn a_source_that_caps_each_page_loses_no_entry_of_a_paged_read() -> TestResult {
+    const CASE: &str = "delegates_u16_at_424";
+    let (_, whole, _) = read_delegates(CASE, 8_636_190).await?;
+    let seven = NonZeroU32::new(7).ok_or("a cap of 0")?;
+    let capped = FixtureSource::load(&fixtures(), &[CASE])?.with_page_cap(seven);
+    let chain = Chain::new(capped, RpcLimits::default(), CancellationToken::new());
+    let at = chain.block_ref(BlockNumber::new(8_636_190)).await?;
+
+    let delegates = chain.delegates(at).await?;
+
+    assert_eq!(delegates.len(), 400);
+    assert_eq!(delegates, whole);
+    Ok(())
+}

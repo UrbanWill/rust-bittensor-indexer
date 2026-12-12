@@ -1423,3 +1423,22 @@ What is left of the statement, about 0.35 ms per hotkey, is the arithmetic on ea
 - *A reorder policy that clusters each chunk by the primary key.* It needs TimescaleDB's background workers, and it never covers the chunk that is being written.
 - *Store the sums when the `baskets` job commits, as D48 does for the epoch APY.* It would take the read to the cost of one row per hotkey. It is a new table and a new step in the job, and it is not done here. It is the next step if the root route must be faster.
 
+## D63. End a paged read only on a page with no key
+
+**Decision.**
+
+- **`read_all_pages` asks for the next page until a page holds no key.** A page with fewer keys than it asked for does not end the read.
+- **Each page must start after the last key of the page before.** A page that does not is `ChainError::Unexpected`, which stops the process.
+- **`FixtureSource::with_page_cap` returns at most a given number of keys a page,** so a test reads a recorded map through a source that caps.
+
+**Reason.** A Substrate node returns full pages until a map ends, and rejects a count above 1,000 with an error. A provider or a proxy in front of it can instead cap the count without an error. The read then took the first capped page for the last one, and the validator snapshot or the dividends of an epoch lost entries with nothing in the log. No endpoint in use is known to do this (finding A4 of [improvements](improvements.md)). The rule costs one request and removes the assumption.
+
+The cost is one `state_getKeysPaged` for each read of a whole map, which finds no key and fetches no value. Counted as calls on the recorded blocks, `prices` and `identities` make 1 more, `epochs` 1 more at every block and 1 more for each subnet that ran an epoch, `validators` 5 more, and `baskets` none. In the first backfill `epochs` made 3.70 calls a block and `prices` 4, so their counts rise by about a third and a quarter. The added call reads no value. How long the node takes for it was not measured. `prices` and `epochs` read `NetworksAdded` at every block, which finding B6 is about, and a read of it every 100 blocks would take most of this cost away.
+
+With the new rule a source that returned its start key again would be asked for the same page forever, where a short page used to end the read. The order check turns that into an error. A retry would get the same page, so it stops the process.
+
+**Alternatives considered.**
+- *Trust a short page once the endpoint has returned a longer one.* A page of 1,000 keys shows that the endpoint does not cap at fewer, so a later page of 129 would be the end. It saves the request in the steady state. It also keeps state between reads, assumes a cap by count and not by bytes, and assumes that one URL reaches one kind of backend.
+- *Fail on a short page that is not the last.* The read cannot tell which page is the last without the next request.
+- *Leave it, because no endpoint does this.* The loss would be silent, and the indexer is meant to run against endpoints its authors have not seen.
+

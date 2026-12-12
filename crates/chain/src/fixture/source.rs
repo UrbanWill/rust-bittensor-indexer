@@ -3,6 +3,7 @@
 use bt_domain::{BlockHash, BlockNumber, BlockRef, SpecAt, SpecVersion};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
+use std::num::NonZeroU32;
 use std::ops::RangeInclusive;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
@@ -29,6 +30,7 @@ use crate::{BlockSource, ChainError, RuntimeCall, StoragePage, StorageQuery, Ver
 /// `in_flight`, and `max_in_flight` count the calls. A call is one `BlockSource` method call
 /// about a block, and `take_asked` gives the block of each. `set_head` moves the finalized head.
 /// `with_clock` gives every block a time, and `with_metadata` the metadata to decode it with.
+/// `with_page_cap` cuts each page of a paged read short.
 pub struct FixtureSource {
     blocks: BTreeMap<BlockNumber, Fixture>,
     metadata: HashMap<SpecVersion, Vec<u8>>,
@@ -36,6 +38,7 @@ pub struct FixtureSource {
     served: Mutex<Vec<(BlockNumber, SpecVersion)>>,
     head: Mutex<Option<BlockNumber>>,
     clock: Option<fn(BlockNumber) -> u64>,
+    page_cap: Option<NonZeroU32>,
     calls: Calls,
 }
 
@@ -90,6 +93,7 @@ impl FixtureSource {
             served: Mutex::default(),
             head: Mutex::default(),
             clock: None,
+            page_cap: None,
             calls: Calls::default(),
         })
     }
@@ -125,6 +129,7 @@ impl FixtureSource {
             served: Mutex::default(),
             head: Mutex::default(),
             clock: None,
+            page_cap: None,
             calls: Calls::default(),
         }
     }
@@ -152,6 +157,13 @@ impl FixtureSource {
     /// A `synthetic` block runs spec 0.
     pub fn with_metadata(mut self, spec: SpecVersion, bytes: Vec<u8>) -> FixtureSource {
         self.metadata.insert(spec, bytes);
+        self
+    }
+
+    /// Returns at most `cap` keys for a page of a paged read, however many the read asks for,
+    /// as a provider that caps `state_getKeysPaged` below the node's 1,000 does.
+    pub fn with_page_cap(mut self, cap: NonZeroU32) -> FixtureSource {
+        self.page_cap = Some(cap);
         self
     }
 
@@ -378,12 +390,13 @@ impl BlockSource for FixtureSource {
                             hex::encode(&prefix)
                         ))
                     })?;
+                let served = self.page_cap.map_or(page, |cap| page.min(cap.get()));
                 recorded
                     .pages
                     .iter()
                     .flatten()
                     .filter(|e| start.as_ref().is_none_or(|start| e.key.0 > *start))
-                    .take(usize::try_from(page).unwrap_or(usize::MAX))
+                    .take(usize::try_from(served).unwrap_or(usize::MAX))
                     .map(pair)
                     .collect()
             }

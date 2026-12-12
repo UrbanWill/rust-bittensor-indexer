@@ -25,7 +25,7 @@ The `domain` crate is pure, so its tests need no database and no node.
 
 - `Chain::metadata` calls `block_ref(n − 1)` on a cache miss. For a recorded block n, `FixtureSource` answers `BlockRef { number: n − 1, hash: [0; 32], spec: SpecAt { executed_by: e, state: e } }`, where `e` is the fixture's `executed_by`.
 - Metadata calls never go in the fixture's `calls`. At an upgrade block the two fetches would collide on one key, because both specs serve V16 with the same argument.
-- For paged reads it flattens the recorded pages and cuts them again at the requested size after `start`, so a read returns the same keys at any page size.
+- For paged reads it flattens the recorded pages and cuts them again at the requested size after `start`, so a read returns the same keys at any page size. `with_page_cap` returns at most that many keys a page, as a provider that caps `state_getKeysPaged` does, and a test reads the 400 recorded `Delegates` through pages of 7.
 - A node finds a block by the hash a read sends. `FixtureSource` therefore compares the hash of a `storage` or `runtime_api` read with the hash it serves for the block's number, and a read with another hash is an error.
 
 We record at least one block per era for each value a job reads, one before and one after each shape change that `bt-indexer metadata diff` reports. For example, the price has eras at specs 290 (block 5,947,548) and 391 (block 7,782,857), and the basket runtime API dropped `weights` at mainnet spec 464 (block 9,088,597).

@@ -417,6 +417,12 @@ These events support analytics that the [roadmap](10-roadmap.md) lists after rel
 - `SubnetOwnerChanged` (line 710) and `DissolveNetworkScheduled` (line 238) for the subnet lifecycle.
 - `LimitOrders.OrderExecuted` from `pallets/limit-orders/src/lib.rs:417`.
 
+### Read a whole map until a page comes back empty
+
+A read of a whole map, such as `NetworksAdded` or `TotalHotkeyAlpha`, asks for its keys in pages of 1,000 with `state_getKeysPaged`, each after the last key of the page before. Only a page with no key ends the read. A node returns full pages until the map ends, but a provider or a proxy that caps a page below 1,000 returns short pages before the end, so a short page says nothing ([D63](../decisions.md#d63-end-a-paged-read-only-on-a-page-with-no-key)). The last request of every such read therefore finds no key and fetches no value.
+
+A page whose first key is not after the last key of the page before is an error that stops the process. A source that returned its start key again would otherwise be asked for the same page without end.
+
 ## Watch for these traps in the data
 
 Each trap below has a rule in `domain` and a test.

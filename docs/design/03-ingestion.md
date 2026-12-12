@@ -425,6 +425,8 @@ The per-job costs below were measured on the keyed archive node over HTTP, on 20
 | `identities` | 8 | 605 KB | 1.6 s at 1 in flight, 1.2 s at 8 | The measurement also ran an `IdentitiesV2` scan that the job does not make. The job makes 3 calls, one key page, one query, and the block hash |
 | `events` (release 2) | about 2 per block, an estimate | | | The block hash, and one `state_queryStorageAt` for `System.Events` and `Timestamp.Now`. The indexer stores no extrinsics, so it does not fetch block bodies |
 
+Since these measurements, each read of a whole map sends one more `state_getKeysPaged`, which finds no key ([D63](../decisions.md#d63-end-a-paged-read-only-on-a-page-with-no-key)). On the recorded blocks that is 1 more call for `prices` and for `identities`, 1 more for `epochs` at every block and 1 for each subnet that ran an epoch, 5 more for `validators`, and none for `baskets`. The tables on this page do not include it.
+
 **Release 1, measured.** The first full backfill ran on 2026-12-08 from an empty database, with the default configuration, from the head of 9,676,554. The [README](../../README.md#measured-backfill) holds the full record. All five jobs ran at the same time and shared 16 permits and the cap of 120 calls a second.
 
 | Job | Read | Time to live | Rate | Node calls |
