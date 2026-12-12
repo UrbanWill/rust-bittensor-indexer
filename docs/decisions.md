@@ -452,7 +452,7 @@ The bucket, measured on 2026-11-13:
 
 ## D25. Shed load on the compat routes, and do not rate-limit or cache in process
 
-See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal.
+See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal. [D48](#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job) stores the sums behind the epoch APYs when the `epochs` job writes, so the stake routes no longer sum raw rows per request. This decision left a cache out because tao-data-api cached each route, and that reason is gone. A response cache is still finding E4.
 
 **Decision.** The API limits concurrent requests on the compat routes and answers the overflow with 503 at once (`spikes/crates/api`, `n-plus-1`). The API pool's `acquire_timeout` is 2 seconds, shorter than the 10 second request timeout. Release 1 has no per-IP rate limit and no in-process response cache.
 
@@ -662,7 +662,7 @@ The results differ from D6 to D8 in these places:
 
 ## D36. Sum the APY and APR terms in SQL
 
-See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal. [D40](#d40-annualize-a-yield-over-the-span-the-indexer-covers) changes the sums: the root window no longer holds a span, and the statements take the start of each span as a parameter.
+See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal. [D40](#d40-annualize-a-yield-over-the-span-the-indexer-covers) changes the sums: the root window no longer holds a span, and the statements take the start of each span as a parameter. [D48](#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job) moves the epoch sums from the request to the commit of the `epochs` job, and removes the two epoch statements and the measurable test below. The root APR statement stays as this decision describes it.
 
 **Decision.** PostgreSQL sums the rows behind `thirty_day_apy` and `thirty_day_apy_gross`, and the API process reads one row of sums for each stake.
 
@@ -735,7 +735,7 @@ The earlier decisions change as follows.
 - **D27** stands for a new reason. An integer amount is a decimal string, so a client never loses digits above 2^53, and a `u128` holds `global_weighted_stake`. The format helpers are to be revisited by findings A2, A5, and G2.
 - **D28** stands for a new reason. Anchoring the windows at the job's checkpoint keeps the values of a lagging indexer consistent with its own rows, and the tiebreaker makes the order and `rank` deterministic. The start of the window is to be revisited by findings A1 and A11.
 - **D29** stands for a new reason. At a 100 % take the gross APY has no finite value, and neither has a compounded value that overflows, so both are null. Its part about `compat diff` is superseded, because the command is deleted.
-- **D36** stands for its measured reason. The root window it sums is now our own definition in [analytics](design/08-analytics.md#root-apr). To be revisited by finding S1, which computes the sums when the `epochs` job writes.
+- **D36** stands for its measured reason. The root window it sums is now our own definition in [analytics](design/08-analytics.md#root-apr). Finding S1 moved the epoch sums to the commit of the `epochs` job ([D48](#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job)).
 - **D37** stands for a new reason. No value that the API serves reads `ValidatorPermit` or `Keys`, and the validator snapshot is the most expensive read.
 
 D5, D9, D10, and D13 cite the squid as evidence or as history, not as a requirement, and stand unchanged.
@@ -767,6 +767,8 @@ The read is strict. With no `subnet` row the indexer does not know which subnet 
 - *Use no bound for a netuid with no `subnet` row.* The reads would work before the first commit of `epochs` after the migration, and would serve the rows of an unknown subnet.
 
 ## D40. Annualize a yield over the span the indexer covers
+
+[D48](#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job) keeps every rule below. It changes where the epoch sums are computed: the `epochs` job builds the spans in `bt-domain` and stores the sums, and a request no longer reads the registrations in a statement of its own.
 
 **Decision.** A yield is annualized over the covered span, and the response carries that span.
 
@@ -1030,4 +1032,44 @@ The migration can only know the epochs that paid a hotkey. For the history a dat
 - *Allow a dividend of 0 in `epoch_dividend`, and store one such row per epoch.* The row needs a hotkey that the epoch does not have, and every sum would have to skip it.
 - *Count the epochs from `Tempo`.* The chain can run an epoch early or defer it ([chain data](design/02-chain-data.md#detect-an-epoch-from-chain-state)), so the count has to come from the epochs the chain ran.
 - *Leave the old epochs out of the migration.* Every subnet would count as having run no epoch, and each yield of 0 would turn to `null` until 10 new epochs were stored.
+
+## D48. Store the sums behind an epoch APY, and bring them up to date in every commit of the `epochs` job
+
+**Decision.**
+
+- `stake_yield` holds, per `(netuid, hotkey)`, the sums behind an epoch APY: the count of earning epochs, `Σ ln(1 + y)`, `Σ ln(1 + y / (1 − take))`, and the take that the gross sum used. `yield_span` holds, per netuid, the count of the subnet's epochs in the covered span and the times of the first and the last ([storage](design/04-storage.md#stake-yields)).
+- The `epochs` job writes both in the transaction that commits a batch. `refresh_stake_yields` in `bt-store` reads the job's checkpoint row and the `subnet` rows, builds each subnet's span with `Span::covered`, and counts the subnet's `subnet_epoch` rows in it. It sums a subnet's dividends again when that count, or the time of the first or the last epoch, differs from the subnet's `yield_span` row, or when a `stake_yield` row used another take than `validator` holds. It writes nothing for any other subnet.
+- The rules of [D28](#d28-anchor-apy-on-the-indexed-head-and-break-rank-ties-by-hotkey) and [D40](#d40-annualize-a-yield-over-the-span-the-indexer-covers) do not change. The span ends at the checkpoint's `last_block_ts`, and `window_seconds` is computed from the checkpoint row when a request is read. Every part of an epoch APY is as of the last commit of the `epochs` job.
+- The writer moves the checkpoint row before it calls `Job::write`, in the same transaction, so that the job computes its spans from the row the API reads.
+- Each stake route sends one statement for its rows. The statement joins `checkpoint`, `subnet`, `yield_span`, and `stake_yield` to the stake, and `Stake::epochs` carries the `EpochWindow` of the row. The root APR keeps its own statement.
+- `EpochWindow` holds the count of the subnet's epochs, and `bt-domain` decides from it whether the subnet is measurable. The number 10 no longer appears in SQL.
+- Migration `0012` creates both tables empty and drops the `(netuid, ts DESC)` index of `epoch_dividend`. The first commit of the job after the migration sums every subnet.
+- The sums statement runs with `plan_cache_mode = force_custom_plan`, set for the transaction.
+
+**Reason.** A request for the stakes of a subnet summed every dividend row of the subnet's 30 days. On generated rows shaped like netuid 24 of the chain, with 598,000 rows of one subnet in the span, 1,000 paid hotkeys, and 594 stakes, the sums took 370 ms. The stakes, the registration, and the measurable test of the same request took 2 ms together. The answer changes only when a commit of `epochs` changes the subnet's rows. The one statement that replaces all four took 1.4 ms. For a hotkey with stake on 128 subnets the sums took 68 ms, and the new statement 0.5 ms. Each figure is the median of runs 7 to 12 of a prepared statement in `psql`, with `max_parallel_workers_per_gather = 0`, in three sessions, and the rows were in memory. The load test over HTTP of the [README](../README.md#load-test-on-generated-rows) was not repeated.
+
+A stored sum goes stale in two ways. A new epoch lands on the subnet. An old epoch leaves the 30 days, which happens when the checkpoint moves past the epoch's time plus 30 days, with no write to the subnet. The job therefore does not key the work on the epochs of its batch. It compares what the rows say with what it stored, for every subnet, in every commit. The epochs of a subnet inside its bounds are a run of consecutive epochs, so the count and the two end times name the set. The job writes an epoch's dividends with the epoch, so the same set has the same dividends.
+
+One comparison then covers every cause, and none needs a rule of its own. A netuid that is registered again moves the bounds, so the old subnet's epochs fall out of the set, and the commit that stores the registration drops its sums. `checkpoint set` moves the checkpoint back, and the next commit sees a smaller set. `checkpoint reset` gives the job a new start, and the next commit sees the set of the new span. Before that commit, a request reads a checkpoint with no time and serves no value, as before. A crash loses the transaction, and the commit that is made again computes the same rows, because the work reads stored rows and replaces rows.
+
+The served values are those of the old read path. Before the old path was deleted, a test computed both for every stake row of four seeds in 33 states each: the seed, 20 positions of the checkpoint as epochs left the window, 4 positions below stored rows, 4 starts of the job, changed takes, a netuid registered again, a missing `subnet` row, and a checkpoint with no start time. The 2,112 rows agreed, 774 of them with a value. The kind, `window_seconds`, and `points` were equal, and the values agreed to 12 digits. With the refresh left out after one move of the checkpoint, 8 rows differed. On the generated rows, the stored sums of the 1,000 hotkeys of one subnet differ from sums taken again over the raw rows by at most 3 parts in 10^15.
+
+The gross sum cannot be stored without a take, because `Σ ln(1 + y / (1 − take))` is not a function of `Σ ln(1 + y)`. The old path took the take from `validator` in each request. The job now stores the take it used and sums again when `validator` holds another, so a request serves the gross sum for the take as of the last commit of `epochs`. The take that the request reads still decides whether gross is `null`, which it is at a take of 100%.
+
+The job stores the sums of every hotkey that earned, also of one with no stake row. The `validators` job writes the stake rows in its own transactions. If `epochs` kept only the hotkeys with a stake row, a hotkey whose stake row appeared later would be served a yield of 0 until the subnet's sums were computed again. The rows are few: 8,620 on the generated rows.
+
+The work costs the job these times on the generated rows, 5,172,000 dividend rows of 128 subnets: 34 ms for a commit that changes nothing, 305 ms for a commit that sums the 598,000 rows of one subnet again, 55 ms for one that sums a subnet of 36,000 rows, and 2.9 s for the first commit after the migration, which sums all 128. Each is the median of 7 or more runs, apart from 3 runs of the last. At the head, a subnet is summed again about twice per tempo, once for the epoch that lands and once for the one that leaves.
+
+The generic plan that PostgreSQL keeps for a prepared statement from its sixth run expects a few rows per subnet. On the 598,000 rows it sorted them on disk and took 520 ms, against 305 ms with a plan for the subnet. Planning takes 2 ms.
+
+No read uses the `(netuid, ts DESC)` index of `epoch_dividend` any more. Without it the sums read the subnet's rows through the primary key, in 302 ms against 288 ms, and each insert maintains one index less.
+
+**Alternatives considered.**
+- *Sum again only when a new epoch lands, with the span ending at that epoch.* It is one rule. `window_seconds` would stand still between two epochs, and the served numbers would differ from those of D40. A subnet that stops running epochs would keep its last yield for ever, where its epochs should leave the window one by one.
+- *Keep sums per day and add the days of the window in a request.* The window would start at a day boundary and not 30 days before the anchor, or a request would add raw rows at both ends.
+- *Add each new epoch to the stored sums and subtract each epoch that leaves.* The floating-point sums drift over months, and a crash between two writes needs a marker to say which epochs a sum holds.
+- *Store the take, or the gross yield, on each `epoch_dividend` row*, as finding S1 proposed. The take at an epoch is a new read of chain state at every epoch block. The take in the database at the time of the write is the head's take during a backfill, and 0 before `validators` has committed. Either changes the served gross, which divides by the validator's present take.
+- *Fill both tables in the migration.* The migration would hold a second copy of the span rule in SQL. The first commit reaches the same state with the code that every later commit runs.
+- *One rule per cause: a new epoch, an epoch that leaves, a registration, `checkpoint set`, `checkpoint reset`, a take.* Six rules, each a place for a stored sum to go stale without a test noticing. The comparison is one rule and costs 34 ms per commit.
+- *Keep the sums in the request and add a response cache.* A cache serves the second request fast. The first after each block still sums the raw rows, and finding E4 plans the cache apart from this.
 

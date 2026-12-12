@@ -81,6 +81,89 @@ async fn the_job_stores_each_nonzero_dividend_of_an_epoch_with_its_stake() {
     assert_eq!(cp.last_block, BlockNumber::new(BEFORE_432));
 }
 
+/// The `stake_yield` rows of `netuid`: how many, and the earning epochs of each when all agree.
+async fn stored_sums(store: &Store, netuid: i32) -> (i64, Option<i32>) {
+    let mut tx = store.begin().await.unwrap();
+    sqlx::query_as(
+        "SELECT count(*), CASE WHEN min(epochs) = max(epochs) THEN min(epochs) END \
+         FROM stake_yield WHERE netuid = $1",
+    )
+    .bind(netuid)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap()
+}
+
+/// The `yield_span` row of `netuid`: `(epochs, first_epoch_ts, last_epoch_ts)`.
+async fn span(store: &Store, netuid: i32) -> (i32, Option<DateTime<Utc>>, Option<DateTime<Utc>>) {
+    let mut tx = store.begin().await.unwrap();
+    sqlx::query_as("SELECT epochs, first_epoch_ts, last_epoch_ts FROM yield_span WHERE netuid = $1")
+        .bind(netuid)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap()
+}
+
+/// Netuid 2 runs an epoch at block 8,636,145 and pays 58 hotkeys. Block 9,260,479 is 87 days
+/// later, and there netuid 58 runs one and pays 54. The commit of the first block sums the epoch
+/// of netuid 2. The commit of the second sums that of netuid 58, and it drops the sums of
+/// netuid 2, whose epoch has left the 30 days, although netuid 2 ran no epoch in the batch.
+///
+/// The job starts 100 blocks before the first epoch here, because an epoch at the job's first
+/// block is not inside the span.
+#[tokio::test]
+async fn each_commit_sums_the_new_epochs_and_drops_the_epochs_that_left_the_30_days() {
+    let store = support::test_db().await;
+    let first_ts = block_time("epochs_before_432", BEFORE_432).await;
+    let second_ts = block_time("epochs_post_261", POST_261).await;
+    let mut tx = store.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO checkpoint \
+             (worker, mode, start_block, start_block_ts, last_block, last_block_ts, \
+              target_block, blocks_per_sec) \
+         VALUES ('epochs', 'backfill', $1 - 100, $2 - INTERVAL '20 minutes', $1 - 1, \
+             $2 - INTERVAL '12 seconds', $1 - 1, 0)",
+    )
+    .bind(i32::try_from(BEFORE_432).unwrap())
+    .bind(first_ts)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    support::within(run_range(
+        EpochsJob,
+        support::recorded_chain("epochs_before_432"),
+        &store,
+        support::blocks(BEFORE_432..=BEFORE_432),
+    ))
+    .await
+    .unwrap();
+
+    assert_eq!(stored_sums(&store, 2).await, (58, Some(1)));
+    assert_eq!(span(&store, 2).await, (1, Some(first_ts), Some(first_ts)));
+    assert_eq!(stored_sums(&store, 58).await, (0, None));
+    assert_eq!(span(&store, 58).await, (0, None, None));
+
+    support::rewind(&store, EpochsJob::NAME, BlockNumber::new(POST_261 - 1)).await;
+    support::within(run_range(
+        EpochsJob,
+        support::recorded_chain("epochs_post_261"),
+        &store,
+        support::blocks(POST_261..=POST_261),
+    ))
+    .await
+    .unwrap();
+
+    assert_eq!(stored_sums(&store, 58).await, (54, Some(1)));
+    assert_eq!(
+        span(&store, 58).await,
+        (1, Some(second_ts), Some(second_ts))
+    );
+    assert_eq!(stored_sums(&store, 2).await, (0, None));
+    assert_eq!(span(&store, 2).await, (0, None, None));
+}
+
 /// The `subnet` row of `netuid`: `(registered_block, seen_block, seen_ts)`.
 async fn subnet(store: &Store, netuid: i32) -> (i32, i32, DateTime<Utc>) {
     let mut tx = store.begin().await.unwrap();

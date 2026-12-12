@@ -255,8 +255,9 @@ async fn commit_batch<J: Job>(
         let Some(locked) = lock_checkpoint(&mut tx, cp).await? else {
             return tx.rollback().await.map_err(StoreError::from);
         };
-        job.write(&mut tx, batch).await?;
+        // The checkpoint moves first, so that `write` can read where the job's history ends.
         locked.advance(&mut tx).await?;
+        job.write(&mut tx, batch).await?;
         tx.commit().await.map_err(StoreError::from)
     };
     let traced = || attempt().instrument(tracing::info_span!("write_batch", blocks = batch.len()));

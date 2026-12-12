@@ -1,7 +1,7 @@
 //! `GET /subnets/{netuid}/validators`: every hotkey with stake on one subnet, from
 //! `validator_subnet`, with its yield.
 
-use super::yields::{StakesOf, YieldDto, Yields};
+use super::yields::{YieldDto, Yields};
 use crate::amount::AmountString;
 use crate::error::Problem;
 use crate::extract::ApiPath;
@@ -49,7 +49,7 @@ pub(super) async fn list(
     State(s): State<AppState>,
 ) -> Result<Json<Vec<SubnetValidatorDto>>, ApiError> {
     let stakes = s.db.subnet_stakes(netuid).await?;
-    let yields = Yields::read(&s.db, StakesOf::Subnet(netuid), &stakes).await?;
+    let yields = Yields::read(&s.db, &stakes).await?;
 
     let rows = stakes.iter().map(|stake| SubnetValidatorDto {
         hotkey: stake.hotkey,

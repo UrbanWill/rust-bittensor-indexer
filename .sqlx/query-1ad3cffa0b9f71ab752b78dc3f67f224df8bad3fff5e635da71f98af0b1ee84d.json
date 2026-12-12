@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT netuid, registered_block, seen_ts FROM subnet WHERE netuid = ANY($1::integer[])",
+  "query": "SELECT netuid, registered_block, seen_ts FROM subnet",
   "describe": {
     "columns": [
       {
@@ -20,9 +20,7 @@
       }
     ],
     "parameters": {
-      "Left": [
-        "Int4Array"
-      ]
+      "Left": []
     },
     "nullable": [
       false,
@@ -30,5 +28,5 @@
       false
     ]
   },
-  "hash": "3c6abbafde76d7b65a29bdc7da1549f86160094073635912d0b5208adf7ef89e"
+  "hash": "1ad3cffa0b9f71ab752b78dc3f67f224df8bad3fff5e635da71f98af0b1ee84d"
 }

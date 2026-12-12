@@ -3,12 +3,13 @@
 
 mod support;
 
-use bt_domain::{BlockNumber, Disposition, HasDisposition};
-use bt_store::{MigrateReport, PoolSettings, Store, StoreError};
+use bt_domain::{BlockNumber, Disposition, HasDisposition, NetUid};
+use bt_store::{MigrateReport, PoolSettings, Store, StoreError, refresh_stake_yields};
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::{Connection, PgConnection};
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 #[tokio::test]
@@ -33,6 +34,7 @@ async fn migrate_applies_once_then_reports_up_to_date() {
                 "0009_runtime_version_metadata_optional".to_owned(),
                 "0010_job_start".to_owned(),
                 "0011_subnet_epoch".to_owned(),
+                "0012_stake_yield".to_owned(),
             ]
         }
     );
@@ -41,10 +43,13 @@ async fn migrate_applies_once_then_reports_up_to_date() {
 
 /// Applies the migrations up to version `last`, as a binary from before the later ones did.
 async fn migrate_through(url: &str, last: i64) {
+    // Two tests can stop at the same version, and each needs a folder of its own.
+    static CALLS: AtomicU32 = AtomicU32::new(0);
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
     let dir = std::env::temp_dir().join(format!(
-        "bt-store-migrations-to-{last}-{}",
-        std::process::id()
+        "bt-store-migrations-to-{last}-{}-{}",
+        std::process::id(),
+        CALLS.fetch_add(1, Ordering::Relaxed)
     ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
@@ -100,6 +105,7 @@ async fn migration_0008_gives_a_job_that_committed_before_it_the_time_of_its_ear
             "0009_runtime_version_metadata_optional",
             "0010_job_start",
             "0011_subnet_epoch",
+            "0012_stake_yield",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -423,6 +429,7 @@ async fn migration_0009_keeps_the_stored_metadata_and_lets_a_row_hold_none() {
             "0009_runtime_version_metadata_optional",
             "0010_job_start",
             "0011_subnet_epoch",
+            "0012_stake_yield",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -457,7 +464,10 @@ async fn migration_0010_leaves_a_stored_row_without_a_start_setting_and_no_job_d
 
     let report = Store::migrate(&url).await.unwrap();
 
-    assert_eq!(report.applied, ["0010_job_start", "0011_subnet_epoch"]);
+    assert_eq!(
+        report.applied,
+        ["0010_job_start", "0011_subnet_epoch", "0012_stake_yield"]
+    );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
     let cp = store.checkpoint("prices").await.unwrap();
     assert_eq!(cp.start, None);
@@ -500,4 +510,71 @@ async fn migration_0011_gives_every_epoch_that_paid_a_hotkey_one_row() {
     .await
     .unwrap();
     assert_eq!(epochs, [(1, 100, 1200), (1, 461, 5532), (2, 100, 1200)]);
+}
+
+/// A database that the indexer filled before `subnet_epoch` and `stake_yield` existed holds its
+/// epochs only as dividend rows. The migrations give each epoch a row and leave the sums empty,
+/// so a stake has no yield until the `epochs` job commits. That first commit sums every subnet.
+#[tokio::test]
+async fn the_first_commit_after_migration_0012_sums_the_epochs_a_database_already_held() {
+    let url = support::empty().await;
+    migrate_through(&url, 10).await;
+    for sql in [
+        "INSERT INTO checkpoint \
+             (worker, mode, start_block, start_block_ts, last_block, last_block_ts, \
+              target_block, blocks_per_sec) \
+         VALUES ('epochs', 'live', 100, to_timestamp(1200), 72100, to_timestamp(865200), 72100, 0)",
+        "INSERT INTO subnet (netuid, registered_block, seen_block, seen_ts) \
+         VALUES (1, 50, 100, to_timestamp(1200))",
+        "INSERT INTO validator_subnet (hotkey, netuid, alpha_stake, snapshot_block) \
+         VALUES (decode(repeat('01', 32), 'hex'), 1, 1000, 1), \
+                (decode(repeat('02', 32), 'hex'), 1, 1000, 1)",
+        // Twelve epochs, one every 100 blocks, each of 0.1% for the first hotkey.
+        "INSERT INTO epoch_dividend (ts, block_number, netuid, hotkey, dividend, stake_at_epoch) \
+         SELECT to_timestamp(12 * b), b, 1, decode(repeat('01', 32), 'hex'), 1, 1000 \
+         FROM generate_series(200, 1300, 100) AS b",
+    ] {
+        execute(&url, sql).await.unwrap();
+    }
+
+    Store::migrate(&url).await.unwrap();
+    let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
+    let before = store.subnet_stakes(NetUid::new(1)).await.unwrap();
+    let mut tx = store.begin().await.unwrap();
+    refresh_stake_yields(&mut tx).await.unwrap();
+    tx.commit().await.unwrap();
+    let after = store.subnet_stakes(NetUid::new(1)).await.unwrap();
+
+    // The job covers 10 days: from block 100 at 1,200 s to block 72,100 at 865,200 s.
+    let windows = |stakes: &[bt_store::Stake]| -> Vec<(u64, Option<u64>, u64)> {
+        stakes
+            .iter()
+            .map(|stake| {
+                let window = stake.epochs.unwrap();
+                let earning = window.earned.map(|earned| earned.epochs.get());
+                (window.subnet_epochs, earning, window.window_secs)
+            })
+            .collect()
+    };
+    assert_eq!(windows(&before), [(0, None, 864_000), (0, None, 864_000)]);
+    assert_eq!(
+        windows(&after),
+        [(12, Some(12), 864_000), (12, None, 864_000)]
+    );
+    let log_growth = after[0].epochs.unwrap().earned.unwrap().log_growth;
+    assert!(
+        (log_growth - 12.0 * 1.001_f64.ln()).abs() < 1e-15,
+        "{log_growth}"
+    );
+    let mut conn = PgConnection::connect(&url).await.unwrap();
+    let dividend_indexes: Vec<String> = sqlx::query_scalar(
+        "SELECT indexname::text FROM pg_indexes WHERE tablename = 'epoch_dividend' ORDER BY 1",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(
+        dividend_indexes,
+        ["epoch_dividend_pkey", "epoch_dividend_ts_idx"]
+    );
 }

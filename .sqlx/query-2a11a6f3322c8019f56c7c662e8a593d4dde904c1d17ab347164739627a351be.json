@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT start_block, start_block_ts, last_block, last_block_ts FROM checkpoint WHERE worker = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "start_block",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "start_block_ts",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 2,
+        "name": "last_block",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 3,
+        "name": "last_block_ts",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "2a11a6f3322c8019f56c7c662e8a593d4dde904c1d17ab347164739627a351be"
+}

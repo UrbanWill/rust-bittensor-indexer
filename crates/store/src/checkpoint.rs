@@ -39,8 +39,8 @@ pub struct LockedCheckpoint(CheckpointUpdate);
 /// ends at `cp.last_block`. It must be the first statement of the transaction, so that no row of
 /// the batch is written before the comparison.
 ///
-/// - `Some` when the row is below `cp.last_block`. The caller writes the batch's rows and then
-///   calls `LockedCheckpoint::advance`.
+/// - `Some` when the row is below `cp.last_block`. The caller calls `LockedCheckpoint::advance`
+///   and writes the batch's rows, in either order.
 /// - `None` when the row is at `cp.last_block`. An earlier attempt committed this batch and its
 ///   reply was lost, so the caller writes nothing.
 /// - `StoreError::StaleCommit` when the row is above `cp.last_block`. Another process has

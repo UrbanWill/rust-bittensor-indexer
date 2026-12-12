@@ -158,6 +158,14 @@ row counts of [Sizes](#sizes). The server, `oha` 1.17.0, and the database ran on
 repeat the runs, call `scripts/load.sh seed`, then `scripts/load.sh`, then
 `scripts/load.sh drop`. `LOAD_DB=bt scripts/load.sh` reads the indexed database instead.
 
+Since these runs, the sums behind the epoch APYs moved from the request to the `epochs` job
+([D48](docs/decisions.md#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job)).
+The figures below for `/subnets/1/validators` and `/validators/{hotkey}/subnets` are from before
+that change, and the load test was not repeated after it. Measured as prepared statements in
+`psql`, on generated rows where one subnet holds 598,000 `epoch_dividend` rows in its span, the
+read of that subnet's 594 stakes took 1.4 ms, where the sums alone took 370 ms. The root APR
+of `/subnets/0/validators` is computed as before.
+
 ### Before the sums moved to SQL
 
 Both runs are of the commit that added the script, whose parent is `3e523dd`. Each latency cell

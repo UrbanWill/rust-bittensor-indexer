@@ -148,8 +148,8 @@ API tests build the real router with a test database and send requests with `tow
 - `/validators` ranks by stake, leaves out a stake of 0, and breaks a tie in rank by hotkey.
 - `/v1/subnet-identities` lists each subnet by netuid, with null for a field that was never set. While the database is down it answers 503 without `Cache-Control`.
 - The stake routes serve a null APY below 10 epochs, a null gross APY at a take of 100 %, 0 for no dividend on a measurable subnet, and the root APR with a null gross APY at netuid 0. They order by stake and then by hotkey or netuid, and drop a stake of 0. They answer `[]` for an unknown netuid and for a hotkey that is not an SS58 prefix-42 address.
-- The stake windows end at the `epochs` and `baskets` checkpoints, and rows newer than a checkpoint are not read. The seeds sit relative to the checkpoints' `last_block_ts`, because the APY windows anchor there.
-- `stake_apys_equal_the_domain_values_of_the_same_rows` checks that the sums PostgreSQL computes give the same APYs as the functions of `bt-domain` on the same rows ([D36](../decisions.md#d36-sum-the-apy-and-apr-terms-in-sql)).
+- The stake windows end at the `epochs` and `baskets` checkpoints, and rows newer than a checkpoint do not count. The seeds sit relative to the checkpoints' `last_block_ts`, because the APY windows anchor there.
+- `stake_apys_equal_the_domain_values_of_the_same_rows` checks that the sums the `epochs` job stores give the same APYs as the functions of `bt-domain` on the same rows, and `stake_yields_follow_the_window_as_old_epochs_leave_it` checks the same while epochs leave the 30 days ([D36](../decisions.md#d36-sum-the-apy-and-apr-terms-in-sql), [D48](../decisions.md#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job)).
 
 `openapi_is_current` in `crates/api/src/openapi.rs` fails when the committed `openapi.json` differs from the document that the handlers generate. CI also lints the committed file with Redocly from `tools/openapi/`.
 

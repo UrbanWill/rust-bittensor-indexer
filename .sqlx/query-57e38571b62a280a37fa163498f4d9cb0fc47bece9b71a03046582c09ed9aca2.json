@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO yield_span (netuid, epochs, first_epoch_ts, last_epoch_ts) VALUES ($1, $2, $3, $4) ON CONFLICT (netuid) DO UPDATE SET epochs = EXCLUDED.epochs, first_epoch_ts = EXCLUDED.first_epoch_ts, last_epoch_ts = EXCLUDED.last_epoch_ts",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "57e38571b62a280a37fa163498f4d9cb0fc47bece9b71a03046582c09ed9aca2"
+}

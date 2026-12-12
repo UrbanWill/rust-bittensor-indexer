@@ -170,7 +170,7 @@ The inputs come from `subnet_epoch` and `epoch_dividend`. A subnet runs an epoch
 
 For a hotkey `h` on netuid `n ≠ 0`:
 
-- `take = validator.take / 65535`, or 0 when the hotkey has no `validator` row.
+- `take = validator.take / 65535`, or 0 when the hotkey has no `validator` row. Gross uses the take as of the last commit of the `epochs` job.
 - `R` is `subnet.registered_block` of `n`, the block at which the subnet that holds the netuid now was registered ([storage](04-storage.md#subnets)). Only rows with `block_number ≥ R` belong to that subnet, and every set below keeps only those. With no `subnet` row for `n`, the span is unknown.
 - `E` is the set of rows for `(h, n)` with `ts > S`, `block_number ≥ R`, and `dividend > 0`. `points` is `|E|`.
 - `n` is **measurable** when `subnet_epoch` holds at least 10 of its epochs with `ts > S` and `block_number ≥ R`. An epoch that paid no hotkey counts. An epoch from before migration `0011` counts only when it paid a hotkey, because only those were stored.
@@ -192,6 +192,7 @@ A value that is not a finite `f64`, such as a compounded value that overflows, i
 - An epoch where the validator earned nothing has no row, so it counts as a yield of 0 inside `W`.
 - `AlphaDividendsPerSubnet` is after the validator's take, so net is what a nominator receives. Gross applies `1 / (1 − take)` per epoch, because the take is charged at each epoch before the dividend compounds. `gross × (1 − take)` therefore does not equal net.
 - The sum of logs avoids the precision loss of multiplying hundreds of small factors. The order of the sum is unspecified, so two correct implementations can differ in the last bits.
+- The `epochs` job computes `|E|`, the two sums, and the count of the subnet's epochs in each of its commits, and stores them in `stake_yield` and `yield_span` ([storage](04-storage.md#stake-yields)). A request reads them and applies the table above in `bt-domain`. `W` comes from the checkpoint row that the same statement reads.
 
 The APY measures yield in alpha. It leaves out changes in the alpha price.
 

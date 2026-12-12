@@ -11,7 +11,8 @@ const YEAR_SECS: f64 = 365.25 * 86_400.0;
 /// a few hours of dividends say little about a year.
 pub const MIN_SPAN_SECS: u64 = 7 * 86_400;
 
-/// The fewest earning epochs, or basket snapshots, a yield is computed from.
+/// The fewest earning epochs, or basket snapshots, a yield is computed from. Also the fewest
+/// epochs of a subnet that make it measurable, so that a hotkey with no earning epoch earned 0.
 const MIN_POINTS: u64 = 10;
 
 /// The largest share price step between two snapshots that still gives a root APR.
@@ -180,9 +181,9 @@ pub struct EpochWindow {
     pub earned: Option<EpochSums>,
     /// The validator's take as a fraction of 1, or 0 when the hotkey has no validator row.
     pub take: f64,
-    /// Whether the subnet ran at least 10 epochs in the covered span. An epoch that paid no
-    /// hotkey counts.
-    pub measurable: bool,
+    /// The epochs the subnet ran in the covered span. An epoch that paid no hotkey counts. The
+    /// subnet is measurable from 10 of them.
+    pub subnet_epochs: u64,
     /// The seconds of the covered span, from `Span::secs`.
     pub window_secs: u64,
 }
@@ -215,7 +216,7 @@ pub fn epoch_apy(w: &EpochWindow) -> Yield {
 /// Returns the annualized yield of the window, compounded from the sum that `log_growth` picks.
 fn annualized(w: &EpochWindow, log_growth: impl FnOnce(&EpochSums) -> Option<f64>) -> Option<f64> {
     let Some(earned) = &w.earned else {
-        return w.measurable.then_some(0.0);
+        return (w.subnet_epochs >= MIN_POINTS).then_some(0.0);
     };
     if earned.epochs.get() < MIN_POINTS {
         return None;
@@ -360,7 +361,7 @@ mod tests {
         epoch_apy(&EpochWindow {
             earned: EpochSums::of(yields, take),
             take,
-            measurable,
+            subnet_epochs: if measurable { 10 } else { 9 },
             window_secs,
         })
     }

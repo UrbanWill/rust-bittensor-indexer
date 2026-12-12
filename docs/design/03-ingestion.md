@@ -10,7 +10,7 @@ A job turns a block into rows. The price reader, the validator snapshot, and rel
 |---|---|---|---|---|---|
 | `prices` | 1 | every block | a history | `window:2d`. `full` in release 2 | `subnet_price` |
 | `validators` | 1 | every 100 blocks | its newest snapshot | `head` | `validator`, `validator_subnet` |
-| `epochs` | 1 | every block | a history | `window:31d` | `subnet_epoch`, `epoch_dividend`, `subnet` |
+| `epochs` | 1 | every block | a history | `window:31d` | `subnet_epoch`, `epoch_dividend`, `subnet`, `stake_yield`, `yield_span` |
 | `baskets` | 1 | every 500 blocks, from spec 441 | a history | `window:31d` | `basket_snapshot` |
 | `identities` | 1 | every 100 blocks | its newest snapshot | `head` | `subnet_identity` |
 | `events` | 2 | every block | a history | `full` | `block`, `staking_action`, `transfer`, `basket_flow`, `position_event` |
@@ -94,8 +94,8 @@ The writer flushes when the batch holds `batch_blocks` blocks or when `batch_max
 
 1. Begin a transaction.
 2. Lock the job's `checkpoint` row with `SELECT last_block ... FOR UPDATE`, and compare it with the last block of the batch. [One ingest process per database](#one-ingest-process-per-database) gives the three outcomes.
-3. Call `job.write(&mut tx, &batch)`. It inserts each table's rows with one `INSERT ... SELECT * FROM UNNEST(...)` statement per table. Each insert ends with `ON CONFLICT DO NOTHING` on the natural key. `validators` instead deletes the old set and inserts the new one. `identities` writes only the rows that changed and deletes the subnets that vanished, so `updated_block` keeps its meaning.
-4. Update the job's `checkpoint` row to the last block of the batch, with `WHERE last_block < $new`. `last_block_ts` comes from `J::block_ts` on the batch's last rows.
+3. Update the job's `checkpoint` row to the last block of the batch, with `WHERE last_block < $new`. `last_block_ts` comes from `J::block_ts` on the batch's last rows.
+4. Call `job.write(&mut tx, &batch)`. It inserts each table's rows with one `INSERT ... SELECT * FROM UNNEST(...)` statement per table. Each insert ends with `ON CONFLICT DO NOTHING` on the natural key. `validators` instead deletes the old set and inserts the new one. `identities` writes only the rows that changed and deletes the subnets that vanished, so `updated_block` keeps its meaning. `epochs` then brings the sums behind the epoch APYs up to the checkpoint ([storage](04-storage.md#stake-yields)). The checkpoint moves before this step so that `write` can read where the job's history starts and ends, in the same row the API reads.
 5. Commit.
 
 A batch with no rows never begins a transaction.

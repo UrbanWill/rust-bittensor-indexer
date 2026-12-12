@@ -33,7 +33,8 @@ pub trait Job: Send + Sync + 'static {
     /// The chain time of the block `rows` came from.
     fn block_ts(rows: &Self::Rows) -> Timestamp;
 
-    /// Writes a batch of blocks' rows in the caller's transaction. The caller commits.
+    /// Writes a batch of blocks' rows in the caller's transaction. The caller commits, and has
+    /// moved the job's checkpoint row to the batch's last block before the call.
     fn write(
         &self,
         tx: &mut PgTransaction<'_>,

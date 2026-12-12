@@ -10,7 +10,7 @@ The data falls into four kinds. Each kind gets the storage that fits how the API
 
 | Data | Example | How the API reads it | Storage |
 |---|---|---|---|
-| Current state | `validator`, `subnet`, `subnet_identity`, `position` | One row by key, or the top N by a column | Plain table with B-tree indexes |
+| Current state | `validator`, `subnet`, `subnet_identity`, `stake_yield`, `yield_span`, `position` | One row by key, or the top N by a column | Plain table with B-tree indexes |
 | Measurements over time | `subnet_price`, `subnet_epoch`, `epoch_dividend`, `basket_snapshot` | A time range for one subnet or hotkey | Hypertable on `ts`, with a retention policy for windowed jobs |
 | Facts over time (release 2) | `staking_action`, `transfer`, `basket_flow` | Rows for one account, newest first, a page at a time | Hypertable on `ts`, with indexes on the account columns |
 | Aggregates (release 2) | OHLC candles, daily holder counts | A time range at one resolution | Continuous aggregate, or a table that a job fills |
@@ -205,7 +205,7 @@ SELECT add_retention_policy('subnet_epoch', INTERVAL '33 days');
 
 The table holds one row per epoch that a subnet ran: the block where `LastMechansimStepBlock(netuid)` equals the block number. The `epochs` job writes the row in the transaction that commits the block, whether the epoch paid a hotkey or not. `epoch_dividend` has no row for an epoch that paid nobody, so it cannot tell such an epoch from no epoch.
 
-The count of a subnet's epochs in the span of a yield reads this table through its primary key ([analytics](08-analytics.md#epoch-apy)). The table keeps the chunks and the retention of `epoch_dividend`, because an epoch is read only together with the dividends of the same span. It has no `ts` index of its own, because no read takes every subnet's epochs by time.
+The `epochs` job counts a subnet's epochs in the span of a yield from this table, through its primary key, and stores the count in `yield_span` ([stake yields](#stake-yields)). The table keeps the chunks and the retention of `epoch_dividend`, because an epoch is read only together with the dividends of the same span. It has no `ts` index of its own, because no read takes every subnet's epochs by time.
 
 Migration `0011` gave each epoch that `epoch_dividend` already held one row. An epoch from before the migration that paid no hotkey has no row, because the database never stored it ([D47](../decisions.md#d47-record-every-epoch-a-subnet-runs)).
 
@@ -222,11 +222,46 @@ CREATE TABLE epoch_dividend (
     PRIMARY KEY (netuid, hotkey, ts)
 );
 SELECT create_hypertable('epoch_dividend', 'ts', chunk_time_interval => INTERVAL '7 days');
-CREATE INDEX ON epoch_dividend (netuid, ts DESC);
 SELECT add_retention_policy('epoch_dividend', INTERVAL '33 days');
 ```
 
-The job writes only nonzero dividends and skips root. The `(netuid, ts)` index serves the sums of one subnet in the span of a yield.
+The job writes only nonzero dividends and skips root. The one reader of the table is the `epochs` job, which sums a subnet's rows through the primary key ([stake yields](#stake-yields)). Migration `0012` dropped the `(netuid, ts DESC)` index that the table had until then, because the read that used it is gone. On 5,172,000 generated rows, summing the 598,000 rows of one subnet took 288 ms with that index and 302 ms without it, and the index took 61 MB.
+
+### Stake yields
+
+```sql
+CREATE TABLE stake_yield (
+    netuid            INTEGER NOT NULL CHECK (netuid BETWEEN 1 AND 65535),
+    hotkey            BYTEA NOT NULL CHECK (length(hotkey) = 32),
+    epochs            INTEGER NOT NULL CHECK (epochs > 0),
+    log_growth        DOUBLE PRECISION NOT NULL,
+    log_growth_gross  DOUBLE PRECISION,
+    take              INTEGER NOT NULL CHECK (take BETWEEN 0 AND 65535),
+    PRIMARY KEY (netuid, hotkey)
+);
+CREATE TABLE yield_span (
+    netuid          INTEGER PRIMARY KEY CHECK (netuid BETWEEN 1 AND 65535),
+    epochs          INTEGER NOT NULL CHECK (epochs >= 0),
+    first_epoch_ts  TIMESTAMPTZ,
+    last_epoch_ts   TIMESTAMPTZ
+);
+```
+
+`stake_yield` holds the sums behind the epoch APY of every hotkey that earned on a subnet in the covered span ([analytics](08-analytics.md#epoch-apy)): the count of its earning epochs, `Σ ln(1 + y)`, and `Σ ln(1 + y / (1 − take))`. `take` is the raw take the gross sum was divided by. The gross sum is `NULL` at a take of 65,535. A hotkey with no earning epoch has no row.
+
+`yield_span` holds one row per netuid with a `subnet` row: how many epochs of the subnet lie in the covered span, and the times of the first and the last. A subnet with no epoch in its span has a row with 0 and no times. The count is what makes a subnet measurable.
+
+The `epochs` job writes both tables in the transaction that commits a batch, after the batch's rows and the checkpoint ([D48](../decisions.md#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job)). Each commit runs these steps.
+
+1. Read the job's checkpoint row and every `subnet` row. `Span::covered` in `bt-domain` gives each subnet the start of its span, and `registered_block` bounds its rows from below.
+2. Count each subnet's `subnet_epoch` rows inside those bounds, up to the checkpoint's `last_block`, with the times of the first and the last. A subnet is stale when the three values differ from its `yield_span` row, or when one of its `stake_yield` rows has another `take` than `validator` holds.
+3. For each stale subnet, delete its `stake_yield` rows, insert the sums over its `epoch_dividend` rows inside the same bounds, and write its `yield_span` row.
+
+The three values name the set of epochs. The subnet's epochs inside the bounds are a run of consecutive epochs, so two runs with the same first epoch, the same last epoch, and the same count are the same set. The job writes the dividends of an epoch with the epoch, so the same set of epochs has the same dividends. Step 2 therefore finds every change of a subnet's sums: a new epoch, an epoch that left the 30 days, a netuid that was registered again, a checkpoint that `checkpoint set` or `checkpoint reset` moved, and a take that changed. A commit that changes none of these writes nothing to either table.
+
+The steps read only stored rows, and step 3 replaces rows, so a commit that runs twice leaves the same tables. A database from before migration `0012` has empty tables, and the first commit of the job after the migration sums every subnet.
+
+Both tables are plain tables with no retention. A netuid has one `yield_span` row, and `stake_yield` holds one row per hotkey that earned in the span, 8,620 rows on the generated rows above. On netuid 24 of the chain, 467 of the 1,061 hotkeys that earned held no stake row when it was measured. Their sums are stored and no route reads them. The job cannot leave them out, because the `validators` job writes the stake rows in its own transactions, and a hotkey whose stake row appears later would then have no yield until the next epoch of the subnet.
 
 ### Baskets
 
@@ -281,7 +316,7 @@ A netuid is given to a new subnet after the subnet that held it is removed ([cha
 
 The `epochs` job writes the table in the transaction that commits its dividends. A row moves only forward: to a later `registered_block`, or to a lower `seen_block` for the same registration. A batch that is written twice, or after a newer one, changes nothing, so the table depends only on the set of blocks the job has read. The job reduces a batch to one registration per netuid and writes only the rows that change, so a block with no new registration writes nothing. No row is deleted. A removed subnet keeps its row until its netuid is registered again.
 
-Every API read of a netuid's rows keeps only the rows with `block_number >= registered_block`. That holds for the epoch sums and the epoch spans of both stake routes, and for the day-ago row of `/pools`. A netuid with no `subnet` row has no rows that count, so the value is `null` and never a value of an unknown subnet. The table is as fresh as the `epochs` checkpoint. While `epochs` is behind `prices`, a registration that `epochs` has not committed yet does not bound `/pools`.
+Every value of a netuid counts only the rows with `block_number >= registered_block`. That holds for the sums and the epoch count that the `epochs` job stores for both stake routes ([stake yields](#stake-yields)), and for the day-ago row of `/pools`. A netuid with no `subnet` row has no rows that count, so the value is `null` and never a value of an unknown subnet. The table is as fresh as the `epochs` checkpoint. While `epochs` is behind `prices`, a registration that `epochs` has not committed yet does not bound `/pools`.
 
 ### Drop old chunks with retention policies
 
@@ -295,7 +330,7 @@ Each policy is created once, in the migration that creates its hypertable, as in
 | `epoch_dividend`, `subnet_epoch` | `window:31d` | 33 days |
 | `basket_snapshot` | `window:31d` | 33 days |
 | `validator`, `validator_subnet`, `subnet_identity` | `head` | none. The job keeps its newest snapshot and replaces the rows |
-| `subnet` | written by `epochs` | none. One row per netuid |
+| `subnet`, `yield_span`, `stake_yield` | written by `epochs` | none. `subnet` and `yield_span` hold one row per netuid, and `stake_yield` is replaced per subnet |
 
 A start of a job that is to reach back further than its table's policy keeps needs a new migration that changes the policy first. `ingest` refuses the start until then ([ingestion](03-ingestion.md#start-each-job-where-its-setting-says)). The migration calls `remove_retention_policy`, then `add_retention_policy` with the new interval (`spikes/crates/store`, `policy-change`).
 
@@ -565,7 +600,7 @@ Row counts below come from chain measurements on 2026-11-12 where they say so. S
 ### Release 1
 
 - **`subnet_price`** has one row per subnet per block. Two days are about 128 × 14,400 = 1.8 million rows. Retention keeps up to 4 days plus one 1-day chunk, about 4.6 million rows. The synthetic 4,644,000 rows took 306 MB with 3 of 6 chunks compressed. One uncompressed 1-day chunk was 117 MB, and 6.3 MB once compressed.
-- **`epoch_dividend`** has one row per validator with a nonzero dividend per subnet epoch. About 128 subnets at a tempo of 360 run about 2,550 epochs per day. About 50 validators are paid per epoch (measured on 2026-11-12), so that is about 130,000 rows per day. The synthetic 3,072,000 rows took about 660 MB, 297 MB of table and 363 MB of indexes, because the table carries three indexes. That is about 215 bytes per row. Retention keeps 33 days plus up to one 7-day chunk, about 5.2 million rows, so about 1.1 GB at that row size.
+- **`epoch_dividend`** has one row per validator with a nonzero dividend per subnet epoch. About 128 subnets at a tempo of 360 run about 2,550 epochs per day. About 50 validators are paid per epoch (measured on 2026-11-12), so that is about 130,000 rows per day. The synthetic 3,072,000 rows took about 660 MB, 297 MB of table and 363 MB of indexes, because the table carried three indexes then. Migration `0012` dropped one of them. That is about 215 bytes per row. Retention keeps 33 days plus up to one 7-day chunk, about 5.2 million rows, so about 1.1 GB at that row size.
 - **`subnet_epoch`** has one row per subnet epoch, about 2,550 per day. Retention keeps up to 40 days, about 100,000 rows of 3 small columns, so under 10 MB with its index. This size is an estimate from the row count and is not measured.
 - **`basket_snapshot`** has one row per validator with a basket every 500 blocks, about 14 per day. A snapshot holds about 190 baskets (191 in one measured snapshot), so 40 days hold about 109,000 rows. The synthetic 28,000 rows took 6.5 MB, so this is about 25 MB.
 - **`validator`**, **`validator_subnet`**, and **`subnet_identity`** hold the current set only. At 9,490,000 the chain had 2,738 validator rows and 121 subnet identities against 128 subnets.
@@ -579,7 +614,7 @@ Row counts below come from chain measurements on 2026-11-12 where they say so. S
 | `epoch_dividend` | 5,216,204 | 1,095 MB | 503 MB | 591 MB |
 | `basket_snapshot` | 89,006 | 18 MB | 9 MB | 9 MB |
 
-An epoch paid 63.3 validators on average, against the 50 of the estimate, so `epoch_dividend` reached the estimated 5.2 million rows in 32 days. `subnet_price` held 3.3 days of rows and grows to 4 to 5 days.
+An epoch paid 63.3 validators on average, against the 50 of the estimate, so `epoch_dividend` reached the estimated 5.2 million rows in 32 days. Its 591 MB of indexes include the `(netuid, ts DESC)` index that migration `0012` dropped. `subnet_price` held 3.3 days of rows and grows to 4 to 5 days.
 
 Release 1 needs about 2 GB. Plan for 10 GB of disk.
 

@@ -1,12 +1,11 @@
 //! The yield of a stake row, which both stake routes serve.
 
 use bt_domain::{
-    BASKETS, Checkpoint, EPOCHS, EpochSums, EpochWindow, Hotkey, NetUid, RootWindow, Span, Yield,
-    YieldKind, epoch_apy, root_apr,
+    BASKETS, Checkpoint, Hotkey, NetUid, RootWindow, Span, Yield, YieldKind, epoch_apy, root_apr,
 };
-use bt_store::{EpochBounds, Stake, Store, StoreError};
+use bt_store::{Stake, Store, StoreError};
 use serde::Serialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use utoipa::ToSchema;
 
 /// A stake's yield over the span of chain time the indexer covers. Every key is always present.
@@ -57,33 +56,13 @@ impl From<Yield> for YieldDto {
     }
 }
 
-/// Whose stake rows an answer lists. A subnet's epochs lie together in the table and a hotkey's
-/// do not, so the store sums each through an index of its own.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum StakesOf {
-    /// Every hotkey's stake on one subnet.
-    Subnet(NetUid),
-    /// One hotkey's stake on every subnet.
-    Hotkey(Hotkey),
-}
-
-/// What the yields of one answer's stake rows are computed from.
+/// What the root APRs of one answer's stake rows are computed from. The epoch APY of a subnet
+/// stake needs no read here, because the stake row carries what it is computed from.
 #[derive(Default)]
 pub(super) struct Yields {
-    /// `None` when no row needs an epoch, and when the `epochs` job has committed no block.
-    epochs: Option<Epochs>,
     /// `None` when no row is on the root subnet, and when the `baskets` job has committed no
     /// block.
     baskets: Option<Baskets>,
-}
-
-struct Epochs {
-    /// The span and the first block of each subnet whose registration is stored.
-    bounds: HashMap<NetUid, EpochBounds>,
-    measurable: HashSet<NetUid>,
-    /// The sums over the earning epochs within each subnet's bounds. A stake with no earning
-    /// epoch has no entry.
-    earned: HashMap<(NetUid, Hotkey), EpochSums>,
 }
 
 struct Baskets {
@@ -94,32 +73,27 @@ struct Baskets {
 }
 
 impl Yields {
-    /// Reads what the yields of `stakes` need. A span ends at the chain time of the newest block
-    /// its job has committed and not at the server's clock, so a job that lags still measures
-    /// its own rows.
-    ///
-    /// The root stakes and the others need different rows, and the two are read at the same
-    /// time.
-    pub(super) async fn read(
-        db: &Store,
-        of: StakesOf,
-        stakes: &[Stake],
-    ) -> Result<Yields, StoreError> {
-        if stakes.is_empty() {
+    /// Reads what the yields of `stakes` need beyond the rows themselves, which is the basket
+    /// snapshots of the stakes on the root subnet. A span ends at the chain time of the newest
+    /// block its job has committed and not at the server's clock, so a job that lags still
+    /// measures its own rows.
+    pub(super) async fn read(db: &Store, stakes: &[Stake]) -> Result<Yields, StoreError> {
+        let on_root: Vec<Hotkey> = stakes
+            .iter()
+            .filter(|stake| stake.netuid == NetUid::ROOT)
+            .map(|stake| stake.hotkey)
+            .collect();
+        if on_root.is_empty() {
             return Ok(Yields::default());
         }
-        let (on_root, on_subnets): (Vec<Stake>, Vec<Stake>) = stakes
-            .iter()
-            .partition(|stake| stake.netuid == NetUid::ROOT);
         let anchors = db.checkpoints().await?;
-        let anchor = |job: &str| anchors.iter().find(|checkpoint| checkpoint.worker == job);
+        let anchor = anchors
+            .iter()
+            .find(|checkpoint| checkpoint.worker == BASKETS.0);
 
-        let (epochs, baskets) = tokio::try_join!(
-            Epochs::read(db, anchor(EPOCHS.0), of, &on_subnets),
-            Baskets::read(db, anchor(BASKETS.0), &on_root),
-        )?;
-
-        Ok(Yields { epochs, baskets })
+        Ok(Yields {
+            baskets: Baskets::read(db, anchor, &on_root).await?,
+        })
     }
 
     /// The yield of one of the rows this was read for: the root APR on the root subnet, and the
@@ -136,92 +110,26 @@ impl Yields {
                 })
                 .unwrap_or(Yield::unknown(YieldKind::Apr));
         }
-        let window = self.epochs.as_ref().and_then(|epochs| {
-            let bounds = epochs.bounds.get(&stake.netuid)?;
-            Some(EpochWindow {
-                earned: epochs.earned.get(&(stake.netuid, stake.hotkey)).copied(),
-                take: stake.take_fraction(),
-                measurable: epochs.measurable.contains(&stake.netuid),
-                window_secs: bounds.span.secs(),
-            })
-        });
 
-        window.map_or(Yield::unknown(YieldKind::Apy), |window| epoch_apy(&window))
-    }
-}
-
-impl Epochs {
-    /// Reads the bounds and the sums of `stakes`, none of which is on the root subnet, up to
-    /// `anchor`, the `epochs` checkpoint. `None` when there is no stake, and when the job has
-    /// committed no block.
-    async fn read(
-        db: &Store,
-        anchor: Option<&Checkpoint>,
-        of: StakesOf,
-        stakes: &[Stake],
-    ) -> Result<Option<Epochs>, StoreError> {
-        let (Some(anchor), false) = (anchor, stakes.is_empty()) else {
-            return Ok(None);
-        };
-        let Some(job) = anchor.start() else {
-            return Ok(None);
-        };
-        let mut netuids: Vec<NetUid> = stakes.iter().map(|stake| stake.netuid).collect();
-        // A subnet's stakes all name its netuid.
-        netuids.dedup();
-        let bounds: Vec<EpochBounds> = db
-            .registrations(&netuids)
-            .await?
-            .into_iter()
-            .map(|(netuid, registered)| EpochBounds {
-                netuid,
-                span: Span::covered(anchor.last_block_ts, job, Some(registered)),
-                from_block: registered.block,
-            })
-            .collect();
-        let earned = async {
-            match of {
-                StakesOf::Subnet(netuid) => match bounds.iter().find(|b| b.netuid == netuid) {
-                    Some(subnet) => db.subnet_epoch_sums(subnet, stakes, anchor).await,
-                    None => Ok(Vec::new()),
-                },
-                StakesOf::Hotkey(hotkey) => {
-                    // A hotkey's stakes share the take of its validator.
-                    let take = stakes.first().map_or(0.0, Stake::take_fraction);
-                    db.hotkey_epoch_sums(hotkey, &bounds, take, anchor).await
-                }
-            }
-        };
-
-        let (measurable, earned) =
-            tokio::try_join!(db.measurable_subnets(&bounds, anchor), earned)?;
-
-        Ok(Some(Epochs {
-            bounds: bounds.iter().map(|b| (b.netuid, *b)).collect(),
-            measurable: measurable.into_iter().collect(),
-            earned: earned.into_iter().collect(),
-        }))
+        stake
+            .epochs
+            .map_or(Yield::unknown(YieldKind::Apy), |window| epoch_apy(&window))
     }
 }
 
 impl Baskets {
-    /// Reads the sums over the snapshots of each validator of `stakes`, all of which are on the
-    /// root subnet, in the span that ends at `anchor`, the `baskets` checkpoint. `None` when
-    /// there is no stake, and when the job has committed no block.
+    /// Reads the sums over the snapshots of each of `hotkeys` in the span that ends at
+    /// `anchor`, the `baskets` checkpoint. `None` when the job has committed no block.
     async fn read(
         db: &Store,
         anchor: Option<&Checkpoint>,
-        stakes: &[Stake],
+        hotkeys: &[Hotkey],
     ) -> Result<Option<Baskets>, StoreError> {
-        let (Some(anchor), false) = (anchor, stakes.is_empty()) else {
-            return Ok(None);
-        };
-        let Some(job) = anchor.start() else {
+        let Some((anchor, job)) = anchor.and_then(|anchor| Some((anchor, anchor.start()?))) else {
             return Ok(None);
         };
         let span = Span::covered(anchor.last_block_ts, job, None);
-        let hotkeys: Vec<Hotkey> = stakes.iter().map(|stake| stake.hotkey).collect();
-        let windows = db.root_windows(&hotkeys, span.since, anchor).await?;
+        let windows = db.root_windows(hotkeys, span.since, anchor).await?;
 
         Ok(Some(Baskets {
             span,

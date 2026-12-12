@@ -1,14 +1,13 @@
 //! `GET /subnets/{netuid}/validators` and `GET /validators/{hotkey}/subnets`, on rows that hold
 //! one case of the yield each.
 
-use crate::support::{one_connection, prepared_plan};
 use crate::{db, get};
 use axum::http::StatusCode;
 use bt_domain::{
-    BasketPoint, BlockNumber, EpochSums, EpochWindow, EpochYield, Hotkey, NetUid, RootWindow, Span,
-    Timestamp, Yield, epoch_apy, root_apr,
+    BasketPoint, BlockNumber, EpochSums, EpochWindow, EpochYield, Hotkey, RootWindow, Timestamp,
+    Yield, epoch_apy, root_apr,
 };
-use bt_store::{EpochBounds, Store};
+use bt_store::{Store, refresh_stake_yields};
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -128,10 +127,21 @@ fn stakes() -> Vec<(Hotkey, i32)> {
     stakes
 }
 
+/// The rows of every case, with the sums of the yields stored as the `epochs` job stores them.
+async fn seeded() -> Store {
+    let store = seed().await;
+    refresh(&store).await;
+
+    store
+}
+
 /// The rows of every case. The spans end at the checkpoints, so both checkpoints stand at
 /// `head()`. Both jobs started 40 days before it, so a span is 30 days, except on the young
 /// subnet, where it is 10.
-async fn seeded() -> Store {
+///
+/// The sums of the yields are not stored yet. The `epochs` job writes the dividends of an epoch
+/// with the epoch, so a seed adds every dividend of an epoch before it calls `refresh`.
+async fn seed() -> Store {
     let (store, _) = db::migrated().await;
     let mut tx = store.begin().await.unwrap();
 
@@ -156,6 +166,30 @@ async fn seeded() -> Store {
     tx.commit().await.unwrap();
 
     store
+}
+
+/// Brings the stored sums of the yields up to the `epochs` checkpoint, as each commit of the
+/// `epochs` job does after it writes its rows.
+async fn refresh(store: &Store) {
+    let mut tx = store.begin().await.unwrap();
+    refresh_stake_yields(&mut tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// Moves the `epochs` checkpoint to the block `hours` hours after the head, as a commit of that
+/// block does.
+async fn commit_epochs_at(store: &Store, hours: i32) {
+    let mut tx = store.begin().await.unwrap();
+    sqlx::query(
+        "UPDATE checkpoint SET last_block = $1, last_block_ts = $2 WHERE worker = 'epochs'",
+    )
+    .bind(HEAD_BLOCK + hours)
+    .bind(block_time(HEAD_BLOCK + hours))
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    refresh(store).await;
 }
 
 /// The time of `block`. The head is block 100,000, and the seed puts one block in each hour.
@@ -503,7 +537,7 @@ async fn stake_validator_subnets_serves_0_for_no_dividend_and_the_root_apr_at_ne
 /// registered after the jobs started, so its span starts at its registration.
 #[tokio::test]
 async fn stake_validator_subnets_measures_a_young_subnet_from_its_registration() {
-    let store = seeded().await;
+    let store = seed().await;
     let mut tx = store.begin().await.unwrap();
     let a_fifth = FULL_TAKE_RAW / 5;
     validator(&mut tx, EARNER, a_fifth).await;
@@ -512,6 +546,7 @@ async fn stake_validator_subnets_measures_a_young_subnet_from_its_registration()
         dividend(&mut tx, EARNER, YOUNG_NETUID, -h).await;
     }
     tx.commit().await.unwrap();
+    refresh(&store).await;
 
     let earner = get(store.clone(), &subnets_of(EARNER)).await;
     let full_take = get(store.clone(), &subnets_of(FULL_TAKE)).await;
@@ -604,75 +639,6 @@ async fn stake_validator_subnets_answers_an_empty_array_for_a_hotkey_that_is_not
     }
 }
 
-/// PostgreSQL plans a prepared statement for its values on the first five runs, and may keep one
-/// plan for every value from the sixth. With `hotkey = $1` alone, or with two bounds on `ts`,
-/// that plan reads every hotkey's rows.
-#[tokio::test]
-async fn stake_hotkey_epochs_use_the_primary_key_on_each_of_seven_runs() {
-    let (_, url) = db::migrated().await;
-    let store = Store::connect(&url, one_connection()).await.unwrap();
-    let mut tx = store.begin().await.unwrap();
-    checkpoints(&mut tx).await;
-    // The order the `epochs` job writes them in, by time.
-    sqlx::query(
-        "INSERT INTO epoch_dividend (ts, block_number, netuid, hotkey, dividend, stake_at_epoch) \
-         SELECT $1 - e * INTERVAL '6 hours', 100000 - e, n, \
-                decode(lpad(to_hex(h), 64, '0'), 'hex'), 1, 1000 \
-         FROM generate_series(1, 119) e, generate_series(1, 32) n, generate_series(1, 16) h \
-         ORDER BY e DESC",
-    )
-    .bind(head())
-    .execute(&mut *tx)
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
-    let mut tx = store.begin().await.unwrap();
-    sqlx::query("ANALYZE epoch_dividend")
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
-    let mut hotkey = [0; 32];
-    hotkey[31] = 1;
-    let hotkey = Hotkey::new(hotkey);
-    let bounds: Vec<EpochBounds> = (1..=8)
-        .map(|netuid| thirty_days_from_block(netuid, 1))
-        .collect();
-    let anchor = store.checkpoint("epochs").await.unwrap();
-
-    let sums = store
-        .hotkey_epoch_sums(hotkey, &bounds, 0.0, &anchor)
-        .await
-        .unwrap();
-    assert_eq!(sums.len(), 8);
-    for (_, sums) in sums {
-        assert_eq!(sums.epochs.get(), 119);
-    }
-
-    let arguments = format!(
-        "('\\x{}01', '{{1,2,3,4,5,6,7,8}}', array_fill('{}'::timestamptz, ARRAY[8]), \
-         array_fill(1, ARRAY[8]), 100000, 0)",
-        "00".repeat(31),
-        (head() - TimeDelta::days(30)).to_rfc3339(),
-    );
-    for run in 1..=7 {
-        let plan = prepared_plan(&store, "%FROM epoch_dividend%", &arguments).await;
-
-        let index_scans: Vec<&str> = plan
-            .lines()
-            .filter(|line| line.contains("Index Scan"))
-            .collect();
-        assert!(!index_scans.is_empty(), "run {run}:\n{plan}");
-        assert!(
-            index_scans
-                .iter()
-                .all(|scan| scan.contains("epoch_dividend_pkey")),
-            "run {run}:\n{plan}"
-        );
-        assert!(!plan.contains("Seq Scan"), "run {run}:\n{plan}");
-    }
-}
-
 #[tokio::test]
 async fn stake_windows_end_at_the_checkpoints() {
     let store = seeded().await;
@@ -685,6 +651,7 @@ async fn stake_windows_end_at_the_checkpoints() {
         .await
         .unwrap();
     tx.commit().await.unwrap();
+    refresh(&store).await;
 
     let epochs = get(store.clone(), "/subnets/7/validators").await;
     let baskets = get(store.clone(), "/subnets/0/validators").await;
@@ -706,7 +673,7 @@ async fn stake_windows_end_at_the_checkpoints() {
 }
 
 #[tokio::test]
-async fn stake_rows_newer_than_the_checkpoints_are_not_read() {
+async fn stake_rows_newer_than_the_checkpoints_do_not_count() {
     let store = seeded().await;
     let mut tx = store.begin().await.unwrap();
     for h in 1..=7 {
@@ -717,6 +684,7 @@ async fn stake_rows_newer_than_the_checkpoints_are_not_read() {
     }
     snapshot(&mut tx, ROOT_FALLING_PRICE, 11, 0.45, SHARES).await;
     tx.commit().await.unwrap();
+    refresh(&store).await;
 
     let measured = get(store.clone(), "/subnets/7/validators").await;
     let young = get(store.clone(), "/subnets/8/validators").await;
@@ -726,7 +694,7 @@ async fn stake_rows_newer_than_the_checkpoints_are_not_read() {
     let earner = get(store.clone(), &subnets_of(EARNER)).await;
     let falling = get(store, &subnets_of(ROOT_FALLING_PRICE)).await;
 
-    // The rows at or before the checkpoints are read, so a `None` below is not an empty read.
+    // The rows at or before the checkpoints count, so a `None` below is not an empty sum.
     assert_close(apy_of(&rows(&measured.body), EARNER).0, EARNER_APY);
     assert_close(apy_at(&rows(&earner.body), &MEASURED_NETUID).0, EARNER_APY);
     // With those rows, the sparse hotkey would have 10 epochs, the young subnet 10 epoch times,
@@ -745,24 +713,12 @@ async fn stake_rows_newer_than_the_checkpoints_are_not_read() {
     );
 }
 
-/// The 30 days before the head, from `from_block` on, on `netuid`.
-fn thirty_days_from_block(netuid: u16, from_block: i32) -> EpochBounds {
-    EpochBounds {
-        netuid: NetUid::new(netuid),
-        span: Span {
-            since: Timestamp(head() - TimeDelta::days(30)),
-            until: Timestamp(head()),
-        },
-        from_block: BlockNumber::new(u32::try_from(from_block).unwrap()),
-    }
-}
-
 /// The rows of `seeded()`, and a netuid that two subnets held. Both hotkeys earned 1% at each of
 /// the first subnet's 30 hourly epochs, which ended an hour before the second subnet was
 /// registered. On the second subnet, one of them earned 0.1% at each of 12 hourly epochs, as
 /// `EARNER` did, and the other earned nothing.
 async fn seeded_with_a_reused_netuid() -> Store {
-    let store = seeded().await;
+    let store = seed().await;
     let mut tx = store.begin().await.unwrap();
     subnet(&mut tx, REUSED_NETUID, TEN_DAYS_BEFORE_HEAD).await;
     for hotkey in [REUSED_NETUID_EARNER, FIRST_SUBNET_EARNER] {
@@ -775,6 +731,7 @@ async fn seeded_with_a_reused_netuid() -> Store {
         dividend(&mut tx, REUSED_NETUID_EARNER, REUSED_NETUID, -h).await;
     }
     tx.commit().await.unwrap();
+    refresh(&store).await;
 
     store
 }
@@ -827,6 +784,7 @@ async fn stake_yields_are_0_on_a_subnet_whose_10_epochs_paid_no_hotkey() {
         }
     }
     tx.commit().await.unwrap();
+    refresh(&store).await;
 
     let on_unpaid = rows(&get(store.clone(), "/subnets/10/validators").await.body);
     let on_barely_run = rows(&get(store.clone(), "/subnets/11/validators").await.body);
@@ -844,50 +802,91 @@ async fn stake_yields_are_0_on_a_subnet_whose_10_epochs_paid_no_hotkey() {
     }
 }
 
-/// The span here is the whole 30 days, which holds the epochs of both subnets, so only the
-/// block bound keeps the first subnet's epochs out.
+/// The first subnet's sums are stored when its netuid goes to a new subnet. The commit that
+/// stores the new registration drops them, before the new subnet has run an epoch.
+#[tokio::test]
+async fn stake_yields_of_a_removed_subnet_are_dropped_when_its_netuid_is_registered_again() {
+    let store = seeded().await;
+    let mut tx = store.begin().await.unwrap();
+    subnet(&mut tx, REUSED_NETUID, 1).await;
+    for hotkey in [REUSED_NETUID_EARNER, FIRST_SUBNET_EARNER] {
+        stake(&mut tx, hotkey, REUSED_NETUID, 1_000).await;
+        for h in 241..=270 {
+            epoch(&mut tx, hotkey, REUSED_NETUID, -h, 10, 1_000).await;
+        }
+    }
+    tx.commit().await.unwrap();
+    refresh(&store).await;
+    let on_first_subnet = rows(&get(store.clone(), "/subnets/9/validators").await.body);
+    for hotkey in [REUSED_NETUID_EARNER, FIRST_SUBNET_EARNER] {
+        // `1.01^(30 × 12.175) − 1`.
+        assert_close(apy_of(&on_first_subnet, hotkey).0, 36.877_540_751_204_215);
+        assert_eq!(
+            measured_over(&on_first_subnet, &ss58(hotkey)),
+            apy_over(THIRTY_DAYS_SECS, 30)
+        );
+    }
+
+    let mut tx = store.begin().await.unwrap();
+    sqlx::query(
+        "UPDATE subnet SET registered_block = $1, seen_block = $1, seen_ts = $2 WHERE netuid = $3",
+    )
+    .bind(TEN_DAYS_BEFORE_HEAD)
+    .bind(block_time(TEN_DAYS_BEFORE_HEAD))
+    .bind(REUSED_NETUID)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    refresh(&store).await;
+
+    let on_second_subnet = rows(&get(store.clone(), "/subnets/9/validators").await.body);
+    let of_earner = rows(&get(store, &subnets_of(REUSED_NETUID_EARNER)).await.body);
+    for hotkey in [REUSED_NETUID_EARNER, FIRST_SUBNET_EARNER] {
+        assert_eq!(apy_of(&on_second_subnet, hotkey), (None, None));
+        assert_eq!(
+            measured_over(&on_second_subnet, &ss58(hotkey)),
+            apy_over(TEN_DAYS_SECS, 0)
+        );
+    }
+    assert_eq!(apy_at(&of_earner, &REUSED_NETUID), (None, None));
+    assert_eq!(
+        measured_over(&of_earner, &REUSED_NETUID),
+        apy_over(TEN_DAYS_SECS, 0)
+    );
+}
+
+/// The time of a registration normally keeps the first subnet's epochs out by itself. Here the
+/// stored time is as old as the job, so the span is the whole 30 days and holds the epochs of
+/// both subnets. Only the block bound keeps the first subnet's epochs out.
 #[tokio::test]
 async fn stake_sums_count_only_the_epochs_from_the_registration_block_on() {
     let store = seeded_with_a_reused_netuid().await;
-    let reused = u16::try_from(REUSED_NETUID).unwrap();
-    let anchor = store.checkpoint("epochs").await.unwrap();
-    let stakes = store.subnet_stakes(NetUid::new(reused)).await.unwrap();
-    assert_eq!(stakes.len(), 2);
-    let second_subnet = thirty_days_from_block(reused, TEN_DAYS_BEFORE_HEAD);
-    let last_9_epochs = thirty_days_from_block(reused, HEAD_BLOCK - 9);
-    let both_subnets = thirty_days_from_block(reused, 1);
+    let mut tx = store.begin().await.unwrap();
+    sqlx::query("UPDATE subnet SET seen_ts = $1 WHERE netuid = $2")
+        .bind(block_time(JOB_START_BLOCK))
+        .bind(REUSED_NETUID)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    refresh(&store).await;
 
-    let of_subnet = store
-        .subnet_epoch_sums(&second_subnet, &stakes, &anchor)
-        .await
-        .unwrap();
-    let of_hotkey = store
-        .hotkey_epoch_sums(REUSED_NETUID_EARNER, &[second_subnet], 0.0, &anchor)
-        .await
-        .unwrap();
-    let unbounded = store
-        .hotkey_epoch_sums(REUSED_NETUID_EARNER, &[both_subnets], 0.0, &anchor)
-        .await
-        .unwrap();
-    let measurable = store
-        .measurable_subnets(&[second_subnet], &anchor)
-        .await
-        .unwrap();
-    let too_few_times = store
-        .measurable_subnets(&[last_9_epochs], &anchor)
-        .await
-        .unwrap();
+    let on_subnet = rows(&get(store.clone(), "/subnets/9/validators").await.body);
+    let of_earner = rows(&get(store, &subnets_of(REUSED_NETUID_EARNER)).await.body);
 
-    let epochs = |sums: Vec<((NetUid, Hotkey), EpochSums)>| -> Vec<(Hotkey, u64)> {
-        sums.iter()
-            .map(|((_, hotkey), sums)| (*hotkey, sums.epochs.get()))
-            .collect()
-    };
-    assert_eq!(epochs(of_subnet), [(REUSED_NETUID_EARNER, 12)]);
-    assert_eq!(epochs(of_hotkey), [(REUSED_NETUID_EARNER, 12)]);
-    assert_eq!(epochs(unbounded), [(REUSED_NETUID_EARNER, 42)]);
-    assert_eq!(measurable, [NetUid::new(reused)]);
-    assert_eq!(too_few_times, []);
+    assert_close(apy_of(&on_subnet, REUSED_NETUID_EARNER).0, EARNER_APY);
+    assert_eq!(
+        apy_of(&on_subnet, FIRST_SUBNET_EARNER),
+        (Some(0.0), Some(0.0))
+    );
+    for (measured, points) in [
+        (measured_over(&on_subnet, &ss58(REUSED_NETUID_EARNER)), 12),
+        (measured_over(&of_earner, &REUSED_NETUID), 12),
+        (measured_over(&on_subnet, &ss58(FIRST_SUBNET_EARNER)), 0),
+    ] {
+        assert_eq!(measured, apy_over(THIRTY_DAYS_SECS, points));
+    }
 }
 
 #[tokio::test]
@@ -941,7 +940,7 @@ async fn stake_yields_are_null_while_the_start_time_of_the_job_is_unknown() {
     );
 }
 
-/// Moves the start of both jobs to `block`, as if they had started there.
+/// Moves the start of both jobs to `block`, as if they had started there and committed since.
 async fn start_jobs_at(store: &Store, block: i32) {
     let mut tx = store.begin().await.unwrap();
     sqlx::query("UPDATE checkpoint SET start_block = $1, start_block_ts = $2")
@@ -951,6 +950,7 @@ async fn start_jobs_at(store: &Store, block: i32) {
         .await
         .unwrap();
     tx.commit().await.unwrap();
+    refresh(store).await;
 }
 
 /// An indexer that started at the head 12 hours ago holds the earner's 12 hourly epochs, which
@@ -1016,7 +1016,14 @@ async fn stake_yields_have_a_value_from_a_span_of_7_days() {
 /// pay a different yield: one at a take of 18%, one at a take of 100%, and one at a take of 0
 /// that had a stake of 0 at one epoch.
 async fn seeded_with_uneven_epochs() -> Store {
-    let store = seeded().await;
+    let store = seed().await;
+    uneven_epochs(&store).await;
+    refresh(&store).await;
+
+    store
+}
+
+async fn uneven_epochs(store: &Store) {
     let mut tx = store.begin().await.unwrap();
     for (nth, (hotkey, take)) in [
         (PARTIAL_TAKE_EARNER, PARTIAL_TAKE_RAW),
@@ -1048,8 +1055,6 @@ async fn seeded_with_uneven_epochs() -> Store {
         }
     }
     tx.commit().await.unwrap();
-
-    store
 }
 
 /// One epoch of `netuid`, `hours_after_head` hours from the head, with no dividend.
@@ -1093,14 +1098,21 @@ async fn epoch(
 
 /// The epochs of `hotkey` on the measured subnet in the 30 days up to the head, as rows.
 async fn epochs_in_the_window(store: &Store, hotkey: Hotkey) -> Vec<EpochYield> {
+    epochs_in_the_30_days_to(store, hotkey, 0).await
+}
+
+/// The epochs of `hotkey` on the measured subnet in the 30 days up to the block `hours` hours
+/// after the head, as rows.
+async fn epochs_in_the_30_days_to(store: &Store, hotkey: Hotkey, hours: i32) -> Vec<EpochYield> {
     let mut tx = store.begin().await.unwrap();
     let rows: Vec<(i64, i64)> = sqlx::query_as(
         "SELECT dividend, stake_at_epoch FROM epoch_dividend \
-         WHERE netuid = $1 AND hotkey = $2 AND ts > $3 AND block_number <= 100000",
+         WHERE netuid = $1 AND hotkey = $2 AND ts > $3 AND block_number <= $4",
     )
     .bind(MEASURED_NETUID)
     .bind(hotkey.bytes().as_slice())
-    .bind(head() - TimeDelta::days(30))
+    .bind(block_time(HEAD_BLOCK + hours) - TimeDelta::days(30))
+    .bind(HEAD_BLOCK + hours)
     .fetch_all(&mut *tx)
     .await
     .unwrap();
@@ -1170,8 +1182,8 @@ async fn stake_apys_equal_the_domain_values_of_the_same_rows() {
         }),
         (SPARSE, 0, |apy| apy.net.is_none() && apy.gross.is_none()),
     ];
-    // The subnet's 12 hourly epoch times make it measurable, and the job covers the 30 days.
-    let (measurable, window_secs) = (true, THIRTY_DAYS_SECS);
+    // The subnet ran 12 hourly epochs, and the job covers the 30 days.
+    let (subnet_epochs, window_secs) = (12, THIRTY_DAYS_SECS);
 
     let on_subnet = rows::<String>(&get(store.clone(), "/subnets/7/validators").await.body);
     for (hotkey, take, is_the_case) in cases {
@@ -1180,7 +1192,7 @@ async fn stake_apys_equal_the_domain_values_of_the_same_rows() {
         let want = epoch_apy(&EpochWindow {
             earned: EpochSums::of(&epochs, take),
             take,
-            measurable,
+            subnet_epochs,
             window_secs,
         });
         assert!(is_the_case(want), "{hotkey:?}: {want:?}");
@@ -1219,5 +1231,164 @@ async fn stake_apys_equal_the_domain_values_of_the_same_rows() {
             assert_same(net, want);
             assert_eq!(gross, None);
         }
+    }
+}
+
+/// The rows of `seeded_with_uneven_epochs()`, with 28 more hourly epochs for two of its earners,
+/// so that each has 40 epochs of uneven yields in the 40 hours before the head.
+async fn seeded_with_40_epochs() -> Store {
+    let store = seed().await;
+    uneven_epochs(&store).await;
+    let mut tx = store.begin().await.unwrap();
+    for (nth, hotkey) in [PARTIAL_TAKE_EARNER, ZERO_TAKE_EARNER]
+        .into_iter()
+        .enumerate()
+    {
+        let nth = i64::try_from(nth).unwrap() + 1;
+        for h in 13..=40 {
+            let dividend = 1_000_000 + 91_000 * h * nth;
+            let stake_at_epoch = 7_000_000_000 + 1_000_000 * h;
+            epoch(
+                &mut tx,
+                hotkey,
+                MEASURED_NETUID,
+                -h,
+                dividend,
+                stake_at_epoch,
+            )
+            .await;
+        }
+    }
+    tx.commit().await.unwrap();
+    refresh(&store).await;
+
+    store
+}
+
+/// The sums are stored, and the window moves with every block. As the checkpoint moves on with
+/// no new epoch, the oldest epochs leave the 30 days one by one, and each commit must drop them
+/// from the sums. The domain sums the rows of each window here, and both routes must serve its
+/// values.
+#[tokio::test]
+async fn stake_yields_follow_the_window_as_old_epochs_leave_it() {
+    let store = seeded_with_40_epochs().await;
+    let take = f64::from(PARTIAL_TAKE_RAW) / 65_535.0;
+
+    // 30 days are 720 hours, so the epoch 40 hours before the head leaves at hour 680.
+    for (hours, epochs_left) in [
+        (0, 40),
+        (679, 40),
+        (680, 39),
+        (695, 24),
+        (709, 10),
+        (710, 9),
+    ] {
+        commit_epochs_at(&store, hours).await;
+
+        let epochs = epochs_in_the_30_days_to(&store, PARTIAL_TAKE_EARNER, hours).await;
+        assert_eq!(epochs.len(), epochs_left, "hour {hours}");
+        let want = epoch_apy(&EpochWindow {
+            earned: EpochSums::of(&epochs, take),
+            take,
+            subnet_epochs: epochs_left as u64,
+            window_secs: THIRTY_DAYS_SECS,
+        });
+        assert_eq!(want.net.is_some(), epochs_left >= 10, "hour {hours}");
+        let on_subnet = rows::<String>(&get(store.clone(), "/subnets/7/validators").await.body);
+        let of_hotkey = rows::<i32>(
+            &get(store.clone(), &subnets_of(PARTIAL_TAKE_EARNER))
+                .await
+                .body,
+        );
+        for got in [
+            yield_at(&on_subnet, &ss58(PARTIAL_TAKE_EARNER)),
+            yield_at(&of_hotkey, &MEASURED_NETUID),
+        ] {
+            assert_same(got.net, want.net);
+            assert_same(got.gross, want.gross);
+            assert_eq!(
+                (got.window_seconds, got.points),
+                (THIRTY_DAYS_SECS, epochs_left as u64),
+                "hour {hours}"
+            );
+        }
+        // A hotkey with no dividend earned 0 while the subnet has 10 epochs in the window.
+        let idle = (epochs_left >= 10).then_some(0.0);
+        assert_eq!(apy_of(&on_subnet, IDLE), (idle, idle), "hour {hours}");
+    }
+}
+
+/// `checkpoint set` moves the job back, and the rows above the new checkpoint stay. Until the
+/// job commits again the span is unknown. Its next commit sums only the epochs up to it.
+#[tokio::test]
+async fn stake_yields_count_only_the_epochs_up_to_a_checkpoint_that_was_moved_back() {
+    let store = seeded().await;
+    let two_hours_back = BlockNumber::new(u32::try_from(HEAD_BLOCK - 2).unwrap());
+
+    assert!(
+        store
+            .rewind_checkpoint("epochs", two_hours_back)
+            .await
+            .unwrap()
+    );
+    let moved_back = rows(&get(store.clone(), "/subnets/7/validators").await.body);
+    assert_eq!(apy_of(&moved_back, EARNER), (None, None));
+    assert_eq!(yield_at(&moved_back, &ss58(EARNER)).window_seconds, 0);
+
+    commit_epochs_at(&store, -2).await;
+    let on_subnet = rows(&get(store.clone(), "/subnets/7/validators").await.body);
+    let of_sparse = rows(&get(store, &subnets_of(SPARSE)).await.body);
+
+    // The earner's epochs of the last hour and of the head are above the checkpoint, which
+    // leaves 11 of 0.1%: `1.001^(11 × 12.175) − 1`.
+    assert_close(apy_of(&on_subnet, EARNER).0, 0.143_230_563_259_995_06);
+    assert_eq!(
+        measured_over(&on_subnet, &ss58(EARNER)),
+        apy_over(THIRTY_DAYS_SECS, 11)
+    );
+    assert_eq!(apy_of(&on_subnet, IDLE), (Some(0.0), Some(0.0)));
+    assert_eq!(
+        measured_over(&of_sparse, &MEASURED_NETUID),
+        apy_over(THIRTY_DAYS_SECS, 2)
+    );
+}
+
+/// The gross sum divides each epoch's yield by `1 − take`, so it is stored for one take. A
+/// commit of the `epochs` job after the take changed sums again with the new take.
+#[tokio::test]
+async fn stake_gross_yields_follow_a_take_that_changed() {
+    let store = seeded_with_uneven_epochs().await;
+    let before = rows::<String>(&get(store.clone(), "/subnets/7/validators").await.body);
+    let mut tx = store.begin().await.unwrap();
+    sqlx::query("UPDATE validator SET take = $1 WHERE hotkey = $2")
+        .bind(2 * PARTIAL_TAKE_RAW)
+        .bind(PARTIAL_TAKE_EARNER.bytes().as_slice())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    refresh(&store).await;
+
+    let take = f64::from(2 * PARTIAL_TAKE_RAW) / 65_535.0;
+    let epochs = epochs_in_the_window(&store, PARTIAL_TAKE_EARNER).await;
+    let want = epoch_apy(&EpochWindow {
+        earned: EpochSums::of(&epochs, take),
+        take,
+        subnet_epochs: 12,
+        window_secs: THIRTY_DAYS_SECS,
+    });
+    let after = rows::<String>(&get(store.clone(), "/subnets/7/validators").await.body);
+    let of_hotkey = rows::<i32>(&get(store, &subnets_of(PARTIAL_TAKE_EARNER)).await.body);
+    let (net_before, gross_before) = apy_of(&before, PARTIAL_TAKE_EARNER);
+    for (net, gross) in [
+        apy_of(&after, PARTIAL_TAKE_EARNER),
+        apy_at(&of_hotkey, &MEASURED_NETUID),
+    ] {
+        assert_eq!(net, net_before);
+        assert_same(gross, want.gross);
+        assert!(
+            gross > gross_before,
+            "{gross:?} is not above {gross_before:?}"
+        );
     }
 }
