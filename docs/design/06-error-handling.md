@@ -117,9 +117,9 @@ The `match` on our own enums has no wildcard arm. Adding a variant fails the bui
 
 ### Release 1 stops the process for `StopJob` too
 
-Every release 1 job feeds a compatibility route. If one job stopped while the others ran, the process would look healthy, `up` would stay 1, and the stopped job's route would keep serving data that grows older with every block. So in release 1 the runner handles `StopJob` exactly like `StopProcess`. The process exits, the restart retries from the checkpoint, and `IndexerStalled` fires if the job still cannot pass the block. [Observability](07-observability.md#alert-on-symptoms) defines that alert.
+Every release 1 job feeds a data route. If one job stopped while the others ran, the process would look healthy, `up` would stay 1, and the stopped job's route would keep serving data that grows older with every block. So in release 1 the runner handles `StopJob` exactly like `StopProcess`. The process exits, the restart retries from the checkpoint, and `IndexerStalled` fires if the job still cannot pass the block. [Observability](07-observability.md#alert-on-symptoms) defines that alert.
 
-Release 2 adds jobs that no compatibility route reads. For those, `StopJob` stops only the job.
+Release 2 adds jobs that no release 1 route reads. For those, `StopJob` stops only the job. Finding B4 of [improvements](../improvements.md) revisits the rule for release 1.
 
 ### Classify `subxt::Error` when it enters the crate
 
@@ -236,7 +236,7 @@ The client has its own timeout too, 60 s by default, which is below `chain.rpc_t
 |---|---|---|---|
 | `Disconnected`, `RateLimited`, `Timeout`, or `BlockNotFound` | Any job read | `Retry` | Retry with backoff. After `chain.rpc_max_retries` attempts, stop the process |
 | Runtime API not present at a spec | Any job read | none | Not an error. The job picks its era from the spec before it calls, as [chain data](02-chain-data.md) describes |
-| Decode error on a storage value or runtime API response | Any job read | `StopJob` | In release 1, stop the process. In release 2, stop only the job when no compatibility route reads it |
+| Decode error on a storage value or runtime API response | Any job read | `StopJob` | In release 1, stop the process. In release 2, stop only the job when no release 1 route reads it |
 | Decode error on an indexed event | `events` job (release 2) | `StopProcess` | Stop the process |
 | `Unknown` node error or `MetadataMissing` | Any job read | `StopProcess` | Stop the process |
 | Lost connection (`Io`, `57P01` to `57P03`), pool timeout, serialization failure, deadlock, or statement timeout | Any writer | `Retry` | Roll back the transaction. Retry the whole batch |
@@ -294,7 +294,7 @@ The release profile keeps `panic = "unwind"`. A handler panic in the API then be
 
 ## The API returns problem details
 
-Handlers return `Result<T, ApiError>`. `ApiError` implements `IntoResponse` and writes an RFC 9457 problem body with `Content-Type: application/problem+json`. tao-data-api never reads an error body ([API](05-api.md#compatibility-routes)), but every route keeps the same error format.
+Handlers return `Result<T, ApiError>`. `ApiError` implements `IntoResponse` and writes an RFC 9457 problem body with `Content-Type: application/problem+json`. Every route keeps the same error format. Finding E9 of [improvements](../improvements.md) gives each kind of error its own `type` URI.
 
 ```rust
 #[derive(Debug, thiserror::Error)]
@@ -337,7 +337,7 @@ pub enum ApiError {
 
 That detail is what `ApiPath<u16>` sends for `/subnets/70000/validators` (`spikes/crates/api`). A friendlier message would need its own `Deserialize` for `NetUid`.
 
-The compatibility routes never return 404 for an unknown netuid or hotkey. They return `200 []`, as the squid does.
+The five original routes never return 404 for an unknown netuid or hotkey. They return `200 []`, which is kept from the old goal of compatibility with the reference squid. Finding E6 answers 404.
 
 `From<StoreError> for ApiError` maps `NotFound` to `NotFound`. It maps a lost connection, a pool timeout, and a query cut by `statement_timeout` (SQLSTATE `57014`) to `Unavailable`, which answers 503 with `Retry-After: 1` ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)). Everything else maps to `Internal`. A slow query therefore reads as an unavailable database, not as a 500 `internal error`. The API pool's `acquire_timeout` of 2 s is shorter than the 10 s request timeout, so a pool that cannot serve answers 503 quickly instead of 504 late. [API](05-api.md#shed-load-instead-of-queueing) explains the overload design.
 
@@ -385,7 +385,7 @@ let app = compat
     );
 ```
 
-`compat` holds the compatibility routes, and `ops` holds `/healthz`, `/readyz`, and `/status`. The timeout and the shed layers wrap the compat router only, and the other layers wrap everything ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)). Under overload the compat routes shed while `/healthz` keeps answering, so Docker or Kubernetes does not restart a process that is only busy. With a limit of 4 and 8 requests in flight, `/pools` answered 503 while `/healthz` and `/status` answered 200. [API](05-api.md#shed-load-instead-of-queueing) gives the routes.
+`compat` holds the five original routes, and `ops` holds `/healthz`, `/readyz`, and `/status`. The timeout and the shed layers wrap the compat router only, and the other layers wrap everything ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)). Under overload the compat routes shed while `/healthz` keeps answering, so Docker or Kubernetes does not restart a process that is only busy. With a limit of 4 and 8 requests in flight, `/pools` answered 503 while `/healthz` and `/status` answered 200. [API](05-api.md#shed-load-instead-of-queueing) gives the routes.
 
 | Failure | Source | Response |
 |---|---|---|

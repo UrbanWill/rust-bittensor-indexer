@@ -1,5 +1,7 @@
 # Stage 6. Serve the compat routes
 
+> **History.** This stage was built under the goal of compatibility with the reference squid for tao-data-api. [D38](../decisions.md#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal) drops that goal. The routes it built still serve until finding E5 of [improvements](../improvements.md) replaces them. The Zod schema test it describes is deleted, and the golden tests remain as the router tests in `crates/api/tests/compat/`. Read the stage as a record of how the routes were built, not as a plan to follow.
+
 This stage serves the five routes that tao-data-api calls, with the error format, the readiness check, the OpenAPI document, and a load test around them. It closes roadmap M3, where the golden tests and the Zod schema tests pass and the load test holds p99 below 100 ms. Before you start, stage 5 must be done, with all five jobs live. You also need the `bt-api` crate and `GET /status` from step 31, the `progress()` function, `newest_scheduled`, and the schedule table from step 12, Node.js on the machine for the schema test, and a tao-data-api checkout to copy the schemas from. The worked references below are in the probe `spikes/crates/api`, built with axum 0.8.9, tower 0.5.3, tower-http 0.6.8, and tokio-util 0.7.20.
 
 ## Step 43. `feat(api): answer every failure as problem+json behind the middleware stack`

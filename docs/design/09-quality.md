@@ -1,6 +1,6 @@
 # Quality
 
-This document covers how we test the indexer, how we prove it is compatible with tao-data-api, what CI checks, how configuration loads, and how the indexer is built and deployed.
+This document covers how we test the indexer, what CI checks, how configuration loads, and how the indexer is built and deployed.
 
 ## Test what a user of each crate can observe
 
@@ -11,7 +11,7 @@ Each test asserts behavior that a caller of the crate sees, such as a decoded va
 The `domain` crate is pure, so its tests need no database and no node.
 
 - Unit tests for each conversion, such as fixed-point bits to a ratio and `TaoWeight` to a fraction.
-- Unit tests for the [compatibility number](08-analytics.md#compatibility-numbers) helpers, with expected strings taken from the squid's code, not from a run of ours. The cases include `"0"` for zero, a whole price with no decimal point, a 9-digit fraction with trailing zeros removed, a price change that truncates toward zero, the 16-digit cap, and a negative change.
+- Unit tests for the [number format](08-analytics.md#pools) helpers, with expected strings written from the definitions in analytics, not from a run of ours. The cases include `"0"` for zero, a whole price with no decimal point, a 9-digit fraction with trailing zeros removed, a price change that truncates toward zero, the 16-digit cap, and a negative change.
 - `proptest` properties for arithmetic. An overflow returns an error and never wraps. Adding alpha from two subnets fails.
 - In release 2, `proptest` properties for the slippage quote, listed in [analytics](08-analytics.md#slippage-quote).
 
@@ -122,67 +122,20 @@ A test that checks only that each channel stays within its capacity cannot fail,
 
 API tests build the real router with a test database and send requests with `tower::ServiceExt::oneshot`. No port is opened. An overload test holds every compat permit and checks that a compat route answers 503 while `/healthz`, `/readyz` and `/status` still answer ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)). Each test checks the status, the headers, and the body. Response bodies are `insta` JSON snapshots. Error tests check that each failure in the [middleware table](06-error-handling.md#map-every-middleware-failure-to-apierror) returns a problem body with the right status.
 
-## Prove compatibility with tao-data-api
+<a id="port-the-squids-golden-tests"></a>
 
-Release 1 is compatible when tao-data-api can point `INDEXER_DATA_API_1` or `INDEXER_DATA_API_2` at the indexer and get the same five calls answered with the same shapes and values. Four checks prove it, from the cheapest to the most complete.
+### Pin each route's rules with a router test
 
-### Port the squid's golden tests
+`crates/api/tests/compat/` holds the router tests of the five data routes. Most tests seed rows in their own test database, send a request through the router, and assert the status, the headers, and the exact body. Each test's name states the rule it checks. Together they cover these rules.
 
-The squid has router tests that seed a real database and assert exact responses. We port their seeds and assertions to Rust router tests in `crates/api/tests/compat/`. The squid tests call the `/v1/` aliases. Our ports call the unversioned paths that tao-data-api uses, because we serve only those.
+- `/pools` compares each subnet at the tip with its row a day before, prints every number as [analytics](08-analytics.md#pools) defines, and answers `[]` for an empty table. Two tests read the query plan. The day-ago row comes through the primary key, and the read touches no chunk that the compression policy compressed.
+- `/validators` ranks by stake, leaves out a stake of 0, and breaks a tie in rank by hotkey.
+- `/v1/subnet-identities` lists each subnet by netuid, with null for a field that was never set. While the database is down it answers 503 without `Cache-Control`.
+- The stake routes serve a null APY below 10 epochs, a null gross APY at a take of 100 %, 0 for no dividend on a measurable subnet, and the root APR with a null gross APY at netuid 0. They order by stake and then by hotkey or netuid, and drop a stake of 0. They answer `[]` for an unknown netuid and for a hotkey that is not an SS58 prefix-42 address.
+- The stake windows end at the `epochs` and `baskets` checkpoints, and rows newer than a checkpoint are not read. The seeds sit relative to the checkpoints' `last_block_ts`, because the APY windows anchor there.
+- `stake_apys_equal_the_domain_values_of_the_same_rows` checks that the sums PostgreSQL computes give the same APYs as the functions of `bt-domain` on the same rows ([D36](../decisions.md#d36-sum-the-apy-and-apr-terms-in-sql)).
 
-| Squid test | Seeds | Assertions |
-|---|---|---|
-| `api/src/routes/validators.test.ts` | `:80-136` | A hotkey with 10 or more epochs has net and gross above 0 (`:176-180`). An idle hotkey on a measurable subnet has 0 and 0 (`:182-184`). A hotkey at 100% take has 0 and null (`:186-188`). A hotkey with fewer than 10 epochs has null and null (`:190-192`). The root APR equals its closed form to 10 decimal places, with gross null (`:203-215`). The root APR is null for a share-price step over 2 (`:217-222`), and for zero shares or zero NAV mid-window (`:224-229`). An idle hotkey is 0 on a measurable subnet and null on a young one (`:231-237`) |
-| `api/src/routes/subnet-identities.test.ts` | `:8-19` | The whole `/v1/subnet-identities` body, including the `subnets` envelope, camelCase keys, nulls for unset fields, and netuid order (`:25-61`) |
-
-The squid seeds rows relative to `NOW()`. Our ports set the `epochs` and `baskets` checkpoints' `last_block_ts` to the same instant, because our APY windows anchor there.
-
-No squid test covers `/pools` or `/validators`. New fixtures cover them:
-
-- `/pools` formatting, from the helper cases above, through the router.
-- The tip-block rule. A netuid with no row at the tip block is left out, and the day-ago row comes from the 24 to 26 hour window only.
-- `price_change_1_day` and `tao_volume_24_hr` are `"0"` with no day-ago row, and the volume is `"0"` when the counter went down.
-- `/validators` drops rows with `global_weighted_stake` 0, and `rank` breaks ties by hotkey.
-- `global_weighted_stake` and `stake` are JSON strings.
-
-### Validate our responses with tao-data-api's own schemas
-
-tao-data-api parses every indexer response with a Zod schema, and a response that fails it becomes a 502 for its clients. A test runs those schemas against our responses.
-
-tao-data-api does not export the schemas. They are module-level constants in `src/endpoints/pools.ts:21-29`, `validators.ts:18-25`, `subnetValidators.ts:29-34`, `validatorSubnets.ts:32-37`, and `subnetIdentities.ts:33-47`. tao-data-api is a private repository and this one is public, so `tests/compat/tda-schemas.mjs` does not copy those five declarations. It restates what each accepts, key by key, and `tests/compat/TDA_COMMIT` names the tao-data-api commit it was read at (`6a46bbf` at the time of writing). `tests/compat/package.json` pins `zod` to the version in tao-data-api's lock file, 3.25.76.
-
-- **Schema test.** A Rust test in `crates/api/tests/compat/` sends each compatibility request through the router and pipes the body to `node tests/compat/check.mjs <route>`. The script parses it with the matching schema and exits nonzero on failure. The test fails, not skips, when `node` is missing, so CI cannot pass it silently.
-- **Drift check.** `node tests/compat/drift.mjs <tao-data-api checkout>` loads the five declarations from the checkout's files and fails if any accepts a body that ours rejects, or rejects one that ours accepts. The texts differ by design, so it compares verdicts on generated bodies and not the source. A scheduled CI job runs it against tao-data-api's main branch every day. A schema change upstream therefore shows up as a failing job, and the response is to update the restatement and `TDA_COMMIT` together.
-
-### Diff live responses against the squid
-
-`bt-indexer compat diff --squid <url>` fetches the five routes from the squid and from the indexer and compares them. It reads our database directly as well as our API, so it can align the two sides to the same block. It prints every difference. It runs every 10 minutes during the shadow run.
-
-**What it fetches.** `/pools`, `/validators`, `/v1/subnet-identities`, `/subnets/{netuid}/validators` for every netuid in our `/pools` response plus 0, and `/validators/{hotkey}/subnets` for the top 50 hotkeys by rank and 50 random ones.
-
-**How it aligns the two sides.** Both indexers move every block, so two responses fetched at the same moment can describe different blocks.
-
-- For `/pools`, it finds the block in our last 100 `subnet_price` blocks whose `(netuid, total_tao, total_alpha)` set equals the squid's response, and compares against our response computed at that tip. It reads our blocks after the squid has answered, and up to 3 more times, 12 seconds apart, while none matches. No match after that is a difference.
-- For the validator and identity routes, it fetches only while our `validators` checkpoint is at a snapshot block `b` and the head is between `b + 20` and `b + 80`. Both sides then serve snapshot `b` while the squid is less than 20 blocks behind. `/v1/subnet-identities` uses the `identities` checkpoint in the same way.
-- A run waits for that window, for 9 minutes at most (`--wait`). A route whose window stays closed, or whose snapshot moves during the fetch, is reported as skipped. A skip is not a difference, and it is not a clean comparison either.
-
-**How it compares.**
-
-- It matches rows by `netuid`, by `hotkey`, or by both. A missing or extra row is a difference.
-- It compares only the keys that tao-data-api's schemas keep. Zod strips the rest, such as `nominator_stake`, `basket`, and `updatedAtBlock`, so their values never reach a client.
-- Strings and integers must match exactly. Null against a number is a difference.
-- APY fields compare through `apy_matches`, never `==`. serde_json writes `Some(0.0)` as `0.0` where the squid's JavaScript writes `0`, and `serde_json::Value` equality treats those two as different (`spikes/crates/api`, `value-zero`).
-- An APY value `a` matches the squid's `b` when `|a − b| ≤ 10^-4 × (1 + |b|)`. The squid annualizes from its own head timestamp and ours from the `epochs` checkpoint, which can differ by a few blocks. A shift of one minute in a 30-day window changes `ln(1 + APY)` by about 2 × 10^-5 of its value, so 10^-4 leaves room for that and for the unordered float sum. This bound is an estimate. Revisit it if the shadow run shows anchor differences larger than a few blocks.
-- Row order must match, except within a run of equal sort values.
-- A request that fails, or whose status is not 200, is sent once more after 1 second, and only the second answer counts. One timeout among the requests of 24 hours is then not a difference.
-
-**Documented deviations.** It reports these separately, not as differences.
-
-- A `rank` or row order that differs only within a tie, because we break ties by hotkey.
-- An APY value of a pair with an epoch row, or a hotkey with a basket snapshot, whose `ts` lies between the start of our 30-day window and the start of the squid's, or between the two ends. That row is inside one window and outside the other. Our window ends at the job's checkpoint and starts 30 days before it. The squid's starts 30 days before its clock and ends at the newest block it has committed, which the diff takes to be at most 20 blocks behind the clock. When an APY differs, the diff waits up to 2 minutes for our jobs to commit the rows the squid may already have.
-- A squid 500 on a route whose rows include a 100 % take with 10 or more earning epochs, or a compounded APY that overflows. The squid's SQL raises an error there, and ours serves null for that value ([D29](../decisions.md#d29-return-a-null-apy-where-the-squids-sql-errors)).
-
-Release 1 is done when `compat diff` reports no differences, apart from documented deviations, for 24 hours.
+`openapi_is_current` in `crates/api/src/openapi.rs` fails when the committed `openapi.json` differs from the document that the handlers generate. CI also lints the committed file with Redocly from `tools/openapi/`.
 
 ### Check the analytics against the chain
 
@@ -210,8 +163,6 @@ GitHub Actions runs these jobs. A pull request merges only when all of them pass
 | Docs | `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS="-D warnings"` |
 | Coverage | `cargo llvm-cov nextest`, reported on the pull request. CI does not enforce a threshold |
 | Image | Build the Docker image |
-
-A separate scheduled job runs the tao-data-api drift check once a day. It needs read access to the tao-data-api repository, so it does not run on pull requests from forks.
 
 `SQLX_OFFLINE=true` makes the build use the committed `.sqlx/` query data, so only the test job needs a database.
 

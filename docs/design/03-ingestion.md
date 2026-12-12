@@ -188,7 +188,7 @@ On cancel, the writer commits the blocks it holds, then exits. The process waits
 
 Each job's tasks live in one `JoinSet`. The first task that returns `Err` or panics cancels the token, and the process exits with code 1. A closed channel never counts as success. The read side sends `ToWriter::End` before it drops its sender, so a writer that sees the channel close without `End` returns `RunnerError::UpstreamClosed`. A backfill therefore never exits 0 with part of its range missing.
 
-Every release 1 job feeds a compat route, so a job that stops serves wrong data. Release 1 therefore stops the process on any job failure. [Error handling](06-error-handling.md#classify-errors-in-one-place) gives the classes.
+Every release 1 job feeds a data route, so a job that stops leaves its route serving data that grows older with every block. Release 1 therefore stops the process on any job failure. Finding B4 of [improvements](../improvements.md) revisits this, because `/readyz`, `bt_lag_blocks`, and the commit age already show stale data. [Error handling](06-error-handling.md#classify-errors-in-one-place) gives the classes.
 
 ### Run each backfill as one ordered pipeline
 
@@ -249,7 +249,7 @@ In this example, the jobs first ran at the head of 9,490,862, measured on 2026-1
 
 ### The API
 
-`GET /status` returns the same data as JSON, with the readiness result. It is not a compat route. [API](05-api.md#get-status) gives the shape.
+`GET /status` returns the same data as JSON, with the readiness result. It is an operations route. [API](05-api.md#get-status) gives the shape.
 
 ### Metrics, the dashboard, and logs
 
@@ -375,7 +375,7 @@ The public archive node is too slow for a backfill. On 2026-11-12 it ran at abou
 
 This section applies to release 2.
 
-A position is the stake of one (coldkey, hotkey, subnet) triple. The position folder builds it by adding and subtracting alpha from staking actions. The reference squid learned that this drifts.
+A position is the stake of one (coldkey, hotkey, subnet) triple. The position folder builds it by adding and subtracting alpha from staking actions. Built from staking actions alone, a position drifts.
 
 - A hotkey swap moves the stake of every nominator on the hotkey, but carries no amounts.
 - A coldkey swap, a root claim, and the swap pallet's liquidity events from specs 290 to 422 move stake with no stake event.
@@ -480,7 +480,7 @@ These settings control ingestion. [Quality](09-quality.md#configuration) describ
 | `shutdown_timeout` | 30s | Time to wait for tasks to finish |
 | `api.listen_addr` | `0.0.0.0:8080` | Address where `serve` binds the API ([D30](../decisions.md#d30-read-the-node-urls-the-database-url-and-the-api-address-from-config)) |
 | `api.db_max_connections` | 20 | Connections in the API pool ([API](05-api.md)) |
-| `api.max_concurrent_requests` | 64 | Compat requests running at once before the next one is shed with 503 ([API](05-api.md#middleware-stack)) |
+| `api.max_concurrent_requests` | 64 | Requests to the data routes running at once before the next one is shed with 503 ([API](05-api.md#middleware-stack)) |
 | `api.max_lag_blocks` | 50 | Lag in blocks, against the schedule, above which `/readyz` reports a job behind ([D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule)) |
 | `telemetry.log_format` | `json` | `json` in production, `pretty` in development ([Observability](07-observability.md)) |
 | `telemetry.otlp_endpoint` | none | OpenTelemetry collector for spans. Unset, spans appear only in the logs |

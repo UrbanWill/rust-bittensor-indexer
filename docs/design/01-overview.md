@@ -1,20 +1,19 @@
 # Overview
 
-The indexer reads the Bittensor chain (subtensor) and stores chain state in PostgreSQL. Release 1 replaces the reference squid for its one consumer, tao-data-api. It serves the five routes that tao-data-api calls, with the same response shapes and the same values. Release 2 adds the event pipeline, positions, and the native analytics. Grafana dashboards and `bt-indexer status` show the progress and health of every job.
+The indexer reads the Bittensor chain (subtensor) and stores chain state in PostgreSQL. Release 1 serves the current state of subnets and validators, with the yield of each stake, over an HTTP API. Release 2 adds the event pipeline, positions, and the analytics built on them. Grafana dashboards and `bt-indexer status` show the progress and health of every job.
 
 ## Goals
 
-- **Compatible with tao-data-api.** tao-data-api can point `INDEXER_DATA_API_1` or `INDEXER_DATA_API_2` at the indexer and get its five calls answered with the same paths, shapes, and values as the squid gives. [API](05-api.md#compatibility-routes) gives the contract field by field. Nothing else about the squid is a contract.
-- **Correct numbers.** Every value we serve matches what the chain says at the same block. Where the squid's meaning of a value differs from the chain's, we copy the squid's meaning and name it, as with `global_weighted_stake`.
+- **Correct numbers from the chain.** Every value we serve is defined from chain data in [analytics](08-analytics.md), and matches what the chain says at the block it was read from. Where a route of release 1 still serves a value in a form kept from the old goal of compatibility with the reference squid, analytics says so and names the finding of [improvements](../improvements.md) that changes it.
+- **One consistent API.** Every data route moves under one `/v1` prefix, with one response envelope, units in field names, and `null` for a missing measurement ([API](05-api.md#move-every-route-under-v1-planned)). This is planned. Until finding E5 lands, `serve` answers the five original routes.
 - **Progress you can see.** An operator can see in one command which block every backfill is on, and which block live mode is on. The same numbers appear in `GET /status`, in the metrics, on the dashboard, and in the logs.
 - **Restart at any point without damage.** A crash, a deploy, or a lost node connection leaves the database in a state the next run continues from. Every job commits its rows and its checkpoint in one transaction.
 - **Every runtime version a job reads.** A job decodes a block's storage and events with the metadata of the runtime that executed the block, and a runtime API result with the metadata of the block's own state ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)). In release 1 the longest window is 31 days. At the head measured on 2026-11-12 it starts at block 9,260,462, so release 1 reads specs 475 to 490 only ([D3](../decisions.md#d3-set-the-milestone-scope-by-what-release-1-reads)). In release 2 the `prices` and `events` jobs reach back to block 4,920,350.
 
 ## Non-goals
 
-- **GraphQL.** The squid serves a GraphQL API. We do not implement it, in either release. tao-data-api, the consumer we replace the squid for, calls only REST routes.
-- **The rest of the squid's REST API.** Only the five routes that tao-data-api calls are a contract. The squid's other routes, and the `/v1/` twins of four compat routes, are not served.
-- **Copying the squid's code.** The squid is a data reference. We take its meaning of each value. We copy its cadences or workarounds only where a value that tao-data-api receives depends on them.
+- **Compatibility with the reference squid or with tao-data-api.** The first design made the squid's paths, shapes, and values a requirement, for tao-data-api as the one client. [D38](../decisions.md#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal) drops that goal.
+- **GraphQL.** The API is HTTP with JSON, described by OpenAPI, in both releases.
 - **A block explorer.** We store no extrinsics, no balances, and no accounts.
 - **Blocks before dTAO.** Nothing starts before block 4,920,350, where dTAO started. That block is the upgrade block to spec 233. Its state holds spec 233, but spec 219 executed it, so its events need 219's metadata (`spikes/crates/chain-specs`, `P2`).
 - **Writing to the chain.** The indexer reads only. It holds no keys.
@@ -22,7 +21,7 @@ The indexer reads the Bittensor chain (subtensor) and stores chain state in Post
 
 ## Scope of release 1
 
-Release 1 serves exactly the five compat routes at the host root, plus the operational endpoints. It decodes no events. Five jobs read chain state and write it.
+Release 1 serves five data routes at the host root, plus the operational endpoints. Their paths and shapes are kept from the old goal until finding E5 moves them under `/v1`. It decodes no events. Five jobs read chain state and write it.
 
 | Job | Schedule | History it keeps | Writes | Feeds |
 |---|---|---|---|---|
@@ -32,7 +31,7 @@ Release 1 serves exactly the five compat routes at the host root, plus the opera
 | `baskets` | blocks where `n % 500 == 0`, from spec 441 | 31 days | `basket_snapshot` | the root APR in both stake routes |
 | `identities` | blocks where `n % 100 == 0` | latest only | `subnet_identity` | `GET /v1/subnet-identities` |
 
-[Ingestion](03-ingestion.md#run-every-job-on-one-runner) lists what each job reads, and [storage](04-storage.md) gives each table. Release 1 leaves out everything no compat route reads. That covers transfers, staking actions, positions, holder counts, candles, and validator history.
+[Ingestion](03-ingestion.md#run-every-job-on-one-runner) lists what each job reads, and [storage](04-storage.md) gives each table. Release 1 leaves out everything that no release 1 route reads. That covers transfers, staking actions, positions, holder counts, candles, and validator history.
 
 ## Scope of release 2
 
@@ -41,7 +40,7 @@ Release 2 adds the event pipeline and the data built on it.
 - An `events` job on the same runner. It decodes the events of each block with the metadata of the parent block.
 - The position folder and the reconciler, which build current positions from staking events and correct them from chain state.
 - Staking actions, transfers, basket flows, subnet snapshots, holder counts, and OHLCV candles.
-- The native API under `/api/v1`, described in [API](05-api.md).
+- More routes under `/v1`, described in [API](05-api.md#add-the-release-2-routes-under-v1).
 - `prices` keeps full history from spec 233, so candles cover all of dTAO.
 
 The [roadmap](10-roadmap.md) orders the work.
@@ -66,9 +65,9 @@ The [roadmap](10-roadmap.md) orders the work.
 | Command line | `clap` with derive | One binary with subcommands |
 | Configuration | `figment` | Defaults, then a TOML file, then environment variables |
 | Shutdown | `tokio-util` `CancellationToken` and `tokio::task::JoinSet` | One token stops every task |
-| Tests | `cargo-nextest`, `proptest`, `insta`, `testcontainers`, `criterion`, and a small Node script | The Node script runs tao-data-api's Zod schemas against our responses. See [quality](09-quality.md) |
+| Tests | `cargo-nextest`, `proptest`, `insta`, `testcontainers`, and `criterion` | See [quality](09-quality.md). CI also lints `openapi.json` with the Redocly CLI that `tools/openapi/` pins |
 
-Release 1 has no rate limiter and no response cache, because its one client has both. [API](05-api.md#shed-load-instead-of-queueing) explains what the API does instead ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)).
+Release 1 has no rate limiter and no response cache. [API](05-api.md#shed-load-instead-of-queueing) explains what the API does instead ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)). Findings E4 and E7 of [improvements](../improvements.md) revisit both.
 
 `Cargo.toml` pins exact versions. `axum`, `tower-http`, and `utoipa-axum` release in step, so upgrade them together.
 
@@ -92,11 +91,11 @@ crates/
     chain/        subxt client, metadata cache, and decoders from SCALE to domain types.
     ingest/       The runner, the head tracker, and one module per job. Release 2 adds the position folder and the reconciler.
     store/        sqlx repositories, batch writers, migrations, and every query the API runs.
-    api/          Axum router. compat/ holds the frozen routes, ops/ the operational endpoints, and v1/ the release 2 native API.
+    api/          Axum router. compat/ holds the five original routes, and ops/ the operational endpoints.
     telemetry/    Tracing subscriber and metrics exporter setup.
     indexer/      The bt-indexer binary. It wires the other crates together.
-tests/
-    compat/       The Node script and tao-data-api's Zod schemas, restated and pinned to a commit.
+tools/
+    openapi/      The pinned Redocly CLI that lints openapi.json in CI.
 deploy/
     compose.yaml  PostgreSQL with TimescaleDB, Prometheus, Grafana, and the indexer.
     grafana/      Provisioned data sources and dashboards.
@@ -162,7 +161,7 @@ flowchart LR
 
     api[bt-indexer serve<br/>Axum]
     status[bt-indexer status]
-    tda[tao-data-api]
+    clients[API clients]
     prom[Prometheus] --> graf[Grafana]
 
     node -- finalized heads --> heads
@@ -176,7 +175,7 @@ flowchart LR
     recon -.-> r2
     pg --> api
     progress --> status
-    api -- compat routes --> tda
+    api -- HTTP routes --> clients
     ingest -. /metrics .-> prom
     api -. /metrics .-> prom
 ```
@@ -192,7 +191,7 @@ The workers write to the database. One worker inserts the rows of each table, an
 
 [Ingestion](03-ingestion.md#run-every-job-on-one-runner) describes the runner, its backpressure, and its shutdown.
 
-The `serve` subcommand reads from the database only. tao-data-api calls the compat routes, and operators read `GET /status`.
+The `serve` subcommand reads from the database only. Clients call the data routes, and operators read `GET /status`.
 
 ### See progress
 

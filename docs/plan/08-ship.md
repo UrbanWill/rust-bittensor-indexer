@@ -1,6 +1,6 @@
 # Stage 8. Ship release 1
 
-This stage packages the indexer so that someone else can run it: the Docker image, the full compose stack, every CI job, the alerts and the runbook, the README, and the `v0.1.0` tag. It closes roadmap M5, a clean machine that reaches `/readyz` 200 from `docker compose up`. Before you start, stage 7 must be done, with a clean 24-hour shadow run.
+This stage packages the indexer so that someone else can run it: the Docker image, the full compose stack, every CI job, the alerts and the runbook, the README, and the `v0.1.0` tag. It closes roadmap M5, a clean machine that reaches `/readyz` 200 from `docker compose up`. Before you start, stage 6 must be done, and roadmap M4, the `/v1` API, must be closed. [D38](../decisions.md#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal) drops the shadow run of stage 7, so it no longer gates this stage.
 
 ## Step 56. `build(docker): build a small image with cargo-chef`
 
@@ -30,15 +30,14 @@ This stage packages the indexer so that someone else can run it: the Docker imag
 
 ## Step 58. `ci: add sqlx, deny, machete, docs, coverage, OpenAPI, and image jobs`
 
-- **Goal.** Every job of [CI](../design/09-quality.md#ci-checks-every-pull-request) runs on each push and each pull request, and the daily drift job runs against tao-data-api.
-- **Files.** `.github/workflows/ci.yml`, `.github/workflows/drift.yml`, `deny.toml`, `tests/compat/drift.mjs`.
-- **Brief for the agent.** Add `cargo sqlx prepare --workspace --check`, `cargo deny check`, `cargo machete`, the OpenAPI diff, `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS="-D warnings"`, `cargo llvm-cov nextest`, `cargo bench --workspace --no-run`, which keeps the benchmarks compiling without comparing results ([Benchmark the hot paths](../design/09-quality.md#benchmark-the-hot-paths)), and the image build. Switch the test job to `cargo nextest run --workspace` with Docker and Node, and put the database tests in a nextest test group with `max-threads = 1`. `cargo nextest` runs each test in its own process, and step 9 gives each test binary one database container with a fixed name that a start removes if it is left over, so without the group one test can remove a container another is using. Write `drift.mjs`, which extracts the five schema declarations from a tao-data-api checkout and fails when one differs from the copy of step 44, and schedule it once a day.
+- **Goal.** Every job of [CI](../design/09-quality.md#ci-checks-every-pull-request) runs on each push and each pull request.
+- **Files.** `.github/workflows/ci.yml`, `deny.toml`.
+- **Brief for the agent.** Add `cargo sqlx prepare --workspace --check`, `cargo deny check`, `cargo machete`, the OpenAPI diff, `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS="-D warnings"`, `cargo llvm-cov nextest`, `cargo bench --workspace --no-run`, which keeps the benchmarks compiling without comparing results ([Benchmark the hot paths](../design/09-quality.md#benchmark-the-hot-paths)), and the image build. Switch the test job to `cargo nextest run --workspace` with Docker, and put the database tests in a nextest test group with `max-threads = 1`. `cargo nextest` runs each test in its own process, and step 9 gives each test binary one database container with a fixed name that a start removes if it is left over, so without the group one test can remove a container another is using.
 - **Who writes what.** The agent writes it and fixes what each new job reports. You review the permissions and secrets. Review checks:
-  - The drift job never runs on pull requests from forks.
   - Coverage reports without a threshold.
   - Each fix the new jobs force is its own commit.
 - **Concepts.** None new.
-- **Check.** `git push origin master && gh run watch` shows every job passing on the push to `master`. `gh run list --branch master --limit 1` shows the same run. `node tests/compat/drift.mjs <tao-data-api checkout>` exits 0.
+- **Check.** `git push origin master && gh run watch` shows every job passing on the push to `master`. `gh run list --branch master --limit 1` shows the same run.
 
 ## Step 59. `feat(deploy): add alert rules and a runbook section per alert`
 
@@ -82,7 +81,7 @@ This stage packages the indexer so that someone else can run it: the Docker imag
 
 - **Demo.** A clean machine goes from `git clone` to `/readyz` 200 with `docker compose up`, and Grafana shows the Progress row and the API dashboard.
 - **Explain without notes.**
-  - Follow one block from the finalized head to a value in a compat response. Name each crate it passes through.
+  - Follow one block from the finalized head to a value in an API response. Name each crate it passes through.
   - What does the process do on a decode error, a node outage, a database outage, and an API overload?
   - Why is `migrate` a separate service that runs once, and why does the API connect with a read-only role?
   - Which alerts page and which open a ticket, and why does `IndexerStalled` survive a crash loop?

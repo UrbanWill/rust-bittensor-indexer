@@ -4,6 +4,8 @@ One entry per architecture decision of the indexer. Each entry gives the decisio
 
 ## D1. Define compatibility by tao-data-api's five calls
 
+Superseded by [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal).
+
 **Decision.** The indexer is compatible when tao-data-api can point `INDEXER_DATA_API_1` or `INDEXER_DATA_API_2` at it and get its five calls answered with the same paths, response shapes, and values as the squid gives. The five routes are `GET /pools`, `GET /validators`, `GET /subnets/{netuid}/validators`, `GET /validators/{hotkey}/subnets`, and `GET /v1/subnet-identities`, at the host root. Nothing else about the squid is a contract. The squid is a data reference for the meaning of each value.
 
 **Reason.** tao-data-api is the only consumer we replace the squid for. It reads the indexer only through `tao-data-api/src/common/indexer.ts`. A contract defined by the consumer can be tested, by running its Zod schemas and comparing live responses. "Match the squid" cannot, because the squid has many routes and behaviors that tao-data-api does not read.
@@ -14,6 +16,8 @@ One entry per architecture decision of the indexer. Each entry gives the decisio
 - *A new native contract and a migration of tao-data-api.* It moves the work to another repository and delays the replacement.
 
 ## D2. Read state only in release 1, and index events and positions in release 2
+
+See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal.
 
 **Decision.** Release 1 runs five jobs that read chain state, namely `prices`, `validators`, `epochs`, `baskets`, and `identities`. It decodes no events. The `events` job, the position folder (D12), the reconciler (D13), and the tables they write belong to release 2.
 
@@ -170,6 +174,8 @@ In release 2, `prices` keeps full history (D14). The per-subnet era of specs 290
 
 ## D14. Give each job a history window
 
+See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal.
+
 **Decision.** Each job declares its history. `Window(d)` starts `d` days plus one day of margin before the head. `Latest` reads only the newest scheduled block at or below the finalized head. `Full` starts at block 4,920,350. The start block is stored in the checkpoint row on the first run, so a restart does not move it. Windowed tables drop chunks older than the window plus 2 days. In release 1, `prices` keeps 2 days, `epochs` and `baskets` keep 31 days, and `validators` and `identities` keep the latest snapshot. Release 2 sets `prices` to `Full` for candles. D3 places the windows in the milestones.
 
 **Reason.** The compat routes read at most the last 31 days. A full backfill from dTAO would read millions of blocks whose rows no route reads. A window cuts the backfill of a fresh install to 230,400 blocks for the longest window, and it keeps the database small.
@@ -178,6 +184,8 @@ In release 2, `prices` keeps full history (D14). The per-subnet era of specs 290
 - *Backfill everything from dTAO.* Most of the reads produce rows that nothing serves.
 
 ## D15. One PostgreSQL database with TimescaleDB
+
+See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal.
 
 **Decision.** Store everything in PostgreSQL 17 with TimescaleDB. Time series go in compressed hypertables. Candles go in continuous aggregates, which arrive in release 2.
 
@@ -418,6 +426,8 @@ The bucket, measured on 2026-11-13:
 
 ## D25. Shed load on the compat routes, and do not rate-limit or cache in process
 
+See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal.
+
 **Decision.** The API limits concurrent requests on the compat routes and answers the overflow with 503 at once (`spikes/crates/api`, `n-plus-1`). The API pool's `acquire_timeout` is 2 seconds, shorter than the 10 second request timeout. Release 1 has no per-IP rate limit and no in-process response cache.
 
 `HandleErrorLayer`, tower's `TimeoutLayer`, `load_shed`, and `GlobalConcurrencyLimitLayer` wrap the compat router only. Request ID, trace, metrics, propagate, CORS, catch panic, and compression wrap everything. `/healthz`, `/readyz`, and `/status` stay up under overload. A query cut by `statement_timeout` (SQLSTATE 57014) maps to `Unavailable`, 503 with `Retry-After: 1`. [API](design/05-api.md#middleware-stack) gives the layer order (`spikes/crates/api`, `stack-order`).
@@ -439,6 +449,8 @@ tao-data-api is one client behind one address, and it has its own per-client lim
 
 ## D26. Set `Cache-Control` on successful compat responses only
 
+See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal.
+
 **Decision.** `Cache-Control: public, max-age=12` goes on successful (2xx) compat responses only. A 400 or a 503 never carries it, and the ops routes never do. A `map_response` layer on the compat router sets the header when the status is a success.
 
 **Reason.** A 400, or the 503 that a handler answers for a pool timeout, must not be cacheable, or a client could cache an error for one block time. The `map_response` layer sets the header on 2xx responses and on nothing else (`spikes/crates/api`, `cache-control-2xx`).
@@ -447,6 +459,8 @@ tao-data-api is one client behind one address, and it has its own per-client lim
 - *`SetResponseHeaderLayer::overriding` on the compat router.* One line, but it marks errors as cacheable.
 
 ## D27. Hold amounts in `u128`, and write the format helpers lint-clean
+
+See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal.
 
 **Decision.** `AmountString` wraps a `u128` with `From<u64>`. The format helpers in `bt-domain` take their scale as a const generic, for example `fmt_scaled<const SCALE: u32>(value: u128)`, and pass `clippy::arithmetic_side_effects` as they stand.
 
@@ -458,9 +472,11 @@ tao-data-api is one client behind one address, and it has its own per-client lim
 
 ## D28. Anchor APY on the indexed head and break rank ties by hotkey
 
+See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal.
+
 **Decision.** These are deliberate deviations from the squid.
 
-- The APY routes anchor both the 30-day row filter and the annualizing window at the chain time of the newest block the job has committed, never at `now()`. Validator APY uses the `epochs` checkpoint and root APR uses the `baskets` checkpoint ([analytics](design/08-analytics.md#compatibility-numbers)).
+- The APY routes anchor both the 30-day row filter and the annualizing window at the chain time of the newest block the job has committed, never at `now()`. Validator APY uses the `epochs` checkpoint and root APR uses the `baskets` checkpoint ([analytics](design/08-analytics.md#numbers-the-five-routes-serve)).
 - `rank` in `GET /validators`, and the order of rows with equal stake, break ties by `hotkey`. `GET /validators/{hotkey}/subnets` breaks ties by `netuid`.
 
 **Reason.** The squid filters epoch rows by wall-clock `NOW()` but annualizes over a window that ends at its indexed head (`bittensor-squid/api/src/routes/validators.ts:113` against `validators.ts:73-75`). When it lags, it counts fewer epochs over the same window. When the indexer is caught up, our anchor matches the squid within about 24 seconds of window. When it lags, ours stays consistent with itself. The squid's `ROW_NUMBER()` has no tiebreaker (`bittensor-squid/api/src/routes/validators.ts:270`), so its order for tied rows is arbitrary, and any fixed order is one it could return.
@@ -470,6 +486,8 @@ tao-data-api is one client behind one address, and it has its own per-client lim
 - *No tiebreaker.* Rank would change between two identical requests, and golden tests could not pin it.
 
 ## D29. Return a null APY where the squid's SQL errors
+
+See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal.
 
 **Decision.** At a 100 % take with 10 or more earning epochs, the gross APY of that row is `null` and the net APY is computed. When the compounded value overflows, both are `null`. `compat diff` treats a squid 500 on those rows as expected. APY fields compare through `apy_matches`, never `==`. This is a deliberate deviation from the squid, like those in D28.
 
@@ -614,6 +632,8 @@ The results differ from D6 to D8 in these places:
 
 ## D36. Sum the APY and APR terms in SQL
 
+See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal.
+
 **Decision.** PostgreSQL sums the rows behind `thirty_day_apy` and `thirty_day_apy_gross`, and the API process reads one row of sums for each stake.
 
 - For a stake on a subnet, the sums are the count of earning epochs, `Σ ln(1 + y)`, and `Σ ln(1 + y / (1 − take))`. The type is `EpochSums`.
@@ -638,7 +658,7 @@ With the sums in SQL, the same load test answered 9,633 and 10,874 of 12,000 req
 
 The sums cost PostgreSQL more than the reads they replace: 29, 98, and 70 ms against 14, 74, and 58 ms with the rows made ready to send (`EXPLAIN (ANALYZE, SERIALIZE BINARY, TIMING OFF)`, median of 5 runs). The change pays where moving the rows costs more than that difference. It did on the load test's machine. It is not measured on the machine that closes M3.
 
-PostgreSQL adds the terms in an order of its own, so an APY can differ from the Rust sum in its last digit, and between two plans of one statement. On the load test, 21 of 678 values differed, by at most 5 parts in 10^15. Tests compare APYs with a tolerance ([API](design/05-api.md#freeze-the-compat-dtos)).
+PostgreSQL adds the terms in an order of its own, so an APY can differ from the Rust sum in its last digit, and between two plans of one statement. On the load test, 21 of 678 values differed, by at most 5 parts in 10^15. Tests compare APYs with a tolerance ([API](design/05-api.md#write-the-response-types-by-hand)).
 
 Two inputs change their answer. A change of `rate_bits` between two snapshots that does not fit an `i128` gave a null APR and now gives a number, because `numeric` has no such limit. A value of `shares` or `rate_bits` beyond the Rust integer types, which the `baskets` job cannot write, failed the request and no longer does.
 
@@ -650,6 +670,8 @@ Two inputs change their answer. A change of `rate_bits` between two snapshots th
 - *A response cache.* D25 stands. tao-data-api caches these routes for 15 minutes.
 
 ## D37. Leave `ValidatorPermit` and `Keys` out of the validator snapshot
+
+See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal.
 
 **Decision.** The `validators` job reads neither `SubtensorModule.ValidatorPermit` nor `SubtensorModule.Keys`. No compat route needs them. This answers the open question of [step 54](plan/07-shadow-run.md#step-54-featcli-diff-the-validator-and-identity-routes-against-the-squid).
 
@@ -665,3 +687,31 @@ The search found one difference that these two items do not cause. The squid cou
 
 **Alternatives considered.**
 - *Read both items, as the squid's snapshot does.* The snapshot is the most expensive read, and these reads would fill a flag and a uid that no client receives.
+
+## D38. Drop compatibility with the squid and tao-data-api as a goal
+
+**Decision.** The indexer no longer has to answer as the reference squid does, and tao-data-api is no longer its only client. The old route paths, the old response shapes, and the bodies that the old golden tests pinned constrain nothing. Each value the API serves is defined from chain data in [analytics](design/08-analytics.md), not from another indexer's code.
+
+The API moves to one `/v1` prefix, and the operations routes stay unversioned. [API](design/05-api.md#move-every-route-under-v1-planned) gives the planned routes and the response conventions. Until finding E5 of [improvements](improvements.md) lands, `serve` keeps the five original routes with their current paths and shapes.
+
+The earlier decisions change as follows.
+
+- **D1** is superseded.
+- **D2** stands for a new reason. No route of release 1 reads an event, a fact, or a position.
+- **D14** stands for a new reason. Each window covers what the release 1 routes read. To be revisited by finding C1, which makes the start of each job configurable.
+- **D15** stands. It rejected Redis by pointing at D25, and finding E4 revisits caching.
+- **D25** is split. Shedding load stands for its measured reason, because requests that queue on the pool fail late. The missing per-client rate limit is to be revisited by finding E7, the missing in-process cache by finding E4, and the admission limit by finding E1.
+- **D26** is split. Setting `Cache-Control` on 2xx responses only stands for its own reason, because a client must not cache an error. The single `max-age=12` for every route is to be revisited by finding E4.
+- **D27** stands for a new reason. An integer amount is a decimal string, so a client never loses digits above 2^53, and a `u128` holds `global_weighted_stake`. The format helpers are to be revisited by findings A2, A5, and G2.
+- **D28** stands for a new reason. Anchoring the windows at the job's checkpoint keeps the values of a lagging indexer consistent with its own rows, and the tiebreaker makes the order and `rank` deterministic. The start of the window is to be revisited by findings A1 and A11.
+- **D29** stands for a new reason. At a 100 % take the gross APY has no finite value, and neither has a compounded value that overflows, so both are null. Its part about `compat diff` is superseded, because the command is deleted.
+- **D36** stands for its measured reason. The root window it sums is now our own definition in [analytics](design/08-analytics.md#root-apr). To be revisited by finding S1, which computes the sums when the `epochs` job writes.
+- **D37** stands for a new reason. No value that the API serves reads `ValidatorPermit` or `Keys`, and the validator snapshot is the most expensive read.
+
+D5, D9, D10, and D13 cite the squid as evidence or as history, not as a requirement, and stand unchanged.
+
+**Reason.** Under the old goal, the squid's quirks were requirements. The routes serve `"0"` when no day-old price exists, a simple APR in the APY field at netuid 0, stake ordered by raw alpha across subnets with different prices, and text trimmed with JavaScript's whitespace set. A client other than tao-data-api reads each of them as a defect. The code that compared our answers with the squid's, `compat diff`, the Zod schemas, and the shadow-run script, is deleted in commit `0b7c271`. The 24-hour shadow run of [stage 7](plan/07-shadow-run.md) has no record in this repository.
+
+**Alternatives considered.**
+- *Keep the five routes frozen and add a native API beside them.* Two sets of routes and response types to keep, and the old routes keep every quirk.
+- *Finish the 24-hour shadow run first.* It would prove a goal that no longer applies.

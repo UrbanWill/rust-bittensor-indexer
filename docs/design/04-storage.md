@@ -169,7 +169,7 @@ CREATE TABLE validator_subnet (
 CREATE INDEX ON validator_subnet (netuid, alpha_stake DESC, hotkey);
 ```
 
-`take` is the raw `Delegates` value. `global_weighted_stake` is the squid's display figure in rao, not the chain's stake weight. [Compatibility numbers](08-analytics.md#compatibility-numbers) defines it. The `validators` job replaces both tables in one transaction, so a reader never sees half of a snapshot.
+`take` is the raw `Delegates` value. `global_weighted_stake` is a display figure in rao, not the chain's stake weight. It is kept from the old goal, and finding S6 of [improvements](../improvements.md) stores the chain values it derives from. [Analytics](08-analytics.md#validators) defines it. The `validators` job replaces both tables in one transaction, so a reader never sees half of a snapshot.
 
 ### Epoch dividends
 

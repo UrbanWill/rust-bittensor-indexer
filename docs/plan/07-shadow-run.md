@@ -1,10 +1,12 @@
 # Stage 7. Shadow the squid
 
+> **History.** This stage was built under the goal of compatibility with the reference squid for tao-data-api. [D38](../decisions.md#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal) drops that goal. `bt-indexer compat diff` and `scripts/shadow-run.sh` are deleted, the 24-hour run of step 55 has no record in this repository, and nothing waits on this stage. The design section on `compat diff` that this stage links to is removed from [quality](../design/09-quality.md). `git show 91015f0:docs/design/09-quality.md` prints it.
+
 This stage builds `bt-indexer compat diff`, which compares our five routes with the reference squid at the same block, and then runs it for 24 hours while a staging tao-data-api reads from us. It closes roadmap M4. Before you start, stage 6 must be done. You also need the URL of a running squid, written `$SQUID_URL` below, and a staging deploy of tao-data-api whose `INDEXER_DATA_API_2` you can point at the indexer.
 
 ## Step 53. `feat(cli): diff /pools against the squid at an aligned block`
 
-- **Goal.** `bt-indexer compat diff --squid <url> --route pools` finds our block whose `(netuid, total_tao, total_alpha)` set equals the squid's response, then prints every field that differs at that block ([diff live responses](../design/09-quality.md#diff-live-responses-against-the-squid)).
+- **Goal.** `bt-indexer compat diff --squid <url> --route pools` finds our block whose `(netuid, total_tao, total_alpha)` set equals the squid's response, then prints every field that differs at that block ([diff live responses](../design/09-quality.md)).
 - **Files.** `crates/indexer/src/compat_diff/{mod.rs,compare.rs,pools.rs}`, `crates/store/src/queries/pools.rs` (a query at a given block). Dependencies: see [the table](README.md#dependencies-by-step).
 - **Shape.**
 
@@ -50,7 +52,7 @@ This stage builds `bt-indexer compat diff`, which compares our five routes with 
 
 - **Who writes what.** You write `snapshot_window`, `split_deviations`, and `DeviationContext`, which holds what the three deviation checks need: both 30-day APY boundaries, the `ts` of each compared row, the keys of our rows that D29 names, and the squid's 500 answers by route and key. The agent writes the fetch loops, the sampling, and the output. Review checks:
   - `snapshot_window` returns `Some(b)` only while the `validators` checkpoint is at a snapshot block `b` and the head is between `b + 20` and `b + 80`.
-  - The route sample matches [Diff live responses against the squid](../design/09-quality.md#diff-live-responses-against-the-squid), every netuid in our `/pools` plus 0 and the top 50 hotkeys by rank plus 50 random ones.
+  - The route sample matches [Diff live responses against the squid](../design/09-quality.md), every netuid in our `/pools` plus 0 and the top 50 hotkeys by rank plus 50 random ones.
   - Null against a number is a difference.
   - Row order must match except within a run of equal sort values.
   - An APY counts as a window-edge deviation only when its row's `ts` lies between our 30-day boundary and the squid's.

@@ -18,7 +18,7 @@ Subtensor is a Substrate chain with about 12-second blocks. These parts of its m
 
 ## Date each item by the block's metadata
 
-The spec numbers in this document come from subtensor's git history. Each is the first of the 213 spec-bump commits on `main` that contains the item. Commit order is close to on-chain order, but mainnet did not run every spec. Where the first mainnet spec differs, it follows in parentheses. For example, the swap V3 storage is in the spec 283 commit, but the first mainnet runtime with it is 290. The squid has `src/types/v290.ts` and no `v283.ts`.
+The spec numbers in this document come from subtensor's git history. Each is the first of the 213 spec-bump commits on `main` that contains the item. Commit order is close to on-chain order, but mainnet did not run every spec. Where the first mainnet spec differs, it follows in parentheses. For example, the swap V3 storage is in the spec 283 commit, but the first mainnet runtime with it is 290.
 
 `spikes/data/specs.csv` holds the 106 specs that mainnet ran from dTAO to 2026-11-12, 233 to 490, with the upgrade block and date of each (`spikes/crates/chain-specs`, `spec-list`). Mainnet never ran 275, 283, 384, 390, 428, 460 or 461. The upgrade block of a spec is the first block whose state reports it, the `first_state_block` column of that file. The previous spec executed that block, and the new spec executes from the next one.
 
@@ -38,7 +38,7 @@ Release 1's windows reach back only to block 9,260,462, where the 31-day window 
 | `baskets` | blocks where `n % 500 == 0`, from spec 441 | `Window(31 days)` | `BetaBasketRuntimeApi.get_all_validator_baskets` and `BasketRate` | `basket_snapshot` |
 | `identities` | blocks where `n % 100 == 0` | `Latest` | `SubnetIdentitiesV3` (declared from spec 283, 290 on mainnet, but see the [note on V3](#storage-items-and-runtime-apis)) | `subnet_identity` (changed rows are written and vanished rows deleted) |
 
-[Compatibility numbers](08-analytics.md#compatibility-numbers) defines what the API computes from these rows.
+[Numbers the five routes serve](08-analytics.md#numbers-the-five-routes-serve) defines what the API computes from these rows.
 
 ### Storage items and runtime APIs
 
@@ -101,7 +101,7 @@ At an upgrade block the new code runs over storage that the migration has not to
 
 Both runtime API calls return rao per whole alpha, which is the unit `subnet_price.price` stores. The runtime computes the price in `current_price` (`pallets/swap/src/pallet/impls.rs:22-35`). It returns 10^9, a price of 1, for any subnet whose mechanism is not 1. It returns 0 for a mechanism-1 subnet whose alpha reserve is 0. `current_alpha_price_all` also returns root (netuid 0) at 10^9, one of its 129 entries at the measured head. The `prices` job drops that entry, so root never gets a price row.
 
-The squid computed prices for specs 290 to 422 from `AlphaSqrtPrice` with integer math, while the runtime API uses its own fixed-point path. Our historic prices for those specs can therefore differ from the squid's stored values by 1 rao. `/pools` reads only the last 26 hours, so no compat value depends on them. Decision [D10](../decisions.md#d10-read-prices-from-the-runtime-api-not-from-v3-storage-math) records the trade.
+Specs 290 to 422 also hold `AlphaSqrtPrice`, from which integer math gives a price that can differ from the runtime API's fixed-point price by 1 rao. The runtime API is the chain's own price, so the indexer reads it and does not reimplement the swap math of each era. Decision [D10](../decisions.md#d10-read-prices-from-the-runtime-api-not-from-v3-storage-math) records the trade.
 
 In release 2, `prices` keeps full history for candles. Specs 290 to 390 then cost one runtime API call per subnet per block, 128 calls at the measured block, and 131 calls per block with the 3 fixed calls. Over blocks 5,947,548 to 7,782,856 the 128 price calls alone come to (7,782,856 − 5,947,548 + 1) × 128 = 234,919,552 calls, at least about 23 days at the 120 calls a second cap ([D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight)). [Ingestion](03-ingestion.md#estimate-the-backfill-time) uses that cost.
 
@@ -131,17 +131,19 @@ struct BasketHolding { netuid: u16, alpha: u64, spot_tao: u64, realizable_tao: u
 
 Release 1 reads only the shape without `weights`. One `get_all_validator_baskets` call took 8.7 to 33.5 s near the head on 2026-11-12, depending on node load, and a snapshot of about 190 baskets cost 3 calls and about 444 KB (`spikes/crates/chain-decode`, `basket-call-time`, `baskets-cost`). So `chain.rpc_timeout` is 90 s ([D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight)).
 
-The squid takes baskets every 500 blocks. Keep that cadence, because the root APR formula and its 10-snapshot rule were tuned on it.
+`baskets` reads every 500 blocks. The root APR's rule of 10 snapshots assumes that cadence. The cadence is kept from the old goal of compatibility with the reference squid, and finding G2 of [improvements](../improvements.md) decides it on its own merits.
 
-### Decode identity bytes the way the squid does
+<a id="decode-identity-bytes-the-way-the-squid-does"></a>
 
-`IdentitiesV2(coldkey).name` and every `SubnetIdentitiesV3` field are byte strings. Decode each as UTF-8, replacing invalid sequences with U+FFFD, remove all NUL characters, and trim. An empty result is `NULL`. The squid does the same in `src/bytes.ts:2-16`, and the compat routes return its strings.
+### Decode identity bytes into trimmed text
+
+`IdentitiesV2(coldkey).name` and every `SubnetIdentitiesV3` field are byte strings. Decode each as UTF-8, replacing invalid sequences with U+FFFD, remove all NUL characters, and trim. An empty result is `NULL`. The trim uses JavaScript's whitespace set, which is kept from the old goal. [Text fields](08-analytics.md#text-fields) gives the set, and finding G2 replaces it with `str::trim`.
 
 `SubnetIdentityOfV3` names three fields differently from the API. `subnet_name` becomes `name`, `subnet_url` becomes `url`, and `subnet_contact` becomes `contact`.
 
 ## Read subnet snapshots in release 2
 
-Release 2 adds one more state job, `subnets`, for the native analytics. It runs at blocks where `n % 100 == 0` with `Full` history, and writes `subnet_snapshot`. The squid sampled at the same blocks, and its 24-hour emission figure is 100 times the sampled sum, so keep the cadence.
+Release 2 adds one more state job, `subnets`, for the release 2 analytics. It runs at blocks where `n % 100 == 0` with `Full` history, and writes `subnet_snapshot`. Each sample stands for 100 blocks, so the emission over 24 hours is 100 times the sum of the sampled per-block emissions.
 
 It calls `SubtensorRuntimeApi.get_all_dynamic_info` (`pallets/subtensor/runtime-api/src/lib.rs:58`). It then reads the items that the API lacks, for every netuid in `NetworksAdded` except 0.
 
@@ -341,7 +343,7 @@ Field lists are from commit `e367ae647` (spec 422), lines 193 to 266 of `pallets
 
 ### Events for later releases
 
-The reference squid does not index these events. They support analytics that the [roadmap](10-roadmap.md) lists after release 2.
+These events support analytics that the [roadmap](10-roadmap.md) lists after release 2.
 
 - `NeuronRegistered` (line 49) and `BulkNeuronsRegistered` (line 51) for registration and churn.
 - `WeightsSet` (line 44), `WeightsCommitted` (line 263), `WeightsRevealed` (line 270), and `TimelockedWeightsCommitted` (line 422) for how often validators set weights.
@@ -352,7 +354,7 @@ The reference squid does not index these events. They support analytics that the
 
 ## Watch for these traps in the data
 
-These traps cost the reference squid several bug fixes. Each one has a rule in `domain` and a test.
+Each trap below has a rule in `domain` and a test.
 
 ### Alpha storage holds shares, not alpha
 
@@ -408,7 +410,7 @@ Decode each of these as its raw integer and convert it with the `fixed` crate. N
 
 ### Basket holdings count toward TotalHotkeyAlpha
 
-`TotalHotkeyAlpha` includes the alpha that baskets hold. Release 1 serves it as the squid does and does not subtract the holdings.
+`TotalHotkeyAlpha` includes the alpha that baskets hold. Release 1 serves it as the chain stores it and does not subtract the holdings.
 
 ## Port a few domain types from subtensor
 

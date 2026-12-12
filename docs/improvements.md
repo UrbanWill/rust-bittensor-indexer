@@ -818,6 +818,8 @@ The binary also reaches into `bt-api` through `#[doc(hidden)] pub` items, and co
 
 ### I1. The design documents state compatibility as the goal
 
+**Status.** Done. Decision D38 drops compatibility with the squid and tao-data-api, and says what D1, D2, D14, D15, D25 to D29, D36, and D37 become. The goals, the API and analytics documents, the tests in quality, and milestones M3 to M5 now describe the current routes and the planned `/v1` API, each kept quirk names the finding that changes it, and stages 6 and 7 of the plan are marked as history.
+
 **P2, docs, read.** `docs/README.md:3` says the indexer "replaces the reference squid for tao-data-api". `docs/design/01-overview.md:7-8` makes the squid's paths, shapes, and meanings the requirement. `05-api.md` calls the compat paths frozen. `08-analytics.md` defines each number from the squid's code. Milestones M3 and M4 close on golden tests and the shadow run. Decisions D1, D25 to D29, D36, and D37 rest on the same goal.
 
 A reader, or an agent that follows the plan, would keep the squid's quirks.
