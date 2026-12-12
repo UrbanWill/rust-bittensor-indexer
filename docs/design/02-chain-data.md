@@ -417,6 +417,10 @@ These events support analytics that the [roadmap](10-roadmap.md) lists after rel
 - `SubnetOwnerChanged` (line 710) and `DissolveNetworkScheduled` (line 238) for the subnet lifecycle.
 - `LimitOrders.OrderExecuted` from `pallets/limit-orders/src/lib.rs:417`.
 
+### Take a storage answer only when it holds the keys asked for
+
+`state_queryStorageAt` answers every key it is asked for. A key with no stored value comes back with `null`, and the decoder reads that as the item's metadata default. `SubxtSource` compares the keys of the answer with the keys of the request. An answer that leaves a key out, or holds a key that was not asked for, is `ChainError::StorageKeysMismatch`, which retries ([D64](../decisions.md#d64-fail-a-storage-answer-whose-keys-are-not-the-keys-asked-for-and-retry-it)). A missing key therefore never reads as a default. A key that a request names twice gets its value both times.
+
 ### Read a whole map until a page comes back empty
 
 A read of a whole map, such as `NetworksAdded` or `TotalHotkeyAlpha`, asks for its keys in pages of 1,000 with `state_getKeysPaged`, each after the last key of the page before. Only a page with no key ends the read. A node returns full pages until the map ends, but a provider or a proxy that caps a page below 1,000 returns short pages before the end, so a short page says nothing ([D63](../decisions.md#d63-end-a-paged-read-only-on-a-page-with-no-key)). The last request of every such read therefore finds no key and fetches no value.

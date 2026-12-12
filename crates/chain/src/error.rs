@@ -134,6 +134,25 @@ pub enum ChainError {
         /// The JSON-RPC error code.
         code: i32,
     },
+    /// The answer to a storage query does not hold exactly the keys the request asked for. A
+    /// node answers every key, with `null` for a key that has no value, so the answer was cut
+    /// or changed on its way.
+    #[error(
+        "{method} at block {block}: the answer lacks {missing} of the {asked} keys asked for, \
+         and holds {unasked} keys that were not asked for"
+    )]
+    StorageKeysMismatch {
+        /// The RPC method.
+        method: &'static str,
+        /// The block the keys were read at.
+        block: BlockNumber,
+        /// How many distinct keys the request asked for.
+        asked: usize,
+        /// How many of them the answer does not hold.
+        missing: usize,
+        /// How many keys the answer holds that the request did not ask for.
+        unasked: usize,
+    },
     /// The node served no metadata for this spec.
     #[error("no metadata for spec {0}")]
     MetadataMissing(SpecVersion),
@@ -181,7 +200,10 @@ impl HasDisposition for ChainError {
             | Self::ServerError { .. }
             | Self::BlockNotFound { .. }
             | Self::BlockNotFinalized { .. }
-            | Self::HeadNotFound { .. } => Disposition::Retry,
+            | Self::HeadNotFound { .. }
+            // The request is right and the answer is not whole, so the next attempt sends the
+            // same request and can get a whole answer.
+            | Self::StorageKeysMismatch { .. } => Disposition::Retry,
             Self::Decode(DecodeError {
                 kind: DecodeKind::State,
                 ..
@@ -307,6 +329,13 @@ mod tests {
                 method: "chain_getBlockHash",
                 block,
             },
+            ChainError::StorageKeysMismatch {
+                method: "state_queryStorageAt",
+                block,
+                asked: 2,
+                missing: 1,
+                unasked: 0,
+            },
             ChainError::BlockPastHead {
                 method: "state_call",
                 block,
@@ -345,6 +374,8 @@ mod tests {
                 "chain_getBlockHash at block 4920350: the node does not have the block yet",
                 "chain_getBlockHash at block 4920350: the node has not finalized the block, which \
                  an earlier answer reported as finalized",
+                "state_queryStorageAt at block 4920350: the answer lacks 1 of the 2 keys asked \
+                 for, and holds 0 keys that were not asked for",
                 "state_call at block 4920350: the block is past every finalized head the node \
                  has reported",
                 "chain_getHeader: the node has no header for the finalized head it reported",

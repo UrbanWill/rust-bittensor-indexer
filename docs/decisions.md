@@ -1442,3 +1442,20 @@ With the new rule a source that returned its start key again would be asked for 
 - *Fail on a short page that is not the last.* The read cannot tell which page is the last without the next request.
 - *Leave it, because no endpoint does this.* The loss would be silent, and the indexer is meant to run against endpoints its authors have not seen.
 
+## D64. Fail a storage answer whose keys are not the keys asked for, and retry it
+
+**Decision.**
+
+- **`SubxtSource::storage` compares the key set of a `state_queryStorageAt` answer with the key set of the request.** A key the answer leaves out, or a key that was not asked for, is `ChainError::StorageKeysMismatch { method, block, asked, missing, unasked }`.
+- **The error retries.** Its disposition is `Retry`, beside `ServerError` in D22, and `chain.rpc_retry_for` of D42 bounds the retries.
+- **A value is looked up without being removed,** so a key that a request names twice gets its value both times.
+
+**Reason.** A node answers every key, with `null` for a key that has no stored value, and the decoder reads that `null` as the item's metadata default. The source also read a key that the answer left out as that `null`. A missing `TaoWeight` key in a keyed read then decoded as its default of 971,718,665,099,567,868, with no error. A node does not leave a key out, so this was a trap for an answer that a proxy cut or changed, not an observed defect (finding A8 of [improvements](improvements.md)). An answer with a key that was not asked for shows the same fault, so both fail.
+
+D22 retries what says that the node failed and stops on what says that the request is wrong. Here the request is right and the answer is not whole. The next attempt sends the same request, and a node or a backend that answers in full ends the fault with no restart. An endpoint that cuts every answer fails every attempt, and after `chain.rpc_retry_for` the process stops with this error, which names the method, the block, and the counts. Either way no default is stored.
+
+**Alternatives considered.**
+- *Stop the process at once,* as `Unexpected` does for answers that contradict each other. A cut answer is more likely to pass than a pruned state or a wrong request, and the time bound already turns a fault that stays into a stop.
+- *A `DecodeError`, which stops the job.* Nothing was decoded, and a retry of a decode reads the same bytes, which is not the case here.
+- *Name the missing keys in the message.* A storage key is up to 98 hex digits, and a read asks for up to 1,000. The counts say what happened.
+

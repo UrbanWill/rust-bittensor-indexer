@@ -163,6 +163,8 @@ A client cannot detect a stopped ingest or line up two routes. `05-api.md:402` a
 
 ### A8. A key that the node leaves out of a storage answer decodes as the metadata default
 
+**Status.** Done. `SubxtSource::storage` compares the keys of a `state_queryStorageAt` answer with the keys of the request. An answer that leaves a key out, or holds a key that was not asked for, is the new `ChainError::StorageKeysMismatch`, which retries within `chain.rpc_retry_for`. A value is looked up without being removed, so a key asked for twice gets its value both times. Three tests against the JSON-RPC test server show each case. [D64](decisions.md#d64-fail-a-storage-answer-whose-keys-are-not-the-keys-asked-for-and-retry-it) says why the error retries.
+
 **P3, bug, read.** `crates/chain/src/source.rs:373-385` treats a key that is missing from a `state_queryStorageAt` answer like a key with no value. The decoder then substitutes the metadata default, which for `Delegates` is a take of 11,796. A key requested twice gets no value the second time, because the lookup removes the first answer. Substrate answers every key, so this is a trap and not an observed defect.
 
 **Fix.** Fail when the answer's key set differs from the request's. Look values up without removing them.

@@ -2,7 +2,7 @@
 
 use bt_domain::{BlockHash, BlockNumber, BlockRef, SpecAt, SpecVersion};
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
@@ -499,7 +499,7 @@ impl BlockSource for SubxtSource {
         }
 
         let sets = self
-            .classified(Call::at("state_queryStorageAt", at.number), spec, async {
+            .classified(Call::at(QUERY_STORAGE_AT, at.number), spec, async {
                 self.rpc
                     .state_query_storage_at(keys.iter().map(Vec::as_slice), Some(hash))
                     .await
@@ -507,17 +507,37 @@ impl BlockSource for SubxtSource {
             })
             .await?;
 
-        let mut values: HashMap<Vec<u8>, Option<Vec<u8>>> = sets
+        let answered: HashMap<Vec<u8>, Option<Vec<u8>>> = sets
             .into_iter()
             .flat_map(|set| set.changes)
             .map(|(k, v)| (k.0, v.map(|v| v.0)))
             .collect();
+        // A node answers each key, with `null` for one that has no value. A key the answer
+        // leaves out must not read as that `null`, which decodes as the item's default.
+        let asked: HashSet<&[u8]> = keys.iter().map(Vec::as_slice).collect();
+        let missing = asked
+            .iter()
+            .filter(|key| !answered.contains_key(**key))
+            .count();
+        let unasked = answered
+            .keys()
+            .filter(|key| !asked.contains(key.as_slice()))
+            .count();
+        if missing > 0 || unasked > 0 {
+            return Err(ChainError::StorageKeysMismatch {
+                method: QUERY_STORAGE_AT,
+                block: at.number,
+                asked: asked.len(),
+                missing,
+                unasked,
+            });
+        }
 
         let entries = keys
             .into_iter()
-            .map(|k| {
-                let v = values.remove(&k).flatten();
-                (k, v)
+            .map(|key| {
+                let value = answered.get(&key).cloned().flatten();
+                (key, value)
             })
             .collect();
         Ok(StoragePage { entries })
@@ -557,6 +577,9 @@ impl BlockSource for SubxtSource {
 
 /// The method of the request that looks a block's hash up by its number.
 const GET_BLOCK_HASH: &str = "chain_getBlockHash";
+
+/// The method of the request that reads the values of storage keys.
+const QUERY_STORAGE_AT: &str = "state_queryStorageAt";
 
 /// The method of the request that reads the hash of the runtime code.
 const GET_STORAGE_HASH: &str = "state_getStorageHash";

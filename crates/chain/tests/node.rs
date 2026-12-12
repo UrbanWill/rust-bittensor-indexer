@@ -96,6 +96,7 @@ fn variant(err: &ChainError) -> &'static str {
         ChainError::BlockNotFinalized { .. } => "BlockNotFinalized",
         ChainError::BlockPastHead { .. } => "BlockPastHead",
         ChainError::HeadNotFound { .. } => "HeadNotFound",
+        ChainError::StorageKeysMismatch { .. } => "StorageKeysMismatch",
         ChainError::Unknown { .. } => "Unknown",
         _ => "another variant",
     }
@@ -211,8 +212,7 @@ async fn block_ref_with_a_spec_table_sends_one_request() {
 #[tokio::test]
 async fn a_paged_read_sends_two_requests_for_a_page_and_one_when_no_key_is_left() {
     let node = Node::start().await;
-    let changes =
-        |changes: Value| Reply::Result(json!([{"block": hash(HEAD_HASH), "changes": changes}]));
+    let changes = storage_answer;
     node.script(
         "state_getKeysPaged",
         [
@@ -257,6 +257,94 @@ async fn a_paged_read_sends_two_requests_for_a_page_and_one_when_no_key_is_left(
             request("state_getKeysPaged", json!(["0xaa", 2, "0xaa02", at])),
             request("state_queryStorageAt", json!([["0xaa03"], at])),
             request("state_getKeysPaged", json!(["0xaa", 2, "0xaa03", at])),
+        ]
+    );
+}
+
+/// The answer of a node to `state_queryStorageAt`: one change set at the head, which holds
+/// `changes`.
+fn storage_answer(changes: Value) -> Reply {
+    Reply::Result(json!([{"block": hash(HEAD_HASH), "changes": changes}]))
+}
+
+/// A node answers every key it was asked for, with `null` for a key that has no value. A key
+/// that the answer leaves out is not such a key, and its value is not the item's default.
+#[tokio::test]
+async fn a_storage_answer_that_leaves_a_key_out_is_an_error_and_retryable() {
+    let node = Node::start().await;
+    node.script(
+        "state_queryStorageAt",
+        [storage_answer(json!([
+            ["0xaa01", "0x07"],
+            ["0xaa03", null]
+        ]))],
+    );
+    let source = source(&node).await;
+    let keys = vec![vec![0xaa, 1], vec![0xaa, 2], vec![0xaa, 3], vec![0xaa, 4]];
+
+    let err = source
+        .storage(head(), StorageQuery::Keys(keys))
+        .await
+        .unwrap_err();
+
+    assert_eq!(variant(&err), "StorageKeysMismatch");
+    assert_eq!(
+        err.to_string(),
+        "state_queryStorageAt at block 9699400: the answer lacks 2 of the 4 keys asked for, and \
+         holds 0 keys that were not asked for"
+    );
+    assert_eq!(err.disposition(), Disposition::Retry);
+}
+
+#[tokio::test]
+async fn a_storage_answer_with_a_key_that_was_not_asked_for_is_an_error() {
+    let node = Node::start().await;
+    node.script(
+        "state_queryStorageAt",
+        [storage_answer(json!([
+            ["0xaa01", "0x07"],
+            ["0xaa09", "0x08"]
+        ]))],
+    );
+    let source = source(&node).await;
+
+    let err = source
+        .storage(head(), StorageQuery::Keys(vec![vec![0xaa, 1]]))
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        "state_queryStorageAt at block 9699400: the answer lacks 0 of the 1 keys asked for, and \
+         holds 1 keys that were not asked for"
+    );
+    assert_eq!(err.disposition(), Disposition::Retry);
+}
+
+#[tokio::test]
+async fn a_key_asked_for_twice_gets_its_value_both_times() {
+    let node = Node::start().await;
+    node.script(
+        "state_queryStorageAt",
+        [storage_answer(json!([
+            ["0xaa01", "0x07"],
+            ["0xaa02", null]
+        ]))],
+    );
+    let source = source(&node).await;
+    let keys = vec![vec![0xaa, 1], vec![0xaa, 2], vec![0xaa, 1]];
+
+    let page = source
+        .storage(head(), StorageQuery::Keys(keys))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        page.entries,
+        [
+            (vec![0xaa, 1], Some(vec![7])),
+            (vec![0xaa, 2], None),
+            (vec![0xaa, 1], Some(vec![7])),
         ]
     );
 }

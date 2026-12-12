@@ -32,6 +32,8 @@ pub enum ChainError {
     BlockPastHead { method: &'static str, block: BlockNumber },
     #[error("{method}: the node has no header for the finalized head it reported")]
     HeadNotFound { method: &'static str },
+    #[error("{method} at block {block}: the answer lacks {missing} of the {asked} keys asked for, and holds {unasked} keys that were not asked for")]
+    StorageKeysMismatch { method: &'static str, block: BlockNumber, asked: usize, missing: usize, unasked: usize },
     #[error("{method} at block {block}: the node keeps no state for the block, and answered with code {code}. Set chain.urls to an archive node")]
     StatePruned { method: &'static str, block: BlockNumber, code: i32 },
     #[error("no metadata for spec {0}")]
@@ -121,7 +123,8 @@ impl ChainError {
             | Self::ServerError { .. }
             | Self::BlockNotFound { .. }
             | Self::BlockNotFinalized { .. }
-            | Self::HeadNotFound { .. } => Disposition::Retry,
+            | Self::HeadNotFound { .. }
+            | Self::StorageKeysMismatch { .. } => Disposition::Retry,
             Self::Decode(DecodeError { kind: DecodeKind::State, .. }) => Disposition::StopJob,
             Self::Decode(DecodeError { kind: DecodeKind::Event, .. }) => Disposition::StopProcess,
             Self::StatePruned { .. } | Self::BlockPastHead { .. } => Disposition::StopProcess,
@@ -303,6 +306,7 @@ The arms follow `spikes/crates/chain-errors/src/chain_error.rs`, which tests the
 - A message that holds `UnknownBlock` or `unknown Block` is an unknown block. The node sends it under 4003 on `state_getStorage`, `state_call` and `state_getKeysPaged`, and under 4001 on `state_queryStorageAt` (`spikes/crates/chain-errors`, `node-error-codes`). `not_found` turns it into `BlockNotFound`, which retries, when the block is at or below the highest finalized head that `finalized_head` has read on the source. Such a block exists, so the node that answered is behind. Any other block is `BlockPastHead`, which stops the process, because nothing says that the block exists.
 - Both messages are matched under any code and without regard to case. The node has no code of its own for either, and a gateway in front of the node can change the code.
 - `-32603` and `-32000` are `ServerError`, which retries. They say that the node failed, not that the request is wrong.
+- `StorageKeysMismatch` does not come from `classify`. `SubxtSource::storage` returns it when the key set of a `state_queryStorageAt` answer is not the key set of the request: a key is left out, or a key was not asked for. A node answers every key, with `null` for a key that has no value, and the decoder reads that `null` as the item's metadata default, such as a take of 11,796 for `Delegates`. A key the answer leaves out is not such a `null`. The error retries, because the request is right and the answer is not whole, so the same request can get a whole answer. `chain.rpc_retry_for` bounds the retries ([D64](../decisions.md#d64-fail-a-storage-answer-whose-keys-are-not-the-keys-asked-for-and-retry-it)).
 - `MetadataMissing` comes from the subxt error that means it. `MetadataNotFound` comes only from `OfflineClient::at_block`, which returns it for a spec with no metadata registered (`spikes/crates/chain-errors`, `metadata-missing`). `OnlineClient` fetches missing metadata from the node instead.
 - Codec and storage-decode errors are `Decode`. A retry would decode the same bytes again.
 - Anything else is `Unknown` and stops the process. That includes 4003 for a failing runtime API, and 4002 for a `state_getKeysPaged` count above 1000, each of which means the code asked for something wrong, so a retry would fail the same way. It also includes the plain client's `RestartNeeded`, after which every call fails the same way. A new subxt variant then shows up as a stop with its message in the log, never as a silent retry loop.
@@ -333,7 +337,7 @@ The client has its own timeout too, 60 s by default, which is below `chain.rpc_t
 
 | Error | Where | Disposition | Action |
 |---|---|---|---|
-| `Disconnected`, `RateLimited`, `Timeout`, `ServerError`, `BlockNotFound`, `BlockNotFinalized`, or `HeadNotFound` | Any job read | `Retry` | Retry with backoff. After `chain.rpc_retry_for` without a success, stop the process |
+| `Disconnected`, `RateLimited`, `Timeout`, `ServerError`, `BlockNotFound`, `BlockNotFinalized`, `HeadNotFound`, or `StorageKeysMismatch` | Any job read | `Retry` | Retry with backoff. After `chain.rpc_retry_for` without a success, stop the process |
 | `StatePruned`: the node keeps no state for the block | Any job read | `StopProcess` | Stop the process. The message says that `chain.urls` needs an archive node |
 | `BlockPastHead`: the node has reported no finalized head at or past the block, so nothing says that it exists | Any node call | `StopProcess` | Stop the process |
 | Runtime API not present at a spec | Any job read | none | Not an error. The job picks its era from the spec before it calls, as [chain data](02-chain-data.md) describes |
