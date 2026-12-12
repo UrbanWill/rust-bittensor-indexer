@@ -74,7 +74,7 @@ Each test connects through `connect`, makes one `BlockSource` call, and asserts 
 - its disposition,
 - the raw requests of the call, in order, and for the reads their parameters, so a read that sent the wrong hash fails.
 
-The cases are a head, a block with and without a spec table, a paged read, a rate limit, an internal error, a pruned state, an unknown block, a `null` hash, header, and `:code` hash, and a closed socket. The error messages are written by hand after the answers that finding B1 of [improvements](../improvements.md) quotes. No answer of a real node was recorded.
+The cases are a head, a block with and without a spec table, a paged read, a rate limit, an internal error, a pruned state, an unknown block, a `null` hash, header, and `:code` hash, a node whose finalized head is below the block, and a closed socket. The error messages are written by hand after the answers that finding B1 of [improvements](../improvements.md) quotes. No answer of a real node was recorded.
 
 ### Test the runner end to end without a node
 

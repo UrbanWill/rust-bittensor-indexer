@@ -9,7 +9,10 @@ use bt_chain::{
     BlockSource, Chain, ChainError, FixtureSource, RetryPolicy, Retrying, RpcLimits, StorageQuery,
     TokenBucket,
 };
-use bt_domain::{BlockNumber, BlockRef, Checkpoint, Head, History, Mode, Schedule, Timestamp};
+use bt_domain::{
+    BlockHash, BlockNumber, BlockRef, BlockState, Checkpoint, History, Mode, Schedule, SpecAt,
+    SpecVersion, Timestamp,
+};
 use bt_ingest::{BatchSettings, CommitRetry, Job, JobModes, ModeSettings, open_checkpoint};
 use bt_store::{Store, StoreError};
 use chrono::{TimeZone, Utc};
@@ -219,12 +222,28 @@ pub fn blocks(numbers: RangeInclusive<u32>) -> RangeInclusive<BlockNumber> {
     BlockNumber::new(*numbers.start())..=BlockNumber::new(*numbers.end())
 }
 
-/// Block `n` as the head a `watch` holds.
-pub fn head(n: u32) -> Option<Head> {
+/// Block `n` of a `FixtureSource::synthetic` as the head a `watch` holds.
+pub fn head(n: u32) -> Option<BlockState> {
     let number = BlockNumber::new(n);
-    Some(Head {
-        number,
+    let spec = SpecVersion::new(0);
+    Some(BlockState {
+        at: BlockRef {
+            number,
+            hash: BlockHash([0; 32]),
+            spec: SpecAt {
+                executed_by: spec,
+                state: spec,
+            },
+        },
         ts: block_ts(number),
+    })
+}
+
+/// Block `n` as `chain` serves it, as the head a `watch` holds.
+pub async fn head_of<S: BlockSource>(chain: &Chain<S>, n: BlockNumber) -> Option<BlockState> {
+    Some(BlockState {
+        at: chain.block_ref(n).await.unwrap(),
+        ts: block_ts(n),
     })
 }
 

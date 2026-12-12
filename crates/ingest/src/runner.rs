@@ -5,7 +5,7 @@ use crate::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, Job, ReadPlan, RunnerDeps, RunnerError, Supervisor,
 };
 use bt_chain::{BlockSource, Chain};
-use bt_domain::{BlockNumber, Checkpoint, Head, Mode, Timestamp, start_block};
+use bt_domain::{BlockNumber, BlockState, Checkpoint, Mode, Timestamp, start_block};
 use bt_store::{Store, StoreError};
 use std::num::NonZeroUsize;
 use std::ops::RangeInclusive;
@@ -104,7 +104,8 @@ async fn open<J: Job>(store: &Store, start: BlockNumber) -> Result<Checkpoint, S
 }
 
 /// Indexes `job` over `range`, in order, with the default settings of each mode, and returns
-/// once the last block is committed. The range's last block stands for the head. A job with a
+/// once the last block is committed. The range's last block stands for the head, so the run
+/// looks it up first, and fails at once when the node does not have it. A job with a
 /// history reads each block its schedule selects in the range, and a `Latest` job only the
 /// newest one. On its first run the job starts at the range's first block. A later run
 /// continues from the job's checkpoint.
@@ -119,8 +120,8 @@ pub async fn run_range<J: Job, S: BlockSource>(
         from: open::<J>(store, first).await?,
         until: Some(last),
     };
-    let head = Head {
-        number: last,
+    let head = BlockState {
+        at: chain.block_ref(last).await?,
         ts: Timestamp(Default::default()),
     };
     let (_heads, head) = watch::channel(Some(head));

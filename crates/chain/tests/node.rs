@@ -90,6 +90,7 @@ fn variant(err: &ChainError) -> &'static str {
         ChainError::ServerError { .. } => "ServerError",
         ChainError::StatePruned { .. } => "StatePruned",
         ChainError::BlockNotFound(_) => "BlockNotFound",
+        ChainError::BlockNotFinalized(_) => "BlockNotFinalized",
         ChainError::BlockPastHead(_) => "BlockPastHead",
         ChainError::HeadNotFound => "HeadNotFound",
         ChainError::Unknown(_) => "Unknown",
@@ -135,6 +136,22 @@ async fn source(node: &Node) -> SubxtSource {
     SubxtSource::new(client)
 }
 
+/// A source over `node` that has read the node's finalized head, as the head tracker does
+/// before any job reads a block. The node's requests so far are dropped.
+async fn source_at_head(node: &Node) -> SubxtSource {
+    let source = source(node).await;
+    source.finalized_head().await.unwrap();
+    node.take_requests();
+
+    source
+}
+
+/// Scripts `node` to report block `number` as its finalized head.
+fn report_head(node: &Node, number: BlockNumber, hash_byte: u8) {
+    node.answer("chain_getFinalizedHead", json!(hash(hash_byte)));
+    node.answer("chain_getHeader", header(number, PARENT_HASH));
+}
+
 fn with_seed_specs(source: SubxtSource) -> SubxtSource {
     source.with_specs(Arc::new(RwLock::new(VersionTable::seed().unwrap())))
 }
@@ -161,7 +178,8 @@ async fn finalized_head_sends_four_requests() {
 #[tokio::test]
 async fn block_ref_without_a_spec_table_sends_four_requests() {
     let node = node_at_head().await;
-    let source = source(&node).await;
+    let source = source_at_head(&node).await;
+    serve_head(&node);
 
     let at = source.block_ref(HEAD).await.unwrap();
 
@@ -180,7 +198,7 @@ async fn block_ref_without_a_spec_table_sends_four_requests() {
 #[tokio::test]
 async fn block_ref_with_a_spec_table_sends_one_request() {
     let node = node_at_head().await;
-    let source = with_seed_specs(source(&node).await);
+    let source = with_seed_specs(source_at_head(&node).await);
     let spec = VersionTable::seed().unwrap().spec_at(HEAD).unwrap();
 
     let at = source.block_ref(HEAD).await.unwrap();
@@ -244,9 +262,9 @@ async fn a_paged_read_sends_two_requests_for_a_page_and_one_when_no_key_is_left(
 
 #[tokio::test]
 async fn code_32029_is_rate_limited_and_retryable() {
-    let node = Node::start().await;
+    let node = node_at_head().await;
     node.script("chain_getBlockHash", [error(-32029, "Too Many Requests")]);
-    let source = source(&node).await;
+    let source = source_at_head(&node).await;
 
     let err = source.block_ref(HEAD).await.unwrap_err();
 
@@ -257,9 +275,9 @@ async fn code_32029_is_rate_limited_and_retryable() {
 
 #[tokio::test]
 async fn code_32603_is_a_server_error_and_retryable() {
-    let node = Node::start().await;
+    let node = node_at_head().await;
     node.script("chain_getBlockHash", [error(-32603, "Internal error")]);
-    let source = source(&node).await;
+    let source = source_at_head(&node).await;
 
     let err = source.block_ref(HEAD).await.unwrap_err();
 
@@ -276,9 +294,7 @@ async fn code_32603_is_a_server_error_and_retryable() {
 async fn state_already_discarded_is_state_pruned_and_stops_the_process() {
     let node = node_at_head().await;
     node.script("state_getStorageHash", [error(4003, DISCARDED)]);
-    let source = source(&node).await;
-    source.finalized_head().await.unwrap();
-    node.take_requests();
+    let source = source_at_head(&node).await;
 
     let err = source.code_hash(HEAD).await.unwrap_err();
 
@@ -366,59 +382,48 @@ async fn an_unknown_block_answer_about_the_finalized_head_is_head_not_found() {
     assert_eq!(err.disposition(), Disposition::Retry);
 }
 
-/// Makes one call about `HEAD` on a node that answers `null` to `method`, before the node has
-/// reported a head and after it reported `HEAD`. Returns both errors and the requests of the
-/// second call.
+/// Makes one call about `HEAD` on a node that reported `HEAD` as finalized and answers `null`
+/// to `method`. Returns the error and the requests of the call.
 async fn null_answer<T: std::fmt::Debug>(
     method: &'static str,
     call: impl AsyncFn(&SubxtSource) -> Result<T, ChainError>,
-) -> (ChainError, ChainError, Vec<Request>) {
+) -> (ChainError, Vec<Request>) {
     let node = node_at_head().await;
-    let source = source(&node).await;
+    let source = source_at_head(&node).await;
     node.answer(method, Value::Null);
-    let before_any_head = call(&source).await.unwrap_err();
-    serve_head(&node);
-    source.finalized_head().await.unwrap();
-    node.answer(method, Value::Null);
-    node.take_requests();
 
-    let at_head = call(&source).await.unwrap_err();
+    let err = call(&source).await.unwrap_err();
 
-    (before_any_head, at_head, node.take_requests())
+    (err, node.take_requests())
 }
 
-fn assert_retryable_only_at_or_below_a_head(before_any_head: &ChainError, at_head: &ChainError) {
+fn assert_retryable_at_the_head(err: &ChainError) {
     assert!(
-        matches!(before_any_head, ChainError::BlockPastHead(n) if *n == HEAD),
-        "{before_any_head:?}"
+        matches!(err, ChainError::BlockNotFound(n) if *n == HEAD),
+        "{err:?}"
     );
-    assert_eq!(before_any_head.disposition(), Disposition::StopProcess);
-    assert!(
-        matches!(at_head, ChainError::BlockNotFound(n) if *n == HEAD),
-        "{at_head:?}"
-    );
-    assert_eq!(at_head.disposition(), Disposition::Retry);
+    assert_eq!(err.disposition(), Disposition::Retry);
 }
 
 #[tokio::test]
-async fn a_null_block_hash_is_retryable_only_at_or_below_a_head_the_node_reported() {
-    let (before_any_head, at_head, requests) = null_answer("chain_getBlockHash", async |source| {
+async fn a_null_block_hash_at_a_head_the_node_reported_is_retryable() {
+    let (err, requests) = null_answer("chain_getBlockHash", async |source| {
         source.block_ref(HEAD).await
     })
     .await;
 
-    assert_retryable_only_at_or_below_a_head(&before_any_head, &at_head);
+    assert_retryable_at_the_head(&err);
     assert_eq!(methods(&requests), ["chain_getBlockHash"]);
 }
 
 #[tokio::test]
-async fn a_null_header_for_a_numbered_block_is_retryable_only_at_or_below_a_head() {
-    let (before_any_head, at_head, requests) = null_answer("chain_getHeader", async |source| {
+async fn a_null_header_for_a_numbered_block_at_a_head_the_node_reported_is_retryable() {
+    let (err, requests) = null_answer("chain_getHeader", async |source| {
         source.block_ref(HEAD).await
     })
     .await;
 
-    assert_retryable_only_at_or_below_a_head(&before_any_head, &at_head);
+    assert_retryable_at_the_head(&err);
     assert_eq!(
         methods(&requests),
         ["chain_getBlockHash", "chain_getHeader"]
@@ -426,14 +431,13 @@ async fn a_null_header_for_a_numbered_block_is_retryable_only_at_or_below_a_head
 }
 
 #[tokio::test]
-async fn a_null_code_hash_is_retryable_only_at_or_below_a_head_the_node_reported() {
-    let (before_any_head, at_head, requests) =
-        null_answer("state_getStorageHash", async |source| {
-            source.code_hash(HEAD).await
-        })
-        .await;
+async fn a_null_code_hash_at_a_head_the_node_reported_is_retryable() {
+    let (err, requests) = null_answer("state_getStorageHash", async |source| {
+        source.code_hash(HEAD).await
+    })
+    .await;
 
-    assert_retryable_only_at_or_below_a_head(&before_any_head, &at_head);
+    assert_retryable_at_the_head(&err);
     assert_eq!(
         requests,
         [
@@ -442,6 +446,150 @@ async fn a_null_code_hash_is_retryable_only_at_or_below_a_head_the_node_reported
                 "state_getStorageHash",
                 json!(["0x3a636f6465", hash(HEAD_HASH)])
             ),
+        ]
+    );
+}
+
+const FORK_HASH: u8 = 0x66;
+const LAGGING_HASH: u8 = 0x0b;
+
+/// A node whose finalized head is 5 blocks below `HEAD`, and which answers `chain_getBlockHash`
+/// for any number with the hash of a block on its best chain.
+fn lag_five_blocks(node: &Node) -> BlockNumber {
+    let lagging = BlockNumber::new(HEAD.get() - 5);
+    report_head(node, lagging, LAGGING_HASH);
+    node.answer("chain_getBlockHash", json!(hash(FORK_HASH)));
+
+    lagging
+}
+
+fn serve_lagging_specs(node: &Node) {
+    node.script(
+        "state_getRuntimeVersion",
+        [runtime_version(501), runtime_version(501)],
+    );
+}
+
+#[tokio::test]
+async fn a_hash_from_a_node_whose_finalized_head_is_below_the_block_is_not_trusted() {
+    let node = node_at_head().await;
+    let source = with_seed_specs(source_at_head(&node).await);
+    let lagging = lag_five_blocks(&node);
+    let below_the_first_head = BlockNumber::new(HEAD.get() - 2);
+    serve_lagging_specs(&node);
+    let polled = source.finalized_head().await.unwrap();
+    node.take_requests();
+
+    let err = source.block_ref(below_the_first_head).await.unwrap_err();
+
+    assert_eq!(polled.number, lagging);
+    assert!(
+        matches!(err, ChainError::BlockNotFinalized(n) if n == below_the_first_head),
+        "{err:?}"
+    );
+    assert_eq!(
+        err.to_string(),
+        "the node has not finalized block 9699398, which an earlier answer reported as finalized"
+    );
+    assert_eq!(err.disposition(), Disposition::Retry);
+    assert_eq!(
+        methods(&node.take_requests()),
+        ["chain_getFinalizedHead", "chain_getHeader"]
+    );
+    assert_eq!(node.count("chain_getBlockHash"), 0);
+}
+
+#[tokio::test]
+async fn the_read_succeeds_once_the_node_reports_a_finalized_head_at_or_past_the_block() {
+    let node = node_at_head().await;
+    let source = with_seed_specs(source_at_head(&node).await);
+    lag_five_blocks(&node);
+    serve_lagging_specs(&node);
+    source.finalized_head().await.unwrap();
+    let block = BlockNumber::new(HEAD.get() - 2);
+    let while_behind = source.block_ref(block).await;
+    report_head(&node, HEAD, HEAD_HASH);
+    node.answer("chain_getBlockHash", json!(hash(0x0e)));
+    node.take_requests();
+
+    let caught_up = source.block_ref(block).await.unwrap();
+    let requests_once_caught_up = node.take_requests();
+    let next = source.block_ref(block).await.unwrap();
+
+    assert!(while_behind.is_err(), "{while_behind:?}");
+    assert_eq!(caught_up.hash, BlockHash([0x0e; 32]));
+    assert_eq!(
+        requests_once_caught_up,
+        [
+            request("chain_getFinalizedHead", Value::Null),
+            request("chain_getHeader", json!([hash(HEAD_HASH)])),
+            request("chain_getBlockHash", json!([block.get()])),
+        ]
+    );
+    assert_eq!(next, caught_up);
+    assert_eq!(methods(&node.take_requests()), ["chain_getBlockHash"]);
+}
+
+#[tokio::test]
+async fn a_block_at_or_below_the_reported_head_costs_one_request() {
+    let node = node_at_head().await;
+    let source = with_seed_specs(source_at_head(&node).await);
+    let blocks = [HEAD.get(), HEAD.get() - 1, HEAD.get() - 100, 9_000_000];
+
+    for n in blocks {
+        source.block_ref(BlockNumber::new(n)).await.unwrap();
+    }
+
+    let lookups: Vec<Request> = blocks
+        .iter()
+        .map(|n| request("chain_getBlockHash", json!([n])))
+        .collect();
+    assert_eq!(node.take_requests(), lookups);
+}
+
+#[tokio::test]
+async fn a_block_past_the_node_s_finalized_head_is_not_looked_up_and_stops_the_process() {
+    let node = node_at_head().await;
+    let source = source(&node).await;
+    let past_head = HEAD.next().unwrap();
+
+    let before_any_head = source.block_ref(past_head).await.unwrap_err();
+    let requests_of_the_first_call = node.take_requests();
+    let after_the_head = source.code_hash(past_head).await.unwrap_err();
+
+    for err in [&before_any_head, &after_the_head] {
+        assert!(
+            matches!(err, ChainError::BlockPastHead(n) if *n == past_head),
+            "{err:?}"
+        );
+        assert_eq!(err.disposition(), Disposition::StopProcess);
+    }
+    assert_eq!(
+        before_any_head.to_string(),
+        "block 9699401 is past every finalized head the node has reported"
+    );
+    assert_eq!(
+        methods(&requests_of_the_first_call),
+        ["chain_getFinalizedHead", "chain_getHeader"]
+    );
+    assert_eq!(node.count("chain_getBlockHash"), 0);
+}
+
+#[tokio::test]
+async fn the_first_block_of_a_source_that_read_no_head_asks_for_the_head_once() {
+    let node = node_at_head().await;
+    let source = with_seed_specs(source(&node).await);
+
+    source.block_ref(HEAD).await.unwrap();
+    source.block_ref(HEAD.prev().unwrap()).await.unwrap();
+
+    assert_eq!(
+        methods(&node.take_requests()),
+        [
+            "chain_getFinalizedHead",
+            "chain_getHeader",
+            "chain_getBlockHash",
+            "chain_getBlockHash",
         ]
     );
 }
@@ -485,12 +633,12 @@ async fn each_error_answer_has_its_variant_and_disposition() {
 
 #[tokio::test]
 async fn a_dropped_socket_is_disconnected_and_the_next_call_reconnects() {
-    let node = Node::start().await;
+    let node = node_at_head().await;
     node.script(
         "chain_getBlockHash",
         [Reply::Drop, Reply::Result(json!(hash(HEAD_HASH)))],
     );
-    let source = with_seed_specs(source(&node).await);
+    let source = with_seed_specs(source_at_head(&node).await);
 
     let err = source.block_ref(HEAD).await.unwrap_err();
     let requests_of_the_failed_call = node.take_requests();

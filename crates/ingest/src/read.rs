@@ -3,7 +3,7 @@
 use crate::error::stopped_by_cancel;
 use crate::{Job, JobModes, RunnerError, ToWriter};
 use bt_chain::{BlockSource, Chain, ChainError};
-use bt_domain::{BlockNumber, Checkpoint, Head, next_range};
+use bt_domain::{BlockNumber, BlockRef, BlockState, Checkpoint, next_range};
 use futures::{StreamExt, future, stream};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -24,10 +24,15 @@ pub struct ReadPlan {
 /// Reads block `n` on a task of its own, so the read runs to its end even while nothing polls
 /// the handle. Dropping the handle aborts the read. The read runs in a `debug` span `read` with
 /// the job, the block, and the spec of the block's state.
+///
+/// `known` is block `n` when the caller holds it already, as the read stage holds the finalized
+/// head. The read then asks the node for no hash. Without it the read looks the block up by its
+/// number.
 pub fn spawn_read<J: Job, S: BlockSource>(
     job: Arc<J>,
     chain: Arc<Chain<S>>,
     n: BlockNumber,
+    known: Option<BlockRef>,
 ) -> AbortOnDropHandle<Result<J::Rows, ChainError>> {
     let span = tracing::debug_span!(
         "read",
@@ -36,7 +41,10 @@ pub fn spawn_read<J: Job, S: BlockSource>(
         spec = field::Empty
     );
     let read = async move {
-        let at = chain.block_ref(n).await?;
+        let at = match known {
+            Some(at) => at,
+            None => chain.block_ref(n).await?,
+        };
         Span::current().record("spec", at.spec.state.0);
         job.read(&chain, at).await
     };
@@ -49,6 +57,9 @@ pub fn spawn_read<J: Job, S: BlockSource>(
 /// reads past the head, and sends the rows on `tx` in block order. After the last block of a
 /// plan with an `until` it sends `ToWriter::End` and returns `Ok`.
 ///
+/// The head block itself is read at the hash that `head` carries, which is the hash the node
+/// finalized. Every block below it is looked up by number.
+///
 /// Each range is read with the `concurrency` that `modes` gives the mode the stage is in when
 /// it builds the range. That mode comes from the last block the stage went through and the head
 /// alone, so the stage shares no mode with the writer.
@@ -60,7 +71,7 @@ pub fn spawn_read<J: Job, S: BlockSource>(
 pub async fn read_stage<J: Job, S: BlockSource>(
     job: Arc<J>,
     chain: Arc<Chain<S>>,
-    mut head: watch::Receiver<Option<Head>>,
+    mut head: watch::Receiver<Option<BlockState>>,
     plan: ReadPlan,
     modes: JobModes,
     tx: mpsc::Sender<ToWriter<J::Rows>>,
@@ -82,14 +93,15 @@ pub async fn read_stage<J: Job, S: BlockSource>(
         let (first, target) = range.into_inner();
         cp.mode = cp
             .mode
-            .next(schedule, cp.last_block, newest, modes.live_threshold);
+            .next(schedule, cp.last_block, newest.number, modes.live_threshold);
         let concurrency = modes.settings(cp.mode).concurrency;
 
         let mut reads = stream::iter(first.get()..=target.get())
             .map(BlockNumber::new)
             .filter(|&n| future::ready(schedule.selects(n)))
             .map(|n| {
-                let read = spawn_read(Arc::clone(&job), Arc::clone(&chain), n);
+                let known = (n == newest.number).then_some(newest);
+                let read = spawn_read(Arc::clone(&job), Arc::clone(&chain), n, known);
                 async move { (n, read.await) }
             })
             .buffered(concurrency.get());
@@ -119,15 +131,16 @@ pub async fn read_stage<J: Job, S: BlockSource>(
     Ok(())
 }
 
+/// Waits for a head that gives `planned` a range, and returns that head with the range.
 async fn range_at(
-    head: &mut watch::Receiver<Option<Head>>,
+    head: &mut watch::Receiver<Option<BlockState>>,
     planned: impl Fn(BlockNumber) -> Option<RangeInclusive<BlockNumber>>,
-) -> Option<(BlockNumber, RangeInclusive<BlockNumber>)> {
+) -> Option<(BlockRef, RangeInclusive<BlockNumber>)> {
     let seen = head
-        .wait_for(|head| head.is_some_and(|head| planned(head.number).is_some()))
+        .wait_for(|head| head.is_some_and(|head| planned(head.at.number).is_some()))
         .await
         .ok()?;
-    let newest = (*seen)?.number;
+    let newest = (*seen)?.at;
 
-    planned(newest).map(|range| (newest, range))
+    planned(newest.number).map(|range| (newest, range))
 }

@@ -20,7 +20,9 @@ pub enum ChainError {
     ServerError { method: &'static str, block: BlockNumber, code: i32, message: String },
     #[error("block {0} not found on node")]
     BlockNotFound(BlockNumber),
-    #[error("block {0} not found on node, and the node has reported no finalized head at or past it")]
+    #[error("the node has not finalized block {0}, which an earlier answer reported as finalized")]
+    BlockNotFinalized(BlockNumber),
+    #[error("block {0} is past every finalized head the node has reported")]
     BlockPastHead(BlockNumber),
     #[error("the node has no header for the finalized head it reported")]
     HeadNotFound,
@@ -108,6 +110,7 @@ impl ChainError {
             | Self::Timeout { .. }
             | Self::ServerError { .. }
             | Self::BlockNotFound(_)
+            | Self::BlockNotFinalized(_)
             | Self::HeadNotFound => Disposition::Retry,
             Self::Decode(DecodeError { kind: DecodeKind::State, .. }) => Disposition::StopJob,
             Self::Decode(DecodeError { kind: DecodeKind::Event, .. }) => Disposition::StopProcess,
@@ -289,6 +292,8 @@ One other place repeats an operation after an error. The head tracker polls ever
 
 `BlockNotFound` retries because a node that lags returns it for a block that the node will soon have. Three requests answer `null` and no error for a block the node does not have: `chain_getBlockHash`, `chain_getHeader`, and `state_getStorageHash` of `:code`. The call that receives the `null` passes the block to `not_found` itself. A `null` header for the hash that the node gave as its finalized head is `HeadNotFound`, which retries.
 
+`SubxtSource` looks a block up by number only at or below the finalized head of the node's latest answer ([chain data](02-chain-data.md#read-a-block-at-the-hash-the-node-finalized)). A block above that head is not looked up. It is `BlockNotFinalized`, which retries, when an earlier answer reported a finalized head at or past it, and `BlockPastHead` otherwise.
+
 [D22](../decisions.md#d22-classify-chain-errors-by-what-the-node-sends-and-bound-the-clients-waits-with-our-own-timeouts) gives the reason for each arm. `crates/chain/tests/node.rs` sends each answer from a JSON-RPC server and asserts the variant, its disposition, and the raw requests of the call ([quality](09-quality.md#test-the-node-client-against-a-json-rpc-server)).
 
 **Connecting.** The chain crate builds its client with subxt's reconnecting RPC client. That client sits behind the `reconnecting-rpc-client` feature, which is not a default, so the manifest names it. It retries one URL forever and never fails over to another URL.
@@ -306,9 +311,9 @@ The client has its own timeout too, 60 s by default, which is below `chain.rpc_t
 
 | Error | Where | Disposition | Action |
 |---|---|---|---|
-| `Disconnected`, `RateLimited`, `Timeout`, `ServerError`, `BlockNotFound`, or `HeadNotFound` | Any job read | `Retry` | Retry with backoff. After `chain.rpc_retry_for` without a success, stop the process |
+| `Disconnected`, `RateLimited`, `Timeout`, `ServerError`, `BlockNotFound`, `BlockNotFinalized`, or `HeadNotFound` | Any job read | `Retry` | Retry with backoff. After `chain.rpc_retry_for` without a success, stop the process |
 | `StatePruned`: the node keeps no state for the block | Any job read | `StopProcess` | Stop the process. The message says that `chain.urls` needs an archive node |
-| `BlockPastHead`: the node has no such block, and has reported no finalized head at or past it | Any node call | `StopProcess` | Stop the process |
+| `BlockPastHead`: the node has reported no finalized head at or past the block, so nothing says that it exists | Any node call | `StopProcess` | Stop the process |
 | Runtime API not present at a spec | Any job read | none | Not an error. The job picks its era from the spec before it calls, as [chain data](02-chain-data.md) describes |
 | Decode error on a storage value or runtime API response | Any job read | `StopJob` | In release 1, stop the process. In release 2, stop only the job when no release 1 route reads it |
 | Decode error on an indexed event | `events` job (release 2) | `StopProcess` | Stop the process |

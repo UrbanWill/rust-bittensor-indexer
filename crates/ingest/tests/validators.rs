@@ -174,7 +174,7 @@ async fn a_writer_that_fell_behind_fails_and_the_newer_snapshot_stays() {
     .await
     .unwrap();
 
-    let (_heads, head) = watch::channel(support::head(BEFORE_432.block));
+    let (_heads, head) = watch::channel(support::head_of(&chain(), behind).await);
     let deps = RunnerDeps {
         chain: Arc::new(chain()),
         store: store.clone(),

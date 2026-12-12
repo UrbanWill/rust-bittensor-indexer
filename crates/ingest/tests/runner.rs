@@ -3,7 +3,7 @@
 mod support;
 
 use bt_chain::{Chain, ChainError, FixtureSource, RetryPolicy};
-use bt_domain::{BlockNumber, Head, Mode, Schedule};
+use bt_domain::{BlockNumber, BlockState, Mode, Schedule};
 use bt_ingest::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, ReadPlan, RunnerDeps, RunnerError, Supervisor,
     ToWriter, run_range, write_stage,
@@ -26,7 +26,7 @@ fn chain(numbers: RangeInclusive<u32>) -> Chain<FixtureSource> {
     support::chain(FixtureSource::synthetic(blocks(numbers)))
 }
 
-fn no_head() -> watch::Receiver<Option<Head>> {
+fn no_head() -> watch::Receiver<Option<BlockState>> {
     watch::channel(None).1
 }
 
@@ -34,7 +34,7 @@ fn supervise(
     job: Recorder,
     chain: Chain<FixtureSource>,
     store: &Store,
-    head: watch::Receiver<Option<Head>>,
+    head: watch::Receiver<Option<BlockState>>,
     plan: ReadPlan,
 ) -> Supervisor {
     let mut supervisor = Supervisor::new(CancellationToken::new());
@@ -154,16 +154,14 @@ async fn a_failed_write_stops_the_run_and_leaves_the_checkpoint() {
 async fn a_failed_read_stops_the_run_with_its_error() {
     let store = support::test_db().await;
     let job = Recorder::new(Schedule::EveryBlock);
+    let lost_at_6 = FixtureSource::synthetic(blocks(1..=8)).fail_at(BlockNumber::new(6));
 
-    let err = run_range(job, chain(1..=5), &store, blocks(1..=8))
+    let err = run_range(job, support::chain(lost_at_6), &store, blocks(1..=8))
         .await
         .unwrap_err();
 
     assert!(
-        matches!(
-            err,
-            RunnerError::Chain(ChainError::BlockNotFound(n)) if n == BlockNumber::new(6)
-        ),
+        matches!(err, RunnerError::Chain(ChainError::Disconnected(_))),
         "{err:?}"
     );
     assert_eq!(

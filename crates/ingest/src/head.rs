@@ -3,7 +3,7 @@
 use crate::RunnerError;
 use crate::error::stopped_by_cancel;
 use bt_chain::{BlockSource, Chain, Runtimes, VersionTable};
-use bt_domain::{BlockNumber, Disposition, HasDisposition, Head};
+use bt_domain::{BlockNumber, BlockState, Disposition, HasDisposition, Head};
 use bt_store::Store;
 use std::future::Future;
 use std::ops::RangeInclusive;
@@ -20,7 +20,7 @@ pub(crate) async fn track_head<S: BlockSource>(
     chain: Arc<Chain<S>>,
     store: Store,
     table: Arc<RwLock<VersionTable>>,
-    tx: watch::Sender<Option<Head>>,
+    tx: watch::Sender<Option<BlockState>>,
     give_up_after: Duration,
     token: CancellationToken,
 ) -> Result<(), RunnerError> {
@@ -77,23 +77,23 @@ async fn poll_head<S: BlockSource>(
     chain: &Chain<S>,
     store: &Store,
     table: &RwLock<VersionTable>,
-    tx: &watch::Sender<Option<Head>>,
+    tx: &watch::Sender<Option<BlockState>>,
 ) -> Result<(), RunnerError> {
     let at = chain.finalized_head().await?;
     let published = *tx.borrow();
-    if published.is_some_and(|head| head.number >= at.number) {
+    if published.is_some_and(|head| head.at.number >= at.number) {
         return Ok(());
     }
     learn_specs(chain, store, table, at.number..=at.number).await?;
-    let (ts, _) = chain.timestamp(at).await?;
-    let head = Head {
+    let head = chain.block_state(at).await?;
+    let stored = Head {
         number: at.number,
-        ts,
+        ts: head.ts,
     };
-    store.upsert_chain_head(&head).await?;
+    store.upsert_chain_head(&stored).await?;
     // `send` returns an error when no receiver is alive. The head must still be published.
     tx.send_replace(Some(head));
-    metrics::gauge!("bt_chain_finalized_block").set(head.number.get());
+    metrics::gauge!("bt_chain_finalized_block").set(at.number.get());
 
     Ok(())
 }

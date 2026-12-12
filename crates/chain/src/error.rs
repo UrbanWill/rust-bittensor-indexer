@@ -41,11 +41,13 @@ pub enum ChainError {
     /// answers this until it catches up.
     #[error("block {0} not found on node")]
     BlockNotFound(BlockNumber),
-    /// The node has no block with this number, and no finalized head the process has seen is at
-    /// or past it, so nothing says that the block exists.
-    #[error(
-        "block {0} not found on node, and the node has reported no finalized head at or past it"
-    )]
+    /// The node's finalized head is below this block, and an earlier answer reported a finalized
+    /// head at or past it. The URL reached a node that is behind, and it catches up.
+    #[error("the node has not finalized block {0}, which an earlier answer reported as finalized")]
+    BlockNotFinalized(BlockNumber),
+    /// No finalized head the node has reported is at or past this block, so nothing says that
+    /// the block exists. The node did not know the block, or was not asked for it.
+    #[error("block {0} is past every finalized head the node has reported")]
     BlockPastHead(BlockNumber),
     /// The node returned no header for the hash it gave as its finalized head.
     #[error("the node has no header for the finalized head it reported")]
@@ -91,6 +93,7 @@ impl HasDisposition for ChainError {
             | Self::Timeout { .. }
             | Self::ServerError { .. }
             | Self::BlockNotFound(_)
+            | Self::BlockNotFinalized(_)
             | Self::HeadNotFound => Disposition::Retry,
             Self::Decode(DecodeError {
                 kind: DecodeKind::State,

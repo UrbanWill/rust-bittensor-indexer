@@ -224,12 +224,24 @@ fn redact(text: &str, url: &str) -> String {
 }
 
 /// A `BlockSource` backed by one archive node.
+///
+/// It looks a block up by number only at or below the finalized head of the node's latest
+/// answer, so the hash it returns is the finalized one (D43).
 pub struct SubxtSource {
     client: RpcClient,
     rpc: LegacyRpcMethods<RpcConfigFor<SubstrateConfig>>,
     specs: Option<Arc<RwLock<VersionTable>>>,
-    /// The highest finalized head the node has reported through `finalized_head`.
-    head: Mutex<Option<BlockNumber>>,
+    finalized: Mutex<Finalized>,
+}
+
+/// The finalized heads the node has reported on this client.
+#[derive(Clone, Copy, Default)]
+struct Finalized {
+    /// The highest one. A block at or below it exists.
+    highest: Option<BlockNumber>,
+    /// The one in the latest answer. It is lower than `highest` when the URL reaches a node
+    /// that is behind the one that answered before.
+    latest: Option<BlockNumber>,
 }
 
 impl SubxtSource {
@@ -240,7 +252,7 @@ impl SubxtSource {
             rpc: LegacyRpcMethods::new(client.clone()),
             client,
             specs: None,
-            head: Mutex::new(None),
+            finalized: Mutex::default(),
         }
     }
 
@@ -254,13 +266,24 @@ impl SubxtSource {
         }
     }
 
+    fn finalized(&self) -> Finalized {
+        *self
+            .finalized
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn seen_head(&self) -> Option<BlockNumber> {
-        *self.head.lock().unwrap_or_else(PoisonError::into_inner)
+        self.finalized().highest
     }
 
     fn saw_head(&self, head: BlockNumber) {
-        let mut seen = self.head.lock().unwrap_or_else(PoisonError::into_inner);
-        *seen = (*seen).max(Some(head));
+        let mut seen = self
+            .finalized
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        seen.highest = seen.highest.max(Some(head));
+        seen.latest = Some(head);
     }
 
     /// The error for a `null` where every block has a value: its hash, its header, or its
@@ -285,7 +308,57 @@ impl SubxtSource {
         })
     }
 
+    /// Asks the node for its finalized head, and returns the head's hash, its parent's hash,
+    /// and its number. `block` names the block in an error.
+    async fn read_head(&self, block: BlockNumber) -> Result<(H256, H256, BlockNumber), ChainError> {
+        // Until the header is read the head has no number, so an unknown block here is the head.
+        let head_not_found = |err| match err {
+            ChainError::BlockNotFound(_) | ChainError::BlockPastHead(_) => ChainError::HeadNotFound,
+            other => other,
+        };
+        let hash = self
+            .classified("chain_getFinalizedHead", block, None, async {
+                self.rpc
+                    .chain_get_finalized_head()
+                    .await
+                    .map_err(subxt::Error::from)
+            })
+            .await
+            .map_err(head_not_found)?;
+        let (parent, number) = self
+            .parent_and_number(hash, block)
+            .await
+            .map_err(head_not_found)?
+            .ok_or(ChainError::HeadNotFound)?;
+        // The node reported this block as finalized, so from here on an answer that the block,
+        // or one below it, is unknown is the answer of a node that lags, and is retried.
+        self.saw_head(number);
+
+        Ok((hash, parent, number))
+    }
+
+    /// Returns once the node's finalized head is at or past block `n`. The head of the latest
+    /// answer decides, and the node is asked again only when that head is below `n`.
+    ///
+    /// The node answers `chain_getBlockHash` from its best chain, so above its finalized head
+    /// it can return the hash of a block that is abandoned later.
+    async fn finalized_at_or_past(&self, n: BlockNumber) -> Result<(), ChainError> {
+        if self.finalized().latest.is_some_and(|head| n <= head) {
+            return Ok(());
+        }
+        let (_, _, head) = self.read_head(n).await?;
+        if n <= head {
+            Ok(())
+        } else if self.seen_head().is_some_and(|highest| n <= highest) {
+            Err(ChainError::BlockNotFinalized(n))
+        } else {
+            Err(ChainError::BlockPastHead(n))
+        }
+    }
+
+    /// Returns the hash of block `n`, which the node has finalized.
     async fn hash(&self, n: BlockNumber) -> Result<H256, ChainError> {
+        self.finalized_at_or_past(n).await?;
         self.classified("chain_getBlockHash", n, None, async {
             self.rpc
                 .chain_get_block_hash(Some(u64::from(n).into()))
@@ -353,29 +426,7 @@ impl SubxtSource {
 
 impl BlockSource for SubxtSource {
     async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
-        // Until the header is read the head has no number, so an unknown block here is the head.
-        let unnumbered = BlockNumber::new(0);
-        let head_not_found = |err| match err {
-            ChainError::BlockNotFound(_) | ChainError::BlockPastHead(_) => ChainError::HeadNotFound,
-            other => other,
-        };
-        let hash = self
-            .classified("chain_getFinalizedHead", unnumbered, None, async {
-                self.rpc
-                    .chain_get_finalized_head()
-                    .await
-                    .map_err(subxt::Error::from)
-            })
-            .await
-            .map_err(head_not_found)?;
-        let (parent, number) = self
-            .parent_and_number(hash, unnumbered)
-            .await
-            .map_err(head_not_found)?
-            .ok_or(ChainError::HeadNotFound)?;
-        // The node reported this block as finalized, so from here on an answer that the block,
-        // or one below it, is unknown is the answer of a node that lags, and is retried.
-        self.saw_head(number);
+        let (hash, parent, number) = self.read_head(BlockNumber::new(0)).await?;
 
         Ok(BlockRef {
             number,

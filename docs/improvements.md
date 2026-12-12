@@ -322,6 +322,8 @@ A related trap waits for release 2. The event decoder copies the spec table when
 
 ### B11. A block is fetched by number, so a load-balanced endpoint can return the hash of a fork
 
+**Status.** Done. The head tracker publishes the finalized block as a `BlockState`, with the hash that `chain_getFinalizedHead` gave, and a job reads the head block at that hash with no lookup. `SubxtSource` looks a lower block up by number only at or below the finalized head of the node's latest answer. Above it the source asks for the head again, and then fails without a lookup: `BlockNotFinalized`, which retries, or `BlockPastHead` when no answer has reported such a head. The steady state adds no request. [D43](decisions.md#d43-read-the-head-block-at-its-finalized-hash-and-look-up-a-lower-block-only-below-the-nodes-finalized-head) records the rules and their limit: between two polls the source trusts the node's latest answer, and no ancestry proof is made per block.
+
 **P2, bug, read, not observed.** The head tracker publishes a block number and a time, and no hash (`crates/ingest/src/head.rs:52-58`). Each job then asks the node for the hash of that number (`crates/chain/src/source.rs:254-263`). Behind one URL with several backends, a backend that has not finalized the block yet can answer with the hash of a block on its best chain that is later abandoned. The rows of that block are then wrong, and `ON CONFLICT DO NOTHING` never corrects them.
 
 In the real run, one load-balanced endpoint answered two calls for "the head" from backends at different specs. No fork was observed, and finality on this chain is fast, so the window is short. One reviewer raised this.

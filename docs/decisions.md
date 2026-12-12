@@ -359,6 +359,7 @@ The runner stages run with this shape on the keyed node, with a `SubxtSource` on
 - An unknown block is `BlockNotFound` when the block is at or below the highest finalized head that `finalized_head` has read on this `SubxtSource`. Otherwise it is `BlockPastHead`. A `null` in place of a block's hash, its header, or its `:code` hash follows the same rule.
 - A `null` header for the hash that the node gave as its finalized head is `HeadNotFound`. So is an unknown-block answer to the two requests that read the head before its number is known.
 - `ServerError`, `BlockNotFound`, and `HeadNotFound` are retried. `StatePruned` and `BlockPastHead` stop the process, and so does `Unknown`.
+- A block above the finalized head of the node's latest answer is not looked up at all. D43 gives that rule and its two errors, `BlockNotFinalized` and `BlockPastHead`.
 - `MetadataMissing` comes from the subxt error that means it. subxt's own `BlockNotFound` follows the rule for an unknown block.
 - A decode error carries the spec of the metadata used for the decode. `DecodeError.spec` is `executed_by` for storage and events, and `state` for a runtime API result. `DecodeKind` derives `Debug, Clone, Copy, PartialEq, Eq`. Events decode with subxt 0.50.3's `decode_fields_unchecked_as::<T>()` (`spikes/crates/chain-errors`, `P18`).
 
@@ -852,3 +853,34 @@ A poll of the head is idempotent, and the next one comes 3 s later, so a failed 
 - *A gauge that counts the waiting calls.* Its value depends on the job's concurrency, so one threshold does not fit every job.
 - *Log the first wait too.* A rate limit then writes a warning for every call it delays.
 - *End the run on the first failed poll.* It stops every job for an error that the next poll, 3 s later, does not meet.
+
+## D43. Read the head block at its finalized hash, and look up a lower block only below the node's finalized head
+
+**Decision.**
+
+- `finalized_head` returns the head as a `BlockRef` with the hash that `chain_getFinalizedHead` gave. The head tracker publishes it with the block's time as a `BlockState`. `Head`, the row of `chain_head`, keeps the number and the time only.
+- The read stage reads the head block at the published `BlockRef`. It sends no `chain_getBlockHash` for that block. `run_range` looks up the last block of its range first, because that block stands for the head.
+- `SubxtSource` keeps two finalized heads per client: the highest one any answer reported, and the one of the latest answer. The latest one can be lower, when the URL reaches a node that is behind.
+- `block_ref(n)`, `code_hash(n)` and `spec(n)` look `n` up by number only when `n` is at or below the head of the latest answer. Otherwise the source asks the node for its finalized head, with `chain_getFinalizedHead` and `chain_getHeader`, and looks `n` up only if that head is at or past `n`.
+- A block above that head is `BlockNotFinalized(n)`, which retries, when the highest head is at or past `n`. It is `BlockPastHead(n)`, which stops the process, when no answer has reported such a head. Neither sends a lookup.
+- The hash is not stored in `chain_head`.
+
+**Reason.** A node answers `chain_getBlockHash(n)` from its best chain. Above the node's finalized head that block can be abandoned. The head tracker used to publish a number, and each job asked for the hash of that number. Behind one URL with several nodes, the job's request could reach a node that had not finalized the block. The rows of an abandoned block are wrong, and `ON CONFLICT DO NOTHING` never corrects them. Finding B11 of [improvements](improvements.md) records it. No fork was observed. In the run of 2026-12-11 one endpoint answered two calls for the head from nodes at different specs, so the nodes behind one URL do differ.
+
+The two rules are chosen by their cost in requests.
+
+- The published hash costs nothing and saves one request for each job that reads the head block. It is exact whichever node answers, because the hash is the one the node finalized. In live mode almost every read is the head block.
+- The check for a lower block costs nothing in the steady state. The tracker's poll already asks for the finalized head every 3 s, and the source keeps that answer. A lookup at or below it sends one request, as before. The source asks again only when the block is above the latest head, which happens when a command reads a block before any head, or when the node fell behind.
+
+A read that the node is behind for retries, because the node catches up. A block past every head the client has seen may not exist, so a command that is given such a number fails at once, as D22 decided for an unknown block.
+
+The check for a lower block has a limit, which [chain data](design/02-chain-data.md#read-a-block-at-the-hash-the-node-finalized) states. It trusts the latest answer of one client until the next answer. A URL that moves to a node that is behind can serve one lookup from that node before the next poll shows it. The reconnecting client does not report a reconnect, so the source cannot drop what it knows at that moment.
+
+`chain_head` keeps no hash, because no reader needs one. A restart reads a head from the node before it reads any block.
+
+**Alternatives considered.**
+- *Ask for the finalized head before every lookup.* It adds two requests to each block, and the two answers can still come from two nodes.
+- *Prove each hash by its ancestry.* A walk of headers from the finalized hash down to the block is exact for any node. It costs one request per block of distance, which a backfill cannot pay.
+- *Keep only the highest head.* The jobs read at or below a head that this client reported, so the check would always pass and would catch no node that is behind.
+- *Put the hash in `Head` and in `chain_head`.* The reader would still need the block's specs to build a `BlockRef`, and the stored hash would have no reader.
+- *Fail a read that the node is behind for.* The node catches up within seconds, and a stop would end every job.

@@ -164,6 +164,24 @@ It calls `SubtensorRuntimeApi.get_all_dynamic_info` (`pallets/subtensor/runtime-
 
 Read each storage item only when the executing spec's metadata declares it, and call the runtime API only when the block's state spec declares it.
 
+## Read a block at the hash the node finalized
+
+A block number names one block only once the block is final. Above its finalized head, a node answers `chain_getBlockHash(n)` from its best chain, and that block can be abandoned later. Rows read at an abandoned hash are wrong, and `ON CONFLICT DO NOTHING` never corrects them. One URL can reach several nodes, and one of them can be behind the node that reported the head. Two rules keep every read on the finalized chain ([D43](../decisions.md#d43-read-the-head-block-at-its-finalized-hash-and-look-up-a-lower-block-only-below-the-nodes-finalized-head)).
+
+- **The head block is read at the hash the head carries.** `finalized_head` returns the head as a `BlockRef`: its number, the hash that `chain_getFinalizedHead` gave, and both specs. The head tracker publishes that `BlockRef` with the block's time, as a `BlockState`. A job reads the head block at it and sends no `chain_getBlockHash`. This holds whichever node answers the reads, because the hash itself is the finalized one.
+- **A block below the head is looked up only at or below the node's finalized head.** `SubxtSource` keeps the finalized head of the node's latest answer to `chain_getFinalizedHead`. `block_ref(n)`, `code_hash(n)` and `spec(n)` send `chain_getBlockHash(n)` only when `n` is at or below it. The head tracker's poll renews that head every 3 s, so in the steady state the check sends nothing. When `n` is above it, the source asks the node for its finalized head again, with `chain_getFinalizedHead` and `chain_getHeader`, and looks the block up only if the answer is at or past `n`.
+
+A read that fails the second rule sends no lookup. Its error depends on what the client has seen:
+
+| The node's finalized head is below `n`, and | Error | Disposition |
+|---|---|---|
+| an earlier answer on this client reported a finalized head at or past `n` | `BlockNotFinalized(n)` | `Retry`: the URL reached a node that is behind, and it catches up |
+| no answer has reported one | `BlockPastHead(n)` | `StopProcess`: nothing says that the block exists, as for `chain spec --block` with a number past the head |
+
+The second rule rests on the answers of one client, so it has a limit. It trusts the latest answer until the next one. When the URL moves to a node that is behind, a lookup below the head can reach that node before the next poll shows that it is behind. That window is at most one poll interval, and the block must be one that the new node has not finalized. Closing it fully needs a proof per answer, which is a walk of headers from the finalized hash down to the block. Most live reads are the head block, which the first rule covers without that limit.
+
+`crates/chain/tests/node.rs` checks the second rule against a JSON-RPC server, with the raw requests of each read. `crates/ingest/tests/read.rs` checks the first rule.
+
 ## Decode each block with the metadata of the runtime that ran it
 
 Each runtime version has its own metadata. The metadata holds a type registry that says how every event, storage value, and runtime API result is encoded. A decoder built for spec 490 reads spec 233 bytes wrong, or fails.

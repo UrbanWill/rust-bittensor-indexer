@@ -11,7 +11,7 @@ mod validators;
 use anyhow::Context;
 use bt_api::AppState;
 use bt_chain::{BlockSource, Chain, Decodes, Item, RetryPolicy, VersionTable, declares};
-use bt_domain::{BlockNumber, BlockRef, Head, next_range, retention_covers};
+use bt_domain::{BlockNumber, BlockRef, BlockState, next_range, retention_covers};
 use bt_ingest::{
     BasketsJob, EpochsJob, GAP_CHECK_INTERVAL, IdentitiesJob, Job, JobModes, ReadPlan, RunnerDeps,
     Supervisor, ValidatorsJob, basket_floor, learn_specs, load_specs, open_checkpoint,
@@ -234,7 +234,7 @@ struct JobStarter<S: BlockSource> {
     table: Arc<RwLock<VersionTable>>,
     tracker: Arc<Chain<S>>,
     chain: Chain<S>,
-    heads: watch::Receiver<Option<Head>>,
+    heads: watch::Receiver<Option<BlockState>>,
     channel_capacity: NonZeroUsize,
     commit_retry: RetryPolicy,
 }

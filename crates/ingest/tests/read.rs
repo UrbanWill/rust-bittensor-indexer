@@ -1,11 +1,13 @@
-//! The read stage over synthetic blocks: block order, the limit on reads at once, and a read
-//! that panics.
+//! The read stage over synthetic blocks: block order, the limit on reads at once, a read that
+//! panics, and the hash the head block is read at.
 
 mod support;
 
-use bt_chain::FixtureSource;
-use bt_domain::{BlockNumber, Schedule};
-use bt_ingest::{BatchSettings, ReadPlan, RunnerError, ToWriter, read_stage, run_range};
+use bt_chain::{BlockSource, Chain, ChainError, FixtureSource};
+use bt_domain::{BlockHash, BlockNumber, BlockRef, History, Schedule, Timestamp};
+use bt_ingest::{BatchSettings, Job, ReadPlan, RunnerError, ToWriter, read_stage, run_range};
+use bt_store::StoreError;
+use sqlx::PgTransaction;
 use std::num::NonZeroUsize;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -56,7 +58,11 @@ async fn read_keeps_block_order() {
         "the reads ended in block order, so nothing put the rows back in order"
     );
     assert_eq!(chain.source().max_in_flight(), 8);
-    assert_eq!(chain.source().calls(), 400);
+    assert_eq!(
+        chain.source().calls(),
+        399,
+        "a lookup and a read for each block, and no lookup for the head, whose hash the head carries"
+    );
 }
 
 #[tokio::test]
@@ -83,4 +89,73 @@ async fn read_panic_is_an_error_at_its_block() {
     );
     let committed = store.checkpoint(WORKER).await.unwrap().last_block;
     assert!(committed < BlockNumber::new(7), "{committed:?}");
+}
+
+/// A job whose rows are the block it was given to read.
+struct GivenBlock;
+
+impl Job for GivenBlock {
+    const NAME: &'static str = "given";
+    type Rows = BlockRef;
+
+    fn schedule(&self) -> Schedule {
+        Schedule::EveryBlock
+    }
+
+    fn history(&self) -> History {
+        History::Full
+    }
+
+    async fn read<S: BlockSource>(
+        &self,
+        _: &Chain<S>,
+        at: BlockRef,
+    ) -> Result<BlockRef, ChainError> {
+        Ok(at)
+    }
+
+    fn block_ts(rows: &BlockRef) -> Timestamp {
+        support::block_ts(rows.number)
+    }
+
+    async fn write(&self, _: &mut PgTransaction<'_>, _: &[BlockRef]) -> Result<(), StoreError> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn the_head_block_is_read_at_the_hash_the_head_carries_with_no_lookup() {
+    let finalized = BlockHash([7; 32]);
+    let by_number = BlockHash([0; 32]);
+    let chain = Arc::new(support::chain(FixtureSource::synthetic(blocks(1..=3))));
+    let mut head = support::head(3).unwrap();
+    head.at.hash = finalized;
+    let (_heads, head) = watch::channel(Some(head));
+    let plan = ReadPlan {
+        from: support::checkpoint_before(BlockNumber::new(1)),
+        until: Some(BlockNumber::new(3)),
+    };
+    let (tx, mut rx) = mpsc::channel(4);
+    let stage = tokio::spawn(read_stage(
+        Arc::new(GivenBlock),
+        Arc::clone(&chain),
+        head,
+        plan,
+        support::in_every_mode(NonZeroUsize::MIN, BatchSettings::LIVE),
+        tx,
+        CancellationToken::new(),
+    ));
+
+    let mut read_at = Vec::new();
+    while let Some(ToWriter::Rows(n, at)) = rx.recv().await {
+        read_at.push((n.get(), at.hash));
+    }
+    stage.await.unwrap().unwrap();
+
+    assert_eq!(read_at, [(1, by_number), (2, by_number), (3, finalized)]);
+    assert_eq!(
+        chain.source().calls(),
+        2,
+        "one lookup for each block below the head"
+    );
 }

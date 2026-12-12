@@ -4,7 +4,7 @@
 use crate::error::stopped_by_cancel;
 use crate::{Job, JobModes, RunnerError, ToWriter};
 use bt_chain::{Retried, RetryPolicy, Retrying, retry_with_backoff};
-use bt_domain::{BlockNumber, Checkpoint, Ewma, Head, Mode, Schedule, progress};
+use bt_domain::{BlockNumber, BlockState, Checkpoint, Ewma, Mode, Schedule, progress};
 use bt_store::{CheckpointUpdate, Store, StoreError, lock_checkpoint};
 use std::mem;
 use std::num::NonZeroUsize;
@@ -167,7 +167,7 @@ pub async fn write_stage<J: Job>(
     job: Arc<J>,
     store: Store,
     mut rx: mpsc::Receiver<ToWriter<J::Rows>>,
-    head: watch::Receiver<Option<Head>>,
+    head: watch::Receiver<Option<BlockState>>,
     modes: JobModes,
     retry: CommitRetry,
     token: CancellationToken,
@@ -192,7 +192,7 @@ pub async fn write_stage<J: Job>(
         if let Some((first, last, rows)) = held.take()
             && let (Some(oldest), Some(newest)) = (rows.first(), rows.last())
         {
-            let target_block = head.borrow().map_or(last, |head| head.number);
+            let target_block = head.borrow().map_or(last, |head| head.at.number);
             let advanced = last.get().saturating_sub(cp.last_block.get());
             let now = Instant::now();
             let update = CheckpointUpdate {

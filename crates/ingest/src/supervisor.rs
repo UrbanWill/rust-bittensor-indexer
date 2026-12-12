@@ -5,7 +5,7 @@ use crate::gap::check_gaps;
 use crate::head::track_head;
 use crate::{CommitRetry, Job, JobModes, ReadPlan, RunnerError, read_stage, write_stage};
 use bt_chain::{BlockSource, Chain, RetryPolicy, VersionTable};
-use bt_domain::Head;
+use bt_domain::BlockState;
 use bt_store::Store;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, RwLock};
@@ -24,8 +24,9 @@ pub struct RunnerDeps<S: BlockSource> {
     pub chain: Arc<Chain<S>>,
     /// The database the job writes.
     pub store: Store,
-    /// The finalized head. The job never reads past it.
-    pub head: watch::Receiver<Option<Head>>,
+    /// The finalized head, with the hash the node finalized. The job never reads past it, and
+    /// reads the head block itself at this hash.
+    pub head: watch::Receiver<Option<BlockState>>,
 }
 
 /// Owns every task of a run. A task starts when it is spawned, and `run` waits for them all.
@@ -43,8 +44,8 @@ impl Supervisor {
         }
     }
 
-    /// Starts the head tracker, which publishes each new finalized head on `tx` and records it
-    /// in `chain_head`. It is the only writer of `table`, and it adds a new spec before it
+    /// Starts the head tracker, which publishes each new finalized head on `tx`, as the block
+    /// the node finalized with its time, and records its number and time in `chain_head`. It is the only writer of `table`, and it adds a new spec before it
     /// publishes a head past the spec's upgrade block.
     ///
     /// A poll that fails with a retryable error logs a warning, and the next tick polls again.
@@ -55,7 +56,7 @@ impl Supervisor {
         chain: Arc<Chain<S>>,
         store: Store,
         table: Arc<RwLock<VersionTable>>,
-        tx: watch::Sender<Option<Head>>,
+        tx: watch::Sender<Option<BlockState>>,
         give_up_after: Duration,
     ) {
         let token = self.token.clone();
