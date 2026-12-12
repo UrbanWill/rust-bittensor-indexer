@@ -1279,3 +1279,28 @@ The names of the parameters come from the same type that documents them, so the 
 - *Treat a netuid as existing when the `subnet` table holds it.* The `epochs` job writes that table, it keeps a netuid after its subnet is removed, and it is empty when `epochs` is off.
 - *Ignore an unknown parameter, as most HTTP APIs do.* A client that sends `min_stake=1` gets every validator and no sign that the filter did nothing.
 - *Check the query names in one middleware, with a table from route to names.* The table would be a second copy of the documented parameters, and a handler would not show what it accepts.
+
+## D56. Name each kind of error by one fixed `type` URI
+
+**Decision.**
+
+- **Every problem body names its kind in `type`,** by one of eight URIs: `/problems/invalid-parameter` (400), `/problems/not-found` (404), `/problems/method-not-allowed` (405), `/problems/overloaded` (503), `/problems/unavailable` (503), `/problems/not-ready` (503, from `/readyz`), `/problems/timeout` (504), and `/problems/internal` (500).
+- **The URIs are fixed.** A new kind gets a new URI, and a URI keeps its meaning while `/v1` is served. `ProblemType` in `bt-api` holds them, and `openapi.json` lists them as that schema's `enum`.
+- **`title` and `status` stay,** as the reason phrase and the number of the HTTP status.
+- **A 400 carries `invalid_params`,** one entry with the parameter's name and the sentence of `detail`. The handler writes that sentence, never the framework.
+- **`Retry-After: 1`** goes with `overloaded` and `unavailable`, the two kinds a client should retry soon.
+- **No `instance`.** The request id stays in the `x-request-id` header.
+
+**Reason.** `type` was `about:blank` on every error, so a client had to parse `detail` to tell a busy server from a down database, and the detail for a bad netuid was the framework's text, which named a Rust type. One URI per kind gives a client one field to branch on, and leaves `detail` free to change.
+
+Two 503s need different handling. A client retries `overloaded` and `unavailable` after a second. A load balancer reads `not-ready` and takes the process out of its pool, and a second later says nothing about when it comes back. So `not-ready` is its own kind and carries no `Retry-After`. A 405 is a client error that is neither a bad parameter nor a missing resource, so it has its own kind too.
+
+The URIs are relative references. They resolve against the server that sent them, and the server serves no page at them, which RFC 9457 allows. An absolute URI would name a host that the deployment chooses, and a client compares the text, not the host.
+
+The request id is in a header that every response carries, so a copy in the body adds nothing. `instance` must be a URI reference, and a client may send any text as `x-request-id`.
+
+**Alternatives considered.**
+- *Serve a page at each URI.* It helps a person who follows the link, and it adds a route that every deployment must keep. The table in the API document and the `ProblemType` schema say the same.
+- *Absolute URIs under a project domain.* They would tie every error to a domain that this repository does not own.
+- *`unavailable` for a `/readyz` failure.* A client of the data routes and a load balancer would read one URI two ways.
+- *The request id as `instance`.* It needs the request inside `IntoResponse`, and it would copy client text into a field that must be a URI reference.

@@ -12,9 +12,15 @@ use utoipa::ToSchema;
 /// Why a request failed. The response carries only the message, never the source.
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
-    /// The request's path or query does not parse. The message says why.
-    #[error("{0}")]
-    BadRequest(String),
+    /// A value of the request's path or query cannot be read, or the query holds a parameter the
+    /// route does not take. `detail` says why, and the handler writes it.
+    #[error("{detail}")]
+    InvalidParameter {
+        /// The parameter, such as `"netuid"` or `"limit"`.
+        name: String,
+        /// The sentence the client gets.
+        detail: String,
+    },
     /// Nothing is served under that name.
     #[error("{resource} not found")]
     NotFound {
@@ -40,6 +46,28 @@ pub enum ApiError {
     Internal(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
 
+impl ApiError {
+    /// An `InvalidParameter` for `name`, with `detail` as the sentence the client gets.
+    pub(crate) fn invalid(name: impl Into<String>, detail: impl Into<String>) -> ApiError {
+        ApiError::InvalidParameter {
+            name: name.into(),
+            detail: detail.into(),
+        }
+    }
+
+    fn kind(&self) -> ProblemType {
+        match self {
+            Self::InvalidParameter { .. } => ProblemType::InvalidParameter,
+            Self::NotFound { .. } => ProblemType::NotFound,
+            Self::MethodNotAllowed => ProblemType::MethodNotAllowed,
+            Self::Overloaded => ProblemType::Overloaded,
+            Self::Timeout => ProblemType::Timeout,
+            Self::Unavailable(_) => ProblemType::Unavailable,
+            Self::Internal(_) => ProblemType::Internal,
+        }
+    }
+}
+
 impl From<StoreError> for ApiError {
     fn from(err: StoreError) -> Self {
         match (&err, err.disposition()) {
@@ -53,55 +81,132 @@ impl From<StoreError> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let status = match &self {
-            Self::BadRequest(_) => StatusCode::BAD_REQUEST,
-            Self::NotFound { .. } => StatusCode::NOT_FOUND,
-            Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
-            Self::Overloaded => StatusCode::SERVICE_UNAVAILABLE,
-            Self::Timeout => StatusCode::GATEWAY_TIMEOUT,
-            Self::Unavailable(source) => {
-                tracing::error!(error = ?source, "a request failed: {self}");
-                StatusCode::SERVICE_UNAVAILABLE
-            }
-            Self::Internal(source) => {
-                tracing::error!(error = ?source, "a request failed: {self}");
-                StatusCode::INTERNAL_SERVER_ERROR
-            }
+        if let Self::Unavailable(source) = &self {
+            tracing::error!(error = ?source, "a request failed: {self}");
+        }
+        if let Self::Internal(source) = &self {
+            tracing::error!(error = ?source, "a request failed: {self}");
+        }
+        let detail = self.to_string();
+        let kind = self.kind();
+        let invalid_params = match self {
+            Self::InvalidParameter { name, detail } => Some(vec![InvalidParam {
+                name,
+                reason: detail,
+            }]),
+            _ => None,
         };
 
-        let mut response = problem(status, &self.to_string());
-        if status == StatusCode::SERVICE_UNAVAILABLE {
-            response
-                .headers_mut()
-                .insert(RETRY_AFTER, HeaderValue::from_static("1"));
+        problem(kind, &detail, invalid_params)
+    }
+}
+
+/// What went wrong, as the `type` of a problem body. Each kind has one URI, which does not
+/// change, so a client branches on it and not on `detail`. The URIs are relative to the server.
+///
+/// - `/problems/invalid-parameter`: 400. A path or query value cannot be read, or the query
+///   holds a parameter the route does not take. `invalid_params` names it.
+/// - `/problems/not-found`: 404. No route, subnet, or validator by that name.
+/// - `/problems/method-not-allowed`: 405. The route takes `GET` and `HEAD` only.
+/// - `/problems/overloaded`: 503 with `Retry-After`. Too many requests run at once.
+/// - `/problems/unavailable`: 503 with `Retry-After`. The database does not answer.
+/// - `/problems/not-ready`: 503 from `/readyz`. `detail` lists each failed check.
+/// - `/problems/timeout`: 504. The request ran past the request timeout.
+/// - `/problems/internal`: 500. Anything else. The log holds the cause.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+pub enum ProblemType {
+    /// 400.
+    #[serde(rename = "/problems/invalid-parameter")]
+    InvalidParameter,
+    /// 404.
+    #[serde(rename = "/problems/not-found")]
+    NotFound,
+    /// 405.
+    #[serde(rename = "/problems/method-not-allowed")]
+    MethodNotAllowed,
+    /// 503, with `Retry-After`.
+    #[serde(rename = "/problems/overloaded")]
+    Overloaded,
+    /// 503, with `Retry-After`.
+    #[serde(rename = "/problems/unavailable")]
+    Unavailable,
+    /// 503 from `/readyz`.
+    #[serde(rename = "/problems/not-ready")]
+    NotReady,
+    /// 504.
+    #[serde(rename = "/problems/timeout")]
+    Timeout,
+    /// 500.
+    #[serde(rename = "/problems/internal")]
+    Internal,
+}
+
+impl ProblemType {
+    fn status(self) -> StatusCode {
+        match self {
+            Self::InvalidParameter => StatusCode::BAD_REQUEST,
+            Self::NotFound => StatusCode::NOT_FOUND,
+            Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
+            Self::Overloaded | Self::Unavailable | Self::NotReady => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
+            Self::Timeout => StatusCode::GATEWAY_TIMEOUT,
+            Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
-        response
+    }
+
+    /// A client may try again after one second. A probe that is not ready is asked again on
+    /// its own schedule.
+    fn retry_after(self) -> bool {
+        matches!(self, Self::Overloaded | Self::Unavailable)
     }
 }
 
 /// An RFC 9457 problem body.
 #[derive(Serialize, ToSchema)]
 pub(crate) struct Problem<'a> {
-    /// What went wrong, such as `"database unavailable"`.
+    /// What went wrong, such as `"database unavailable"`, in a sentence for a person. A client
+    /// branches on `type`.
     detail: &'a str,
+    /// The parameter that cannot be read, with the same sentence as `detail`. Only on
+    /// `/problems/invalid-parameter`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    invalid_params: Option<Vec<InvalidParam>>,
     /// The HTTP status.
     status: u16,
     /// The status's reason phrase, such as `"Service Unavailable"`.
     title: &'static str,
-    /// Always `"about:blank"`.
-    r#type: &'static str,
+    /// The kind of problem.
+    r#type: ProblemType,
 }
 
-/// A response with `status` and an `application/problem+json` body whose `detail` is `detail`.
-pub fn problem(status: StatusCode, detail: &str) -> Response {
+/// One parameter that cannot be read.
+#[derive(Serialize, ToSchema)]
+pub(crate) struct InvalidParam {
+    /// The name of the path or query parameter, such as `"limit"`.
+    name: String,
+    /// Why it cannot be read.
+    reason: String,
+}
+
+/// A response of the status of `kind`, with an `application/problem+json` body whose `detail` is
+/// `detail`.
+pub(crate) fn problem(
+    kind: ProblemType,
+    detail: &str,
+    invalid_params: Option<Vec<InvalidParam>>,
+) -> Response {
+    let status = kind.status();
     let body = Problem {
         detail,
+        invalid_params,
         status: status.as_u16(),
         title: status.canonical_reason().unwrap_or_default(),
-        r#type: "about:blank",
+        r#type: kind,
     };
 
-    (
+    let mut response = (
         status,
         [(
             CONTENT_TYPE,
@@ -109,5 +214,11 @@ pub fn problem(status: StatusCode, detail: &str) -> Response {
         )],
         Json(body),
     )
-        .into_response()
+        .into_response();
+    if kind.retry_after() {
+        response
+            .headers_mut()
+            .insert(RETRY_AFTER, HeaderValue::from_static("1"));
+    }
+    response
 }

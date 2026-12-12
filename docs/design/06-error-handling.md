@@ -401,13 +401,13 @@ The release profile keeps `panic = "unwind"`. A handler panic in the API then be
 
 ## The API returns problem details
 
-Handlers return `Result<T, ApiError>`. `ApiError` implements `IntoResponse` and writes an RFC 9457 problem body with `Content-Type: application/problem+json`. Every route keeps the same error format. Finding E9 of [improvements](../improvements.md) gives each kind of error its own `type` URI.
+Handlers return `Result<T, ApiError>`. `ApiError` implements `IntoResponse` and writes an RFC 9457 problem body with `Content-Type: application/problem+json`. Every route keeps the same error format, and each kind of error has its own `type` URI ([API](05-api.md#name-each-kind-of-error-by-one-type-uri)).
 
 ```rust
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
-    #[error("{0}")]
-    BadRequest(String),
+    #[error("{detail}")]
+    InvalidParameter { name: String, detail: String },
     #[error("{resource} not found")]
     NotFound { resource: &'static str },
     #[error("method not allowed")]
@@ -423,22 +423,25 @@ pub enum ApiError {
 }
 ```
 
-| Variant | Status | `detail` sent to the client |
-|---|---|---|
-| `BadRequest` | 400 | The message, such as `"the netuid is not a whole number from 0 to 65535"` |
-| `NotFound` | 404 | The message |
-| `MethodNotAllowed` | 405 | `"method not allowed"` |
-| `Overloaded` | 503, with `Retry-After: 1` | `"server overloaded"` |
-| `Timeout` | 504 | `"request timed out"` |
-| `Unavailable` | 503, with `Retry-After: 1` | `"database unavailable"` |
-| `Internal` | 500 | `"internal error"` |
+| Variant | Status | `type` | `detail` sent to the client |
+|---|---|---|---|
+| `InvalidParameter` | 400 | `/problems/invalid-parameter` | The handler's sentence, such as `"the netuid is not a whole number from 0 to 65535"`. `invalid_params` names the parameter |
+| `NotFound` | 404 | `/problems/not-found` | The message |
+| `MethodNotAllowed` | 405 | `/problems/method-not-allowed` | `"method not allowed"` |
+| `Overloaded` | 503, with `Retry-After: 1` | `/problems/overloaded` | `"server overloaded"` |
+| `Timeout` | 504 | `/problems/timeout` | `"request timed out"` |
+| `Unavailable` | 503, with `Retry-After: 1` | `/problems/unavailable` | `"database unavailable"` |
+| `Internal` | 500 | `/problems/internal` | `"internal error"` |
+
+`/readyz` writes the eighth kind, `/problems/not-ready`, itself, with no `Retry-After`.
 
 ```json
 {
-    "type": "about:blank",
-    "title": "Bad Request",
+    "detail": "the netuid is not a whole number from 0 to 65535",
+    "invalid_params": [{"name": "netuid", "reason": "the netuid is not a whole number from 0 to 65535"}],
     "status": 400,
-    "detail": "the netuid is not a whole number from 0 to 65535"
+    "title": "Bad Request",
+    "type": "/problems/invalid-parameter"
 }
 ```
 

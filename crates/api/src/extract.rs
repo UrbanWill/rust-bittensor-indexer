@@ -11,22 +11,21 @@ use url::form_urlencoded;
 use utoipa::IntoParams;
 use utoipa::openapi::path::ParameterIn;
 
-/// The path parameter, as the text the client sent. A path that does not parse answers 400 as
-/// a problem body, where axum's `Path` answers in plain text.
-struct PathText(String);
-
-impl<S: Send + Sync> FromRequestParts<S> for PathText {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
-        match Path::<String>::from_request_parts(parts, state).await {
-            Ok(Path(text)) => Ok(PathText(text)),
-            Err(rejection) if rejection.status().is_client_error() => {
-                Err(ApiError::BadRequest(rejection.body_text()))
-            }
-            // The route's template has no single parameter, which no client can cause.
-            Err(rejection) => Err(ApiError::Internal(Box::new(rejection))),
-        }
+/// The one parameter of the path, named `name`, as the text the client sent. A path that does
+/// not decode answers 400 as a problem body, where axum's `Path` answers in plain text.
+async fn path_text<S: Send + Sync>(
+    parts: &mut Parts,
+    state: &S,
+    name: &str,
+) -> Result<String, ApiError> {
+    match Path::<String>::from_request_parts(parts, state).await {
+        Ok(Path(text)) => Ok(text),
+        Err(rejection) if rejection.status().is_client_error() => Err(ApiError::invalid(
+            name,
+            format!("the {name} is not valid UTF-8 once percent-decoded"),
+        )),
+        // The route's template has no single parameter, which no client can cause.
+        Err(rejection) => Err(ApiError::Internal(Box::new(rejection))),
     }
 }
 
@@ -46,18 +45,20 @@ impl<T: DeserializeOwned + IntoParams + Send, S: Send + Sync> FromRequestParts<S
         let mut seen = BTreeSet::new();
         for (name, _) in form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes()) {
             if !taken.iter().any(|taken| *taken == name) {
-                return Err(ApiError::BadRequest(unknown_parameter(&name, &taken)));
+                return Err(ApiError::invalid(
+                    name.clone(),
+                    unknown_parameter(&name, &taken),
+                ));
             }
             if !seen.insert(name.clone()) {
-                return Err(ApiError::BadRequest(format!(
-                    "the query parameter {name} is given more than once"
-                )));
+                let detail = format!("the query parameter {name} is given more than once");
+                return Err(ApiError::invalid(name, detail));
             }
         }
 
         match Query::<T>::from_request_parts(parts, state).await {
             Ok(Query(value)) => Ok(ApiQuery(value)),
-            Err(rejection) => Err(ApiError::BadRequest(rejection.body_text())),
+            Err(rejection) => Err(ApiError::invalid("query", rejection.body_text())),
         }
     }
 }
@@ -85,7 +86,7 @@ impl<S: Send + Sync> FromRequestParts<S> for NetuidPath {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
-        let PathText(text) = PathText::from_request_parts(parts, state).await?;
+        let text = path_text(parts, state, "netuid").await?;
 
         text.bytes()
             .all(|byte| byte.is_ascii_digit())
@@ -93,7 +94,7 @@ impl<S: Send + Sync> FromRequestParts<S> for NetuidPath {
             .flatten()
             .map(|netuid| NetuidPath(NetUid::new(netuid)))
             .ok_or_else(|| {
-                ApiError::BadRequest("the netuid is not a whole number from 0 to 65535".to_owned())
+                ApiError::invalid("netuid", "the netuid is not a whole number from 0 to 65535")
             })
     }
 }
@@ -105,10 +106,10 @@ impl<S: Send + Sync> FromRequestParts<S> for HotkeyPath {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
-        let PathText(text) = PathText::from_request_parts(parts, state).await?;
+        let text = path_text(parts, state, "hotkey").await?;
 
         Hotkey::from_ss58(&text).map(HotkeyPath).ok_or_else(|| {
-            ApiError::BadRequest("the hotkey is not an SS58 address with prefix 42".to_owned())
+            ApiError::invalid("hotkey", "the hotkey is not an SS58 address with prefix 42")
         })
     }
 }

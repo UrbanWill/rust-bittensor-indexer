@@ -112,7 +112,10 @@ pub(super) async fn list(
     })?;
     let min_stake = match query.min_stake_rao.as_deref() {
         Some(digits) => digits.parse::<u128>().map_err(|_| {
-            ApiError::BadRequest("min_stake_rao must be a whole number of rao".to_owned())
+            ApiError::invalid(
+                "min_stake_rao",
+                "min_stake_rao must be a whole number of rao",
+            )
         })?,
         None => 0,
     };

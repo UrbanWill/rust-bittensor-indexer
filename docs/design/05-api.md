@@ -36,7 +36,7 @@ These hold for every response of a data route.
 - **Ties break by a second key.** Equal rows are ordered by `hotkey`, or by `netuid` where the hotkey is fixed, so the order and `rank` are the same on every request ([D28](../decisions.md#d28-anchor-apy-on-the-indexed-head-and-break-rank-ties-by-hotkey)).
 - **Every list has one envelope,** `{"data": [...], "as_of": {...}, "next_cursor": string or null}`, and every single item `{"data": {...}, "as_of": {...}}` ([the envelope](#the-envelope-and-as_of)).
 - **A list is paged** by `limit` and `cursor` ([pages](#pages-cursors-and-filters)).
-- **Every error is a problem body.** An error answers `application/problem+json` with the RFC 9457 fields, and has no envelope. `type` is `about:blank` for every error until finding E9 gives each kind its own URI.
+- **Every error is a problem body.** An error answers `application/problem+json` with the RFC 9457 fields, and has no envelope. `type` names the kind of error by one fixed URI ([problem types](#name-each-kind-of-error-by-one-type-uri)).
 - **Input that the route cannot read answers 400** ([validation](#validate-every-path-and-query-value)). A malformed netuid or hotkey, a malformed `limit`, `cursor`, or `min_stake_rao`, a query parameter the route does not take, and a parameter given twice each answer 400. No malformed request answers 200.
 - **A thing that does not exist answers 404,** by one rule ([validation](#validate-every-path-and-query-value)). A list under a netuid or a hotkey answers 404 when it has no row and the route of that netuid or hotkey answers 404 too. Every other empty list answers 200 with an empty `data`.
 
@@ -361,6 +361,36 @@ One rule decides between 404 and an empty list. A route that returns one item an
 | `/v1/validators/{hotkey}/stakes` for a hotkey not in the snapshot | 404 `validator not found` |
 | `/v1/subnets/+7/stakes`, `/v1/validators/notahotkey/stakes` | 400 |
 | `/v1/subnets?min_stake=1`, `/v1/subnets/7?limit=5`, `/v1/subnets?limit=1&limit=2` | 400 |
+
+## Name each kind of error by one `type` URI
+
+Every error body is an RFC 9457 problem document. A client branches on `type`, never on `detail`, which is a sentence for a person and may change ([D56](../decisions.md#d56-name-each-kind-of-error-by-one-fixed-type-uri)).
+
+```json
+{
+    "detail": "limit must be a whole number from 1 to 1000",
+    "invalid_params": [{"name": "limit", "reason": "limit must be a whole number from 1 to 1000"}],
+    "status": 400,
+    "title": "Bad Request",
+    "type": "/problems/invalid-parameter"
+}
+```
+
+| `type` | Status | When | `Retry-After` |
+|---|---|---|---|
+| `/problems/invalid-parameter` | 400 | A path or query value cannot be read, or the query holds a parameter the route does not take or one twice. `invalid_params` names the parameter | No |
+| `/problems/not-found` | 404 | No route, subnet, or validator by that name | No |
+| `/problems/method-not-allowed` | 405 | The route answers `GET` and `HEAD` only. `Allow` lists them | No |
+| `/problems/overloaded` | 503 | As many data requests run as `api.max_concurrent_requests` allows, or the pool stayed full | `1` |
+| `/problems/unavailable` | 503 | The database does not answer, or a query ran past `statement_timeout` | `1` |
+| `/problems/not-ready` | 503 | `/readyz` only. `detail` lists each failed check | No |
+| `/problems/timeout` | 504 | The request ran past the request timeout | No |
+| `/problems/internal` | 500 | Anything else. The log holds the cause, the body never does | No |
+
+- **The URIs are fixed.** A new kind gets a new URI. An existing URI keeps its meaning while `/v1` is served. They are references relative to the server, and the server serves no page at them. `openapi.json` lists them as the `enum` of the `ProblemType` schema.
+- **`title` is the reason phrase of `status`,** such as `Bad Request`, and `status` repeats the HTTP status.
+- **`invalid_params`** is present only on `/problems/invalid-parameter`. It holds one entry, with the name of the path or query parameter and the same sentence as `detail`.
+- **The body has no `instance`.** The `x-request-id` header names the request, and the log line of a 500 or a 503 carries the same id in its span.
 
 ## GET /status
 

@@ -620,7 +620,7 @@ async fn subnet_stakes_answers_404_for_a_netuid_with_no_stake_and_no_pool() {
         assert_eq!(answer.status, StatusCode::NOT_FOUND, "{path}");
         assert_eq!(
             answer.body,
-            r#"{"detail":"subnet not found","status":404,"title":"Not Found","type":"about:blank"}"#,
+            r#"{"detail":"subnet not found","status":404,"title":"Not Found","type":"/problems/not-found"}"#,
             "{path}"
         );
         assert_eq!(answer.header("etag"), None, "{path}");
@@ -796,7 +796,7 @@ async fn validator_stakes_answers_400_for_a_malformed_hotkey_and_404_for_an_unkn
         );
         assert_eq!(
             answer.body,
-            r#"{"detail":"the hotkey is not an SS58 address with prefix 42","status":400,"title":"Bad Request","type":"about:blank"}"#,
+            r#"{"detail":"the hotkey is not an SS58 address with prefix 42","invalid_params":[{"name":"hotkey","reason":"the hotkey is not an SS58 address with prefix 42"}],"status":400,"title":"Bad Request","type":"/problems/invalid-parameter"}"#,
             "{hotkey}"
         );
         assert_eq!(answer.header("cache-control"), None, "{hotkey}");
@@ -818,7 +818,7 @@ async fn validator_stakes_answers_400_for_a_malformed_hotkey_and_404_for_an_unkn
     assert_eq!(answer.status, StatusCode::NOT_FOUND);
     assert_eq!(
         answer.body,
-        r#"{"detail":"validator not found","status":404,"title":"Not Found","type":"about:blank"}"#
+        r#"{"detail":"validator not found","status":404,"title":"Not Found","type":"/problems/not-found"}"#
     );
     assert_eq!(answer.header("etag"), None);
 }

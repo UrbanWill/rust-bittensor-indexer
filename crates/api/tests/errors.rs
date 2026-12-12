@@ -95,6 +95,13 @@ async fn cut_by_statement_timeout(store: Store) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// The body of a 400 for the parameter `name`.
+fn invalid_parameter(name: &str, detail: &str) -> String {
+    format!(
+        r#"{{"detail":"{detail}","invalid_params":[{{"name":"{name}","reason":"{detail}"}}],"status":400,"title":"Bad Request","type":"/problems/invalid-parameter"}}"#
+    )
+}
+
 impl Answer {
     /// Asserts the status and the body, and the headers that every failure carries.
     fn assert_problem(&self, status: StatusCode, body: &str) {
@@ -117,7 +124,7 @@ async fn an_unknown_path_answers_404() {
 
     answer.assert_problem(
         StatusCode::NOT_FOUND,
-        r#"{"detail":"route not found","status":404,"title":"Not Found","type":"about:blank"}"#,
+        r#"{"detail":"route not found","status":404,"title":"Not Found","type":"/problems/not-found"}"#,
     );
 }
 
@@ -138,7 +145,7 @@ async fn the_paths_of_the_first_design_answer_404() {
         assert_eq!(answer.status, StatusCode::NOT_FOUND, "{path}");
         assert_eq!(
             answer.body,
-            r#"{"detail":"route not found","status":404,"title":"Not Found","type":"about:blank"}"#,
+            r#"{"detail":"route not found","status":404,"title":"Not Found","type":"/problems/not-found"}"#,
             "{path}"
         );
         assert_eq!(answer.header("location"), None, "{path}");
@@ -163,7 +170,7 @@ async fn a_netuid_that_is_not_a_whole_number_to_65535_answers_400_before_any_que
 
             answer.assert_problem(
                 StatusCode::BAD_REQUEST,
-                r#"{"detail":"the netuid is not a whole number from 0 to 65535","status":400,"title":"Bad Request","type":"about:blank"}"#,
+                &invalid_parameter("netuid", "the netuid is not a whole number from 0 to 65535"),
             );
             assert_eq!(answer.header("cache-control"), None, "{path}");
         }
@@ -176,13 +183,21 @@ async fn a_netuid_that_is_not_a_whole_number_to_65535_answers_400_before_any_que
 async fn a_query_parameter_the_route_does_not_take_answers_400_before_any_query() {
     let app = router(support::state(no_database(), ApiConfig::default()));
     let alice = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
-    let takes_none =
-        |name: &str| format!("{name} is not a query parameter of this route, which takes none");
+    let takes_none = |name: &str| {
+        let detail = format!("{name} is not a query parameter of this route, which takes none");
+        invalid_parameter(name, &detail)
+    };
     let takes_a_page = |name: &str| {
-        format!("{name} is not a query parameter of this route, which takes limit, cursor")
+        let detail =
+            format!("{name} is not a query parameter of this route, which takes limit, cursor");
+        invalid_parameter(name, &detail)
+    };
+    let twice = |name: &str| {
+        let detail = format!("the query parameter {name} is given more than once");
+        invalid_parameter(name, &detail)
     };
 
-    for (path, detail) in [
+    for (path, body) in [
         (
             "/v1/subnets?min_stake=1".to_owned(),
             takes_a_page("min_stake"),
@@ -198,9 +213,11 @@ async fn a_query_parameter_the_route_does_not_take_answers_400_before_any_query(
         ),
         (
             "/v1/validators?min_stake=1".to_owned(),
-            "min_stake is not a query parameter of this route, which takes limit, cursor, \
-             min_stake_rao"
-                .to_owned(),
+            invalid_parameter(
+                "min_stake",
+                "min_stake is not a query parameter of this route, which takes limit, cursor, \
+                 min_stake_rao",
+            ),
         ),
         (
             format!("/v1/validators/{alice}?cursor=01"),
@@ -211,25 +228,16 @@ async fn a_query_parameter_the_route_does_not_take_answers_400_before_any_query(
             takes_none("limit"),
         ),
         (format!("/v1/validators/{alice}/stakes?x"), takes_none("x")),
-        (
-            "/v1/subnets?limit=1&limit=2".to_owned(),
-            "the query parameter limit is given more than once".to_owned(),
-        ),
+        ("/v1/subnets?limit=1&limit=2".to_owned(), twice("limit")),
         (
             "/v1/validators?min_stake_rao=1&min_stake_rao=1".to_owned(),
-            "the query parameter min_stake_rao is given more than once".to_owned(),
+            twice("min_stake_rao"),
         ),
     ] {
         let answer = support::get(app.clone(), &path).await;
 
         assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{path}");
-        assert_eq!(
-            answer.body,
-            format!(
-                r#"{{"detail":"{detail}","status":400,"title":"Bad Request","type":"about:blank"}}"#
-            ),
-            "{path}"
-        );
+        assert_eq!(answer.body, body, "{path}");
     }
 }
 
@@ -242,7 +250,7 @@ async fn a_method_the_route_lacks_answers_405_and_names_the_ones_it_has() {
 
         answer.assert_problem(
             StatusCode::METHOD_NOT_ALLOWED,
-            r#"{"detail":"method not allowed","status":405,"title":"Method Not Allowed","type":"about:blank"}"#,
+            r#"{"detail":"method not allowed","status":405,"title":"Method Not Allowed","type":"/problems/method-not-allowed"}"#,
         );
         assert_eq!(answer.header("allow"), Some("GET,HEAD"), "{path}");
     }
@@ -259,7 +267,7 @@ async fn a_panic_answers_500_frees_its_slot_and_only_the_log_holds_its_message()
 
         answer.assert_problem(
             StatusCode::INTERNAL_SERVER_ERROR,
-            r#"{"detail":"internal error","status":500,"title":"Internal Server Error","type":"about:blank"}"#,
+            r#"{"detail":"internal error","status":500,"title":"Internal Server Error","type":"/problems/internal"}"#,
         );
     }
     let logged = events.with("a request failed: internal error");
@@ -281,7 +289,7 @@ async fn a_request_over_the_limit_answers_503_on_every_data_route() {
 
         answer.assert_problem(
             StatusCode::SERVICE_UNAVAILABLE,
-            r#"{"detail":"server overloaded","status":503,"title":"Service Unavailable","type":"about:blank"}"#,
+            r#"{"detail":"server overloaded","status":503,"title":"Service Unavailable","type":"/problems/overloaded"}"#,
         );
         assert_eq!(answer.header("retry-after"), Some("1"), "{path}");
     }
@@ -296,7 +304,7 @@ async fn a_request_that_runs_10_seconds_answers_504() {
 
     answer.assert_problem(
         StatusCode::GATEWAY_TIMEOUT,
-        r#"{"detail":"request timed out","status":504,"title":"Gateway Timeout","type":"about:blank"}"#,
+        r#"{"detail":"request timed out","status":504,"title":"Gateway Timeout","type":"/problems/timeout"}"#,
     );
     assert_eq!(started.elapsed().as_secs(), 10);
 }
@@ -311,7 +319,7 @@ async fn a_query_cut_by_statement_timeout_answers_503_and_only_the_log_holds_its
 
     answer.assert_problem(
         StatusCode::SERVICE_UNAVAILABLE,
-        r#"{"detail":"database unavailable","status":503,"title":"Service Unavailable","type":"about:blank"}"#,
+        r#"{"detail":"database unavailable","status":503,"title":"Service Unavailable","type":"/problems/unavailable"}"#,
     );
     assert_eq!(answer.header("retry-after"), Some("1"));
     let logged = events.with("a request failed: database unavailable");

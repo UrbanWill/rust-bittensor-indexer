@@ -621,6 +621,8 @@ A test keeps `openapi.json` equal to the generated document. No test compares a 
 
 ### E9. Errors carry no machine-readable type
 
+**Status.** Done. Every problem body has one of eight fixed `type` URIs, from `/problems/invalid-parameter` to `/problems/internal`, with `/problems/method-not-allowed` for a 405 and `/problems/not-ready` for `/readyz`, two kinds the plan did not list. A 400 carries `invalid_params` with the parameter's name, and every 400 detail is a sentence the handler writes, so the bad netuid no longer names a Rust type. `title` and `status` stay, and `Retry-After: 1` stays on `overloaded` and `unavailable`. The body has no `instance`: the request id stays in the `x-request-id` header, because a client may send any text there. `openapi.json` lists the URIs as the `enum` of `ProblemType`. [D56](decisions.md#d56-name-each-kind-of-error-by-one-fixed-type-uri) records the choice.
+
 **P3, design, measured.** The error body has the RFC 9457 fields, and `type` is always `about:blank`. The detail for a bad netuid is the framework's text: ``Invalid URL: Cannot parse `99999` to a `u16` ``. A client must parse English to branch, and the text names a Rust type.
 
 **Fix.** Use one `type` URI per error kind, an `invalid_params` list, and the request id as `instance`. Write the detail text in the handler.

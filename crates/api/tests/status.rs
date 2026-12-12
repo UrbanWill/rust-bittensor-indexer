@@ -183,7 +183,7 @@ async fn healthz_answers_while_the_database_is_down_and_status_does_not() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         body,
-        r#"{"detail":"database unavailable","status":503,"title":"Service Unavailable","type":"about:blank"}"#
+        r#"{"detail":"database unavailable","status":503,"title":"Service Unavailable","type":"/problems/unavailable"}"#
     );
 }
 
@@ -231,7 +231,7 @@ async fn readyz_answers_503_during_a_backfill_and_lists_the_job_in_the_body_and_
     assert_eq!(ready, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         body,
-        r#"{"detail":"epochs: backfill, 41345 blocks behind","status":503,"title":"Service Unavailable","type":"about:blank"}"#
+        r#"{"detail":"epochs: backfill, 41345 blocks behind","status":503,"title":"Service Unavailable","type":"/problems/not-ready"}"#
     );
     assert_eq!(
         readiness_of(&status),
@@ -298,7 +298,7 @@ async fn readyz_answers_503_until_each_job_has_committed_a_block() {
     assert_eq!(ready, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         body,
-        r#"{"detail":"prices: no block committed; validators: no block committed","status":503,"title":"Service Unavailable","type":"about:blank"}"#
+        r#"{"detail":"prices: no block committed; validators: no block committed","status":503,"title":"Service Unavailable","type":"/problems/not-ready"}"#
     );
     let histories = histories_of(&status);
     assert_eq!(histories[3], ("prices".to_owned(), Value::Null));
@@ -326,7 +326,7 @@ async fn readyz_answers_503_when_the_database_holds_a_migration_this_binary_lack
     assert_eq!(ready, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         body,
-        r#"{"detail":"database: migrations do not match this binary","status":503,"title":"Service Unavailable","type":"about:blank"}"#
+        r#"{"detail":"database: migrations do not match this binary","status":503,"title":"Service Unavailable","type":"/problems/not-ready"}"#
     );
     assert_eq!(status_code, StatusCode::OK);
     assert_eq!(
@@ -356,7 +356,7 @@ async fn readyz_does_not_count_a_job_that_is_turned_off() {
     assert_eq!(with_both_on, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         body,
-        r#"{"detail":"epochs: backfill, 41345 blocks behind; baskets: no checkpoint","status":503,"title":"Service Unavailable","type":"about:blank"}"#
+        r#"{"detail":"epochs: backfill, 41345 blocks behind; baskets: no checkpoint","status":503,"title":"Service Unavailable","type":"/problems/not-ready"}"#
     );
     assert_eq!(with_both_off, StatusCode::OK);
     let json: Value = serde_json::from_str(&status).unwrap();
@@ -415,7 +415,7 @@ async fn readyz_before_the_first_head_lists_the_chain() {
     assert_eq!(ready, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         body,
-        r#"{"detail":"chain: no finalized head yet","status":503,"title":"Service Unavailable","type":"about:blank"}"#
+        r#"{"detail":"chain: no finalized head yet","status":503,"title":"Service Unavailable","type":"/problems/not-ready"}"#
     );
     assert_eq!(
         readiness_of(&status),
@@ -439,7 +439,7 @@ async fn readyz_answers_503_within_a_second_when_the_database_does_not_answer() 
     assert_eq!(ready, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         body,
-        r#"{"detail":"database: no answer to SELECT 1 within 1 s","status":503,"title":"Service Unavailable","type":"about:blank"}"#
+        r#"{"detail":"database: no answer to SELECT 1 within 1 s","status":503,"title":"Service Unavailable","type":"/problems/not-ready"}"#
     );
     assert!(
         (Duration::from_secs(1)..Duration::from_millis(1_500)).contains(&waited),
@@ -454,7 +454,7 @@ async fn readyz_answers_503_when_the_database_refuses() {
     assert_eq!(ready, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         body,
-        r#"{"detail":"database: unavailable","status":503,"title":"Service Unavailable","type":"about:blank"}"#
+        r#"{"detail":"database: unavailable","status":503,"title":"Service Unavailable","type":"/problems/not-ready"}"#
     );
 }
 

@@ -719,6 +719,24 @@
           }
         }
       },
+      "InvalidParam": {
+        "type": "object",
+        "description": "One parameter that cannot be read.",
+        "required": [
+          "name",
+          "reason"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name of the path or query parameter, such as `\"limit\"`."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why it cannot be read."
+          }
+        }
+      },
       "Item_SubnetDto": {
         "type": "object",
         "description": "The body of a route that returns one item.",
@@ -1201,7 +1219,14 @@
         "properties": {
           "detail": {
             "type": "string",
-            "description": "What went wrong, such as `\"database unavailable\"`."
+            "description": "What went wrong, such as `\"database unavailable\"`, in a sentence for a person. A client\nbranches on `type`."
+          },
+          "invalid_params": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvalidParam"
+            },
+            "description": "The parameter that cannot be read, with the same sentence as `detail`. Only on\n`/problems/invalid-parameter`."
           },
           "status": {
             "type": "integer",
@@ -1214,10 +1239,24 @@
             "description": "The status's reason phrase, such as `\"Service Unavailable\"`."
           },
           "type": {
-            "type": "string",
-            "description": "Always `\"about:blank\"`."
+            "$ref": "#/components/schemas/ProblemType",
+            "description": "The kind of problem."
           }
         }
+      },
+      "ProblemType": {
+        "type": "string",
+        "description": "What went wrong, as the `type` of a problem body. Each kind has one URI, which does not\nchange, so a client branches on it and not on `detail`. The URIs are relative to the server.\n\n- `/problems/invalid-parameter`: 400. A path or query value cannot be read, or the query\n  holds a parameter the route does not take. `invalid_params` names it.\n- `/problems/not-found`: 404. No route, subnet, or validator by that name.\n- `/problems/method-not-allowed`: 405. The route takes `GET` and `HEAD` only.\n- `/problems/overloaded`: 503 with `Retry-After`. Too many requests run at once.\n- `/problems/unavailable`: 503 with `Retry-After`. The database does not answer.\n- `/problems/not-ready`: 503 from `/readyz`. `detail` lists each failed check.\n- `/problems/timeout`: 504. The request ran past the request timeout.\n- `/problems/internal`: 500. Anything else. The log holds the cause.",
+        "enum": [
+          "/problems/invalid-parameter",
+          "/problems/not-found",
+          "/problems/method-not-allowed",
+          "/problems/overloaded",
+          "/problems/unavailable",
+          "/problems/not-ready",
+          "/problems/timeout",
+          "/problems/internal"
+        ]
       },
       "Source": {
         "type": "object",

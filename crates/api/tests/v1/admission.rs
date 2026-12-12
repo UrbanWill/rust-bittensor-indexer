@@ -26,7 +26,7 @@ async fn serving(url: &str, pool: PoolSettings) -> Router {
     router(support::state(store, config))
 }
 
-const OVERLOADED: &str = r#"{"detail":"server overloaded","status":503,"title":"Service Unavailable","type":"about:blank"}"#;
+const OVERLOADED: &str = r#"{"detail":"server overloaded","status":503,"title":"Service Unavailable","type":"/problems/overloaded"}"#;
 
 /// Takes a lock that every read of `validator_subnet` waits for, until the transaction ends.
 async fn lock_the_stakes(admin: &Store) -> PgTransaction<'static> {

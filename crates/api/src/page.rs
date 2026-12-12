@@ -33,9 +33,10 @@ pub(crate) fn limit(text: Option<&str>) -> Result<u32, ApiError> {
         .ok()
         .filter(|limit| (1..=MAX_LIMIT).contains(limit))
         .ok_or_else(|| {
-            ApiError::BadRequest(format!(
-                "limit must be a whole number from 1 to {MAX_LIMIT}"
-            ))
+            ApiError::invalid(
+                "limit",
+                format!("limit must be a whole number from 1 to {MAX_LIMIT}"),
+            )
         })
 }
 
@@ -125,7 +126,7 @@ pub(crate) fn after<K>(
     Cursor::decode(text)
         .and_then(key)
         .map(Some)
-        .ok_or_else(|| ApiError::BadRequest("cursor is not a next_cursor of this route".to_owned()))
+        .ok_or_else(|| ApiError::invalid("cursor", "cursor is not a next_cursor of this route"))
 }
 
 /// Splits `rows`, read with one row more than `limit`, into the page and its `next_cursor`. The

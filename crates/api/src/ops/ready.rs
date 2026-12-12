@@ -1,7 +1,7 @@
 //! `GET /readyz`, and the gauges that follow the readiness check and the history of each job.
 
 use crate::AppState;
-use crate::error::{Problem, problem};
+use crate::error::{Problem, ProblemType, problem};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -42,7 +42,7 @@ pub(super) async fn readyz(State(s): State<AppState>) -> Response {
     if failures.is_empty() {
         StatusCode::OK.into_response()
     } else {
-        problem(StatusCode::SERVICE_UNAVAILABLE, &failures.join("; "))
+        problem(ProblemType::NotReady, &failures.join("; "), None)
     }
 }
 

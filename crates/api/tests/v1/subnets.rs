@@ -269,7 +269,7 @@ async fn subnet_answers_one_row_of_the_list_and_404_for_a_netuid_with_no_pool() 
         assert_eq!(answer.status, StatusCode::NOT_FOUND, "{netuid}");
         assert_eq!(
             answer.body,
-            r#"{"detail":"subnet not found","status":404,"title":"Not Found","type":"about:blank"}"#,
+            r#"{"detail":"subnet not found","status":404,"title":"Not Found","type":"/problems/not-found"}"#,
             "{netuid}"
         );
         assert_eq!(answer.header("etag"), None, "{netuid}");
@@ -317,7 +317,7 @@ async fn subnets_answers_503_without_cache_control_while_the_database_is_down() 
     assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         answer.body,
-        r#"{"detail":"database unavailable","status":503,"title":"Service Unavailable","type":"about:blank"}"#
+        r#"{"detail":"database unavailable","status":503,"title":"Service Unavailable","type":"/problems/unavailable"}"#
     );
     assert_eq!(answer.header("retry-after"), Some("1"));
     assert_eq!(answer.header("cache-control"), None);
