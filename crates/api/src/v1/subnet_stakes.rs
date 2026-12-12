@@ -3,14 +3,15 @@
 
 use super::yields::{YieldDto, Yields};
 use crate::amount::AmountString;
+use crate::envelope::List;
 use crate::error::Problem;
 use crate::extract::ApiPath;
 use crate::resource::Resource;
-use crate::respond::{Asked, answer};
+use crate::respond::{Asked, Reading, answer};
 use crate::{ApiError, AppState};
 use axum::extract::State;
 use axum::response::Response;
-use bt_domain::{Checkpoint, Hotkey, NetUid};
+use bt_domain::{Hotkey, NetUid};
 use bt_store::Store;
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -38,7 +39,7 @@ pub struct SubnetStakeDto {
     params(("netuid" = u16, Path, description = "The subnet")),
     responses(
         (status = 200, description = "One row per hotkey with stake on the subnet. Empty for a \
-            subnet with none", body = Vec<SubnetStakeDto>,
+            subnet with none", body = List<SubnetStakeDto>,
             headers(
                 ("ETag" = String, description = "A weak validator of the answer. Send it back in \
                     `If-None-Match`"),
@@ -62,20 +63,17 @@ pub(super) async fn list(
 ) -> Result<Response, ApiError> {
     let resource = Resource::SubnetStakes(netuid);
 
-    answer(&s, resource, &asked, |checkpoints| {
-        rows(&s.db, checkpoints, netuid)
-    })
-    .await
+    answer(&s, resource, &asked, |reading| rows(&s.db, reading, netuid)).await
 }
 
-/// The body: the stakes on `netuid`, each with its yield as of `checkpoints`.
+/// The body: the stakes on `netuid`, each with its yield as of the checkpoints of `reading`.
 async fn rows(
     db: &Store,
-    checkpoints: Vec<Checkpoint>,
+    reading: Reading,
     netuid: NetUid,
-) -> Result<Vec<SubnetStakeDto>, ApiError> {
+) -> Result<List<SubnetStakeDto>, ApiError> {
     let stakes = db.subnet_stakes(netuid).await?;
-    let yields = Yields::read(db, &checkpoints, &stakes).await?;
+    let yields = Yields::read(db, &reading.checkpoints, &stakes).await?;
 
     let rows = stakes.iter().map(|stake| SubnetStakeDto {
         hotkey: stake.hotkey,
@@ -83,5 +81,5 @@ async fn rows(
         stake_yield: yields.of(stake).into(),
     });
 
-    Ok(rows.collect())
+    Ok(List::whole(rows.collect(), reading.as_of))
 }

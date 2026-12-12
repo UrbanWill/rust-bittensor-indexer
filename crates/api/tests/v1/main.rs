@@ -2,6 +2,7 @@
 //! The data routes through the router, on seeded rows, with the exact bodies they answer.
 
 mod admission;
+mod as_of;
 mod conditional;
 mod stake;
 mod subnets;

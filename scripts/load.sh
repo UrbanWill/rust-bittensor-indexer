@@ -157,7 +157,7 @@ report() {
 
 # The items a JSON body holds, to tell a real answer from `[]`.
 items() {
-    jq -r 'length' "$1"
+    jq -r '.data | length' "$1"
 }
 
 # Prints a FAIL line for each check that route `$1` does not pass, from its oha report `$2` and
@@ -189,7 +189,7 @@ run() {
     start_server "$bin"
     netuid=${LOAD_NETUID:-$(psql -d "$db" -Atc \
         "SELECT netuid FROM epoch_dividend GROUP BY netuid ORDER BY count(*) DESC, netuid LIMIT 1")}
-    hotkey=${LOAD_HOTKEY:-$(curl -fsS "$api/v1/validators" | jq -r '.[0].hotkey')}
+    hotkey=${LOAD_HOTKEY:-$(curl -fsS "$api/v1/validators" | jq -r '.data[0].hotkey')}
     local routes=(
         "/v1/subnets"
         "/v1/validators"

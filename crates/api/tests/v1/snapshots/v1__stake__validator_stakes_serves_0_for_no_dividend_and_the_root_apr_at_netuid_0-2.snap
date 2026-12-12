@@ -2,4 +2,4 @@
 source: crates/api/tests/v1/stake.rs
 expression: to_eight_digits(&falling.body)
 ---
-[{"netuid":0,"stake":"1000","yield":{"gross":null,"kind":"apr","net":0.42505503,"points":11,"window_seconds":2592000}}]
+{"as_of":{"block":100000,"sources":{"baskets":{"block":100000,"time":"2025-11-12T16:00:00Z"},"epochs":{"block":100000,"time":"2025-11-12T16:00:00Z"},"validators":null},"time":"2025-11-12T16:00:00Z"},"data":[{"netuid":0,"stake":"1000","yield":{"gross":null,"kind":"apr","net":0.42505503,"points":11,"window_seconds":2592000}}],"next_cursor":null}

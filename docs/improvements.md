@@ -139,6 +139,8 @@ Do not require the update to change one row. A commit that is retried after a lo
 
 ### A6. No response says which block or time its data is from
 
+**Status.** Done. Every list is `{"data": [...], "as_of": {...}, "next_cursor": null}`. `as_of.sources` names each job the answer reads, with the last block it committed and the chain time of that block, and `as_of.block` and `as_of.time` are those of the oldest source. A job that has committed nothing is `null` there. The sources are the jobs that give the `ETag` its version, and a stake route now names only the jobs it reads: `validators` and `epochs` on a subnet, `validators` and `baskets` at netuid 0. `as_of` is read before the rows, so a commit between the two reads leaves rows one commit newer than `as_of` in that answer, never older. [D52](decisions.md#d52-put-every-list-in-one-envelope-and-say-in-as_of-where-each-job-stood) records the rule. The envelope of a single item comes with the routes of E3.
+
 **P2, design, read.** The `/pools` handler reads `tip_block` and `tip_ts` and drops both (`crates/api/src/compat/pools.rs:67-71`). The `validator` table has `snapshot_block`, and the query does not select it. The stake routes combine three sources (validators, epochs, baskets) at three different blocks without saying so.
 
 A client cannot detect a stopped ingest or line up two routes. `05-api.md:402` already states the rule: "Every response says how fresh it is."

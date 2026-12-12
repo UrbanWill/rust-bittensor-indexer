@@ -1171,3 +1171,30 @@ The root APR is now computed at the `baskets` checkpoint of that first read, whi
 - *Identity fields at the top level of the row.* A subnet with no entry and a subnet whose owner left every field empty would both show eight nulls.
 - *Answer 400 for a malformed hotkey later, with finding E6.* The new routes have no client yet, so the stricter answer costs nothing now, and E6 has less to change.
 
+## D52. Put every list in one envelope, and say in `as_of` where each job stood
+
+**Decision.** Every list of a data route is `{"data": [...], "as_of": {...}, "next_cursor": null}`. `as_of` follows one rule on every route.
+
+- `as_of.sources` has one entry for each job whose rows the answer reads: the last block the job committed, and the chain time of that block. The jobs are those of `Resource::feeds`, which also give the `ETag` its version.
+- `as_of.block` and `as_of.time` are those of the source with the lowest block.
+- A job that has committed no block is `null` in `sources`. With no source that has committed, `block` and `time` are `null`.
+- `time` is `null` next to a block while the checkpoint row does not hold the time of its block.
+
+`Resource::feeds` now names only the jobs a route reads. The stakes on a subnet read `validators` and `epochs`, and at netuid 0 `validators` and `baskets`. Before, both listed all three.
+
+The body under 32 bytes that was sent without gzip no longer exists, so that rule is gone.
+
+**Reason.** No response said which block its data was from, so a client could not see a stopped `ingest` or line up two routes. Most routes read two or three jobs that stand at different blocks. `/v1/subnets` reads prices from the newest block and identities from a snapshot up to 100 blocks older. One block for the whole answer has to be the oldest, or it would claim a freshness that part of the answer does not have. The oldest alone hides that the prices are newer, so each source is listed too. A client that needs one number takes `as_of.block`. A client that compares routes takes the source it cares about.
+
+The stakes of a subnet off root never read `baskets`, which commits every 500 blocks. With `baskets` among the sources, `as_of.block` of such a route would be up to 500 blocks behind every value in it, and each commit of `baskets` would give the route a new `ETag` for the same body.
+
+`as_of` is computed from the checkpoint rows that the request reads first, the same rows as the `ETag`. A job that commits between that read and the read of the rows leaves rows one commit newer than `as_of` says, in that one answer. The rows are never older than `as_of`, which is the direction that matters to a client that checks for staleness.
+
+**Alternatives considered.**
+- *`as_of` with `block` and `time` only, the oldest.* It is the smallest envelope. On a stake route it would hide which of three jobs is behind, which is what finding A6 asks to show.
+- *Only the per-source blocks, with no `block` at the top.* It is exact, and every client has to compute the minimum itself to answer "how old can this be".
+- *The newest block.* It makes the answer look fresher than its oldest part.
+- *A block on every row.* Rows of one answer never differ per source, so it repeats one value per row.
+- *Read the checkpoints and the rows in one `REPEATABLE READ` transaction.* `as_of` would be exact also when a job commits between the two reads. Each read of the store would have to take a connection from its caller, and a request would hold one connection across all its statements. That is a change to every read of `bt-store`, and it is left for a later finding.
+- *Keep `baskets` among the sources of every stake route.* It is one list for two routes, at the cost described above.
+

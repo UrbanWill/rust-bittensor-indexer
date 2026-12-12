@@ -33,14 +33,58 @@ These hold for every response of a data route.
 - **A yield is an object,** `{"kind": "apy" or "apr", "net": number or null, "gross": number or null, "window_seconds": n, "points": n}`. `net` and `gross` are `null` when the covered span is under 7 days or the points are under the minimum ([analytics](08-analytics.md#the-yield-object)).
 - **Accounts are SS58 strings with prefix 42.**
 - **Ties break by a second key.** Equal rows are ordered by `hotkey`, or by `netuid` where the hotkey is fixed, so the order and `rank` are the same on every request ([D28](../decisions.md#d28-anchor-apy-on-the-indexed-head-and-break-rank-ties-by-hotkey)).
-- **Every error is a problem body.** An error answers `application/problem+json` with the RFC 9457 fields. `type` is `about:blank` for every error until finding E9 gives each kind its own URI.
+- **Every list has one envelope,** `{"data": [...], "as_of": {...}, "next_cursor": null}` ([the envelope](#the-envelope-and-as_of)).
+- **Every error is a problem body.** An error answers `application/problem+json` with the RFC 9457 fields, and has no envelope. `type` is `about:blank` for every error until finding E9 gives each kind its own URI.
 - **No query parameters.** The routes declare none and ignore any that arrive. Finding E6 answers 400 for an unknown parameter.
 
 These are planned and not served yet.
 
-- **One envelope.** A list will be `{"data": [...], "as_of": {"block": n, "time": "RFC 3339"}, "next_cursor": string or null}`, and a single item `{"data": {...}, "as_of": {...}}` (finding A6). Today a list is a bare JSON array.
 - **Units in field names.** The name of an amount will end in its unit, such as `_rao` or `_alpha_raw` (finding A5). Today only `volume_1d_rao` does.
 - **Pagination and single items.** The lists will take `limit` and a cursor, and two routes will return one item (finding E3). Today a list returns every row.
+
+### The envelope and `as_of`
+
+Every list is one object with three keys.
+
+```json
+{
+    "data": [],
+    "as_of": {
+        "block": 9491000,
+        "time": "2026-11-12T15:01:12Z",
+        "sources": {
+            "validators": {"block": 9491300, "time": "2026-11-12T16:01:12Z"},
+            "epochs": {"block": 9491345, "time": "2026-11-12T16:10:12Z"},
+            "baskets": {"block": 9491000, "time": "2026-11-12T15:01:12Z"}
+        }
+    },
+    "next_cursor": null
+}
+```
+
+- **`data`** holds the rows.
+- **`next_cursor`** is always `null`, because a list returns every row. Finding E3 adds pagination.
+- **`as_of`** says which blocks the rows are from. One rule holds on every route ([D52](../decisions.md#d52-put-every-list-in-one-envelope-and-say-in-as_of-where-each-job-stood)).
+
+The rule of `as_of`:
+
+- **`sources`** has one entry for each job whose rows the answer reads, under the job's name. The entry gives the last block the job committed and the chain time of that block. A job writes its rows and its checkpoint in one transaction, so its rows in the answer are its rows as of that block.
+- **`block` and `time`** are those of the source with the lowest block. Every value in the response is from that block or a later one. A client that wants one answer to "how old can this be" reads `as_of.block`. A client that lines up two routes compares the entries of `sources`.
+- **A job that has committed no block** is `null` in `sources` and does not count for `block`. When no source has committed, `block` and `time` are `null`.
+- **`time` is `null` next to a block** while the time of that block is not stored. That is the case from `bt-indexer checkpoint set` until the job's next commit.
+
+| Route | Sources |
+|---|---|
+| `GET /v1/subnets` | `prices`, `epochs`, `identities` |
+| `GET /v1/validators` | `validators` |
+| `GET /v1/subnets/{netuid}/stakes` | `validators` and `epochs`. At netuid 0, `validators` and `baskets` |
+| `GET /v1/validators/{hotkey}/stakes` | `validators`, `epochs`, `baskets` |
+
+On `GET /v1/subnets`, the pool fields are from the block of `sources.prices`, and the identity is from the block of `sources.identities`. `epochs` is a source because it writes each registration, which bounds the day-ago row. `identities` runs every 100 blocks, so `as_of.block` is up to 100 blocks behind the prices. On a stake route, the stake is from `sources.validators`, an `apy` from `sources.epochs`, and an `apr` from `sources.baskets`.
+
+`as_of` and the `ETag` come from the same `checkpoint` rows, which the request reads before the data rows ([the request](#answer-304-to-a-client-that-holds-the-newest-answer-and-encode-each-answer-once)). Two answers with one `ETag` therefore carry one `as_of`. When a job commits between the two reads, its rows in that answer are one commit newer than `as_of` says. They are never older. The next request reads the new checkpoint and answers with the new `as_of`.
+
+A single item will be `{"data": {...}, "as_of": {...}}`, with the same rule. The two routes that return one come with finding E3.
 
 ## The API reads and never writes
 
@@ -66,7 +110,7 @@ These forms used the indexes in `EXPLAIN` at synthetic release 1 sizes (4,644,00
 
 ### `GET /v1/subnets`
 
-The body is a JSON array with one object per subnet that has a pool.
+`data` holds one object per subnet that has a pool.
 
 | Field | JSON type | Unit and format | Null |
 |---|---|---|---|
@@ -94,7 +138,7 @@ Rows and windows:
 
 ### `GET /v1/validators`
 
-The body is a JSON array.
+`data` holds one object per validator.
 
 | Field | JSON type | Unit and format | Null |
 |---|---|---|---|
@@ -113,7 +157,7 @@ Rows and order:
 
 ### `GET /v1/subnets/{netuid}/stakes`
 
-The body is a JSON array. It lists every hotkey with stake on the subnet.
+`data` holds one object for every hotkey with stake on the subnet.
 
 | Field | JSON type | Unit and format | Null |
 |---|---|---|---|
@@ -136,7 +180,7 @@ Every key of `yield` is always present, also when a value is null. For example, 
 Input, rows, and order:
 
 - **`netuid`** must be an integer from 0 to 65,535. Any other value gets 400.
-- **An unknown netuid** returns `200 []`. Finding E6 answers 404.
+- **An unknown netuid** returns 200 with an empty `data`. Finding E6 answers 404.
 - **Filter.** Only rows with stake above 0 on that subnet.
 - **Order.** Stake descending, then `hotkey` ascending.
 - A `net` of `0` means the subnet is measurable and the validator earned nothing. `null` means there is not enough data. [Analytics](08-analytics.md#the-covered-span) defines the span, the 7-day minimum, the 10-epoch rule, and the root APR rules.
@@ -145,7 +189,7 @@ Input, rows, and order:
 
 ### `GET /v1/validators/{hotkey}/stakes`
 
-The body is a JSON array.
+`data` holds one object per subnet the hotkey has stake on.
 
 | Field | JSON type | Unit and format | Null |
 |---|---|---|---|
@@ -156,7 +200,7 @@ The body is a JSON array.
 Input, rows, and order:
 
 - **`hotkey`** must be an SS58 address with prefix 42. Any other value gets 400, with the detail `the hotkey is not an SS58 address with prefix 42`, so a typo does not look like a hotkey with no stake.
-- **An unknown hotkey** returns `200 []`.
+- **An unknown hotkey** returns 200 with an empty `data`.
 - **Filter.** Only rows with stake above 0.
 - **Order.** Stake descending, then `netuid` ascending. The order compares raw alpha across subnets with different prices, so it is not an order by value. Finding A5 orders by value.
 - If the hotkey has root stake, the netuid 0 row appears, with a yield of kind `apr` and a null `gross`.
@@ -196,13 +240,22 @@ pub fn routes() -> OpenApiRouter<AppState> {
 }
 
 /// What every data handler returns: 304, or the body with its `ETag` and `Cache-Control`.
-/// `read` gets the checkpoint rows and returns the value to encode.
+/// `read` gets the checkpoint rows and the `as_of` they give, and returns the body to encode.
 async fn answer<T: Serialize, F: Future<Output = Result<T, ApiError>>>(
     s: &AppState,
     resource: Resource,
     asked: &Asked,
-    read: impl FnOnce(Vec<Checkpoint>) -> F,
+    read: impl FnOnce(Reading) -> F,
 ) -> Result<Response, ApiError>;
+
+/// The body of every list.
+#[derive(Serialize, ToSchema)]
+pub struct List<T> {
+    pub data: Vec<T>,
+    pub as_of: AsOf,
+    #[schema(required = true)]
+    pub next_cursor: Option<String>,
+}
 
 pub fn router(state: AppState) -> Router {
     let cfg = &state.config;
@@ -401,13 +454,15 @@ We do not rate-limit per client IP. Behind a reverse proxy every client shares t
 
 An answer changes only when a job commits. `/v1/validators` changes every 100 blocks, and the others change with a job that commits every block. Decision [D50](../decisions.md#d50-tag-each-answer-with-the-commits-it-was-computed-from-and-keep-its-encoded-bodies) records the design below.
 
-**A resource and its version.** `Resource` in `bt-api` names one answer: the route, with the parameters that select its rows. It does not hold the path, so a renamed route keeps its cache key. A query parameter that selects rows, as a later route will take, becomes a field of its `Resource`. A query string on a route that takes none selects nothing, so it changes neither the key nor the tag. `Resource::feeds` lists the jobs whose rows the answer reads.
+**A resource and its version.** `Resource` in `bt-api` names one answer: the route, with the parameters that select its rows. It does not hold the path, so a renamed route keeps its cache key. A query parameter that selects rows, as a later route will take, becomes a field of its `Resource`. A query string on a route that takes none selects nothing, so it changes neither the key nor the tag. `Resource::feeds` lists the jobs whose rows the answer reads. The same list gives the `sources` of `as_of`.
 
 | Resource | Jobs | Why |
 |---|---|---|
 | `Subnets` | `prices`, `epochs`, `identities` | The `subnet_price` rows, each registration in `subnet`, which `epochs` writes, and the `subnet_identity` rows |
 | `Validators` | `validators` | The `validator` rows |
-| `SubnetStakes(netuid)`, `HotkeyStakes(hotkey)` | `validators`, `epochs`, `baskets` | The stake and the take, the epoch sums, and at netuid 0 the basket snapshots |
+| `SubnetStakes(netuid)` | `validators`, `epochs` | The stake and the take, and the epoch sums |
+| `SubnetStakes(0)` | `validators`, `baskets` | The stake, and the basket snapshots behind the root APR |
+| `HotkeyStakes(hotkey)` | `validators`, `epochs`, `baskets` | Its rows can be on root and on other subnets |
 
 The version of an answer is, for each of those jobs, the last block of its `checkpoint` row and the time of that commit, `updated_at`. A job with no row counts as its own state. A job writes its rows and its checkpoint in one transaction, so no row of the answer changes while the version stays. The time is part of the version because `checkpoint set` moves a job back to a block it has committed before, over rows that differ from the ones it had then.
 
@@ -427,7 +482,7 @@ The version is read before the rows. A commit that lands between the two puts ne
 | `ETag` | `W/"` and 16 hex digits and `"`. A hash of the build, the resource and the version. Every process of one build gives the same tag |
 | `Cache-Control` | `public, max-age=N` |
 | `Vary` | `accept-encoding` |
-| `Content-Encoding` | `gzip`, when the client reads gzip and the body has 32 bytes or more |
+| `Content-Encoding` | `gzip`, when the client reads gzip |
 
 - **The tag is weak.** The same tag goes with the JSON and with its gzip, which are two byte sequences for one answer. `If-None-Match` compares weakly, so a client may send the tag with or without `W/`. A list of tags and `*` match as RFC 9110 says.
 - **The tag differs per resource.** `/v1/subnets/7/stakes` and `/v1/subnets/8/stakes` have different tags at the same version.
@@ -490,15 +545,7 @@ The API serves no balances and no extrinsic rows. The indexer does not store the
 - **Prices are rao per whole alpha**, as strings. `price_rao: "23400000"` means 0.0234 TAO per alpha.
 - **Times are RFC 3339 strings in UTC.**
 
-A list response has this shape.
-
-```json
-{
-    "data": [],
-    "as_of": {"block": 9491345, "time": "2026-11-12T16:10:12Z"},
-    "next_cursor": "eyJ0cyI6IjIwMjYtMTEtMTBUMTI6MDA6MDBaIiwiYiI6OTQ3NTcwMCwiZSI6M30"
-}
-```
+A list response has [the envelope](#the-envelope-and-as_of) of every data route, with a cursor when more rows follow.
 
 Lists use keyset pagination. The cursor is an opaque base64 string that encodes the sort key of the last row, such as `(ts, block_number, event_index)` for staking actions. An `OFFSET` query reads and discards every row before the page, so page 1,000 is slow. A cursor query starts at the index position, and new rows arriving between two requests do not shift the next page.
 

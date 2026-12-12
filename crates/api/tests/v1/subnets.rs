@@ -56,7 +56,7 @@ const U128_MAX: &str = "340282366920938463463374607431768211455";
 
 /// The rows of the body.
 fn listed(body: &str) -> Vec<serde_json::Value> {
-    serde_json::from_str(body).unwrap()
+    crate::support::data(body)
 }
 
 /// The identities of subnets 1 and 10, and of 64, which has no pool. Subnet 10 has every field
@@ -243,13 +243,19 @@ async fn subnets_compares_a_subnet_only_with_rows_from_its_registration_block_on
 }
 
 #[tokio::test]
-async fn subnets_answers_an_empty_array_for_an_empty_table() {
+async fn subnets_answers_an_empty_list_for_an_empty_table() {
     let (store, _) = db::migrated().await;
 
     let answer = get(store, "/v1/subnets").await;
 
     assert_eq!(answer.status, StatusCode::OK);
-    assert_eq!(answer.body, "[]");
+    assert_eq!(
+        answer.body,
+        concat!(
+            r#"{"data":[],"as_of":{"block":null,"time":null,"#,
+            r#""sources":{"epochs":null,"identities":null,"prices":null}},"next_cursor":null}"#
+        )
+    );
     assert_eq!(answer.header("cache-control"), Some("public, max-age=12"));
 }
 

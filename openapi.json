@@ -109,10 +109,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SubnetDto"
-                  }
+                  "$ref": "#/components/schemas/List_SubnetDto"
                 }
               }
             }
@@ -183,10 +180,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SubnetStakeDto"
-                  }
+                  "$ref": "#/components/schemas/List_SubnetStakeDto"
                 }
               }
             }
@@ -254,10 +248,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ValidatorDto"
-                  }
+                  "$ref": "#/components/schemas/List_ValidatorDto"
                 }
               }
             }
@@ -326,10 +317,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ValidatorStakeDto"
-                  }
+                  "$ref": "#/components/schemas/List_ValidatorStakeDto"
                 }
               }
             }
@@ -378,6 +366,38 @@
         "description": "An integer amount as a string of decimal digits",
         "pattern": "^[0-9]+$"
       },
+      "AsOf": {
+        "type": "object",
+        "description": "The blocks a response was computed from.",
+        "required": [
+          "block",
+          "time",
+          "sources"
+        ],
+        "properties": {
+          "block": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The lowest `block` among `sources`. Every value in the response is from this block or a\nlater one. `null` when no source has committed a block.",
+            "minimum": 0
+          },
+          "sources": {
+            "$ref": "#/components/schemas/Sources",
+            "description": "Where each job stood whose rows the response reads."
+          },
+          "time": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The chain time of `block`. `null` where `block` is, and while the time of that block is\nnot stored."
+          }
+        }
+      },
       "ChainDto": {
         "type": "object",
         "description": "The `chain_head` row.",
@@ -396,6 +416,279 @@
             "type": "string",
             "format": "date-time",
             "description": "Its chain time, such as `\"2026-11-12T16:10:12Z\"`."
+          }
+        }
+      },
+      "List_SubnetDto": {
+        "type": "object",
+        "description": "The body of a route that lists rows.",
+        "required": [
+          "data",
+          "as_of",
+          "next_cursor"
+        ],
+        "properties": {
+          "as_of": {
+            "$ref": "#/components/schemas/AsOf",
+            "description": "The blocks the rows are from."
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One subnet: its pool, and its identity. Every amount is a string. Every key is always\npresent.",
+              "required": [
+                "netuid",
+                "total_tao",
+                "total_alpha",
+                "price",
+                "price_change_1d",
+                "market_cap",
+                "volume_1d_rao",
+                "day_ago_block",
+                "identity"
+              ],
+              "properties": {
+                "day_ago_block": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "description": "The block of the day-ago row, which is the subnet's newest row from 26 to 24 hours before\nthe newest block. `null` when the subnet has no row there.",
+                  "minimum": 0
+                },
+                "identity": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SubnetIdentityDto",
+                      "description": "The identity the subnet's owner set. `null` when the owner set none."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "market_cap": {
+                  "type": "string",
+                  "description": "`price × total_alpha`, in rao, with at most 9 fraction digits."
+                },
+                "netuid": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "The subnet.",
+                  "minimum": 0
+                },
+                "price": {
+                  "type": "string",
+                  "description": "TAO per alpha, with at most 9 fraction digits."
+                },
+                "price_change_1d": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "format": "double",
+                  "description": "The change of the price since the day-ago row, as the ratio `(price − old) / old`, so a\nrise of 5% is 0.05. `null` with no day-ago row, and when the day-ago price is 0. 0 means\nthe price is the same."
+                },
+                "total_alpha": {
+                  "type": "string",
+                  "description": "The alpha reserve plus the alpha outside the pool, in the smallest alpha unit."
+                },
+                "total_tao": {
+                  "type": "string",
+                  "description": "The TAO reserve, in rao."
+                },
+                "volume_1d_rao": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The rao traded since the day-ago row. `null` with no day-ago row, and when the chain's\nlifetime counter went down. `\"0\"` means nothing traded."
+                }
+              }
+            },
+            "description": "The rows."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Always `null`: a list holds every row."
+          }
+        }
+      },
+      "List_SubnetStakeDto": {
+        "type": "object",
+        "description": "The body of a route that lists rows.",
+        "required": [
+          "data",
+          "as_of",
+          "next_cursor"
+        ],
+        "properties": {
+          "as_of": {
+            "$ref": "#/components/schemas/AsOf",
+            "description": "The blocks the rows are from."
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One hotkey's stake on the subnet. Every key is always present.",
+              "required": [
+                "hotkey",
+                "stake",
+                "yield"
+              ],
+              "properties": {
+                "hotkey": {
+                  "type": "string",
+                  "description": "The hotkey, as an SS58 address with prefix 42."
+                },
+                "stake": {
+                  "$ref": "#/components/schemas/AmountString",
+                  "description": "The stake in raw alpha. At netuid 0 it is rao of TAO."
+                },
+                "yield": {
+                  "$ref": "#/components/schemas/YieldDto",
+                  "description": "The stake's yield. At netuid 0 it is the APR of the validator's root basket, and on\nevery other subnet the APY of the stake's dividends."
+                }
+              }
+            },
+            "description": "The rows."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Always `null`: a list holds every row."
+          }
+        }
+      },
+      "List_ValidatorDto": {
+        "type": "object",
+        "description": "The body of a route that lists rows.",
+        "required": [
+          "data",
+          "as_of",
+          "next_cursor"
+        ],
+        "properties": {
+          "as_of": {
+            "$ref": "#/components/schemas/AsOf",
+            "description": "The blocks the rows are from."
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One validator. Every key is always present.",
+              "required": [
+                "hotkey",
+                "name",
+                "global_weighted_stake",
+                "global_nominators",
+                "active_subnets",
+                "rank"
+              ],
+              "properties": {
+                "active_subnets": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "The number of subnets where the hotkey earned dividends in the last epoch.",
+                  "minimum": 0
+                },
+                "global_nominators": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "The number of coldkeys that stake to the hotkey.",
+                  "minimum": 0
+                },
+                "global_weighted_stake": {
+                  "$ref": "#/components/schemas/AmountString",
+                  "description": "The TAO value of the hotkey's stake over every subnet, in rao."
+                },
+                "hotkey": {
+                  "type": "string",
+                  "description": "The hotkey, as an SS58 address with prefix 42."
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The identity name of the hotkey's owner. `null` with no owner, no identity, or an empty\nname."
+                },
+                "rank": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "The position from 1 by `global_weighted_stake`, largest first, and equal ones by hotkey.",
+                  "minimum": 0
+                }
+              }
+            },
+            "description": "The rows."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Always `null`: a list holds every row."
+          }
+        }
+      },
+      "List_ValidatorStakeDto": {
+        "type": "object",
+        "description": "The body of a route that lists rows.",
+        "required": [
+          "data",
+          "as_of",
+          "next_cursor"
+        ],
+        "properties": {
+          "as_of": {
+            "$ref": "#/components/schemas/AsOf",
+            "description": "The blocks the rows are from."
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "The hotkey's stake on one subnet. Every key is always present.",
+              "required": [
+                "netuid",
+                "stake",
+                "yield"
+              ],
+              "properties": {
+                "netuid": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "The subnet.",
+                  "minimum": 0
+                },
+                "stake": {
+                  "$ref": "#/components/schemas/AmountString",
+                  "description": "The stake in raw alpha. At netuid 0 it is rao of TAO."
+                },
+                "yield": {
+                  "$ref": "#/components/schemas/YieldDto",
+                  "description": "The stake's yield. At netuid 0 it is the APR of the validator's root basket, and on\nevery other subnet the APY of the stake's dividends."
+                }
+              }
+            },
+            "description": "The rows."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Always `null`: a list holds every row."
           }
         }
       },
@@ -427,6 +720,44 @@
             "type": "string",
             "description": "Always `\"about:blank\"`."
           }
+        }
+      },
+      "Source": {
+        "type": "object",
+        "description": "Where one job stood when the response was computed.",
+        "required": [
+          "block",
+          "time"
+        ],
+        "properties": {
+          "block": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The last block the job committed. Its rows in the response are from this block.",
+            "minimum": 0
+          },
+          "time": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The chain time of `block`. `null` while it is not stored, which is from\n`bt-indexer checkpoint set` until the job's next commit."
+          }
+        }
+      },
+      "Sources": {
+        "type": "object",
+        "description": "Each job whose rows the response reads, by its name. `null` for a job that has committed no block",
+        "additionalProperties": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/components/schemas/Source"
+            }
+          ]
         }
       },
       "StatusDto": {

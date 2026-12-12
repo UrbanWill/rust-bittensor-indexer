@@ -1,6 +1,6 @@
 //! `GET /v1/validators`.
 
-use crate::{db, get};
+use crate::{db, get, support};
 use axum::http::StatusCode;
 use bt_store::Store;
 use serde::Deserialize;
@@ -33,15 +33,6 @@ const ROWS: &[ValidatorRow] = &[
     ([2; 32], Some("Tie low"), "5000", 7, 1),
     ([3; 32], Some("Alpha"), "18446744073709551620", 12, 3),
 ];
-
-/// The body for `ROWS`: the stake of 0 left out, then ranks from 1 with the tie broken by hotkey.
-const BODY: &str = concat!(
-    r#"[{"hotkey":"5C8etthaGJi5SkQeEDSaK32ABBjkhwDeK9ksQCTLEGM3EH14","name":"Alpha","global_weighted_stake":"18446744073709551620","global_nominators":12,"active_subnets":3,"rank":1},"#,
-    r#"{"hotkey":"5C7LYpP2ZH3tpKbvVvwiVe54AapxErdPBbvkYhe6y9ZBkqWt","name":"Tie low","global_weighted_stake":"5000","global_nominators":7,"active_subnets":1,"rank":2},"#,
-    r#"{"hotkey":"5CGYyLcrWUfBDKExbvRjDQinEoCZWQmD6SjaXBLhny6A2wjE","name":null,"global_weighted_stake":"5000","global_nominators":0,"active_subnets":0,"rank":3},"#,
-    r#"{"hotkey":"5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY","name":"Alice","global_weighted_stake":"5000","global_nominators":1,"active_subnets":64,"rank":4},"#,
-    r#"{"hotkey":"5C9yEy27yLNG5BDMxVwS8RyGBneZB1ouShazFhGZVP8thK5z","name":null,"global_weighted_stake":"1","global_nominators":2,"active_subnets":0,"rank":5}]"#,
-);
 
 async fn seeded(rows: &[ValidatorRow]) -> Store {
     let (store, _) = db::migrated().await;
@@ -82,7 +73,7 @@ async fn validators_ranks_by_stake_and_leaves_out_a_stake_of_0() {
     assert_eq!(answer.status, StatusCode::OK);
     assert_eq!(answer.header("content-type"), Some("application/json"));
     assert_eq!(answer.header("cache-control"), Some("public, max-age=12"));
-    assert_eq!(answer.body, BODY);
+    insta::assert_snapshot!(answer.body);
 }
 
 #[tokio::test]
@@ -98,7 +89,10 @@ async fn validators_rank_breaks_ties_by_hotkey() {
 
     let answer = get(store, "/v1/validators").await;
 
-    let ranked: Vec<Ranked> = serde_json::from_str(&answer.body).unwrap();
+    let ranked: Vec<Ranked> = support::data(&answer.body)
+        .into_iter()
+        .map(|row| serde_json::from_value(row).unwrap())
+        .collect();
     let ranked: Vec<(&str, u32)> = ranked
         .iter()
         .map(|row| (row.hotkey.as_str(), row.rank))
@@ -116,12 +110,15 @@ async fn validators_rank_breaks_ties_by_hotkey() {
 }
 
 #[tokio::test]
-async fn validators_answers_an_empty_array_when_no_validator_has_stake() {
+async fn validators_answers_an_empty_list_when_no_validator_has_stake() {
     let store = seeded(&[([1; 32], Some("Zero"), "0", 5, 5)]).await;
 
     let answer = get(store, "/v1/validators").await;
 
     assert_eq!(answer.status, StatusCode::OK);
-    assert_eq!(answer.body, "[]");
+    assert_eq!(
+        answer.body,
+        r#"{"data":[],"as_of":{"block":null,"time":null,"sources":{"validators":null}},"next_cursor":null}"#
+    );
     assert_eq!(answer.header("cache-control"), Some("public, max-age=12"));
 }

@@ -133,7 +133,7 @@ async fn a_request_beyond_the_pool_is_shed_at_once_while_the_pool_is_busy() {
     for request in busy {
         let answer = request.await.unwrap();
         assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
-        assert_eq!(answer.body, "[]");
+        assert!(support::data(&answer.body).is_empty(), "{}", answer.body);
     }
 }
 

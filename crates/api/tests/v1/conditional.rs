@@ -83,8 +83,8 @@ fn tag(answer: &Answer) -> &str {
 }
 
 fn validator_stakes(answer: &Answer) -> Vec<String> {
-    let rows: Vec<serde_json::Value> = serde_json::from_str(&answer.body).unwrap();
-    rows.iter()
+    support::data(&answer.body)
+        .iter()
         .map(|row| row["global_weighted_stake"].as_str().unwrap().to_owned())
         .collect()
 }
@@ -201,11 +201,13 @@ async fn the_tag_changes_with_each_job_the_route_reads_and_with_no_other() {
     let app = serving(&store).await;
     let all = ["prices", "validators", "epochs", "baskets", "identities"];
     let stakes = ["validators", "epochs", "baskets"];
+    let on_a_subnet = ["validators", "epochs"];
+    let on_root = ["validators", "baskets"];
     let routes: [(&str, &[&str]); 5] = [
         ("/v1/subnets", &["prices", "epochs", "identities"]),
         ("/v1/validators", &["validators"]),
-        (SUBNET_7, &stakes),
-        ("/v1/subnets/0/stakes", &stakes),
+        (SUBNET_7, &on_a_subnet),
+        ("/v1/subnets/0/stakes", &on_root),
         (HOTKEY_2, &stakes),
     ];
 
@@ -251,7 +253,7 @@ async fn each_answer_has_a_tag_of_its_own() {
     let held = [("if-none-match", tag(&of_subnet_7))];
     let subnet_8 = support::get_with(app, SUBNET_8, &held).await;
     assert_eq!(subnet_8.status, StatusCode::OK);
-    assert_eq!(subnet_8.body, "[]");
+    assert!(support::data(&subnet_8.body).is_empty());
 }
 
 /// No data route takes a query parameter yet, so a query string selects no other rows.
@@ -481,7 +483,7 @@ async fn a_client_that_reads_gzip_gets_the_same_body_and_tag_compressed() {
 }
 
 #[tokio::test]
-async fn a_client_that_does_not_read_gzip_and_a_small_body_get_no_encoding() {
+async fn a_client_that_does_not_read_gzip_gets_no_encoding() {
     let app = serving(&seeded().await).await;
     let plain = support::get(app.clone(), "/v1/validators").await;
 
@@ -496,10 +498,6 @@ async fn a_client_that_does_not_read_gzip_and_a_small_body_get_no_encoding() {
         assert_eq!(answer.header("content-encoding"), None, "{refused}");
         assert_eq!(answer.body, plain.body, "{refused}");
     }
-    let two_bytes = support::get_with(app, SUBNET_8, &[("accept-encoding", "gzip")]).await;
-    assert_eq!(two_bytes.header("content-encoding"), None);
-    assert_eq!(two_bytes.header("vary"), Some("accept-encoding"));
-    assert_eq!(two_bytes.body, "[]");
 }
 
 /// The `max-age` of `answer`, in seconds.

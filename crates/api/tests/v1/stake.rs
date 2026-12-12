@@ -1,7 +1,7 @@
 //! `GET /v1/subnets/{netuid}/stakes` and `GET /v1/validators/{hotkey}/stakes`, on rows that hold
 //! one case of the yield each.
 
-use crate::{db, get};
+use crate::{db, get, support};
 use axum::http::StatusCode;
 use bt_domain::{
     BasketPoint, BlockNumber, EpochSums, EpochWindow, EpochYield, Hotkey, RootWindow, Timestamp,
@@ -337,8 +337,14 @@ struct YieldBody {
     points: u64,
 }
 
+#[derive(Debug, Deserialize)]
+struct Listed<K> {
+    data: Vec<Row<K>>,
+}
+
+/// The rows in the `data` of the body.
 fn rows<K: DeserializeOwned>(body: &str) -> Vec<Row<K>> {
-    serde_json::from_str(body).unwrap()
+    serde_json::from_str::<Listed<K>>(body).unwrap().data
 }
 
 fn ss58(hotkey: Hotkey) -> String {
@@ -385,7 +391,8 @@ fn apr_over(window_seconds: u64, points: u64) -> (String, u64, u64) {
 /// The body with each yield cut to 8 significant digits. The last digits of a compounded APY
 /// come from `ln`, `exp`, and `powf`, which differ between the math libraries of two platforms.
 fn to_eight_digits(body: &str) -> String {
-    let mut rows: Vec<Value> = serde_json::from_str(body).unwrap();
+    let mut body: Value = serde_json::from_str(body).unwrap();
+    let rows = body.get_mut("data").unwrap().as_array_mut().unwrap();
     let values = rows
         .iter_mut()
         .filter_map(|row| row.get_mut("yield")?.as_object_mut())
@@ -396,7 +403,7 @@ fn to_eight_digits(body: &str) -> String {
             *value = format!("{number:.7e}").parse::<f64>().unwrap().into();
         }
     }
-    serde_json::to_string(&rows).unwrap()
+    serde_json::to_string(&body).unwrap()
 }
 
 #[track_caller]
@@ -504,13 +511,13 @@ async fn subnet_stakes_orders_by_stake_then_by_hotkey_and_drops_a_stake_of_0() {
 }
 
 #[tokio::test]
-async fn subnet_stakes_answers_an_empty_array_for_an_unknown_netuid() {
+async fn subnet_stakes_answers_an_empty_list_for_an_unknown_netuid() {
     let store = seeded().await;
 
     let answer = get(store, "/v1/subnets/65535/stakes").await;
 
     assert_eq!(answer.status, StatusCode::OK);
-    assert_eq!(answer.body, "[]");
+    assert!(support::data(&answer.body).is_empty(), "{}", answer.body);
     assert_eq!(answer.header("cache-control"), Some("public, max-age=12"));
 }
 
@@ -630,7 +637,11 @@ async fn validator_stakes_answers_400_for_a_hotkey_that_is_not_ss58_prefix_42() 
     .await;
     assert_eq!(
         alice.body,
-        r#"[{"netuid":7,"stake":"1000","yield":{"kind":"apy","net":null,"gross":null,"window_seconds":0,"points":0}}]"#
+        concat!(
+            r#"{"data":[{"netuid":7,"stake":"1000","yield":{"kind":"apy","net":null,"gross":null,"window_seconds":0,"points":0}}],"#,
+            r#""as_of":{"block":null,"time":null,"sources":{"baskets":null,"epochs":null,"validators":null}},"#,
+            r#""next_cursor":null}"#
+        )
     );
 
     for hotkey in [
@@ -658,7 +669,7 @@ async fn validator_stakes_answers_400_for_a_hotkey_that_is_not_ss58_prefix_42() 
 
     let answer = get(store, &format!("/v1/validators/{without_stake}/stakes")).await;
     assert_eq!(answer.status, StatusCode::OK);
-    assert_eq!(answer.body, "[]");
+    assert!(support::data(&answer.body).is_empty(), "{}", answer.body);
     assert_eq!(answer.header("cache-control"), Some("public, max-age=12"));
     assert!(answer.header("etag").is_some());
 }

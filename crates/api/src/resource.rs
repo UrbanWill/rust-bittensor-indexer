@@ -1,5 +1,6 @@
 //! What each data route answers with, and which jobs' rows it is computed from.
 
+use crate::envelope::AsOf;
 use bt_domain::{
     BASKETS, BLOCK_SECS, BlockNumber, Checkpoint, EPOCHS, Hotkey, IDENTITIES, NetUid, PRICES,
     Schedule, Timestamp, VALIDATORS,
@@ -25,14 +26,22 @@ impl Resource {
     ///
     /// - A subnet row holds the pool from `prices` and the identity from `identities`. Its
     ///   day-ago row is bound by the registration in `subnet`, which `epochs` writes.
-    /// - A stake row holds the stake and the take from `validators`, the epoch sums from
-    ///   `epochs`, and at netuid 0 the snapshots from `baskets`.
+    /// - A stake row holds the stake and the take from `validators`. Its yield comes from the
+    ///   epoch sums of `epochs`, and at netuid 0 from the snapshots of `baskets`. The stakes of
+    ///   a hotkey can hold both kinds of row.
     pub(crate) fn feeds(self) -> &'static [(&'static str, Schedule)] {
         match self {
             Self::Subnets => &[PRICES, EPOCHS, IDENTITIES],
             Self::Validators => &[VALIDATORS],
-            Self::SubnetStakes(_) | Self::HotkeyStakes(_) => &[VALIDATORS, EPOCHS, BASKETS],
+            Self::SubnetStakes(netuid) if netuid == NetUid::ROOT => &[VALIDATORS, BASKETS],
+            Self::SubnetStakes(_) => &[VALIDATORS, EPOCHS],
+            Self::HotkeyStakes(_) => &[VALIDATORS, EPOCHS, BASKETS],
         }
+    }
+
+    /// The `as_of` of the answer that `checkpoints` gives: where each feeding job stands.
+    pub(crate) fn as_of(self, checkpoints: &[Checkpoint]) -> AsOf {
+        AsOf::of(self.feeds(), checkpoints)
     }
 
     /// The version of the answer that `checkpoints` gives, and the seconds from `now` for which

@@ -3,14 +3,15 @@
 
 use super::yields::{YieldDto, Yields};
 use crate::amount::AmountString;
+use crate::envelope::List;
 use crate::error::Problem;
 use crate::extract::HotkeyPath;
 use crate::resource::Resource;
-use crate::respond::{Asked, answer};
+use crate::respond::{Asked, Reading, answer};
 use crate::{ApiError, AppState};
 use axum::extract::State;
 use axum::response::Response;
-use bt_domain::{Checkpoint, Hotkey, NetUid};
+use bt_domain::{Hotkey, NetUid};
 use bt_store::Store;
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -38,7 +39,7 @@ pub struct ValidatorStakeDto {
     params(("hotkey" = String, Path, description = "The hotkey, as an SS58 address with prefix 42")),
     responses(
         (status = 200, description = "One row per subnet the hotkey has stake on. Empty for a \
-            hotkey with none", body = Vec<ValidatorStakeDto>,
+            hotkey with none", body = List<ValidatorStakeDto>,
             headers(
                 ("ETag" = String, description = "A weak validator of the answer. Send it back in \
                     `If-None-Match`"),
@@ -62,20 +63,17 @@ pub(super) async fn list(
 ) -> Result<Response, ApiError> {
     let resource = Resource::HotkeyStakes(hotkey);
 
-    answer(&s, resource, &asked, |checkpoints| {
-        rows(&s.db, checkpoints, hotkey)
-    })
-    .await
+    answer(&s, resource, &asked, |reading| rows(&s.db, reading, hotkey)).await
 }
 
-/// The body: the stakes of `hotkey`, each with its yield as of `checkpoints`.
+/// The body: the stakes of `hotkey`, each with its yield as of the checkpoints of `reading`.
 async fn rows(
     db: &Store,
-    checkpoints: Vec<Checkpoint>,
+    reading: Reading,
     hotkey: Hotkey,
-) -> Result<Vec<ValidatorStakeDto>, ApiError> {
+) -> Result<List<ValidatorStakeDto>, ApiError> {
     let stakes = db.hotkey_stakes(hotkey).await?;
-    let yields = Yields::read(db, &checkpoints, &stakes).await?;
+    let yields = Yields::read(db, &reading.checkpoints, &stakes).await?;
 
     let rows = stakes.iter().map(|stake| ValidatorStakeDto {
         netuid: stake.netuid,
@@ -83,5 +81,5 @@ async fn rows(
         stake_yield: yields.of(stake).into(),
     });
 
-    Ok(rows.collect())
+    Ok(List::whole(rows.collect(), reading.as_of))
 }

@@ -1,6 +1,7 @@
 //! How a data route answers: with a validator from the version of its rows, with 304 for a
 //! client that holds that version, and with a body that is encoded once for each version.
 
+use crate::envelope::AsOf;
 use crate::resource::{Resource, Version};
 use crate::{ApiError, AppState};
 use axum::body::Bytes;
@@ -20,9 +21,6 @@ use std::convert::Infallible;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
 use std::sync::LazyLock;
-
-/// A body below this size is sent as it is, as `CompressionLayer` sends it.
-const MIN_GZIP_BYTES: usize = 32;
 
 /// What the request says about the answer the client holds and the encodings it reads.
 pub(crate) struct Asked {
@@ -120,23 +118,32 @@ fn tag(resource: Resource, version: &Version) -> String {
     format!("W/\"{:016x}\"", hasher.finish())
 }
 
+/// What a handler reads its rows with.
+pub(crate) struct Reading {
+    /// The checkpoint rows that gave the answer its version.
+    pub(crate) checkpoints: Vec<Checkpoint>,
+    /// The `as_of` those rows give, which goes into the body.
+    pub(crate) as_of: AsOf,
+}
+
 /// Answers a data route for `resource`.
 ///
 /// It reads the checkpoints first, which give the version of the answer. A client that holds
 /// that version gets 304, and nothing else is read. Otherwise the body comes from the cache, or
-/// from `read`, which gets the checkpoints and returns the value to encode. Requests for one
+/// from `read`, which gets the checkpoints and the `as_of` they give, and returns the body to
+/// encode. The `ETag` and the `as_of` therefore name the same commits. Requests for one
 /// resource at one version share one call of `read`: the first makes it, and the others wait for
 /// its body. When it fails, the next one in line makes its own.
 ///
 /// The version is read before the rows. A commit that lands between the two puts newer rows
-/// under the older version, and a later request with that tag then gets a 200 it did not need.
-/// The other order would put older rows under the newer version, and answer 304 for them
-/// until the next commit.
+/// under the older version and the older `as_of`, and a later request with that tag then gets a
+/// 200 it did not need. The other order would put older rows under the newer version, and
+/// answer 304 for them until the next commit.
 pub(crate) async fn answer<T, F>(
     s: &AppState,
     resource: Resource,
     asked: &Asked,
-    read: impl FnOnce(Vec<Checkpoint>) -> F,
+    read: impl FnOnce(Reading) -> F,
 ) -> Result<Response, ApiError>
 where
     T: Serialize,
@@ -160,13 +167,14 @@ where
         .json
         .get_or_try_init(|| async {
             encoded_here = true;
-            let value = read(checkpoints).await?;
+            let as_of = resource.as_of(&checkpoints);
+            let value = read(Reading { checkpoints, as_of }).await?;
             serde_json::to_vec(&value)
                 .map(Bytes::from)
                 .map_err(|err| ApiError::Internal(Box::new(err)))
         })
         .await?;
-    let gzip = if asked.gzip && json.len() >= MIN_GZIP_BYTES {
+    let gzip = if asked.gzip {
         Some(bodies.gzip.get_or_try_init(|| async { gzip(json) }).await?)
     } else {
         None

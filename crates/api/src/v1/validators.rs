@@ -1,6 +1,7 @@
 //! `GET /v1/validators`: every validator with stake, ranked by its `global_weighted_stake`.
 
 use crate::amount::AmountString;
+use crate::envelope::List;
 use crate::error::Problem;
 use crate::resource::Resource;
 use crate::respond::{Asked, answer};
@@ -58,7 +59,7 @@ fn rank(mut rows: Vec<ValidatorRow>) -> Vec<ValidatorDto> {
     tag = "v1",
     operation_id = "validators",
     responses(
-        (status = 200, description = "One row per validator with stake, by rank", body = Vec<ValidatorDto>,
+        (status = 200, description = "One row per validator with stake, by rank", body = List<ValidatorDto>,
             headers(
                 ("ETag" = String, description = "A weak validator of the answer. Send it back in \
                     `If-None-Match`"),
@@ -74,8 +75,10 @@ fn rank(mut rows: Vec<ValidatorRow>) -> Vec<ValidatorDto> {
     ),
 )]
 pub(super) async fn list(State(s): State<AppState>, asked: Asked) -> Result<Response, ApiError> {
-    answer(&s, Resource::Validators, &asked, |_| async {
-        Ok(rank(s.db.staked_validators().await?))
+    answer(&s, Resource::Validators, &asked, |reading| async {
+        let rows = rank(s.db.staked_validators().await?);
+
+        Ok(List::whole(rows, reading.as_of))
     })
     .await
 }

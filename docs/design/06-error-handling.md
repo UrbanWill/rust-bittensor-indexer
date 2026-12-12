@@ -444,7 +444,7 @@ pub enum ApiError {
 
 That detail is what `ApiPath<u16>` sends for `/v1/subnets/70000/stakes` (`spikes/crates/api`). A friendlier message would need its own `Deserialize` for `NetUid`.
 
-The data routes never return 404 for an unknown netuid or hotkey. They return `200 []`. Finding E6 answers 404. A hotkey that is not an SS58 address with prefix 42 answers 400, with the detail `the hotkey is not an SS58 address with prefix 42`.
+The data routes never return 404 for an unknown netuid or hotkey. They return 200 with an empty `data`. Finding E6 answers 404. A hotkey that is not an SS58 address with prefix 42 answers 400, with the detail `the hotkey is not an SS58 address with prefix 42`.
 
 `From<StoreError> for ApiError` maps `NotFound` to `NotFound`. It maps `PoolBusy`, a pool whose connections all stayed in use for the acquire timeout, to `Overloaded`, the 503 of a request over the limit. It maps a lost connection, a pool timeout with room left in the pool, and a query cut by `statement_timeout` (SQLSTATE `57014`) to `Unavailable`, which answers 503 with `Retry-After: 1` ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)). Everything else maps to `Internal`. A slow query therefore reads as an unavailable database, not as a 500 `internal error`. The API pool's `acquire_timeout` of 2 s is shorter than the 10 s request timeout, so a pool that cannot serve answers 503 quickly instead of 504 late. [API](05-api.md#shed-load-instead-of-queueing) explains the overload design.
 

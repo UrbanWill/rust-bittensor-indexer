@@ -2,6 +2,7 @@
 
 mod amount;
 mod cache;
+mod envelope;
 mod error;
 mod extract;
 mod middleware;

@@ -1,6 +1,7 @@
 //! `GET /v1/subnets`: every subnet with a pool at the newest block in `subnet_price`, with its
 //! change over the day before and the identity its owner set.
 
+use crate::envelope::List;
 use crate::error::Problem;
 use crate::resource::Resource;
 use crate::respond::{Asked, answer};
@@ -139,7 +140,7 @@ fn subnet_dto(row: &SubnetRow) -> SubnetDto {
     operation_id = "subnets",
     responses(
         (status = 200, description = "One row per subnet, by netuid. Empty before the first \
-            block", body = Vec<SubnetDto>,
+            block", body = List<SubnetDto>,
             headers(
                 ("ETag" = String, description = "A weak validator of the answer. Send it back in \
                     `If-None-Match`"),
@@ -155,10 +156,11 @@ fn subnet_dto(row: &SubnetRow) -> SubnetDto {
     ),
 )]
 pub(super) async fn list(State(s): State<AppState>, asked: Asked) -> Result<Response, ApiError> {
-    answer(&s, Resource::Subnets, &asked, |_| async {
+    answer(&s, Resource::Subnets, &asked, |reading| async {
         let subnets = s.db.subnets_at_tip().await?;
+        let rows = subnets.map_or_else(Vec::new, |subnets| subnet_dtos(&subnets.rows));
 
-        Ok(subnets.map_or_else(Vec::new, |subnets| subnet_dtos(&subnets.rows)))
+        Ok(List::whole(rows, reading.as_of))
     })
     .await
 }

@@ -103,6 +103,12 @@ impl Visit for Fields {
     }
 }
 
+/// The rows in the `data` of a list body.
+pub fn data(body: &str) -> Vec<serde_json::Value> {
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    body.get("data").unwrap().as_array().unwrap().clone()
+}
+
 pub async fn get(app: Router, path: &str) -> Answer {
     get_with(app, path, &[]).await
 }
