@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.netuid,\n                   (SELECT min(e.ts) FROM epoch_dividend e\n                    WHERE e.netuid = r.netuid AND e.block_number >= r.registered_block\n                        AND e.block_number <= $3) AS first,\n                   (SELECT count(*) FROM (\n                        SELECT DISTINCT e.ts FROM epoch_dividend e\n                        WHERE e.netuid = r.netuid AND e.ts > $2\n                            AND e.block_number >= r.registered_block AND e.block_number <= $3\n                        ORDER BY e.ts DESC LIMIT 10\n                    ) recent) >= 10 AS \"measurable!\"\n               FROM subnet r WHERE r.netuid = ANY($1::integer[])",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "netuid",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "first",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 2,
+        "name": "measurable!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array",
+        "Timestamptz",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "5aa0d431e341b8a78750b93f35d2384a992f3a4392aa99a6e716e7296a64d3a3"
+}

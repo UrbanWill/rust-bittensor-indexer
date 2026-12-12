@@ -34,7 +34,7 @@ Release 1's windows reach back only to block 9,260,462, where the 31-day window 
 |---|---|---|---|---|
 | `prices` | every block | `Window(2 days)` by default | the price (see [the eras](#price-comes-from-a-weighted-balancer-pool)), plus `SubnetTAO`, `SubnetTaoProvided` (specs 290 to 422), `SubnetAlphaIn`, `SubnetAlphaInProvided` (specs 290 to 422), `SubnetAlphaOut`, and `SubnetVolume` (`u128`) for every netuid in `NetworksAdded` except 0 | `subnet_price` |
 | `validators` | blocks where `n % 100 == 0` | `Latest` | `Delegates`, `NetworksAdded`, `SubnetMovingPrice`, `TaoWeight`, `TotalHotkeyAlpha` (paged), `AlphaDividendsPerSubnet`, `StakingHotkeys` (paged), `Owner`, `IdentitiesV2` | `validator`, `validator_subnet` (the whole set is replaced in one transaction) |
-| `epochs` | every block | `Window(31 days)` | `LastMechansimStepBlock` for every netuid. For subnets whose value equals `n`, also `AlphaDividendsPerSubnet` and `TotalHotkeyAlphaLastEpoch` (not declared before spec 261). Netuid 0 is skipped | `epoch_dividend` |
+| `epochs` | every block | `Window(31 days)` | `LastMechansimStepBlock` and `NetworkRegisteredAt` for every netuid. For subnets whose step value equals `n`, also `AlphaDividendsPerSubnet` and `TotalHotkeyAlphaLastEpoch` (not declared before spec 261). Netuid 0 is skipped | `epoch_dividend`, `subnet` (the newest registration of each netuid) |
 | `baskets` | blocks where `n % 500 == 0`, from spec 441 | `Window(31 days)` | `BetaBasketRuntimeApi.get_all_validator_baskets` and `BasketRate` | `basket_snapshot` |
 | `identities` | blocks where `n % 100 == 0` | `Latest` | `SubnetIdentitiesV3` (declared from spec 283, 290 on mainnet, but see the [note on V3](#storage-items-and-runtime-apis)) | `subnet_identity` (changed rows are written and vanished rows deleted) |
 
@@ -63,6 +63,7 @@ All storage items below are in `SubtensorModule` unless the table names another 
 | `IdentitiesV2` | `pallets/subtensor/src/lib.rs:3301` | `Blake2_128Concat(coldkey)` | `ChainIdentityOfV2` | `ChainIdentityV2`, 7 `Vec<u8>` fields | 233 |
 | `SubnetIdentitiesV3` | `pallets/subtensor/src/lib.rs:3306` | `Blake2_128Concat(NetUid)` | `SubnetIdentityOfV3` | `SubnetIdentityV3`, 8 `Vec<u8>` fields | 283 (290) |
 | `LastMechansimStepBlock` | `pallets/subtensor/src/lib.rs:2783` | `Identity(NetUid)` | `u64` | `u64` | 233 |
+| `NetworkRegisteredAt` | read from the metadata in `fixtures/metadata/`, not from the source | `Identity(NetUid)` | `u64`, default 0 | `u64` | 219 or earlier. Every metadata file from 219 to 490 declares it |
 | `BasketRate` | `pallets/subtensor/src/lib.rs:3674` | `Blake2_128Concat(hotkey)` | `I96F32` (`FixedI128 { bits: i128 }` in the registry) | `i128` (the bits) | 441 |
 | `SwapRuntimeApi.current_alpha_price` | `pallets/swap/runtime-api/src/lib.rs:29` | `NetUid` argument | `u64` | `u64` | 283 (290) |
 | `SwapRuntimeApi.current_alpha_price_all` | `pallets/swap/runtime-api/src/lib.rs:30` | none | `Vec<SubnetPrice>` | `Vec<{ netuid: u16, price: u64 }>` | 391 |
@@ -112,6 +113,14 @@ A block is an epoch block for a subnet when `LastMechansimStepBlock` for that su
 At an epoch block, the `epochs` job reads `AlphaDividendsPerSubnet` for that netuid by key prefix and keeps the hotkeys with a nonzero dividend. It reads `TotalHotkeyAlphaLastEpoch(hotkey, netuid)` for each of them as `stake_at_epoch`. Before spec 261 (block 5,328,895) that item is not declared, and the decoder returns `None` for it. Release 1 never reads that era, so `stake_at_epoch` is `NOT NULL`, and release 2 chooses what to store for it.
 
 Measured on 2026-11-12, an epoch block holds about 50 dividend rows, and the job costs 3.0 calls and 23 KB per block at 9,490,000.
+
+### Read each subnet's registration block
+
+A netuid does not name one subnet for ever. When a subnet is removed, a later subnet takes its netuid. `NetworkRegisteredAt(netuid)` is the block at which the subnet that holds the netuid now was registered. From block 8,636,145 to block 9,260,479, about 87 days, the value changed for 11 of the 128 netuids (`fixtures/state/epochs_before_432.json` and `epochs_post_261.json`).
+
+The `epochs` job reads the item for every netuid in `NetworksAdded` except 0, at every block. The keys go into the `state_queryStorageAt` call that already reads `LastMechansimStepBlock`, so the read adds no request. The job writes the newest registration of each netuid to `subnet` ([storage](04-storage.md#subnets)), and the API bounds every read of a netuid by it ([D39](../decisions.md#d39-record-each-netuids-registration-and-bound-every-read-by-it)).
+
+An executing spec that does not declare `NetworkRegisteredAt` gives no registrations, never a registration at block 0. The job then leaves `subnet` as it is. It also reads no registration where the spec does not declare the items an epoch is read from, because it reads no netuid set there.
 
 ### Read baskets from the runtime API
 
@@ -390,7 +399,7 @@ Emissions also grow stake with no event. Every coldkey that gains stake by any p
 
 At spec 490, `NetworkRemoved` marks the subnet `PendingDissolution` (`pallets/subtensor/src/subnets/dissolution.rs:194,205`). The stake stays until a later block clears the subnet and emits `NetworkDissolveCleanupCompleted` (`pallets/subtensor/src/subnets/dissolution.rs:1108`). Earlier runtimes cleared the stake in the same call as `NetworkRemoved`.
 
-The folder reconciles the subnet's holders at both events. Whatever the chain returns at that block is correct for either era. A new subnet takes the lowest netuid that is neither live nor waiting for cleanup (`pallets/subtensor/src/subnets/subnet.rs:152-165`), so a netuid is reused after cleanup. `subnet` is therefore keyed by `(netuid, registered_block)`.
+The folder reconciles the subnet's holders at both events. Whatever the chain returns at that block is correct for either era. A new subnet takes the lowest netuid that is neither live nor waiting for cleanup (`pallets/subtensor/src/subnets/subnet.rs:152-165`), so a netuid is reused after cleanup. Release 1 keeps the newest registration of each netuid in `subnet` and bounds every read of a netuid by it ([registration](#read-each-subnets-registration-block)). The release 2 `subnet` table keeps every registration, so it is keyed by `(netuid, registered_block)`.
 
 ### Volume comes from SubnetVolume
 

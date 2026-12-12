@@ -10,7 +10,7 @@ A job turns a block into rows. The price reader, the validator snapshot, and rel
 |---|---|---|---|---|
 | `prices` | 1 | every block | `Window(2 days)`. `Full` in release 2 | `subnet_price` |
 | `validators` | 1 | every 100 blocks | `Latest` | `validator`, `validator_subnet` |
-| `epochs` | 1 | every block | `Window(31 days)` | `epoch_dividend` |
+| `epochs` | 1 | every block | `Window(31 days)` | `epoch_dividend`, `subnet` |
 | `baskets` | 1 | every 500 blocks, from spec 441 | `Window(31 days)` | `basket_snapshot` |
 | `identities` | 1 | every 100 blocks | `Latest` | `subnet_identity` |
 | `events` | 2 | every block | `Full` | `block`, `staking_action`, `transfer`, `basket_flow`, `position_event` |

@@ -31,6 +31,7 @@ fn block(number: u32, ts: DateTime<Utc>, dividends: Vec<EpochDividend>) -> Epoch
             ts: Timestamp(ts),
         },
         dividends,
+        registrations: vec![],
     }
 }
 

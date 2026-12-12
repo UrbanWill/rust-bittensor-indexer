@@ -42,6 +42,7 @@ pub const READS: &[Item] = &[
     Item::Storage(SUBTENSOR, "LastMechansimStepBlock"),
     Item::Storage(SUBTENSOR, "AlphaDividendsPerSubnet"),
     Item::Storage(SUBTENSOR, "TotalHotkeyAlphaLastEpoch"),
+    Item::Storage(SUBTENSOR, "NetworkRegisteredAt"),
     Item::Api("BetaBasketRuntimeApi", "get_all_validator_baskets"),
     Item::Storage(SUBTENSOR, "BasketRate"),
     Item::Storage(SUBTENSOR, "SubnetIdentitiesV3"),
@@ -102,6 +103,8 @@ pub fn declares(md: &Metadata, item: Item) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::decode::{decode_value, storage_key};
+    use bt_domain::{BlockHash, BlockNumber, BlockRef, SpecAt, SpecVersion};
     use serde_json::Value;
     use std::collections::BTreeSet;
     use std::fs;
@@ -125,6 +128,41 @@ mod tests {
             .into_iter()
             .map(|path| Metadata::decode(&mut fs::read(path).unwrap().as_slice()).unwrap())
             .collect()
+    }
+
+    /// The `epochs` job decodes the item as a `u64` under a `u16` netuid at every spec, with no
+    /// era struct.
+    #[test]
+    fn every_committed_metadata_declares_network_registered_at_as_a_u64_by_netuid() {
+        let at = BlockRef {
+            number: BlockNumber::new(0),
+            hash: BlockHash([0; 32]),
+            spec: SpecAt {
+                executed_by: SpecVersion::new(0),
+                state: SpecVersion::new(0),
+            },
+        };
+        let mds = committed_metadata();
+        assert_eq!(mds.len(), 17);
+
+        for md in &mds {
+            let key = storage_key(md, at, "NetworkRegisteredAt", (7_u16,)).unwrap();
+            let unset: Option<u64> =
+                decode_value(md, at, SUBTENSOR, "NetworkRegisteredAt", None).unwrap();
+            let set: Option<u64> = decode_value(
+                md,
+                at,
+                SUBTENSOR,
+                "NetworkRegisteredAt",
+                Some(&9_260_479_u64.to_le_bytes()),
+            )
+            .unwrap();
+
+            // Two 16-byte hashes of the pallet and the item, then the netuid with no hash.
+            assert_eq!(key.len(), 34);
+            assert_eq!(key.get(32..), Some([7, 0].as_slice()));
+            assert_eq!((unset, set), (Some(0), Some(9_260_479)));
+        }
     }
 
     #[test]

@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO subnet (netuid, registered_block, seen_block, seen_ts) SELECT new.netuid, new.registered_block, new.seen_block, new.seen_ts FROM UNNEST($1::integer[], $2::integer[], $3::integer[], $4::timestamptz[]) AS new(netuid, registered_block, seen_block, seen_ts) LEFT JOIN subnet old ON old.netuid = new.netuid WHERE old.netuid IS NULL OR (old.registered_block, -old.seen_block) < (new.registered_block, -new.seen_block) ON CONFLICT (netuid) DO UPDATE SET registered_block = EXCLUDED.registered_block, seen_block = EXCLUDED.seen_block, seen_ts = EXCLUDED.seen_ts WHERE (subnet.registered_block, -subnet.seen_block) < (EXCLUDED.registered_block, -EXCLUDED.seen_block)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4Array",
+        "Int4Array",
+        "Int4Array",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "687e6176f6d11e24fc4056aa7e372c0b2b9707dd7cde109ee3ebc7ae4e155c15"
+}

@@ -715,3 +715,23 @@ D5, D9, D10, and D13 cite the squid as evidence or as history, not as a requirem
 **Alternatives considered.**
 - *Keep the five routes frozen and add a native API beside them.* Two sets of routes and response types to keep, and the old routes keep every quirk.
 - *Finish the 24-hour shadow run first.* It would prove a goal that no longer applies.
+
+## D39. Record each netuid's registration, and bound every read by it
+
+**Decision.** The `epochs` job reads `SubtensorModule.NetworkRegisteredAt` for every netuid at every block and keeps the newest registration of each netuid in `subnet` ([storage](design/04-storage.md#subnets)). Every API read of a netuid's rows keeps only the rows at or after `subnet.registered_block`. A netuid with no `subnet` row has no rows that count.
+
+**Reason.** The chain gives the netuid of a removed subnet to a new one. From block 8,636,145 to block 9,260,479, about 87 days, 11 of 128 netuids changed their registration block (`fixtures/state/epochs_before_432.json` and `epochs_post_261.json`). A read keyed by netuid alone gave the new subnet the old subnet's epochs for 30 days, and the old subnet's last price as its day-ago price.
+
+`epochs` writes the table for three reasons.
+
+- It already reads the netuid set at every block, and the new keys go into the `state_queryStorageAt` call it already sends. The read costs no request.
+- Of the two jobs that read every block, it keeps the longer history. A subnet that is registered after the start of `epochs` is therefore read at its registration block, which gives the time of the registration with no read of old state. Finding A1 of [improvements](improvements.md) needs that time.
+- One job writes the table, so no two transactions write the same rows.
+
+The read is strict. With no `subnet` row the indexer does not know which subnet the rows belong to, so it serves `null`.
+
+**Alternatives considered.**
+- *Let `prices` write the table too.* `/pools` would then be bounded even while `epochs` is behind `prices`. It makes two writers of one table, and the time of a registration would depend on which job read it first. Today the bound on `/pools` is as fresh as the `epochs` checkpoint.
+- *A separate read with its own fixture.* The recorded fixtures of `epochs` would stay valid, at the cost of one more request per block.
+- *Key the fact tables by `(netuid, registered_block)`.* Every row would name its subnet, and both hypertables would need a new primary key. The bound gives the same answers with one small table.
+- *Use no bound for a netuid with no `subnet` row.* The reads would work before the first commit of `epochs` after the migration, and would serve the rows of an unknown subnet.

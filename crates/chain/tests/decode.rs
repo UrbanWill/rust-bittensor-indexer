@@ -282,6 +282,45 @@ async fn epochs_without_alpha_dividends_declared() -> TestResult {
     Ok(())
 }
 
+/// Netuid 92 is one subnet at block 8,636,145 and another at block 9,260,479.
+#[tokio::test]
+async fn epochs_report_a_netuid_registered_again_at_its_new_block() -> TestResult {
+    let registered_block_of_92 = |epochs: &Epochs| {
+        let registered: Vec<u32> = epochs
+            .registrations
+            .iter()
+            .filter(|r| r.netuid.get() == 92)
+            .map(|r| r.registered_block.get())
+            .collect();
+        registered
+    };
+
+    let before = epochs("epochs_before_432", 8_636_145).await?;
+    let after = epochs("epochs_post_261", 9_260_479).await?;
+
+    assert_eq!(before.registrations.len(), 128);
+    assert_eq!(after.registrations.len(), 128);
+    assert_eq!(registered_block_of_92(&before), [8_352_006]);
+    assert_eq!(registered_block_of_92(&after), [9_247_819]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn epochs_without_network_registered_at_declared() -> TestResult {
+    const CASE: &str = "epochs_post_261";
+    let declared = epochs(CASE, 9_260_479).await?;
+    let dir = fixtures_without(CASE, &[], 475, "NetworkRegisteredAt")?;
+    let chain = chain_in(&dir.0, &[CASE])?;
+    let at = chain.block_ref(BlockNumber::new(9_260_479)).await?;
+
+    let epochs = chain.epochs(at).await?;
+
+    assert_eq!(epochs.registrations, []);
+    assert_eq!(epochs.dividends, declared.dividends);
+    assert_eq!(epochs.dividends.len(), 54);
+    Ok(())
+}
+
 #[tokio::test]
 async fn epochs_upgrade_block_4920350() -> TestResult {
     let epochs = epochs("epochs_upgrade_block_4920350", 4_920_350).await?;

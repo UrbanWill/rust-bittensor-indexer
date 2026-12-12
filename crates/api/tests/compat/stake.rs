@@ -8,7 +8,7 @@ use bt_domain::{
     Apy, BasketPoint, EpochSums, EpochWindow, EpochYield, Hotkey, NetUid, RootWindow, Timestamp,
     epoch_apy, root_apr,
 };
-use bt_store::{Stake, Store};
+use bt_store::{EpochSpan, Stake, Store};
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -27,6 +27,8 @@ const ROOT_ZERO_NAV_MID_WINDOW: Hotkey = Hotkey::new([9; 32]);
 const PARTIAL_TAKE_EARNER: Hotkey = Hotkey::new([10; 32]);
 const FULL_TAKE_EARNER: Hotkey = Hotkey::new([11; 32]);
 const ZERO_TAKE_EARNER: Hotkey = Hotkey::new([12; 32]);
+const REUSED_NETUID_EARNER: Hotkey = Hotkey::new([13; 32]);
+const FIRST_SUBNET_EARNER: Hotkey = Hotkey::new([14; 32]);
 
 /// The `//Alice` development account and its address, which no code of ours produced.
 const ALICE: Hotkey = Hotkey::new([
@@ -38,6 +40,10 @@ const ALICE_SS58: &str = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
 const ROOT: i32 = 0;
 const MEASURED_NETUID: i32 = 7;
 const YOUNG_NETUID: i32 = 8;
+/// A netuid whose first subnet was removed. Its second subnet was registered 12 hours before
+/// the head.
+const REUSED_NETUID: i32 = 9;
+const REUSED_NETUID_REGISTERED: i32 = 100_000 - 12;
 const FULL_TAKE_RAW: i32 = 65_535;
 const PARTIAL_TAKE_RAW: i32 = 11_796;
 
@@ -124,6 +130,9 @@ async fn seeded() -> Store {
     let mut tx = store.begin().await.unwrap();
 
     checkpoints(&mut tx).await;
+    for netuid in [MEASURED_NETUID, YOUNG_NETUID] {
+        subnet(&mut tx, netuid, 1).await;
+    }
     validator(&mut tx, FULL_TAKE, FULL_TAKE_RAW).await;
     for (hotkey, netuid) in stakes() {
         stake(&mut tx, hotkey, netuid, 1_000).await;
@@ -144,19 +153,27 @@ async fn seeded() -> Store {
     store
 }
 
-/// One epoch of 0.1%, `hours_after_head` hours from the head.
-async fn dividend(tx: &mut PgTransaction<'_>, hotkey: Hotkey, netuid: i32, hours_after_head: i64) {
+/// The time of `block`. The head is block 100,000, and the seed puts one block in each hour.
+fn block_time(block: i32) -> DateTime<Utc> {
+    head() + TimeDelta::hours(i64::from(block) - 100_000)
+}
+
+/// The subnet that holds `netuid`, registered at `registered_block` and first read there.
+async fn subnet(tx: &mut PgTransaction<'_>, netuid: i32, registered_block: i32) {
     sqlx::query(
-        "INSERT INTO epoch_dividend (ts, block_number, netuid, hotkey, dividend, stake_at_epoch) \
-         VALUES ($1, $2, $3, $4, 1, 1000)",
+        "INSERT INTO subnet (netuid, registered_block, seen_block, seen_ts) VALUES ($1, $2, $2, $3)",
     )
-    .bind(head() + TimeDelta::hours(hours_after_head))
-    .bind(100_000 + i32::try_from(hours_after_head).unwrap())
     .bind(netuid)
-    .bind(hotkey.bytes().as_slice())
+    .bind(registered_block)
+    .bind(block_time(registered_block))
     .execute(&mut **tx)
     .await
     .unwrap();
+}
+
+/// One epoch of 0.1%, `hours_after_head` hours from the head.
+async fn dividend(tx: &mut PgTransaction<'_>, hotkey: Hotkey, netuid: i32, hours_after_head: i64) {
+    epoch(tx, hotkey, netuid, hours_after_head, 1, 1_000).await;
 }
 
 /// Daily snapshot `i` of a fund, where snapshot 10 is at the head and its block.
@@ -527,6 +544,9 @@ async fn stake_hotkey_epochs_use_the_primary_key_on_each_of_seven_runs() {
     let store = Store::connect(&url, one_connection()).await.unwrap();
     let mut tx = store.begin().await.unwrap();
     checkpoints(&mut tx).await;
+    for netuid in 1..=32 {
+        subnet(&mut tx, netuid, 1).await;
+    }
     // The order the `epochs` job writes them in, by time.
     sqlx::query(
         "INSERT INTO epoch_dividend (ts, block_number, netuid, hotkey, dividend, stake_at_epoch) \
@@ -576,9 +596,10 @@ async fn stake_hotkey_epochs_use_the_primary_key_on_each_of_seven_runs() {
     for run in 1..=7 {
         let plan = prepared_plan(&store, "%FROM epoch_dividend%", &arguments).await;
 
+        // The 8 `subnet` rows may be read in any way.
         let index_scans: Vec<&str> = plan
             .lines()
-            .filter(|line| line.contains("Index Scan"))
+            .filter(|line| line.contains("Index Scan") && !line.contains("subnet_pkey"))
             .collect();
         assert!(!index_scans.is_empty(), "run {run}:\n{plan}");
         assert!(
@@ -587,7 +608,11 @@ async fn stake_hotkey_epochs_use_the_primary_key_on_each_of_seven_runs() {
                 .all(|scan| scan.contains("epoch_dividend_pkey")),
             "run {run}:\n{plan}"
         );
-        assert!(!plan.contains("Seq Scan"), "run {run}:\n{plan}");
+        let seq_scans: Vec<&str> = plan
+            .lines()
+            .filter(|line| line.contains("Seq Scan") && !line.contains("on subnet"))
+            .collect();
+        assert_eq!(seq_scans, [""; 0], "run {run}:\n{plan}");
     }
 }
 
@@ -663,6 +688,112 @@ async fn stake_rows_newer_than_the_checkpoints_are_not_read() {
     );
 }
 
+/// The rows of `seeded()`, and a netuid that two subnets held. Both hotkeys earned 1% at each of
+/// the first subnet's 30 hourly epochs. On the second subnet, one of them earned 0.1% at each
+/// of 12 hourly epochs, as `EARNER` did, and the other earned nothing. The oldest of the 12 is
+/// at the registration block.
+async fn seeded_with_a_reused_netuid() -> Store {
+    let store = seeded().await;
+    let mut tx = store.begin().await.unwrap();
+    subnet(&mut tx, REUSED_NETUID, REUSED_NETUID_REGISTERED).await;
+    for hotkey in [REUSED_NETUID_EARNER, FIRST_SUBNET_EARNER] {
+        stake(&mut tx, hotkey, REUSED_NETUID, 1_000).await;
+        for h in 13..=42 {
+            epoch(&mut tx, hotkey, REUSED_NETUID, -h, 10, 1_000).await;
+        }
+    }
+    for h in 1..=12 {
+        dividend(&mut tx, REUSED_NETUID_EARNER, REUSED_NETUID, -h).await;
+    }
+    tx.commit().await.unwrap();
+
+    store
+}
+
+#[tokio::test]
+async fn stake_apys_read_only_the_epochs_of_the_subnet_that_holds_the_netuid_now() {
+    let store = seeded_with_a_reused_netuid().await;
+
+    let on_subnet = get(store.clone(), "/subnets/9/validators").await;
+    let of_earner = get(store.clone(), &subnets_of(REUSED_NETUID_EARNER)).await;
+    let of_first_earner = get(store.clone(), &subnets_of(FIRST_SUBNET_EARNER)).await;
+
+    let on_subnet = rows(&on_subnet.body);
+    for (net, gross) in [
+        apy_of(&on_subnet, REUSED_NETUID_EARNER),
+        apy_at(&rows(&of_earner.body), &REUSED_NETUID),
+    ] {
+        assert_close(net, EARNER_APY);
+        assert_close(gross, EARNER_APY);
+    }
+    for apy in [
+        apy_of(&on_subnet, FIRST_SUBNET_EARNER),
+        apy_at(&rows(&of_first_earner.body), &REUSED_NETUID),
+    ] {
+        assert_eq!(apy, (Some(0.0), Some(0.0)));
+    }
+}
+
+#[tokio::test]
+async fn stake_sums_and_spans_count_only_the_epochs_from_the_registration_block_on() {
+    let store = seeded_with_a_reused_netuid().await;
+    let reused = NetUid::new(u16::try_from(REUSED_NETUID).unwrap());
+    let anchor = store.checkpoint("epochs").await.unwrap();
+    let stakes = store.subnet_stakes(reused).await.unwrap();
+    assert_eq!(stakes.len(), 2);
+
+    let of_subnet = store
+        .subnet_epoch_sums(reused, &stakes, &anchor)
+        .await
+        .unwrap();
+    let of_hotkey = store
+        .hotkey_epoch_sums(REUSED_NETUID_EARNER, &stakes[..1], &anchor)
+        .await
+        .unwrap();
+    let spans = store.epoch_spans(&[reused], &anchor).await.unwrap();
+
+    for sums in [of_subnet, of_hotkey] {
+        let epochs: Vec<(Hotkey, u64)> = sums
+            .iter()
+            .map(|((_, hotkey), sums)| (*hotkey, sums.epochs.get()))
+            .collect();
+        assert_eq!(epochs, [(REUSED_NETUID_EARNER, 12)]);
+    }
+    assert_eq!(
+        spans,
+        [EpochSpan {
+            netuid: reused,
+            measurable: true,
+            first: Some(Timestamp(head() - TimeDelta::hours(12))),
+        }]
+    );
+}
+
+#[tokio::test]
+async fn stake_apys_are_null_on_a_netuid_whose_registration_is_not_stored() {
+    let store = seeded().await;
+    let before = get(store.clone(), "/subnets/7/validators").await;
+    assert_close(apy_of(&rows(&before.body), EARNER).0, EARNER_APY);
+    let mut tx = store.begin().await.unwrap();
+    sqlx::query("DELETE FROM subnet WHERE netuid = $1")
+        .bind(MEASURED_NETUID)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let on_subnet = get(store.clone(), "/subnets/7/validators").await;
+    let of_earner = get(store, &subnets_of(EARNER)).await;
+
+    for hotkey in [EARNER, IDLE] {
+        assert_eq!(apy_of(&rows(&on_subnet.body), hotkey), (None, None));
+    }
+    assert_eq!(
+        apy_at(&rows(&of_earner.body), &MEASURED_NETUID),
+        (None, None)
+    );
+}
+
 /// The rows of `seeded()`, and three more earners on the measured subnet whose 12 epochs each
 /// pay a different yield: one at a take of 18%, one at a take of 100%, and one at a take of 0
 /// that had a stake of 0 at one epoch.
@@ -687,7 +818,15 @@ async fn seeded_with_uneven_epochs() -> Store {
             } else {
                 9_000_000_000 + 250_000_000 * h
             };
-            epoch(&mut tx, hotkey, -h, dividend, stake_at_epoch).await;
+            epoch(
+                &mut tx,
+                hotkey,
+                MEASURED_NETUID,
+                -h,
+                dividend,
+                stake_at_epoch,
+            )
+            .await;
         }
     }
     tx.commit().await.unwrap();
@@ -695,10 +834,11 @@ async fn seeded_with_uneven_epochs() -> Store {
     store
 }
 
-/// One epoch on the measured subnet, `hours_after_head` hours from the head.
+/// One epoch on `netuid`, `hours_after_head` hours from the head.
 async fn epoch(
     tx: &mut PgTransaction<'_>,
     hotkey: Hotkey,
+    netuid: i32,
     hours_after_head: i64,
     dividend: i64,
     stake_at_epoch: i64,
@@ -709,7 +849,7 @@ async fn epoch(
     )
     .bind(head() + TimeDelta::hours(hours_after_head))
     .bind(100_000 + i32::try_from(hours_after_head).unwrap())
-    .bind(MEASURED_NETUID)
+    .bind(netuid)
     .bind(hotkey.bytes().as_slice())
     .bind(dividend)
     .bind(stake_at_epoch)

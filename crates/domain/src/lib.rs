@@ -20,6 +20,7 @@ mod readiness;
 mod rows;
 mod runtime;
 mod schedule;
+mod subnet;
 mod text;
 mod time;
 mod validators;
@@ -48,6 +49,7 @@ pub use schedule::{
     BASKETS, EPOCHS, History, IDENTITIES, PRICES, Schedule, VALIDATORS, newest_scheduled,
     schedule_of, schedules,
 };
+pub use subnet::SubnetRegistration;
 pub use text::chain_text;
 pub use time::Timestamp;
 pub use validators::{

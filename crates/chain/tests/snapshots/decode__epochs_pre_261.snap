@@ -328,4 +328,558 @@ Epochs {
             stake_at_epoch: None,
         },
     ],
+    registrations: [
+        SubnetRegistration {
+            netuid: NetUid(
+                1,
+            ),
+            registered_block: BlockNumber(
+                1497824,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                2,
+            ),
+            registered_block: BlockNumber(
+                2734060,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                3,
+            ),
+            registered_block: BlockNumber(
+                4165565,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                4,
+            ),
+            registered_block: BlockNumber(
+                1411451,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                5,
+            ),
+            registered_block: BlockNumber(
+                2491604,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                6,
+            ),
+            registered_block: BlockNumber(
+                3219949,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                7,
+            ),
+            registered_block: BlockNumber(
+                2627691,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                8,
+            ),
+            registered_block: BlockNumber(
+                1477264,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                9,
+            ),
+            registered_block: BlockNumber(
+                1489797,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                10,
+            ),
+            registered_block: BlockNumber(
+                2869647,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                11,
+            ),
+            registered_block: BlockNumber(
+                2918568,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                12,
+            ),
+            registered_block: BlockNumber(
+                2256433,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                13,
+            ),
+            registered_block: BlockNumber(
+                1907637,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                14,
+            ),
+            registered_block: BlockNumber(
+                4848444,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                15,
+            ),
+            registered_block: BlockNumber(
+                3684902,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                16,
+            ),
+            registered_block: BlockNumber(
+                2765446,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                17,
+            ),
+            registered_block: BlockNumber(
+                2840556,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                18,
+            ),
+            registered_block: BlockNumber(
+                1604679,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                19,
+            ),
+            registered_block: BlockNumber(
+                1956072,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                20,
+            ),
+            registered_block: BlockNumber(
+                1970929,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                21,
+            ),
+            registered_block: BlockNumber(
+                3156578,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                22,
+            ),
+            registered_block: BlockNumber(
+                2009702,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                23,
+            ),
+            registered_block: BlockNumber(
+                2063528,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                24,
+            ),
+            registered_block: BlockNumber(
+                2538424,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                25,
+            ),
+            registered_block: BlockNumber(
+                2998801,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                26,
+            ),
+            registered_block: BlockNumber(
+                4893280,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                27,
+            ),
+            registered_block: BlockNumber(
+                1727132,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                28,
+            ),
+            registered_block: BlockNumber(
+                4878363,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                29,
+            ),
+            registered_block: BlockNumber(
+                3379782,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                30,
+            ),
+            registered_block: BlockNumber(
+                3250216,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                31,
+            ),
+            registered_block: BlockNumber(
+                2719593,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                32,
+            ),
+            registered_block: BlockNumber(
+                2515294,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                33,
+            ),
+            registered_block: BlockNumber(
+                2943950,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                34,
+            ),
+            registered_block: BlockNumber(
+                3493948,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                35,
+            ),
+            registered_block: BlockNumber(
+                3037158,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                36,
+            ),
+            registered_block: BlockNumber(
+                4871163,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                37,
+            ),
+            registered_block: BlockNumber(
+                3212175,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                38,
+            ),
+            registered_block: BlockNumber(
+                3756684,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                39,
+            ),
+            registered_block: BlockNumber(
+                3280104,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                40,
+            ),
+            registered_block: BlockNumber(
+                3372582,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                41,
+            ),
+            registered_block: BlockNumber(
+                3394182,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                42,
+            ),
+            registered_block: BlockNumber(
+                3613591,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                43,
+            ),
+            registered_block: BlockNumber(
+                3408582,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                44,
+            ),
+            registered_block: BlockNumber(
+                3550319,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                45,
+            ),
+            registered_block: BlockNumber(
+                3633154,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                46,
+            ),
+            registered_block: BlockNumber(
+                3919107,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                47,
+            ),
+            registered_block: BlockNumber(
+                4236387,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                48,
+            ),
+            registered_block: BlockNumber(
+                3856677,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                49,
+            ),
+            registered_block: BlockNumber(
+                4107524,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                50,
+            ),
+            registered_block: BlockNumber(
+                4763204,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                51,
+            ),
+            registered_block: BlockNumber(
+                3966206,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                52,
+            ),
+            registered_block: BlockNumber(
+                3989825,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                53,
+            ),
+            registered_block: BlockNumber(
+                4203869,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                54,
+            ),
+            registered_block: BlockNumber(
+                4742549,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                55,
+            ),
+            registered_block: BlockNumber(
+                4703386,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                56,
+            ),
+            registered_block: BlockNumber(
+                4312927,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                57,
+            ),
+            registered_block: BlockNumber(
+                4343091,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                58,
+            ),
+            registered_block: BlockNumber(
+                4367003,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                59,
+            ),
+            registered_block: BlockNumber(
+                4401833,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                60,
+            ),
+            registered_block: BlockNumber(
+                4796992,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                61,
+            ),
+            registered_block: BlockNumber(
+                4457976,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                62,
+            ),
+            registered_block: BlockNumber(
+                4474225,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                63,
+            ),
+            registered_block: BlockNumber(
+                4885578,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                64,
+            ),
+            registered_block: BlockNumber(
+                4531295,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                65,
+            ),
+            registered_block: BlockNumber(
+                4950813,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                66,
+            ),
+            registered_block: BlockNumber(
+                4958013,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                67,
+            ),
+            registered_block: BlockNumber(
+                4965213,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                68,
+            ),
+            registered_block: BlockNumber(
+                4972413,
+            ),
+        },
+        SubnetRegistration {
+            netuid: NetUid(
+                69,
+            ),
+            registered_block: BlockNumber(
+                4979613,
+            ),
+        },
+    ],
 }

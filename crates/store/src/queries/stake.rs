@@ -38,7 +38,8 @@ impl Stake {
     }
 }
 
-/// What a subnet's epochs say about the window an APY is measured over.
+/// What a subnet's epochs say about the window an APY is measured over. Only the epochs from the
+/// subnet's registration block on count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EpochSpan {
     /// The subnet.
@@ -120,6 +121,10 @@ impl Store {
 
     /// Reads, for each of `netuids`, whether its epochs in the 30 days that end at `anchor`
     /// make it measurable, and when its first epoch was. `anchor` is the `epochs` checkpoint.
+    ///
+    /// Only the epochs at or after the netuid's `subnet.registered_block` count, so a subnet
+    /// never reads the epochs of the subnet that held its netuid before. A netuid with no
+    /// `subnet` row has no span.
     pub async fn epoch_spans(
         &self,
         netuids: &[NetUid],
@@ -129,15 +134,17 @@ impl Store {
         let (since, last_block) = window(anchor)?;
         // `count(DISTINCT ts)` reads every row of the window. This form stops at the tenth time.
         let rows = sqlx::query!(
-            r#"SELECT n.netuid AS "netuid!",
+            r#"SELECT r.netuid,
                    (SELECT min(e.ts) FROM epoch_dividend e
-                    WHERE e.netuid = n.netuid AND e.block_number <= $3) AS first,
+                    WHERE e.netuid = r.netuid AND e.block_number >= r.registered_block
+                        AND e.block_number <= $3) AS first,
                    (SELECT count(*) FROM (
                         SELECT DISTINCT e.ts FROM epoch_dividend e
-                        WHERE e.netuid = n.netuid AND e.ts > $2 AND e.block_number <= $3
+                        WHERE e.netuid = r.netuid AND e.ts > $2
+                            AND e.block_number >= r.registered_block AND e.block_number <= $3
                         ORDER BY e.ts DESC LIMIT 10
                     ) recent) >= 10 AS "measurable!"
-               FROM UNNEST($1::integer[]) AS n(netuid)"#,
+               FROM subnet r WHERE r.netuid = ANY($1::integer[])"#,
             &netuids,
             since,
             last_block,
@@ -160,6 +167,9 @@ impl Store {
     /// no order. `anchor` is the `epochs` checkpoint, and `stakes` are the subnet's stakes, whose
     /// takes the gross sums divide by. A hotkey with no earning epoch has no row, and a hotkey
     /// that is not in `stakes` has no gross sum.
+    ///
+    /// Only the epochs at or after the netuid's `subnet.registered_block` count. With no
+    /// `subnet` row, none does.
     ///
     /// The subnet's rows lie together in the table and are read through `(netuid, ts DESC)`. The
     /// takes are joined with a `LEFT JOIN` because an inner join lets the planner start from the
@@ -187,6 +197,7 @@ impl Store {
                        THEN e.dividend::float8 / e.stake_at_epoch ELSE 0 END AS net
                ) y
                WHERE e.netuid = $1 AND e.ts > $2 AND e.block_number <= $3 AND e.dividend > 0
+                   AND e.block_number >= (SELECT r.registered_block FROM subnet r WHERE r.netuid = $1)
                GROUP BY e.hotkey"#,
             i32::from(netuid.get()),
             since,
@@ -211,8 +222,12 @@ impl Store {
     /// stakes off the root subnet, which share the take of its validator. A subnet with no
     /// earning epoch has no row.
     ///
-    /// No index leads with `hotkey`. Naming the netuids lets the read use the primary key, where
-    /// `hotkey = $1` alone scans every chunk.
+    /// Only the epochs at or after each netuid's `subnet.registered_block` count. With no
+    /// `subnet` row, none does.
+    ///
+    /// No index leads with `hotkey`. Each netuid's epochs are summed in a lateral subquery of
+    /// its own, which reads them through the primary key, where `hotkey = $1` alone scans every
+    /// chunk.
     pub async fn hotkey_epoch_sums(
         &self,
         hotkey: Hotkey,
@@ -223,18 +238,23 @@ impl Store {
         let take = stakes.first().map_or(0.0, Stake::take_fraction);
         let (since, last_block) = window(anchor)?;
         let rows = sqlx::query!(
-            r#"SELECT e.netuid AS "netuid!", count(*) AS "epochs!",
-                   sum(ln(1 + y.net)) AS "log_growth!",
-                   sum(CASE WHEN $5::float8 < 1 THEN ln(1 + y.net / (1 - $5::float8)) END)
-                       AS log_growth_gross
-               FROM epoch_dividend e
+            r#"SELECT r.netuid, s.epochs AS "epochs!", s.log_growth AS "log_growth!",
+                   s.log_growth_gross
+               FROM subnet r
                CROSS JOIN LATERAL (
-                   SELECT CASE WHEN e.stake_at_epoch > 0
-                       THEN e.dividend::float8 / e.stake_at_epoch ELSE 0 END AS net
-               ) y
-               WHERE e.netuid = ANY($2) AND e.hotkey = $1 AND e.ts > $3 AND e.block_number <= $4
-                   AND e.dividend > 0
-               GROUP BY e.netuid"#,
+                   SELECT count(*) AS epochs, sum(ln(1 + y.net)) AS log_growth,
+                       sum(CASE WHEN $5::float8 < 1 THEN ln(1 + y.net / (1 - $5::float8)) END)
+                           AS log_growth_gross
+                   FROM epoch_dividend e
+                   CROSS JOIN LATERAL (
+                       SELECT CASE WHEN e.stake_at_epoch > 0
+                           THEN e.dividend::float8 / e.stake_at_epoch ELSE 0 END AS net
+                   ) y
+                   WHERE e.netuid = r.netuid AND e.hotkey = $1 AND e.ts > $3
+                       AND e.block_number >= r.registered_block AND e.block_number <= $4
+                       AND e.dividend > 0
+               ) s
+               WHERE r.netuid = ANY($2::integer[]) AND s.epochs > 0"#,
             hotkey.bytes().as_slice(),
             &netuids,
             since,

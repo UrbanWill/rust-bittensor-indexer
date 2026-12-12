@@ -175,6 +175,8 @@ A client cannot detect a stopped ingest or line up two routes. `05-api.md:402` a
 
 ### A11. A reused netuid inherits the previous subnet's rows
 
+**Status.** Done. The `epochs` job reads `NetworkRegisteredAt` in the request it already sends and keeps each netuid's newest registration in the new `subnet` table. The epoch sums, the epoch spans, and the day-ago row of `/pools` keep only rows at or after `subnet.registered_block`, and a netuid with no `subnet` row gets no value. The recorded fixtures show the reuse: 11 of 128 netuids changed their registration block in about 87 days. The bound on `/pools` is as fresh as the `epochs` checkpoint, which [D39](decisions.md#d39-record-each-netuids-registration-and-bound-every-read-by-it) records.
+
 **P1, bug, read, not observed.** `docs/design/02-chain-data.md:391` says a new subnet takes the lowest free netuid, "so a netuid is reused after cleanup". Every API read is keyed by `netuid` alone. The epoch sums and the "first epoch" read every row of the netuid in the window (`crates/store/src/queries/stake.rs:134-135`, `190`). The day-old price row is the newest row of the netuid that is 24 to 26 hours old (`crates/store/src/queries/pools.rs:100-104`).
 
 After a netuid is registered again, the new subnet's APY mixes in the old subnet's epochs for up to 30 days, and its first price change and volume compare against the old subnet's last rows. Two reviewers found this independently. The 12-hour run had no reused netuid.

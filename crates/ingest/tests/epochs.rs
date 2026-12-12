@@ -69,6 +69,66 @@ async fn the_job_stores_each_nonzero_dividend_of_an_epoch_with_its_stake() {
     assert_eq!(cp.last_block, BlockNumber::new(BEFORE_432));
 }
 
+/// The `subnet` row of `netuid`: `(registered_block, seen_block, seen_ts)`.
+async fn subnet(store: &Store, netuid: i32) -> (i32, i32, DateTime<Utc>) {
+    let mut tx = store.begin().await.unwrap();
+    sqlx::query_as("SELECT registered_block, seen_block, seen_ts FROM subnet WHERE netuid = $1")
+        .bind(netuid)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap()
+}
+
+async fn block_time(case: &str, block: u32) -> DateTime<Utc> {
+    let chain = support::recorded_chain(case);
+    let at = chain.block_ref(BlockNumber::new(block)).await.unwrap();
+    chain.epochs(at).await.unwrap().state.ts.0
+}
+
+/// Netuid 92 is one subnet at block 8,636,145 and another at block 9,260,479. Netuid 1 is the
+/// same subnet at both.
+#[tokio::test]
+async fn the_job_stores_each_registration_and_moves_it_when_the_netuid_is_registered_again() {
+    let store = support::test_db().await;
+    let first_ts = block_time("epochs_before_432", BEFORE_432).await;
+    let second_ts = block_time("epochs_post_261", POST_261).await;
+    let (first, second) = (
+        i32::try_from(BEFORE_432).unwrap(),
+        i32::try_from(POST_261).unwrap(),
+    );
+
+    support::within(run_range(
+        EpochsJob,
+        support::recorded_chain("epochs_before_432"),
+        &store,
+        support::blocks(BEFORE_432..=BEFORE_432),
+    ))
+    .await
+    .unwrap();
+
+    assert_eq!(subnet(&store, 92).await, (8_352_006, first, first_ts));
+    assert_eq!(subnet(&store, 1).await, (1_497_824, first, first_ts));
+
+    support::rewind(&store, EpochsJob::NAME, BlockNumber::new(POST_261 - 1)).await;
+    support::within(run_range(
+        EpochsJob,
+        support::recorded_chain("epochs_post_261"),
+        &store,
+        support::blocks(POST_261..=POST_261),
+    ))
+    .await
+    .unwrap();
+
+    assert_eq!(subnet(&store, 92).await, (9_247_819, second, second_ts));
+    assert_eq!(subnet(&store, 1).await, (1_497_824, first, first_ts));
+    let mut tx = store.begin().await.unwrap();
+    let subnets: i64 = sqlx::query_scalar("SELECT count(*) FROM subnet")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(subnets, 128);
+}
+
 #[tokio::test]
 async fn a_block_with_no_epoch_writes_no_rows_and_advances_the_checkpoint() {
     let next = POST_261 + 1;

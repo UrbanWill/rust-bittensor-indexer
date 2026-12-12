@@ -39,7 +39,7 @@ pub struct PoolsAtTip {
     /// The time of the newest row.
     pub tip_ts: Timestamp,
     /// Each subnet with a row at the tip block, sorted by netuid, with its newest row from 26 to
-    /// 24 hours before the tip.
+    /// 24 hours before the tip that is not older than its registration.
     pub rows: Vec<(PoolRow, Option<PoolRow>)>,
 }
 
@@ -49,6 +49,10 @@ impl Store {
     ///
     /// One statement reads the tip and both sets of rows, so a commit of the `prices` job cannot
     /// fall between them. The day-ago window ends at the tip's time, not at the clock.
+    ///
+    /// A day-ago row counts only at or after the netuid's `subnet.registered_block`, so a subnet
+    /// is never compared with the subnet that held its netuid before. A netuid with no `subnet`
+    /// row has no day-ago row.
     pub async fn pools_at_tip(&self) -> Result<Option<PoolsAtTip>, StoreError> {
         // `DISTINCT ON (netuid)` over the window reads and sorts every row of those two hours.
         // The `d` subquery reads one row per subnet through the primary key.
@@ -77,12 +81,14 @@ impl Store {
                        AND s.block_number = tip.block_number
                    ORDER BY s.netuid
                ) c
+               LEFT JOIN subnet r ON r.netuid = c.netuid
                LEFT JOIN LATERAL (
                    SELECT p.price, p.tao_reserve, p.alpha_reserve, p.alpha_out, p.lifetime_volume
                    FROM subnet_price p
                    WHERE p.netuid = c.netuid
                        AND p.ts > tip.ts - INTERVAL '26 hours'
                        AND p.ts <= tip.ts - INTERVAL '24 hours'
+                       AND p.block_number >= r.registered_block
                    ORDER BY p.ts DESC LIMIT 1
                ) d ON true
                ORDER BY c.netuid"#,

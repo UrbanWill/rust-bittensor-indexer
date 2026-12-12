@@ -1,8 +1,8 @@
 //! The rows each job reads from the chain.
 
 use crate::{
-    BasketSnapshot, BlockRef, EpochDividend, PricePoint, PriceSource, SubnetIdentity, Timestamp,
-    ValidatorSnapshot,
+    BasketSnapshot, BlockRef, EpochDividend, PricePoint, PriceSource, SubnetIdentity,
+    SubnetRegistration, Timestamp, ValidatorSnapshot,
 };
 
 /// The state every job records for a block.
@@ -33,6 +33,10 @@ pub struct Epochs {
     /// The nonzero dividends of every subnet that ran an epoch at the block, sorted by netuid and
     /// then hotkey. Empty when no subnet ran one.
     pub dividends: Vec<EpochDividend>,
+    /// The registration of every subnet in `NetworksAdded` except root, sorted by netuid. Empty
+    /// when the block's executing spec does not declare `NetworkRegisteredAt`, and when it does
+    /// not declare the items an epoch is read from.
+    pub registrations: Vec<SubnetRegistration>,
 }
 
 /// The `validators` job's rows for one block.

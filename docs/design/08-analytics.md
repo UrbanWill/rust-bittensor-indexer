@@ -18,7 +18,8 @@ These numbers feed the five routes in [API](05-api.md#the-five-routes-served-tod
 
 - The tip is the newest `subnet_price` row by `ts`. Its `block_number` and `ts` anchor everything else.
 - The current row for each netuid is its row at exactly the tip block. A netuid with no row at the tip block is left out of the response. The `prices` job writes a block's rows in one transaction, so the tip block always has a row for every subnet that existed at that block.
-- The day-ago row for each netuid is its newest row with `tip.ts − 26 h < ts ≤ tip.ts − 24 h`. The window anchors on the tip's timestamp, not on `now()`.
+- The day-ago row for each netuid is its newest row with `tip.ts − 26 h < ts ≤ tip.ts − 24 h` and `block_number ≥ subnet.registered_block`. The window anchors on the tip's timestamp, not on `now()`.
+- A netuid is given to a new subnet after the subnet that held it is removed. The bound on `registered_block` keeps a subnet from being compared with the subnet before it ([storage](04-storage.md#subnets)). A netuid with no `subnet` row has no day-ago row.
 - Rows are ordered by `netuid` ascending.
 
 **The fields.** Every field except `netuid` is a JSON string, so an integer amount keeps every digit.
@@ -49,7 +50,7 @@ These numbers feed the five routes in [API](05-api.md#the-five-routes-served-tod
 - A negative `scaled` gets a `-` prefix. A change that truncates to 0 is `"0"`, with no sign.
 - For example, `cur = 1` and `old = 3` give `"-66.6666666666666666"`.
 
-A subnet younger than about 24 hours, or one with no row in the 24 to 26 hour window, therefore reports `price_change_1_day = "0"` and `tao_volume_24_hr = "0"`, not null. No `/pools` field is ever null today. A client cannot tell a flat day from a missing measurement, which finding A2 fixes.
+A subnet registered less than about 24 hours ago, or one with no row in the 24 to 26 hour window, therefore reports `price_change_1_day = "0"` and `tao_volume_24_hr = "0"`, not null. No `/pools` field is ever null today. A client cannot tell a flat day from a missing measurement, which finding A2 fixes.
 
 **Rust helpers.** These functions use integer math only. `bt-domain` denies `clippy::arithmetic_side_effects` with `#![deny(clippy::arithmetic_side_effects)]` at the top of `crates/domain/src/lib.rs` ([error handling](06-error-handling.md)), so their bodies use only operations that lint accepts ([D27](../decisions.md#d27-hold-amounts-in-u128-and-write-the-format-helpers-lint-clean)). The signatures are these.
 
@@ -128,10 +129,11 @@ The inputs come from `epoch_dividend`. The `epochs` job writes one row for each 
 For a hotkey `h` on netuid `n ≠ 0`:
 
 - `take = validator.take / 65535`, or 0 when the hotkey has no `validator` row.
-- `E` is the set of rows for `(h, n)` with `ts > H − 30 days` and `dividend > 0`.
-- `n` is **measurable** when its rows from all hotkeys with `ts > H − 30 days` have at least 10 distinct `ts` values.
+- `R` is `subnet.registered_block` of `n`, the block at which the subnet that holds the netuid now was registered ([storage](04-storage.md#subnets)). Only rows with `block_number ≥ R` belong to that subnet, and every set below keeps only those. With no `subnet` row for `n`, every set is empty and both values are null.
+- `E` is the set of rows for `(h, n)` with `ts > H − 30 days`, `block_number ≥ R`, and `dividend > 0`.
+- `n` is **measurable** when its rows from all hotkeys with `ts > H − 30 days` and `block_number ≥ R` have at least 10 distinct `ts` values.
 - For each row in `E`, `y_i = dividend / stake_at_epoch` in `f64`, or `y_i = 0` when `stake_at_epoch` is 0.
-- `W = H − max(H − 30 days, first)` in seconds, where `first` is the earliest `ts` of any row for netuid `n`, in any window. A new subnet is then not diluted by days before it existed. If `W` is 0, both values are null. `first` is the earliest row we stored, so the rule cannot tell a new subnet from a database with a short history, and a netuid that was registered again inherits the rows of the subnet before it. Findings A1 and A11 change this.
+- `W = H − max(H − 30 days, first)` in seconds, where `first` is the earliest `ts` of any row for netuid `n` with `block_number ≥ R`, in any window. A new subnet is then not diluted by days before it existed. If `W` is 0, both values are null. `first` is the earliest row we stored, so the rule cannot tell a new subnet from a database with a short history. Finding A1 changes this.
 - `Y = 31,557,600`, the seconds in 365.25 days.
 
 | Case | `thirty_day_apy` (net) | `thirty_day_apy_gross` |
@@ -179,6 +181,8 @@ Over the window:
 2. `priced = n`. A fund that held no shares, or had zero NAV, at any snapshot in the window gets null.
 3. `step ≤ 2`. A near-total redemption that leaves dust NAV over a few shares makes the share price jump, and the interval accrued at the old price would be valued at the new one.
 4. `span > 0`.
+
+The rows are keyed by hotkey, not by netuid, and the `epochs` job reads no registration for netuid 0. No registration bounds them.
 
 A hotkey with no fund has no rows, so `n = 0` and the value is null. Each interval's new shares are valued at the share price of that interval. Valuing all of them at the end price would count later share price changes as yield. Slippage and fees are already inside `nav_tao`.
 

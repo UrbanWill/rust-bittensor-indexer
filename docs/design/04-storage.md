@@ -10,7 +10,7 @@ The data falls into four kinds. Each kind gets the storage that fits how the API
 
 | Data | Example | How the API reads it | Storage |
 |---|---|---|---|
-| Current state | `validator`, `subnet_identity`, `position` | One row by key, or the top N by a column | Plain table with B-tree indexes |
+| Current state | `validator`, `subnet`, `subnet_identity`, `position` | One row by key, or the top N by a column | Plain table with B-tree indexes |
 | Measurements over time | `subnet_price`, `epoch_dividend`, `basket_snapshot` | A time range for one subnet or hotkey | Hypertable on `ts`, with a retention policy for windowed jobs |
 | Facts over time (release 2) | `staking_action`, `transfer`, `basket_flow` | Rows for one account, newest first, a page at a time | Hypertable on `ts`, with indexes on the account columns |
 | Aggregates (release 2) | OHLC candles, daily holder counts | A time range at one resolution | Continuous aggregate, or a table that a job fills |
@@ -227,6 +227,24 @@ CREATE TABLE subnet_identity (
 
 Each text column is `NULL` when the decoded string is empty. A subnet whose identity exists with every field empty still has a row. `updated_block` is the block where the row last changed. The `identities` job writes only rows that changed, and deletes rows for subnets that have lost their identity ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)). An unchanged row keeps its block, and a second pass at the same block writes nothing (`spikes/crates/store`, `P26`). Writing the whole set at every snapshot would move `updated_block` on every row, even with no change.
 
+### Subnets
+
+```sql
+CREATE TABLE subnet (
+    netuid            INTEGER PRIMARY KEY CHECK (netuid BETWEEN 0 AND 65535),
+    registered_block  INTEGER NOT NULL CHECK (registered_block >= 0),
+    seen_block        INTEGER NOT NULL,
+    seen_ts           TIMESTAMPTZ NOT NULL,
+    CHECK (registered_block <= seen_block)
+);
+```
+
+A netuid is given to a new subnet after the subnet that held it is removed ([chain data](02-chain-data.md#read-each-subnets-registration-block)). `subnet` holds one row per netuid, for the subnet that holds the netuid now. `registered_block` is its `NetworkRegisteredAt`. `seen_block` and `seen_ts` are the lowest block at which the `epochs` job read that registration, and the time of that block. Root has no row, because the job reads no registration for netuid 0.
+
+The `epochs` job writes the table in the transaction that commits its dividends. A row moves only forward: to a later `registered_block`, or to a lower `seen_block` for the same registration. A batch that is written twice, or after a newer one, changes nothing, so the table depends only on the set of blocks the job has read. The job reduces a batch to one registration per netuid and writes only the rows that change, so a block with no new registration writes nothing. No row is deleted. A removed subnet keeps its row until its netuid is registered again.
+
+Every API read of a netuid's rows keeps only the rows with `block_number >= registered_block`. That holds for the epoch sums and the epoch spans of both stake routes, and for the day-ago row of `/pools`. A netuid with no `subnet` row has no rows that count, so the value is `null` and never a value of an unknown subnet. The table is as fresh as the `epochs` checkpoint. While `epochs` is behind `prices`, a registration that `epochs` has not committed yet does not bound `/pools`.
+
 ### Drop old chunks with retention policies
 
 Each windowed table drops chunks older than its window plus 2 days. The margin keeps a full window while the job runs a little behind, and a chunk is dropped whole, so rows can outlive the policy by up to one chunk. The 4-day policy kept a row 4.50 days old, and the 33-day policy kept one 34.00 days old (`spikes/crates/store`, `retention`). The compression policy on `subnet_price` compresses only chunks that ended more than 2 days ago. A replay or a gap repair into a compressed chunk still works (`spikes/crates/store`, `compression`, `compressed-replay`).
@@ -239,6 +257,7 @@ Each policy is created once, in the migration that creates its hypertable, as in
 | `epoch_dividend` | `Window(31 days)` | 33 days |
 | `basket_snapshot` | `Window(31 days)` | 33 days |
 | `validator`, `validator_subnet`, `subnet_identity` | `Latest` | none. The job replaces the rows |
+| `subnet` | written by `epochs` | none. One row per netuid |
 
 If `jobs.prices.history` changes, a new migration changes the policy to match. It calls `remove_retention_policy`, then `add_retention_policy` with the new interval (`spikes/crates/store`, `policy-change`).
 
@@ -416,7 +435,7 @@ CREATE TABLE subnet_holder_count (
 );
 ```
 
-A netuid can be reused after its cleanup, so `subnet` is keyed by `(netuid, registered_block)`. The partial unique index allows one open row per netuid. Genesis subnets that exist before block 4,920,350 get a row with `registered_block` 4,920,350, read from `NetworksAdded` and `SubnetMechanism` when the folder starts.
+A netuid can be reused after its cleanup, so `subnet` is keyed by `(netuid, registered_block)`. The partial unique index allows one open row per netuid. Release 1 already has a [`subnet` table](#subnets) with one row per netuid, and the migration that adds the folder changes it into this one. Genesis subnets that exist before block 4,920,350 get a row with `registered_block` 4,920,350, read from `NetworksAdded` and `SubnetMechanism` when the folder starts.
 
 A position whose alpha reaches 0 stays as a row with `alpha = 0`. The partial index on `alpha > 0` keeps holder queries fast. `shortfall` is the alpha the folder could not subtract since the last settle. [Ingestion](03-ingestion.md#subtract-with-checked_sub) explains it.
 

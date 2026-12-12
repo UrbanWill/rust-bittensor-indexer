@@ -62,15 +62,31 @@ const BODY: &str = concat!(
     r#"{"netuid":10,"total_tao":"1000000000","total_alpha":"2500000000","price":"2","price_change_1_day":"0","market_cap":"5000000000","tao_volume_24_hr":"0"}]"#,
 );
 
-async fn seeded(rows: &[PriceRow]) -> Store {
+/// `rows`, and each of `subnets` as `(netuid, registered_block)`.
+async fn seeded(rows: &[PriceRow], subnets: &[(i32, i32)]) -> Store {
     let (store, _) = db::migrated().await;
     let mut tx = store.begin().await.unwrap();
     for &row in rows {
         price(&mut tx, row).await;
     }
+    for &(netuid, registered_block) in subnets {
+        subnet(&mut tx, netuid, registered_block).await;
+    }
     tx.commit().await.unwrap();
 
     store
+}
+
+async fn subnet(tx: &mut PgTransaction<'_>, netuid: i32, registered_block: i32) {
+    sqlx::query(
+        "INSERT INTO subnet (netuid, registered_block, seen_block, seen_ts) \
+         VALUES ($1, $2, $2, to_timestamp(0))",
+    )
+    .bind(netuid)
+    .bind(registered_block)
+    .execute(&mut **tx)
+    .await
+    .unwrap();
 }
 
 async fn price(
@@ -97,7 +113,8 @@ async fn price(
 
 #[tokio::test]
 async fn pools_compares_each_subnet_at_the_tip_with_its_row_a_day_before() {
-    let store = seeded(ROWS).await;
+    let from_block_0 = [1, 2, 3, 4, 5, 10].map(|netuid| (netuid, 0));
+    let store = seeded(ROWS, &from_block_0).await;
 
     let answer = get(store.clone(), "/pools").await;
 
@@ -108,6 +125,41 @@ async fn pools_compares_each_subnet_at_the_tip_with_its_row_a_day_before() {
     let pools = store.pools_at_tip().await.unwrap().unwrap();
     assert_eq!(pools.tip_block.get(), 1_000);
     assert_eq!(pools.tip_ts.0, tip());
+}
+
+/// Three netuids with the same two rows: one at the tip block, and one 25 hours before it at
+/// block 400, at half the price and 60 rao less volume.
+///
+/// - 6: registered at block 400, so the older row is its own.
+/// - 7: registered at block 401, so the older row is of the subnet that held the netuid before.
+/// - 8: no stored registration.
+#[tokio::test]
+async fn pools_compares_a_subnet_only_with_rows_from_its_registration_block_on() {
+    let rows: Vec<PriceRow> = [6, 7, 8]
+        .into_iter()
+        .flat_map(|netuid| {
+            [
+                (netuid, 0, TIP_BLOCK, 2_000_000_000, 1, 1, 1, "100"),
+                (netuid, 25 * HOUR, 400, 1_000_000_000, 1, 1, 1, "40"),
+            ]
+        })
+        .collect();
+    let store = seeded(&rows, &[(6, 400), (7, 401)]).await;
+
+    let answer = get(store, "/pools").await;
+
+    let pools: Vec<serde_json::Value> = serde_json::from_str(&answer.body).unwrap();
+    let changes: Vec<(i64, &str, &str)> = pools
+        .iter()
+        .map(|pool| {
+            (
+                pool["netuid"].as_i64().unwrap(),
+                pool["price_change_1_day"].as_str().unwrap(),
+                pool["tao_volume_24_hr"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(changes, [(6, "100", "60"), (7, "0", "0"), (8, "0", "0")]);
 }
 
 #[tokio::test]
@@ -140,6 +192,9 @@ async fn pools_reads_each_day_ago_row_through_the_primary_key() {
     .execute(&mut *tx)
     .await
     .unwrap();
+    for netuid in 1..=128 {
+        subnet(&mut tx, netuid, 0).await;
+    }
     tx.commit().await.unwrap();
     let mut tx = store.begin().await.unwrap();
     sqlx::query("ANALYZE subnet_price")
@@ -184,6 +239,9 @@ async fn pools_reads_no_chunk_the_policy_compressed() {
         (2, 72 * HOUR, 0, 3, 1, 1, 1, "1"),
     ] {
         price(&mut tx, row).await;
+    }
+    for netuid in [1, 2] {
+        subnet(&mut tx, netuid, 0).await;
     }
     let compressed: Vec<String> = sqlx::query_scalar(
         "SELECT compress_chunk(chunk)::text FROM show_chunks('subnet_price', older_than => $1) chunk",
