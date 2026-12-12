@@ -5,6 +5,7 @@ use crate::{Store, StoreError};
 use bt_domain::{BlockNumber, Checkpoint, Mode, Timestamp};
 use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;
+use std::cmp::Ordering;
 
 const START_BLOCK: &str = "checkpoint.start_block";
 const LAST_BLOCK: &str = "checkpoint.last_block";
@@ -29,33 +30,75 @@ pub struct CheckpointUpdate {
     pub blocks_per_sec: f32,
 }
 
-/// Moves the job's row to `cp.last_block` in the caller's transaction. A block at or below the
-/// row's `last_block` changes nothing, so a replayed commit cannot move the row back.
+/// A job's checkpoint row that `lock_checkpoint` locked for a batch the row does not hold yet.
+#[derive(Debug)]
+#[must_use = "a locked checkpoint moves only when `advance` is called"]
+pub struct LockedCheckpoint(CheckpointUpdate);
+
+/// Locks the job's row until the caller's transaction ends, and compares it with the batch that
+/// ends at `cp.last_block`. It must be the first statement of the transaction, so that no row of
+/// the batch is written before the comparison.
 ///
-/// The job's first commit also sets `start_block_ts`, to `cp.first_block_ts`. No later commit
-/// changes it.
-pub async fn commit_checkpoint(
+/// - `Some` when the row is below `cp.last_block`. The caller writes the batch's rows and then
+///   calls `LockedCheckpoint::advance`.
+/// - `None` when the row is at `cp.last_block`. An earlier attempt committed this batch and its
+///   reply was lost, so the caller writes nothing.
+/// - `StoreError::StaleCommit` when the row is above `cp.last_block`. Another process has
+///   committed newer blocks of the job, and this batch would put older rows over them.
+/// - `StoreError::NotFound` when the job has no row.
+///
+/// The lock makes a second commit of the same job wait for this one, so the second compares
+/// with the row this one leaves.
+pub async fn lock_checkpoint(
     tx: &mut PgTransaction<'_>,
     cp: CheckpointUpdate,
-) -> Result<(), StoreError> {
-    sqlx::query!(
-        "UPDATE checkpoint SET \
-             last_block = $2, last_block_ts = $3, target_block = $4, blocks_per_sec = $5, \
-             mode = $6, updated_at = now(), \
-             start_block_ts = CASE WHEN last_block < start_block THEN $7 ELSE start_block_ts END \
-         WHERE worker = $1 AND last_block < $2",
+) -> Result<Option<LockedCheckpoint>, StoreError> {
+    let stored = sqlx::query_scalar!(
+        "SELECT last_block FROM checkpoint WHERE worker = $1 FOR UPDATE",
         cp.worker,
-        block_to_column(LAST_BLOCK, cp.last_block)?,
-        cp.last_block_ts.0,
-        block_to_column(TARGET_BLOCK, cp.target_block)?,
-        cp.blocks_per_sec,
-        cp.mode.as_str(),
-        cp.first_block_ts.0,
     )
-    .execute(&mut **tx)
+    .fetch_one(&mut **tx)
     .await?;
+    let stored = block_from_column(LAST_BLOCK, stored)?;
 
-    Ok(())
+    match stored.cmp(&cp.last_block) {
+        Ordering::Less => Ok(Some(LockedCheckpoint(cp))),
+        Ordering::Equal => Ok(None),
+        Ordering::Greater => Err(StoreError::StaleCommit {
+            worker: cp.worker,
+            stored,
+            batch: cp.last_block,
+        }),
+    }
+}
+
+impl LockedCheckpoint {
+    /// Moves the row to the batch's last block, in the transaction that locked it. The statement
+    /// itself never moves a row back.
+    ///
+    /// The job's first commit also sets `start_block_ts`, to the batch's `first_block_ts`. No
+    /// later commit changes it.
+    pub async fn advance(self, tx: &mut PgTransaction<'_>) -> Result<(), StoreError> {
+        let cp = self.0;
+        sqlx::query!(
+            "UPDATE checkpoint SET \
+                 last_block = $2, last_block_ts = $3, target_block = $4, blocks_per_sec = $5, \
+                 mode = $6, updated_at = now(), \
+                 start_block_ts = CASE WHEN last_block < start_block THEN $7 ELSE start_block_ts END \
+             WHERE worker = $1 AND last_block < $2",
+            cp.worker,
+            block_to_column(LAST_BLOCK, cp.last_block)?,
+            cp.last_block_ts.0,
+            block_to_column(TARGET_BLOCK, cp.target_block)?,
+            cp.blocks_per_sec,
+            cp.mode.as_str(),
+            cp.first_block_ts.0,
+        )
+        .execute(&mut **tx)
+        .await?;
+
+        Ok(())
+    }
 }
 
 impl Store {

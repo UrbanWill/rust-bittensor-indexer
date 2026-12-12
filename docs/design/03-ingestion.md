@@ -93,15 +93,40 @@ If profiling shows that decoding limits the `events` job, it runs the decode on 
 The writer flushes when the batch holds `batch_blocks` blocks or when `batch_max_wait` passes, whichever comes first. It runs this sequence for each batch.
 
 1. Begin a transaction.
-2. Call `job.write(&mut tx, &batch)`. It inserts each table's rows with one `INSERT ... SELECT * FROM UNNEST(...)` statement per table. Each insert ends with `ON CONFLICT DO NOTHING` on the natural key. `validators` instead deletes the old set and inserts the new one. `identities` writes only the rows that changed and deletes the subnets that vanished, so `updated_block` keeps its meaning.
-3. Update the job's `checkpoint` row to the last block of the batch, with `WHERE last_block < $new`. `last_block_ts` comes from `J::block_ts` on the batch's last rows.
-4. Commit.
+2. Lock the job's `checkpoint` row with `SELECT last_block ... FOR UPDATE`, and compare it with the last block of the batch. [One ingest process per database](#one-ingest-process-per-database) gives the three outcomes.
+3. Call `job.write(&mut tx, &batch)`. It inserts each table's rows with one `INSERT ... SELECT * FROM UNNEST(...)` statement per table. Each insert ends with `ON CONFLICT DO NOTHING` on the natural key. `validators` instead deletes the old set and inserts the new one. `identities` writes only the rows that changed and deletes the subnets that vanished, so `updated_block` keeps its meaning.
+4. Update the job's `checkpoint` row to the last block of the batch, with `WHERE last_block < $new`. `last_block_ts` comes from `J::block_ts` on the batch's last rows.
+5. Commit.
 
 A batch with no rows never begins a transaction.
 
 If the process dies before the commit, the database keeps neither the rows nor the new checkpoint. The next run reads the same blocks again and writes the same rows. If the process dies after the commit, the next run starts after the batch. Either way, the database ends in the same state.
 
 `UNNEST` sends a batch as one array per column, so one round trip writes the whole batch. One function per table, such as `fn columns(rows: &[StakingActionRow]) -> StakingActionCols`, builds all of that table's arrays. `query!` cannot check which array goes to which column when two columns share a type, such as `coldkey` and `hotkey`. A round-trip test per batch table, with a distinct value in every column, catches a swap. `UNNEST` also accepts arrays of unequal length, and a `NULL` then reaches the column, which a nullable column takes silently (`spikes/crates/store`, `unnest-ragged`). So each column builder asserts that its arrays have equal lengths. [Storage](04-storage.md#write-batches-with-unnest) gives the rule.
+
+### One ingest process per database
+
+A job's rows are safe only while one process writes them. The append tables take the same block twice, because their inserts end with `ON CONFLICT DO NOTHING`. `validators` and `identities` replace what is stored with what the batch holds. A second process that is behind would put an older validator set over a newer one, while the checkpoint stays at the newer block. A rolling deploy, a second `docker compose up`, and a manual `bt-indexer ingest` each start a second process. Two guards keep that from happening ([D41](../decisions.md#d41-allow-one-ingest-process-per-database-and-fail-a-commit-that-is-behind-its-checkpoint)).
+
+**The ingest lock.** `bt-indexer ingest` takes a PostgreSQL session advisory lock before it reads or writes anything else, with `pg_try_advisory_lock`. The key is the constant `INGEST_LOCK_KEY` in `crates/store/src/lock.rs`, the bytes of `btingest` as a `BIGINT`. PostgreSQL scopes the key to the database, so two databases on one server do not share a lock.
+
+- The lock lives on a connection of its own, `IngestLock`, which the process holds until it exits. It is not a connection of the pool. A pool closes and reopens its connections, and a session lock ends with its connection.
+- When another session holds the lock, the process does not wait. It exits with code 1 and the message ``another `bt-indexer ingest` is running against this database. One database takes one ingest process``.
+- The server frees the lock when the connection ends. A process that crashes or is killed therefore leaves no lock behind, and the next start takes it.
+- `serve`, `status`, and `migrate` take no lock.
+
+**The check in the commit.** The lock is a session lock, so it holds only while its connection lives. If that connection drops and the process keeps running, a second process can start. The commit therefore checks for itself. Its first statement locks the job's `checkpoint` row with `FOR UPDATE` and reads `last_block`. `lock_checkpoint` in `crates/store/src/checkpoint.rs` compares it with the last block of the batch.
+
+| Stored `last_block` | Meaning | What the commit does |
+|---|---|---|
+| Below the batch's last block | The batch is new | Writes the rows, moves the checkpoint, commits |
+| Equal to the batch's last block | An earlier attempt committed this batch, and its reply was lost | Writes nothing, rolls back, and succeeds |
+| Above the batch's last block | Another process has committed newer blocks | Fails with `StoreError::StaleCommit`, which stops the process |
+| No row | The job never opened its checkpoint | Fails with `StoreError::NotFound`, which stops the process |
+
+The row lock makes a second commit of the same job wait until the first ends. The second then compares with the row the first left, so two commits cannot both pass the check. `lock_checkpoint` returns a `LockedCheckpoint`, and only that value can move the row, so no code path moves a checkpoint without the check.
+
+A replay still converges. A run that restarts reads on from the stored checkpoint, so its batches end above it. A batch that an earlier attempt committed ends exactly at it.
 
 ### Start each job from its history window
 
@@ -305,6 +330,8 @@ One job's slow writer stops only that job's reads. Its spawned reads finish and 
 ## Survive restarts, node outages, and gaps
 
 ### Restart
+
+`ingest` first takes the [ingest lock](#one-ingest-process-per-database). A crashed process leaves none, because the server frees the lock with the connection. A start while the old process still runs exits with code 1, and the orchestrator starts it again.
 
 Each job reads its `checkpoint` row at start and continues from the block after `last_block`. `start_block` stays where it is. No worker keeps state in memory that the database does not also hold. The metadata cache refills from the `runtime_version` table.
 

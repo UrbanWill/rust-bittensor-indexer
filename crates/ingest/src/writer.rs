@@ -5,7 +5,7 @@ use crate::error::stopped_by_cancel;
 use crate::{Job, JobModes, RunnerError, ToWriter};
 use bt_chain::{RetryPolicy, retry_with_backoff};
 use bt_domain::{BlockNumber, Checkpoint, Ewma, Head, Mode, Schedule, progress};
-use bt_store::{CheckpointUpdate, Store, StoreError, commit_checkpoint};
+use bt_store::{CheckpointUpdate, Store, StoreError, lock_checkpoint};
 use std::mem;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -124,6 +124,12 @@ const RATE_WINDOW: Duration = Duration::from_secs(60);
 /// A commit that fails with a retryable error is made again as `retry` says, the whole batch in
 /// a new transaction. After the last attempt the error is returned.
 ///
+/// Each attempt first locks the job's checkpoint row and compares it with the batch's last
+/// block. A row at that block means an earlier attempt committed the batch and its reply was
+/// lost, so the attempt writes nothing and the commit succeeds. A row above that block means
+/// another process writes the job, and the writer returns `StoreError::StaleCommit`, which stops
+/// the process before the batch can put older rows over newer ones.
+///
 /// On a cancel it commits the blocks it holds and returns `Ok`. The blocks still on `rx` are
 /// dropped, and the next run reads them again. A commit that has begun always runs to its end,
 /// because `token` wakes the writer only while it waits. A cancel during the wait between two
@@ -214,8 +220,11 @@ async fn commit_batch<J: Job>(
 ) -> Result<Committed, RunnerError> {
     let attempt = || async {
         let mut tx = store.begin().await?;
+        let Some(locked) = lock_checkpoint(&mut tx, cp).await? else {
+            return tx.rollback().await.map_err(StoreError::from);
+        };
         job.write(&mut tx, batch).await?;
-        commit_checkpoint(&mut tx, cp).await?;
+        locked.advance(&mut tx).await?;
         tx.commit().await.map_err(StoreError::from)
     };
     let traced = || attempt().instrument(tracing::info_span!("write_batch", blocks = batch.len()));

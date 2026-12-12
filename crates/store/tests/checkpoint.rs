@@ -3,10 +3,10 @@
 mod support;
 
 use bt_domain::{
-    BlockHash, BlockNumber, BlockRef, BlockState, Checkpoint, JobStart, Mode, NetUid, PricePoint,
-    PriceSource, Prices, Rao, SpecAt, SpecVersion, Timestamp,
+    BlockHash, BlockNumber, BlockRef, BlockState, Checkpoint, Disposition, HasDisposition,
+    JobStart, Mode, NetUid, PricePoint, PriceSource, Prices, Rao, SpecAt, SpecVersion, Timestamp,
 };
-use bt_store::{CheckpointUpdate, Store, StoreError, commit_checkpoint, insert_prices};
+use bt_store::{CheckpointUpdate, Store, StoreError, insert_prices, lock_checkpoint};
 use chrono::{DateTime, TimeZone, Utc};
 use sqlx::{Connection, PgConnection};
 
@@ -69,12 +69,17 @@ async fn price_rows(url: &str) -> Result<i64, sqlx::Error> {
         .await
 }
 
-async fn commit(store: &Store, cp: CheckpointUpdate) -> Result<(), StoreError> {
+/// Commits `cp` with no rows, as the writer commits a batch. `false` when the row was already
+/// at the batch's last block, so there was nothing to commit.
+async fn commit(store: &Store, cp: CheckpointUpdate) -> Result<bool, StoreError> {
     let mut tx = store.begin().await?;
-    commit_checkpoint(&mut tx, cp).await?;
+    let Some(locked) = lock_checkpoint(&mut tx, cp).await? else {
+        return Ok(false);
+    };
+    locked.advance(&mut tx).await?;
     tx.commit().await?;
 
-    Ok(())
+    Ok(true)
 }
 
 #[tokio::test]
@@ -115,7 +120,6 @@ async fn the_first_commit_sets_the_start_time_and_no_later_commit_moves_it() {
     commit(&store, first_batch).await.unwrap();
     let after_the_first = store.checkpoint("prices").await.unwrap();
     commit(&store, second_batch).await.unwrap();
-    commit(&store, first_batch).await.unwrap();
     let after_the_rest = store.checkpoint("prices").await.unwrap();
 
     assert_eq!(after_the_first.start_block_ts, Some(ts(1_739_482_836)));
@@ -148,29 +152,108 @@ async fn creating_a_row_again_keeps_the_first_one() {
 }
 
 #[tokio::test]
-async fn a_commit_advances_the_row_and_never_moves_it_back() {
+async fn a_commit_advances_the_row_and_a_retry_of_it_changes_nothing() {
     let (store, _) = support::migrated().await;
     store
         .create_checkpoint("prices", Mode::Live, BlockNumber::new(100))
         .await
         .unwrap();
 
-    commit(&store, update(103, 1_739_482_872, 105))
-        .await
-        .unwrap();
+    let first = commit(&store, update(103, 1_739_482_872, 105)).await;
     let advanced = store.checkpoint("prices").await.unwrap();
-    commit(&store, update(103, 1_739_482_999, 106))
-        .await
-        .unwrap();
-    commit(&store, update(101, 1_739_482_848, 106))
-        .await
-        .unwrap();
+    let retried = commit(&store, update(103, 1_739_482_999, 106)).await;
 
+    assert!(matches!(first, Ok(true)), "{first:?}");
+    assert!(matches!(retried, Ok(false)), "{retried:?}");
     assert_eq!(
         committed(&advanced),
         (Mode::Live, 100, 103, ts(1_739_482_872), 105, 1.5)
     );
     assert_eq!(store.checkpoint("prices").await.unwrap(), advanced);
+}
+
+#[tokio::test]
+async fn a_commit_that_ends_below_the_row_fails_and_stops_the_process() {
+    let (store, _) = support::migrated().await;
+    store
+        .create_checkpoint("prices", Mode::Live, BlockNumber::new(100))
+        .await
+        .unwrap();
+    commit(&store, update(103, 1_739_482_872, 105))
+        .await
+        .unwrap();
+    let advanced = store.checkpoint("prices").await.unwrap();
+
+    let err = commit(&store, update(101, 1_739_482_848, 106))
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        "the checkpoint of prices is at block 103, above block 101, the last block of this \
+         commit. Another ingest process writes this database"
+    );
+    assert!(
+        matches!(
+            err,
+            StoreError::StaleCommit { worker: "prices", stored, batch }
+                if stored == BlockNumber::new(103) && batch == BlockNumber::new(101)
+        ),
+        "{err:?}"
+    );
+    assert_eq!(err.disposition(), Disposition::StopProcess);
+    assert_eq!(store.checkpoint("prices").await.unwrap(), advanced);
+}
+
+#[tokio::test]
+async fn a_commit_of_a_job_that_never_ran_is_not_found() {
+    let (store, _) = support::migrated().await;
+
+    let err = commit(&store, update(100, 1_739_482_836, 100))
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, StoreError::NotFound), "{err:?}");
+    assert_eq!(err.disposition(), Disposition::StopProcess);
+}
+
+/// PostgreSQL reports a wait that outlasts `lock_timeout` as SQLSTATE 55P03.
+#[tokio::test]
+async fn a_second_commit_waits_for_the_first_and_then_compares_with_its_row() {
+    let (store, _) = support::migrated().await;
+    store
+        .create_checkpoint("prices", Mode::Live, BlockNumber::new(100))
+        .await
+        .unwrap();
+    let behind = update(103, 1_739_482_872, 105);
+    let mut first = store.begin().await.unwrap();
+    let locked = lock_checkpoint(&mut first, update(105, 1_739_482_896, 105))
+        .await
+        .unwrap()
+        .unwrap();
+
+    let mut second = store.begin().await.unwrap();
+    sqlx::query("SET LOCAL lock_timeout = '100ms'")
+        .execute(&mut *second)
+        .await
+        .unwrap();
+    let while_the_first_is_open = lock_checkpoint(&mut second, behind).await;
+    drop(second);
+    locked.advance(&mut first).await.unwrap();
+    first.commit().await.unwrap();
+    let after_the_first = commit(&store, behind).await;
+
+    assert!(
+        matches!(
+            &while_the_first_is_open,
+            Err(StoreError::Db(sqlx::Error::Database(db))) if db.code().as_deref() == Some("55P03")
+        ),
+        "{while_the_first_is_open:?}"
+    );
+    assert!(
+        matches!(after_the_first, Err(StoreError::StaleCommit { .. })),
+        "{after_the_first:?}"
+    );
 }
 
 #[tokio::test]
@@ -205,24 +288,28 @@ async fn rows_and_checkpoint_commit_together_or_not_at_all() {
     let before = store.checkpoint("prices").await.unwrap();
 
     let mut tx = store.begin().await.unwrap();
+    let locked = lock_checkpoint(&mut tx, update(100, 1_739_482_836, 100))
+        .await
+        .unwrap()
+        .unwrap();
     insert_prices(&mut tx, &[prices(100, 1_739_482_836)])
         .await
         .unwrap();
-    commit_checkpoint(&mut tx, update(100, 1_739_482_836, 100))
-        .await
-        .unwrap();
+    locked.advance(&mut tx).await.unwrap();
     drop(tx);
 
     assert_eq!(price_rows(&url).await.unwrap(), 0);
     assert_eq!(store.checkpoint("prices").await.unwrap(), before);
 
     let mut tx = store.begin().await.unwrap();
+    let locked = lock_checkpoint(&mut tx, update(100, 1_739_482_836, 100))
+        .await
+        .unwrap()
+        .unwrap();
     insert_prices(&mut tx, &[prices(100, 1_739_482_836)])
         .await
         .unwrap();
-    commit_checkpoint(&mut tx, update(100, 1_739_482_836, 100))
-        .await
-        .unwrap();
+    locked.advance(&mut tx).await.unwrap();
     tx.commit().await.unwrap();
 
     assert_eq!(price_rows(&url).await.unwrap(), 1);

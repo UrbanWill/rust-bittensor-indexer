@@ -104,6 +104,8 @@ A client cannot tell a flat market from a missing measurement. The same happens 
 
 ### A3. A second or stale ingest process can overwrite a newer snapshot
 
+**Status.** Done. `bt-indexer ingest` takes a session advisory lock on a connection of its own and exits with a clear error when another session holds it. Every commit first locks the job's checkpoint row `FOR UPDATE`. It fails with `StoreError::StaleCommit` when the row is above the batch's last block, and it writes nothing and succeeds when the row is at that block. [D41](decisions.md#d41-allow-one-ingest-process-per-database-and-fail-a-commit-that-is-behind-its-checkpoint) records both guards.
+
 **P1, bug, read.** Nothing stops two `ingest` processes from running the same job. No code takes an advisory lock (`grep -rn advisory crates` finds only a comment about the migrator).
 
 The checkpoint cannot move back, because its update has `WHERE worker = $1 AND last_block < $2` (`crates/store/src/checkpoint.rs:36-49`). The update's row count is ignored, so a stale commit that matches 0 rows still succeeds. The rows of that commit are written first. `replace_validators` runs `DELETE FROM validator_subnet` and `DELETE FROM validator` with no check against the stored `snapshot_block` (`crates/store/src/validators.rs:36-41`), and `sync_identities` has no block condition either.

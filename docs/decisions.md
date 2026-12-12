@@ -763,3 +763,29 @@ A checkpoint row from before the column has no start time. Migration `0008` give
 - *Fill `start_block_ts` at the next commit of an old row.* A database with 30 days of history would serve `null` for 7 days after the upgrade.
 - *Annualize the root APR over its own snapshots, and require them to span 7 days.* A fund then has a rate over its own days, and `window_seconds` would differ per fund. The epoch APY treats a hotkey that earned for only a part of the span as earning nothing in the rest, and the root APR now does the same.
 - *Serve `null` for a hotkey with no earning epoch.* A hotkey with stake on a subnet that ran 10 or more epochs in the span earned nothing, which is a measured 0.
+
+## D41. Allow one ingest process per database, and fail a commit that is behind its checkpoint
+
+**Decision.** One `ingest` process writes a database. Two guards enforce it.
+
+- `bt-indexer ingest` takes a session advisory lock at start with `pg_try_advisory_lock(INGEST_LOCK_KEY)`, on a connection of its own that it holds until it exits. When the lock is taken, the process exits with code 1 and says that another ingest is running against this database. It does not wait.
+- Every commit first locks the job's `checkpoint` row with `FOR UPDATE` and compares `last_block` with the last block of its batch. A row above the batch fails the commit with `StoreError::StaleCommit`, which stops the process. A row at the batch's last block means an earlier attempt committed the batch, so the commit writes nothing and succeeds. A missing row is `StoreError::NotFound`.
+- `lock_checkpoint` returns a `LockedCheckpoint`, and `LockedCheckpoint::advance` is the only code that moves a checkpoint row. Its `UPDATE` keeps `WHERE last_block < $new`.
+
+**Reason.** Nothing stopped a second `ingest` on the same database. The checkpoint could not move back, because its update had `WHERE last_block < $new`. But the update's row count was ignored, and the rows of the commit were written first. `replace_validators` deletes both validator tables and inserts the batch's snapshot, and `sync_identities` has no block condition either. A process that was behind therefore put an older validator set under a checkpoint that said it was current. A rolling deploy and a second `docker compose up` both start such a process.
+
+The lock gives the operator a clear error at start, before a second process reads the node or writes a row. A session lock needs no cleanup. The server frees it when the connection ends, so a crash leaves nothing behind.
+
+The lock alone is not enough. It holds only while its connection lives, and a process whose lock connection dropped keeps running. The check in the commit holds in that case too. It does not depend on the lock, and it runs in the transaction that writes the rows, so the comparison and the write cannot come apart. `FOR UPDATE` matters. Without it, two commits can both read a `last_block` below their batches, and the one that is behind writes its rows before the other moves the row.
+
+Two processes that stay in step do no harm. Each batch is written by the commit that reaches the row first, and the other finds the row at its batch's last block and writes nothing.
+
+The check cannot require the update to change one row. A commit whose reply was lost has already changed it, and the writer makes that commit again with the same batch.
+
+**Alternatives considered.**
+- *The advisory lock alone.* A dropped lock connection, or a pooler in transaction mode between `ingest` and PostgreSQL, ends the session lock while the process runs on.
+- *Take the lock on a pooled connection.* The pool closes a connection that is idle or broken and opens another, and the lock goes with the first.
+- *Wait for the lock instead of exiting.* A second process would sit idle with nothing in its log, and a deploy that left the old process running would look healthy.
+- *Compare each snapshot table with its stored `snapshot_block`.* It protects `validator` and leaves every later table to repeat the rule. The checkpoint row covers every job with one statement.
+- *Fail when the checkpoint update changes no row.* The retry after a lost reply changes none, and it must succeed.
+- *A transaction-level advisory lock per commit.* It serializes two commits and does not tell the one that is behind to stop.

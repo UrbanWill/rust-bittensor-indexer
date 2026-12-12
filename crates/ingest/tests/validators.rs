@@ -8,9 +8,16 @@ use bt_domain::{
     BlockHash, BlockNumber, BlockRef, BlockState, Coldkey, Hotkey, NetUid, SpecAt, SpecVersion,
     ValidatorRow, ValidatorSnapshot, ValidatorSubnetRow, Validators, validator_snapshot,
 };
-use bt_ingest::{Job, ValidatorsJob, run_range};
-use bt_store::Store;
+use bt_ingest::{
+    DEFAULT_SHUTDOWN_TIMEOUT, Job, JobModes, ReadPlan, RunnerDeps, RunnerError, Supervisor,
+    ValidatorsJob, open_checkpoint, run_range,
+};
+use bt_store::{Store, StoreError};
 use std::collections::BTreeSet;
+use std::num::NonZeroUsize;
+use std::sync::Arc;
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 
 /// The storage key of `Timestamp.Now`.
 const NOW_KEY: &str = "0xf0c365c3cf59d671eb72da0e7a4113c49f1f0515f462cdcf84e0f1d6045dfcbb";
@@ -143,6 +150,62 @@ async fn a_later_snapshot_replaces_the_earlier_one() {
     .unwrap();
 
     assert_eq!(stored(&store).await, (at(9_490_000), later));
+}
+
+/// Two processes run the job on one database. The first opens its checkpoint and reads the
+/// snapshot of block 8,636,200. Before it commits, the second commits the snapshot of block
+/// 9,490,000.
+#[tokio::test]
+async fn a_writer_that_fell_behind_fails_and_the_newer_snapshot_stays() {
+    let dir = fixtures("stale", &[BEFORE_432, HEAD]);
+    let chain = || chain(&dir, &[BEFORE_432, HEAD]);
+    let later = expected(&chain(), &HEAD).await;
+    let store = support::test_db().await;
+    let behind = BlockNumber::new(BEFORE_432.block);
+    let opened_behind = open_checkpoint(&store, &ValidatorsJob, behind, None)
+        .await
+        .unwrap();
+    support::within(run_range(
+        ValidatorsJob,
+        chain(),
+        &store,
+        support::blocks(8_636_200..=9_490_000),
+    ))
+    .await
+    .unwrap();
+
+    let (_heads, head) = watch::channel(support::head(BEFORE_432.block));
+    let deps = RunnerDeps {
+        chain: Arc::new(chain()),
+        store: store.clone(),
+        head,
+    };
+    let plan = ReadPlan {
+        from: opened_behind,
+        until: Some(behind),
+    };
+    let mut first = Supervisor::new(CancellationToken::new());
+    first.spawn_job(
+        ValidatorsJob,
+        deps,
+        plan,
+        JobModes::default(),
+        NonZeroUsize::MIN,
+        support::quick_retry(),
+    );
+    let ended = support::within(first.run(DEFAULT_SHUTDOWN_TIMEOUT)).await;
+
+    assert!(
+        matches!(
+            ended,
+            Err(RunnerError::Store(StoreError::StaleCommit { worker: "validators", stored, batch }))
+                if stored == BlockNumber::new(9_490_000) && batch == behind
+        ),
+        "{ended:?}"
+    );
+    assert_eq!(stored(&store).await, (at(9_490_000), later));
+    let cp = store.checkpoint(ValidatorsJob::NAME).await.unwrap();
+    assert_eq!(cp.last_block, BlockNumber::new(9_490_000));
 }
 
 fn snapshot_at(block: u32, hotkey: u8, stake: u128) -> Validators {

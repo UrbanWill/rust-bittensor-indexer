@@ -1,10 +1,11 @@
 //! A run that stops partway through a batch: a read that fails after every retry, a commit that
-//! fails and is made again, and a cancel while a commit waits for its next attempt.
+//! fails and is made again, a commit that is made again after it succeeded, and a cancel while a
+//! commit waits for its next attempt.
 
 mod support;
 
 use bt_chain::{BlockSource, Chain, ChainError, FixtureSource, RetryPolicy};
-use bt_domain::{BlockNumber, BlockRef, History, Schedule, Timestamp};
+use bt_domain::{BlockNumber, BlockRef, Checkpoint, History, Schedule, Timestamp};
 use bt_ingest::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, Job, ReadPlan, RunnerDeps, RunnerError, Supervisor,
     run_range,
@@ -110,9 +111,22 @@ async fn follow(
     retry: RetryPolicy,
     token: CancellationToken,
 ) -> Result<Supervisor, StoreError> {
+    let from = support::checkpoint_at(store, BlockNumber::new(1)).await;
+
+    Ok(follow_from(job, store, from, retry, token))
+}
+
+/// Starts `job` over block 1 alone, with its reads going on from `from`.
+fn follow_from(
+    job: Numbers,
+    store: &Store,
+    from: Checkpoint,
+    retry: RetryPolicy,
+    token: CancellationToken,
+) -> Supervisor {
     let first = BlockNumber::new(1);
     let plan = ReadPlan {
-        from: support::checkpoint_at(store, first).await,
+        from,
         until: Some(first),
     };
     let (_, head) = watch::channel(support::head(1));
@@ -131,7 +145,7 @@ async fn follow(
         retry,
     );
 
-    Ok(supervisor)
+    supervisor
 }
 
 #[tokio::test]
@@ -197,6 +211,45 @@ async fn commit_that_fails_once_is_made_again_in_a_new_transaction() {
 
     assert_eq!(*writes.borrow(), 2);
     assert_eq!(stored(&store).await.unwrap(), [1]);
+    assert_eq!(
+        store.checkpoint(WORKER).await.unwrap().last_block,
+        BlockNumber::new(1)
+    );
+}
+
+/// A commit whose reply is lost has committed, and the writer makes it again with the same
+/// batch. Here a second writer stands for that second attempt: it goes on from the checkpoint
+/// as it was before block 1, after block 1 is committed.
+#[tokio::test]
+async fn commit_of_a_batch_the_checkpoint_already_holds_succeeds_and_writes_nothing() {
+    let store = db().await.unwrap();
+    let before_block_1 = support::checkpoint_at(&store, BlockNumber::new(1)).await;
+    let first = follow(
+        Numbers::new(0),
+        &store,
+        support::quick_retry(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    within(first.run(DEFAULT_SHUTDOWN_TIMEOUT)).await.unwrap();
+    let committed = support::dump_tables(&store).await;
+    let again = Numbers::new(0);
+    let writes = again.writes.subscribe();
+
+    let second = follow_from(
+        again,
+        &store,
+        before_block_1,
+        support::quick_retry(),
+        CancellationToken::new(),
+    );
+    let ended = within(second.run(DEFAULT_SHUTDOWN_TIMEOUT)).await;
+
+    assert!(ended.is_ok(), "{ended:?}");
+    assert_eq!(*writes.borrow(), 0);
+    assert_eq!(support::dump_tables(&store).await, committed);
+    assert_eq!(committed["crash_rows"].len(), 1);
     assert_eq!(
         store.checkpoint(WORKER).await.unwrap().last_block,
         BlockNumber::new(1)

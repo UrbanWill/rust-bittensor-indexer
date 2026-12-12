@@ -16,7 +16,7 @@ use bt_ingest::{
     BasketsJob, EpochsJob, GAP_CHECK_INTERVAL, IdentitiesJob, Job, JobModes, ReadPlan, RunnerDeps,
     Supervisor, ValidatorsJob, basket_floor, learn_specs, load_specs, open_checkpoint,
 };
-use bt_store::{PoolSettings, Store};
+use bt_store::{IngestLock, PoolSettings, Store};
 use clap::{Parser, Subcommand};
 use humantime_serde::re::humantime;
 use std::num::NonZeroUsize;
@@ -159,10 +159,17 @@ async fn ingest(config: config::Ingest) -> anyhow::Result<()> {
 
 async fn run_ingest(config: config::Ingest, token: CancellationToken) -> anyhow::Result<()> {
     let _telemetry = bt_telemetry::init(&config.telemetry)?;
-    let Some(started) = unless_cancelled(&token, start_ingest(&config, &token)).await else {
+    let starting = async {
+        let lock = IngestLock::acquire(config.database.exposed_url()).await?;
+        let supervisor = start_ingest(&config, &token).await?;
+        anyhow::Ok((lock, supervisor))
+    };
+    let Some(started) = unless_cancelled(&token, starting).await else {
         return Ok(());
     };
-    started?.run(config.shutdown_timeout).await?;
+    // The lock lasts until the last commit of the run has ended.
+    let (_lock, supervisor) = started?;
+    supervisor.run(config.shutdown_timeout).await?;
 
     Ok(())
 }

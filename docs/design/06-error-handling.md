@@ -111,7 +111,7 @@ impl ChainError {
 - The PostgreSQL codes `57P01` (admin shutdown), `57P02` (crash shutdown), and `57P03` (cannot connect now), which all mean the server went away. A dropped connection arrives first as `57P01`, then as `Io(UnexpectedEof)`.
 - The PostgreSQL codes `40001` (serialization failure), `40P01` (deadlock), and `57014` (statement timeout).
 
-It returns `StopProcess` for everything else, including constraint violations and `Overflow`. A constraint violation means the code wrote data it should not have, and a retry writes the same data again. `40001`, `40P01`, `57014`, `57P01`, `Io`, `PoolTimedOut`, and a constraint violation have each been produced against PostgreSQL (`spikes/crates/store`, `sqlstate-map`, `outage`).
+It returns `StopProcess` for everything else, including constraint violations, `Overflow`, `StaleCommit`, and `IngestRunning`. A constraint violation means the code wrote data it should not have, and a retry writes the same data again. `StaleCommit` and `IngestRunning` both mean that another ingest process writes the database ([ingestion](03-ingestion.md#one-ingest-process-per-database)). A retry cannot change that, and the process that is behind must be the one that stops. `40001`, `40P01`, `57014`, `57P01`, `Io`, `PoolTimedOut`, and a constraint violation have each been produced against PostgreSQL (`spikes/crates/store`, `sqlstate-map`, `outage`).
 
 The `match` on our own enums has no wildcard arm. Adding a variant fails the build until someone decides how the runner handles it. The inner match on `sqlx::Error` needs one, because that enum is `#[non_exhaustive]` (`sqlx-core-0.8.6/src/error.rs:31`) and SQLSTATEs are strings.
 
@@ -241,6 +241,9 @@ The client has its own timeout too, 60 s by default, which is below `chain.rpc_t
 | `Unknown` node error or `MetadataMissing` | Any job read | `StopProcess` | Stop the process |
 | Lost connection (`Io`, `57P01` to `57P03`), pool timeout, serialization failure, deadlock, or statement timeout | Any writer | `Retry` | Roll back the transaction. Retry the whole batch |
 | Constraint violation or `Overflow` | Any writer | `StopProcess` | Stop the process |
+| `IngestRunning`: another session holds the ingest lock | `ingest` at start | `StopProcess` | Exit with code 1 before any job starts. The message says that another ingest runs against this database |
+| `StaleCommit`: the job's checkpoint is above the last block of the batch | Any writer | `StopProcess` | Roll back the transaction and stop the process. The newer rows stay |
+| The job's checkpoint is at the last block of the batch | Any writer | none | Not an error. An earlier attempt committed the batch and its reply was lost. Write nothing |
 | A channel closes before its end-of-range message | Runner | `StopProcess` | Stop the process. An upstream task died |
 | A task panics | Runner | `StopProcess` | Stop the process |
 | Open reconcile request at the folder's next block | Position folder (release 2) | none | Wait. Not an error |

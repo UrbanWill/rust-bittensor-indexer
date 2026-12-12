@@ -90,6 +90,9 @@ These tests run the real runner against `FixtureSource` and a real database.
 
 - **The same blocks twice.** Run a job over a range, then over the same range again. Every table is identical after the second run.
 - **A crash in the middle of a batch.** `FixtureSource` fails on the 300th block of a 500-block batch, after every retry. The process stops with an error. A new run then covers the same range. Every table matches a run that never failed.
+- **A writer that fell behind.** One writer of `validators` opens its checkpoint, and a second commits the snapshot of a later block. The first then fails with `StaleCommit`, and the later snapshot stays ([ingestion](03-ingestion.md#one-ingest-process-per-database)).
+- **A commit made again.** A writer commits a batch that the checkpoint already holds, as after a lost reply. It succeeds, and its `write` is never called.
+- **The ingest lock.** A second lock on one database fails while the first is held, and succeeds once the first connection has closed.
 - **A panic in a read.** `FixtureSource` panics on one block. The runner returns an error, not success, and the checkpoint stays before that block.
 - **Shutdown while a stage waits.** Cancel the token while the writer holds rows and the read stage waits on a slow node call. The runner returns within 1 second, and the checkpoint includes the rows the writer held.
 - **Backpressure keeps other jobs running.** See below.

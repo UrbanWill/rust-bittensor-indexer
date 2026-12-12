@@ -34,6 +34,26 @@ pub enum StoreError {
         /// The block the row came from.
         block: BlockNumber,
     },
+    /// A commit found the job's checkpoint above the last block of its own batch, so another
+    /// process has committed newer blocks of the job.
+    #[error(
+        "the checkpoint of {worker} is at block {stored}, above block {batch}, the last block \
+         of this commit. Another ingest process writes this database"
+    )]
+    StaleCommit {
+        /// The job.
+        worker: &'static str,
+        /// The `last_block` of the job's checkpoint row.
+        stored: BlockNumber,
+        /// The last block of the batch that the commit holds.
+        batch: BlockNumber,
+    },
+    /// Another session holds the ingest lock of the database.
+    #[error(
+        "another `bt-indexer ingest` is running against this database. One database takes one \
+         ingest process"
+    )]
+    IngestRunning,
     /// The applied migrations differ from the ones this binary embeds.
     #[error("database migrations do not match this binary")]
     Version(#[source] MigrateError),
@@ -63,9 +83,12 @@ impl From<MigrateError> for StoreError {
 impl HasDisposition for StoreError {
     fn disposition(&self) -> Disposition {
         match self {
-            Self::NotFound | Self::Overflow { .. } | Self::Missing { .. } | Self::Version(_) => {
-                Disposition::StopProcess
-            }
+            Self::NotFound
+            | Self::Overflow { .. }
+            | Self::Missing { .. }
+            | Self::StaleCommit { .. }
+            | Self::IngestRunning
+            | Self::Version(_) => Disposition::StopProcess,
             Self::Db(err) => db_disposition(err),
         }
     }
