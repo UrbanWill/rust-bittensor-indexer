@@ -16,12 +16,22 @@ pub enum ChainError {
     RateLimited(#[source] Box<subxt::Error>),
     #[error("{method} at block {block} timed out after {after:?}")]
     Timeout { method: &'static str, block: BlockNumber, after: Duration },
+    #[error("{method} at block {block} failed on the node with code {code}: {message}")]
+    ServerError { method: &'static str, block: BlockNumber, code: i32, message: String },
     #[error("block {0} not found on node")]
     BlockNotFound(BlockNumber),
+    #[error("block {0} not found on node, and the node has reported no finalized head at or past it")]
+    BlockPastHead(BlockNumber),
+    #[error("the node has no header for the finalized head it reported")]
+    HeadNotFound,
+    #[error("the node keeps no state for block {block}, which {method} asked for. Set chain.urls to an archive node")]
+    StatePruned { method: &'static str, block: BlockNumber },
     #[error("no metadata for spec {0}")]
     MetadataMissing(SpecVersion),
     #[error(transparent)]
     Decode(#[from] DecodeError),
+    #[error(transparent)]
+    Math(#[from] MathError),
     #[error("unclassified node error")]
     Unknown(#[source] Box<subxt::Error>),
 }
@@ -93,12 +103,16 @@ pub enum Disposition {
 impl ChainError {
     pub fn disposition(&self) -> Disposition {
         match self {
-            Self::Disconnected(_) | Self::RateLimited(_) | Self::Timeout { .. } | Self::BlockNotFound(_) => {
-                Disposition::Retry
-            }
+            Self::Disconnected(_)
+            | Self::RateLimited(_)
+            | Self::Timeout { .. }
+            | Self::ServerError { .. }
+            | Self::BlockNotFound(_)
+            | Self::HeadNotFound => Disposition::Retry,
             Self::Decode(DecodeError { kind: DecodeKind::State, .. }) => Disposition::StopJob,
             Self::Decode(DecodeError { kind: DecodeKind::Event, .. }) => Disposition::StopProcess,
-            Self::MetadataMissing(_) | Self::Unknown(_) => Disposition::StopProcess,
+            Self::StatePruned { .. } | Self::BlockPastHead(_) => Disposition::StopProcess,
+            Self::MetadataMissing(_) | Self::Math(_) | Self::Unknown(_) => Disposition::StopProcess,
         }
     }
 }
@@ -123,18 +137,21 @@ Release 2 adds jobs that no release 1 route reads. For those, `StopJob` stops on
 
 ### Classify `subxt::Error` when it enters the crate
 
-`subxt::Error` is `#[non_exhaustive]` (`subxt-0.50.3/src/error.rs:31`), so a `match` on it needs a wildcard. That wildcard lives in exactly one function. Every node call in `crates/chain` goes through two functions ([D21](../decisions.md#d21-call-the-node-in-two-layers)). `SubxtSource` wraps each raw request in `classified`, which turns `subxt::Error` into `ChainError`. `Chain::call` wraps each `BlockSource` method in the permit, the rate token, the timeout, and the retry, and counts each `Disconnected` result in `bt_rpc_disconnects_total`, which [observability](07-observability.md#node-and-database) defines. It takes a closure, because each attempt needs a new future.
+`subxt::Error` is `#[non_exhaustive]` (`subxt-0.50.3/src/error.rs:31`), so a `match` on it needs a wildcard. That wildcard lives in exactly one function. Every node call in `crates/chain` goes through two functions ([D21](../decisions.md#d21-call-the-node-in-two-layers)). `SubxtSource` wraps each raw request in its method `classified`, which turns `subxt::Error` into `ChainError` and gives `classify` the highest finalized head the source has read. `Chain::call` wraps each `BlockSource` method in the permit, the rate token, the timeout, and the retry, and counts each `Disconnected` result in `bt_rpc_disconnects_total`, which [observability](07-observability.md#node-and-database) defines. It takes a closure, because each attempt needs a new future.
 
 ```rust
-// crates/chain/src/source.rs. Only SubxtSource calls it.
-async fn classified<T>(
-    method: &'static str,
-    block: BlockNumber,
-    spec: Option<SpecVersion>,
-    request: impl Future<Output = Result<T, subxt::Error>>,
-) -> Result<T, ChainError> {
-    let started = Instant::now();
-    request.await.map_err(|err| classify(err, method, block, spec, started.elapsed()))
+// crates/chain/src/source.rs
+impl SubxtSource {
+    async fn classified<T>(
+        &self,
+        method: &'static str,
+        block: BlockNumber,
+        spec: Option<SpecVersion>,
+        request: impl Future<Output = Result<T, subxt::Error>>,
+    ) -> Result<T, ChainError> {
+        let started = Instant::now();
+        request.await.map_err(|err| classify(err, method, block, spec, self.seen_head(), started.elapsed()))
+    }
 }
 
 impl<S: BlockSource> Chain<S> {
@@ -161,7 +178,14 @@ impl<S: BlockSource> Chain<S> {
     }
 }
 
-fn classify(err: subxt::Error, method: &'static str, block: BlockNumber, spec: Option<SpecVersion>, elapsed: Duration) -> ChainError {
+fn classify(
+    err: subxt::Error,
+    method: &'static str,
+    block: BlockNumber,
+    spec: Option<SpecVersion>,
+    head: Option<BlockNumber>,
+    elapsed: Duration,
+) -> ChainError {
     // subxt decodes only runtime API results here, so `spec` is the block's state spec. Storage
     // decodes through frame-decode with `executed_by` and builds its own `DecodeError`.
     // `spec` is None inside `block_ref` and `finalized_head`, which decode no runtime value.
@@ -172,7 +196,15 @@ fn classify(err: subxt::Error, method: &'static str, block: BlockNumber, spec: O
     match rpc_error(&err) {
         Some(RpcsError::DisconnectedWillReconnect(_)) => return ChainError::Disconnected(Box::new(err)),
         Some(e) if is_request_timeout(e) => return ChainError::Timeout { method, block, after: elapsed },
-        Some(RpcsError::User(u)) if RATE_LIMIT_CODES.contains(&u.code) => return ChainError::RateLimited(Box::new(err)),
+        Some(RpcsError::User(answer)) => match NodeAnswer::of(answer) {
+            Some(NodeAnswer::RateLimited) => return ChainError::RateLimited(Box::new(err)),
+            Some(NodeAnswer::StatePruned) => return ChainError::StatePruned { method, block },
+            Some(NodeAnswer::UnknownBlock) => return not_found(block, head),
+            Some(NodeAnswer::ServerError) => {
+                return ChainError::ServerError { method, block, code: answer.code, message: answer.message.clone() };
+            }
+            None => {}
+        },
         Some(RpcsError::Decode(_) | RpcsError::Deserialization(_)) => return decode(err),
         _ => {}
     }
@@ -180,9 +212,7 @@ fn classify(err: subxt::Error, method: &'static str, block: BlockNumber, spec: O
         return ChainError::Disconnected(Box::new(err));
     }
     match err {
-        subxt::Error::OnlineClientAtBlockError(OnlineClientAtBlockError::BlockNotFound { .. }) => {
-            ChainError::BlockNotFound(block)
-        }
+        subxt::Error::OnlineClientAtBlockError(OnlineClientAtBlockError::BlockNotFound { .. }) => not_found(block, head),
         subxt::Error::OfflineClientAtBlockError(OfflineClientAtBlockError::MetadataNotFound { spec_version }) => {
             ChainError::MetadataMissing(SpecVersion(spec_version))
         }
@@ -196,8 +226,41 @@ fn classify(err: subxt::Error, method: &'static str, block: BlockNumber, spec: O
     }
 }
 
+/// A block at or below `head`, the highest finalized head the node has reported, exists, so the
+/// node lags and a retry can find it. Nothing says that any other block exists.
+fn not_found(block: BlockNumber, head: Option<BlockNumber>) -> ChainError {
+    if head.is_some_and(|head| block <= head) {
+        ChainError::BlockNotFound(block)
+    } else {
+        ChainError::BlockPastHead(block)
+    }
+}
+
+enum NodeAnswer { RateLimited, StatePruned, UnknownBlock, ServerError }
+
+impl NodeAnswer {
+    /// Reads a JSON-RPC error answer by its code and its message.
+    fn of(answer: &UserError) -> Option<NodeAnswer> {
+        let message = answer.message.to_ascii_lowercase();
+        if RATE_LIMIT_CODES.contains(&answer.code) {
+            Some(NodeAnswer::RateLimited)
+        } else if message.contains(STATE_PRUNED) {
+            Some(NodeAnswer::StatePruned)
+        } else if UNKNOWN_BLOCK.iter().any(|text| message.contains(text)) {
+            Some(NodeAnswer::UnknownBlock)
+        } else if SERVER_ERROR_CODES.contains(&answer.code) {
+            Some(NodeAnswer::ServerError)
+        } else {
+            None
+        }
+    }
+}
+
 /// JSON-RPC codes treated as "slow down".
 const RATE_LIMIT_CODES: [i32; 2] = [-32029, -32004];
+const STATE_PRUNED: &str = "state already discarded";
+const UNKNOWN_BLOCK: [&str; 2] = ["unknownblock", "unknown block"];
+const SERVER_ERROR_CODES: [i32; 2] = [-32603, -32000];
 
 /// The client's own request timeout. The plain client boxes jsonrpsee's `RequestTimeout` bare inside
 /// `subxt::rpcs::Error::Client`. The reconnecting client boxes it inside its own `Error::RpcError`.
@@ -210,14 +273,20 @@ The arms follow `spikes/crates/chain-errors/src/chain_error.rs`, which tests the
 - `DisconnectedWillReconnect` is `Disconnected`. A raw call in flight when the socket drops gets it, and subxt does not replay that call. subxt replays its own backend calls internally, in a loop with no backoff, so they return `Ok` after the reconnect. A call made while the socket is down queues and waits, with no error, until `chain.rpc_timeout`.
 - The client's own `RequestTimeout` is `Timeout`, with the time the call ran. The outer `chain.rpc_timeout` fires first, so this arm is a backstop. Without it, a hung call that reaches the client's timeout surfaces as `OtherRpcClientError(Client(RpcError(RequestTimeout)))`, falls through to `Unknown`, and stops the process (`spikes/crates/chain-errors`, `client-request-timeout`).
 - A JSON-RPC user error whose code is in `RATE_LIMIT_CODES`, `-32029` or `-32004`, is `RateLimited`. The node sends `-32029` (`spikes/crates/chain-errors`, `node-error-codes`). The arm matches these codes, because subxt's `is_rpc_limit_reached` (`subxt-0.50.3/src/error.rs:137`) matches only chainHead's `limitReached` response. subxt does not retry a `-32029`. It returns the error after one request.
-- `BlockNotFound` and `MetadataMissing` come from the subxt errors that mean them. `MetadataNotFound` comes only from `OfflineClient::at_block`, which returns it for a spec with no metadata registered (`spikes/crates/chain-errors`, `metadata-missing`). `OnlineClient` fetches missing metadata from the node instead.
+- A message that holds `State already discarded` is `StatePruned`, and it stops the process. A node that prunes state answers the same on every attempt, so a retry only delays the message. The message names the block and says that `chain.urls` needs an archive node.
+- A message that holds `UnknownBlock` or `unknown Block` is an unknown block. The node sends it under 4003 on `state_getStorage`, `state_call` and `state_getKeysPaged`, and under 4001 on `state_queryStorageAt` (`spikes/crates/chain-errors`, `node-error-codes`). `not_found` turns it into `BlockNotFound`, which retries, when the block is at or below the highest finalized head that `finalized_head` has read on the source. Such a block exists, so the node that answered is behind. Any other block is `BlockPastHead`, which stops the process, because nothing says that the block exists.
+- Both messages are matched under any code and without regard to case. The node has no code of its own for either, and a gateway in front of the node can change the code.
+- `-32603` and `-32000` are `ServerError`, which retries. They say that the node failed, not that the request is wrong.
+- `MetadataMissing` comes from the subxt error that means it. `MetadataNotFound` comes only from `OfflineClient::at_block`, which returns it for a spec with no metadata registered (`spikes/crates/chain-errors`, `metadata-missing`). `OnlineClient` fetches missing metadata from the node instead.
 - Codec and storage-decode errors are `Decode`. A retry would decode the same bytes again.
-- Anything else is `Unknown` and stops the process. That includes the node's state error codes, each of which means the code asked for something wrong, so a retry would fail the same way (`spikes/crates/chain-errors`, `node-error-codes`). 4003 answers an unknown block on `state_getStorage`, `state_call` and `state_getKeysPaged`, and a failing runtime API. 4001 answers an unknown block on `state_queryStorageAt`, the validators job's batch read. 4002 answers a `state_getKeysPaged` count above 1000. It also includes the plain client's `RestartNeeded`, after which every call fails the same way. A new subxt variant then shows up as a stop with its message in the log, never as a silent retry loop.
+- Anything else is `Unknown` and stops the process. That includes 4003 for a failing runtime API, and 4002 for a `state_getKeysPaged` count above 1000, each of which means the code asked for something wrong, so a retry would fail the same way. It also includes the plain client's `RestartNeeded`, after which every call fails the same way. A new subxt variant then shows up as a stop with its message in the log, never as a silent retry loop.
 - Event decoding (release 2) uses `decode_fields_unchecked_as::<T>()` and builds its `DecodeError` with `DecodeKind::Event` at the decoder, not here.
 
 One function, `retry_with_backoff(policy, token, op)`, retries any operation whose error says `Retry`. Only its backoff sleep selects on the token. An attempt never does, so a commit is never dropped halfway. [Ingestion](03-ingestion.md#retry-node-requests) gives the backoff settings. After `chain.rpc_max_retries` attempts, the last error becomes `StopProcess`. No other code in the workspace loops on errors.
 
-`BlockNotFound` retries because a node that is still syncing returns it for a block that the node will soon have. A raw `chain_getBlockHash` past the head answers `Ok(None)`, and the call that looks up the hash turns that into `BlockNotFound` itself.
+`BlockNotFound` retries because a node that lags returns it for a block that the node will soon have. Three requests answer `null` and no error for a block the node does not have: `chain_getBlockHash`, `chain_getHeader`, and `state_getStorageHash` of `:code`. The call that receives the `null` passes the block to `not_found` itself. A `null` header for the hash that the node gave as its finalized head is `HeadNotFound`, which retries.
+
+[D22](../decisions.md#d22-classify-chain-errors-by-what-the-node-sends-and-bound-the-clients-waits-with-our-own-timeouts) gives the reason for each arm. `crates/chain/tests/node.rs` sends each answer from a JSON-RPC server and asserts the variant, its disposition, and the raw requests of the call ([quality](09-quality.md#test-the-node-client-against-a-json-rpc-server)).
 
 **Connecting.** The chain crate builds its client with subxt's reconnecting RPC client. That client sits behind the `reconnecting-rpc-client` feature, which is not a default, so the manifest names it. It retries one URL forever and never fails over to another URL.
 
@@ -234,7 +303,9 @@ The client has its own timeout too, 60 s by default, which is below `chain.rpc_t
 
 | Error | Where | Disposition | Action |
 |---|---|---|---|
-| `Disconnected`, `RateLimited`, `Timeout`, or `BlockNotFound` | Any job read | `Retry` | Retry with backoff. After `chain.rpc_max_retries` attempts, stop the process |
+| `Disconnected`, `RateLimited`, `Timeout`, `ServerError`, `BlockNotFound`, or `HeadNotFound` | Any job read | `Retry` | Retry with backoff. After `chain.rpc_max_retries` attempts, stop the process |
+| `StatePruned`: the node keeps no state for the block | Any job read | `StopProcess` | Stop the process. The message says that `chain.urls` needs an archive node |
+| `BlockPastHead`: the node has no such block, and has reported no finalized head at or past it | Any node call | `StopProcess` | Stop the process |
 | Runtime API not present at a spec | Any job read | none | Not an error. The job picks its era from the spec before it calls, as [chain data](02-chain-data.md) describes |
 | Decode error on a storage value or runtime API response | Any job read | `StopJob` | In release 1, stop the process. In release 2, stop only the job when no release 1 route reads it |
 | Decode error on an indexed event | `events` job (release 2) | `StopProcess` | Stop the process |

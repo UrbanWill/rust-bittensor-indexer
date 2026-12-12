@@ -4,7 +4,7 @@ use bt_domain::{BlockHash, BlockNumber, BlockRef, SpecAt, SpecVersion};
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 use subxt::config::substrate::H256;
 use subxt::config::{Header, RpcConfigFor, SubstrateConfig};
@@ -16,7 +16,7 @@ use subxt::rpcs::Error as RpcsError;
 use subxt::rpcs::client::ReconnectingRpcClient;
 use subxt::rpcs::client::reconnecting_rpc_client::Error as ReconnectingError;
 use subxt::rpcs::utils::url_is_secure;
-use subxt::rpcs::{LegacyRpcMethods, RpcClient, rpc_params};
+use subxt::rpcs::{LegacyRpcMethods, RpcClient, UserError, rpc_params};
 use tokio::time;
 
 use crate::{ChainError, DecodeError, DecodeKind, Decodes, VersionTable};
@@ -228,6 +228,8 @@ pub struct SubxtSource {
     client: RpcClient,
     rpc: LegacyRpcMethods<RpcConfigFor<SubstrateConfig>>,
     specs: Option<Arc<RwLock<VersionTable>>>,
+    /// The highest finalized head the node has reported through `finalized_head`.
+    head: Mutex<Option<BlockNumber>>,
 }
 
 impl SubxtSource {
@@ -238,6 +240,7 @@ impl SubxtSource {
             rpc: LegacyRpcMethods::new(client.clone()),
             client,
             specs: None,
+            head: Mutex::new(None),
         }
     }
 
@@ -251,45 +254,82 @@ impl SubxtSource {
         }
     }
 
+    fn seen_head(&self) -> Option<BlockNumber> {
+        *self.head.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn saw_head(&self, head: BlockNumber) {
+        let mut seen = self.head.lock().unwrap_or_else(PoisonError::into_inner);
+        *seen = (*seen).max(Some(head));
+    }
+
+    /// The error for a `null` where every block has a value: its hash, its header, or its
+    /// runtime code.
+    fn not_found(&self, n: BlockNumber) -> ChainError {
+        not_found(n, self.seen_head())
+    }
+
+    /// Runs one raw request and classifies its error. `spec` is `None` before the block's spec
+    /// is known.
+    async fn classified<T>(
+        &self,
+        method: &'static str,
+        block: BlockNumber,
+        spec: Option<SpecVersion>,
+        request: impl Future<Output = Result<T, subxt::Error>>,
+    ) -> Result<T, ChainError> {
+        let started = Instant::now();
+        request.await.map_err(|err| {
+            let head = self.seen_head();
+            classify(err, method, block, spec, head, started.elapsed())
+        })
+    }
+
     async fn hash(&self, n: BlockNumber) -> Result<H256, ChainError> {
-        classified("chain_getBlockHash", n, None, async {
+        self.classified("chain_getBlockHash", n, None, async {
             self.rpc
                 .chain_get_block_hash(Some(u64::from(n).into()))
                 .await
                 .map_err(subxt::Error::from)
         })
         .await?
-        .ok_or(ChainError::BlockNotFound(n))
+        .ok_or_else(|| self.not_found(n))
     }
 
-    /// Reads the block at `hash` with both of its specs. `known` is its number when the caller has one.
-    async fn block_at_hash(
+    /// Reads the header at `hash` and returns its parent's hash and its number, or `None` when
+    /// the node has no such header. `block` names the block in an error.
+    async fn parent_and_number(
         &self,
         hash: H256,
-        known: Option<BlockNumber>,
-    ) -> Result<BlockRef, ChainError> {
-        let at = known.unwrap_or(BlockNumber::new(0));
-        let header = classified("chain_getHeader", at, None, async {
-            self.rpc
-                .chain_get_header(Some(hash))
-                .await
-                .map_err(subxt::Error::from)
-        })
-        .await?
-        .ok_or_else(|| match known {
-            Some(n) => ChainError::BlockNotFound(n),
-            None => ChainError::other("header not found"),
-        })?;
+        block: BlockNumber,
+    ) -> Result<Option<(H256, BlockNumber)>, ChainError> {
+        let header = self
+            .classified("chain_getHeader", block, None, async {
+                self.rpc
+                    .chain_get_header(Some(hash))
+                    .await
+                    .map_err(subxt::Error::from)
+            })
+            .await?;
+        let Some(header) = header else {
+            return Ok(None);
+        };
         let number = BlockNumber::try_from(header.number())
             .map_err(|_| ChainError::other("block number does not fit in u32"))?;
 
-        Ok(BlockRef {
-            number,
-            hash: BlockHash(hash.0),
-            spec: SpecAt {
-                executed_by: self.spec_version(header.parent_hash, number).await?,
-                state: self.spec_version(hash, number).await?,
-            },
+        Ok(Some((header.parent_hash, number)))
+    }
+
+    /// Reads both specs of block `number`, which has the hash `hash` and the parent `parent`.
+    async fn spec_at(
+        &self,
+        hash: H256,
+        parent: H256,
+        number: BlockNumber,
+    ) -> Result<SpecAt, ChainError> {
+        Ok(SpecAt {
+            executed_by: self.spec_version(parent, number).await?,
+            state: self.spec_version(hash, number).await?,
         })
     }
 
@@ -299,28 +339,49 @@ impl SubxtSource {
         hash: H256,
         block: BlockNumber,
     ) -> Result<SpecVersion, ChainError> {
-        let version = classified("state_getRuntimeVersion", block, None, async {
-            self.rpc
-                .state_get_runtime_version(Some(hash))
-                .await
-                .map_err(subxt::Error::from)
-        })
-        .await?;
+        let version = self
+            .classified("state_getRuntimeVersion", block, None, async {
+                self.rpc
+                    .state_get_runtime_version(Some(hash))
+                    .await
+                    .map_err(subxt::Error::from)
+            })
+            .await?;
         Ok(SpecVersion::new(version.spec_version))
     }
 }
 
 impl BlockSource for SubxtSource {
     async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
-        let hash = classified("chain_getFinalizedHead", BlockNumber::new(0), None, async {
-            self.rpc
-                .chain_get_finalized_head()
-                .await
-                .map_err(subxt::Error::from)
-        })
-        .await?;
+        // Until the header is read the head has no number, so an unknown block here is the head.
+        let unnumbered = BlockNumber::new(0);
+        let head_not_found = |err| match err {
+            ChainError::BlockNotFound(_) | ChainError::BlockPastHead(_) => ChainError::HeadNotFound,
+            other => other,
+        };
+        let hash = self
+            .classified("chain_getFinalizedHead", unnumbered, None, async {
+                self.rpc
+                    .chain_get_finalized_head()
+                    .await
+                    .map_err(subxt::Error::from)
+            })
+            .await
+            .map_err(head_not_found)?;
+        let (parent, number) = self
+            .parent_and_number(hash, unnumbered)
+            .await
+            .map_err(head_not_found)?
+            .ok_or(ChainError::HeadNotFound)?;
+        // The node reported this block as finalized, so from here on an answer that the block,
+        // or one below it, is unknown is the answer of a node that lags, and is retried.
+        self.saw_head(number);
 
-        self.block_at_hash(hash, None).await
+        Ok(BlockRef {
+            number,
+            hash: BlockHash(hash.0),
+            spec: self.spec_at(hash, parent, number).await?,
+        })
     }
 
     async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
@@ -329,14 +390,23 @@ impl BlockSource for SubxtSource {
             let table = table.read().unwrap_or_else(PoisonError::into_inner);
             table.spec_at(n)
         });
-        match spec {
-            Some(spec) => Ok(BlockRef {
+        if let Some(spec) = spec {
+            return Ok(BlockRef {
                 number: n,
                 hash: BlockHash(hash.0),
                 spec,
-            }),
-            None => self.block_at_hash(hash, Some(n)).await,
+            });
         }
+        let (parent, number) = self
+            .parent_and_number(hash, n)
+            .await?
+            .ok_or_else(|| self.not_found(n))?;
+
+        Ok(BlockRef {
+            number,
+            hash: BlockHash(hash.0),
+            spec: self.spec_at(hash, parent, number).await?,
+        })
     }
 
     async fn storage(&self, at: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
@@ -349,7 +419,7 @@ impl BlockSource for SubxtSource {
                 start,
                 page,
             } => {
-                classified("state_getKeysPaged", at.number, spec, async {
+                self.classified("state_getKeysPaged", at.number, spec, async {
                     self.rpc
                         .state_get_keys_paged(&prefix, page, start.as_deref(), Some(hash))
                         .await
@@ -362,13 +432,14 @@ impl BlockSource for SubxtSource {
             return Ok(StoragePage::default());
         }
 
-        let sets = classified("state_queryStorageAt", at.number, spec, async {
-            self.rpc
-                .state_query_storage_at(keys.iter().map(Vec::as_slice), Some(hash))
-                .await
-                .map_err(subxt::Error::from)
-        })
-        .await?;
+        let sets = self
+            .classified("state_queryStorageAt", at.number, spec, async {
+                self.rpc
+                    .state_query_storage_at(keys.iter().map(Vec::as_slice), Some(hash))
+                    .await
+                    .map_err(subxt::Error::from)
+            })
+            .await?;
 
         let mut values: HashMap<Vec<u8>, Option<Vec<u8>>> = sets
             .into_iter()
@@ -387,7 +458,7 @@ impl BlockSource for SubxtSource {
     }
 
     async fn runtime_api(&self, at: BlockRef, call: RuntimeCall) -> Result<Vec<u8>, ChainError> {
-        classified("state_call", at.number, Some(at.spec.state), async {
+        self.classified("state_call", at.number, Some(at.spec.state), async {
             self.rpc
                 .state_call(&call.name, Some(&call.args), Some(H256(at.hash.0)))
                 .await
@@ -399,14 +470,15 @@ impl BlockSource for SubxtSource {
     async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
         let hash = self.hash(n).await?;
         // `LegacyRpcMethods` has no `state_getStorageHash`.
-        let code = classified("state_getStorageHash", n, None, async {
-            self.client
-                .request::<Option<H256>>("state_getStorageHash", rpc_params![CODE_KEY, hash])
-                .await
-                .map_err(subxt::Error::from)
-        })
-        .await?
-        .ok_or_else(|| ChainError::other(format!("block {n} has no runtime code")))?;
+        let code = self
+            .classified("state_getStorageHash", n, None, async {
+                self.client
+                    .request::<Option<H256>>("state_getStorageHash", rpc_params![CODE_KEY, hash])
+                    .await
+                    .map_err(subxt::Error::from)
+            })
+            .await?
+            .ok_or_else(|| self.not_found(n))?;
         Ok(code.0)
     }
 
@@ -416,25 +488,25 @@ impl BlockSource for SubxtSource {
     }
 }
 
-/// Runs one raw request and classifies its error. `spec` is `None` before the block's spec is known.
-async fn classified<T>(
-    method: &'static str,
-    block: BlockNumber,
-    spec: Option<SpecVersion>,
-    request: impl Future<Output = Result<T, subxt::Error>>,
-) -> Result<T, ChainError> {
-    let started = Instant::now();
-    request
-        .await
-        .map_err(|err| classify(err, method, block, spec, started.elapsed()))
+/// The error for a block the node does not know. A block at or below `head`, the highest
+/// finalized head the node has reported, exists, so the node lags and a retry can find it.
+/// Nothing says that any other block exists.
+fn not_found(block: BlockNumber, head: Option<BlockNumber>) -> ChainError {
+    if head.is_some_and(|head| block <= head) {
+        ChainError::BlockNotFound(block)
+    } else {
+        ChainError::BlockPastHead(block)
+    }
 }
 
-/// Turns a `subxt::Error` into a `ChainError` variant. The only wildcard arm in the crate is here.
+/// Turns a `subxt::Error` into a `ChainError` variant. `head` is the highest finalized head the
+/// node has reported. The only wildcard arm in the crate is here.
 fn classify(
     err: subxt::Error,
     method: &'static str,
     block: BlockNumber,
     spec: Option<SpecVersion>,
+    head: Option<BlockNumber>,
     elapsed: Duration,
 ) -> ChainError {
     let decode = |err: subxt::Error| match spec {
@@ -458,9 +530,20 @@ fn classify(
                 after: elapsed,
             };
         }
-        Some(RpcsError::User(u)) if RATE_LIMIT_CODES.contains(&u.code) => {
-            return ChainError::RateLimited(Box::new(err));
-        }
+        Some(RpcsError::User(answer)) => match NodeAnswer::of(answer) {
+            Some(NodeAnswer::RateLimited) => return ChainError::RateLimited(Box::new(err)),
+            Some(NodeAnswer::StatePruned) => return ChainError::StatePruned { method, block },
+            Some(NodeAnswer::UnknownBlock) => return not_found(block, head),
+            Some(NodeAnswer::ServerError) => {
+                return ChainError::ServerError {
+                    method,
+                    block,
+                    code: answer.code,
+                    message: answer.message.clone(),
+                };
+            }
+            None => {}
+        },
         Some(RpcsError::Decode(_) | RpcsError::Deserialization(_)) => return decode(err),
         _ => {}
     }
@@ -470,7 +553,7 @@ fn classify(
     match err {
         subxt::Error::OnlineClientAtBlockError(OnlineClientAtBlockError::BlockNotFound {
             ..
-        }) => ChainError::BlockNotFound(block),
+        }) => not_found(block, head),
         subxt::Error::OfflineClientAtBlockError(OfflineClientAtBlockError::MetadataNotFound {
             spec_version,
         }) => ChainError::MetadataMissing(SpecVersion::new(spec_version)),
@@ -485,6 +568,46 @@ fn classify(
         other => ChainError::Unknown(Box::new(other)),
     }
 }
+
+/// What a JSON-RPC error answer of the node means.
+enum NodeAnswer {
+    RateLimited,
+    StatePruned,
+    UnknownBlock,
+    ServerError,
+}
+
+impl NodeAnswer {
+    /// Reads an answer by its code and its message. The node sends a pruned state and an unknown
+    /// block under one code, 4003 or 4001 by method, and a failing runtime API under 4003 too, so
+    /// only the message tells them apart. The message is matched under any code, because a
+    /// gateway in front of the node can pass the text on under a code of its own.
+    fn of(answer: &UserError) -> Option<NodeAnswer> {
+        let message = answer.message.to_ascii_lowercase();
+        if RATE_LIMIT_CODES.contains(&answer.code) {
+            Some(NodeAnswer::RateLimited)
+        } else if message.contains(STATE_PRUNED) {
+            Some(NodeAnswer::StatePruned)
+        } else if UNKNOWN_BLOCK.iter().any(|text| message.contains(text)) {
+            Some(NodeAnswer::UnknownBlock)
+        } else if SERVER_ERROR_CODES.contains(&answer.code) {
+            Some(NodeAnswer::ServerError)
+        } else {
+            None
+        }
+    }
+}
+
+/// What a node that prunes state says about a block whose state is gone, in lower case.
+const STATE_PRUNED: &str = "state already discarded";
+
+/// What a node says about a block it does not have, in lower case: `UnknownBlock: ...` from the
+/// client, and `Api called for an unknown Block: ...` from the runtime API.
+const UNKNOWN_BLOCK: [&str; 2] = ["unknownblock", "unknown block"];
+
+/// JSON-RPC codes for a failure on the node's side: `-32603` is "Internal error", and `-32000`
+/// is the first of the codes the specification leaves to the server.
+const SERVER_ERROR_CODES: [i32; 2] = [-32603, -32000];
 
 /// JSON-RPC codes that mean "slow down". The keyed node sends `-32029`. No node has sent `-32004`,
 /// and no documentation names it, but mapping it costs nothing.
@@ -570,7 +693,7 @@ mod tests {
     #[test]
     fn classify_reconnect_is_disconnected() {
         let e = rpc(RpcsError::DisconnectedWillReconnect("x".into()));
-        let c = classify(e, "m", AT, Some(SPEC), Duration::ZERO);
+        let c = classify(e, "m", AT, Some(SPEC), None, Duration::ZERO);
         assert!(matches!(c, ChainError::Disconnected(_)));
         assert_eq!(c.disposition(), Disposition::Retry);
     }
@@ -583,7 +706,14 @@ mod tests {
                 message: "Too Many Requests".into(),
                 data: None,
             };
-            let c = classify(rpc(RpcsError::User(u)), "m", AT, Some(SPEC), Duration::ZERO);
+            let c = classify(
+                rpc(RpcsError::User(u)),
+                "m",
+                AT,
+                Some(SPEC),
+                None,
+                Duration::ZERO,
+            );
             assert!(matches!(c, ChainError::RateLimited(_)), "code {code}");
         }
     }
@@ -591,7 +721,7 @@ mod tests {
     #[test]
     fn classify_codec_is_decode() {
         let e = subxt::Error::OtherCodecError(subxt::ext::codec::Error::from("bad"));
-        let c = classify(e, "state_call", AT, Some(SPEC), Duration::ZERO);
+        let c = classify(e, "state_call", AT, Some(SPEC), None, Duration::ZERO);
         assert!(matches!(
             c,
             ChainError::Decode(DecodeError {
@@ -607,7 +737,7 @@ mod tests {
     #[test]
     fn classify_codec_without_spec_is_unknown() {
         let e = subxt::Error::OtherCodecError(subxt::ext::codec::Error::from("bad"));
-        let c = classify(e, "chain_getHeader", AT, None, Duration::ZERO);
+        let c = classify(e, "chain_getHeader", AT, None, None, Duration::ZERO);
         assert!(matches!(c, ChainError::Unknown(_)));
     }
 
@@ -620,7 +750,14 @@ mod tests {
 
         for shape in shapes {
             let e = rpc(RpcsError::Client(shape));
-            let c = classify(e, "state_call", AT, Some(SPEC), Duration::from_secs(60));
+            let c = classify(
+                e,
+                "state_call",
+                AT,
+                Some(SPEC),
+                None,
+                Duration::from_secs(60),
+            );
             assert!(
                 matches!(
                     c,

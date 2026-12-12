@@ -3,8 +3,7 @@
 //! the `ChainError` each answer of a node becomes.
 //!
 //! The error messages are written by hand after the answers that finding B1 of
-//! `docs/improvements.md` quotes. A test whose name starts with `pins` records a behaviour that
-//! B1 changes.
+//! `docs/improvements.md` quotes. No answer of a real node was recorded.
 
 mod jsonrpc;
 
@@ -24,8 +23,16 @@ const HEAD_HASH: u8 = 0x11;
 const PARENT_HASH: u8 = 0x10;
 const DISCARDED: &str = "Client error: UnknownBlock: State already discarded for \
     0x1111111111111111111111111111111111111111111111111111111111111111";
+const DISCARDED_IN_A_RANGE: &str = "Invalid block range: UnknownBlock: State already discarded for \
+    0x1111111111111111111111111111111111111111111111111111111111111111";
 const HEADER_NOT_FOUND: &str = "Client error: UnknownBlock: Header was not found in the database: \
     0x1111111111111111111111111111111111111111111111111111111111111111";
+const HEADER_NOT_FOUND_IN_A_RANGE: &str = "Invalid block range: UnknownBlock: Header was not found \
+    in the database: 0x1111111111111111111111111111111111111111111111111111111111111111";
+const UNKNOWN_BLOCK_IN_A_CALL: &str = "Client error: Api called for an unknown Block: Header was not \
+    found in the database: 0x1111111111111111111111111111111111111111111111111111111111111111";
+const RUNTIME_API_FAILED: &str = "Client error: Execution failed: Execution aborted due to trap: \
+    wasm trap: wasm `unreachable` instruction executed";
 
 fn hash(byte: u8) -> String {
     format!("0x{}", format!("{byte:02x}").repeat(32))
@@ -69,6 +76,27 @@ fn methods(requests: &[Request]) -> Vec<&str> {
     requests.iter().map(|r| r.method.as_str()).collect()
 }
 
+fn metadata_versions() -> RuntimeCall {
+    RuntimeCall {
+        name: "Metadata_metadata_versions".to_owned(),
+        args: vec![],
+    }
+}
+
+fn variant(err: &ChainError) -> &'static str {
+    match err {
+        ChainError::Disconnected(_) => "Disconnected",
+        ChainError::RateLimited(_) => "RateLimited",
+        ChainError::ServerError { .. } => "ServerError",
+        ChainError::StatePruned { .. } => "StatePruned",
+        ChainError::BlockNotFound(_) => "BlockNotFound",
+        ChainError::BlockPastHead(_) => "BlockPastHead",
+        ChainError::HeadNotFound => "HeadNotFound",
+        ChainError::Unknown(_) => "Unknown",
+        _ => "another variant",
+    }
+}
+
 /// Block `HEAD` as the node below serves it: spec 501 executed it, and its state runs spec 502.
 fn head() -> BlockRef {
     BlockRef {
@@ -81,9 +109,8 @@ fn head() -> BlockRef {
     }
 }
 
-/// A node whose finalized head is `head()`.
-async fn node_at_head() -> Node {
-    let node = Node::start().await;
+/// Scripts `node` to serve `head()` as its finalized head and as block `HEAD`.
+fn serve_head(node: &Node) {
     node.answer("chain_getFinalizedHead", json!(hash(HEAD_HASH)));
     node.answer("chain_getBlockHash", json!(hash(HEAD_HASH)));
     node.answer("chain_getHeader", header(HEAD, PARENT_HASH));
@@ -91,6 +118,11 @@ async fn node_at_head() -> Node {
         "state_getRuntimeVersion",
         [runtime_version(501), runtime_version(502)],
     );
+}
+
+async fn node_at_head() -> Node {
+    let node = Node::start().await;
+    serve_head(&node);
 
     node
 }
@@ -224,27 +256,38 @@ async fn code_32029_is_rate_limited_and_retryable() {
 }
 
 #[tokio::test]
-async fn pins_code_32603_as_unknown_which_stops_the_process() {
+async fn code_32603_is_a_server_error_and_retryable() {
     let node = Node::start().await;
     node.script("chain_getBlockHash", [error(-32603, "Internal error")]);
     let source = source(&node).await;
 
     let err = source.block_ref(HEAD).await.unwrap_err();
 
-    assert!(matches!(err, ChainError::Unknown(_)), "{err:?}");
-    assert_eq!(err.disposition(), Disposition::StopProcess);
+    assert_eq!(
+        err.to_string(),
+        "chain_getBlockHash at block 9699400 failed on the node with code -32603: Internal error"
+    );
+    assert_eq!(variant(&err), "ServerError");
+    assert_eq!(err.disposition(), Disposition::Retry);
     assert_eq!(methods(&node.take_requests()), ["chain_getBlockHash"]);
 }
 
 #[tokio::test]
-async fn pins_state_already_discarded_as_unknown_which_stops_the_process() {
+async fn state_already_discarded_is_state_pruned_and_stops_the_process() {
     let node = node_at_head().await;
     node.script("state_getStorageHash", [error(4003, DISCARDED)]);
     let source = source(&node).await;
+    source.finalized_head().await.unwrap();
+    node.take_requests();
 
     let err = source.code_hash(HEAD).await.unwrap_err();
 
-    assert!(matches!(err, ChainError::Unknown(_)), "{err:?}");
+    assert_eq!(
+        err.to_string(),
+        "the node keeps no state for block 9699400, which state_getStorageHash asked for. \
+         Set chain.urls to an archive node"
+    );
+    assert_eq!(variant(&err), "StatePruned");
     assert_eq!(err.disposition(), Disposition::StopProcess);
     assert_eq!(
         methods(&node.take_requests()),
@@ -253,21 +296,41 @@ async fn pins_state_already_discarded_as_unknown_which_stops_the_process() {
 }
 
 #[tokio::test]
-async fn pins_an_unknown_block_answer_as_unknown_which_stops_the_process() {
-    let node = Node::start().await;
+async fn an_unknown_block_is_retryable_only_at_or_below_a_head_the_node_reported() {
+    let node = node_at_head().await;
     node.script("state_call", [error(4003, HEADER_NOT_FOUND)]);
     let source = source(&node).await;
-    let call = RuntimeCall {
-        name: "Metadata_metadata_versions".to_owned(),
-        args: vec![],
+    let above_head = BlockRef {
+        number: HEAD.next().unwrap(),
+        ..head()
     };
 
-    let err = source.runtime_api(head(), call).await.unwrap_err();
+    let before_any_head = source.runtime_api(head(), metadata_versions()).await;
+    source.finalized_head().await.unwrap();
+    node.take_requests();
+    let at_head = source.runtime_api(head(), metadata_versions()).await;
+    let requests_of_one_call = node.take_requests();
+    let past_head = source.runtime_api(above_head, metadata_versions()).await;
 
-    assert!(matches!(err, ChainError::Unknown(_)), "{err:?}");
-    assert_eq!(err.disposition(), Disposition::StopProcess);
+    let before_any_head = before_any_head.unwrap_err();
+    assert!(
+        matches!(before_any_head, ChainError::BlockPastHead(n) if n == HEAD),
+        "{before_any_head:?}"
+    );
+    assert_eq!(before_any_head.disposition(), Disposition::StopProcess);
+    let at_head = at_head.unwrap_err();
+    assert!(
+        matches!(at_head, ChainError::BlockNotFound(n) if n == HEAD),
+        "{at_head:?}"
+    );
+    assert_eq!(at_head.disposition(), Disposition::Retry);
+    let past_head = past_head.unwrap_err();
+    assert!(
+        matches!(past_head, ChainError::BlockPastHead(n) if n == above_head.number),
+        "{past_head:?}"
+    );
     assert_eq!(
-        node.take_requests(),
+        requests_of_one_call,
         [request(
             "state_call",
             json!(["Metadata_metadata_versions", "0x", hash(HEAD_HASH)])
@@ -276,15 +339,15 @@ async fn pins_an_unknown_block_answer_as_unknown_which_stops_the_process() {
 }
 
 #[tokio::test]
-async fn pins_a_null_header_for_the_finalized_hash_as_unknown_which_stops_the_process() {
+async fn a_null_header_for_the_finalized_hash_is_head_not_found_and_retryable() {
     let node = node_at_head().await;
     node.answer("chain_getHeader", Value::Null);
     let source = source(&node).await;
 
     let err = source.finalized_head().await.unwrap_err();
 
-    assert!(matches!(err, ChainError::Unknown(_)), "{err:?}");
-    assert_eq!(err.disposition(), Disposition::StopProcess);
+    assert!(matches!(err, ChainError::HeadNotFound), "{err:?}");
+    assert_eq!(err.disposition(), Disposition::Retry);
     assert_eq!(
         methods(&node.take_requests()),
         ["chain_getFinalizedHead", "chain_getHeader"]
@@ -292,52 +355,87 @@ async fn pins_a_null_header_for_the_finalized_hash_as_unknown_which_stops_the_pr
 }
 
 #[tokio::test]
-async fn pins_a_null_header_for_a_numbered_block_as_retryable_with_no_head_seen() {
+async fn an_unknown_block_answer_about_the_finalized_head_is_head_not_found() {
     let node = node_at_head().await;
-    node.answer("chain_getHeader", Value::Null);
+    node.script("chain_getHeader", [error(4003, HEADER_NOT_FOUND)]);
     let source = source(&node).await;
 
-    let err = source.block_ref(HEAD).await.unwrap_err();
+    let err = source.finalized_head().await.unwrap_err();
 
-    assert!(
-        matches!(err, ChainError::BlockNotFound(n) if n == HEAD),
-        "{err:?}"
-    );
+    assert!(matches!(err, ChainError::HeadNotFound), "{err:?}");
     assert_eq!(err.disposition(), Disposition::Retry);
+}
+
+/// Makes one call about `HEAD` on a node that answers `null` to `method`, before the node has
+/// reported a head and after it reported `HEAD`. Returns both errors and the requests of the
+/// second call.
+async fn null_answer<T: std::fmt::Debug>(
+    method: &'static str,
+    call: impl AsyncFn(&SubxtSource) -> Result<T, ChainError>,
+) -> (ChainError, ChainError, Vec<Request>) {
+    let node = node_at_head().await;
+    let source = source(&node).await;
+    node.answer(method, Value::Null);
+    let before_any_head = call(&source).await.unwrap_err();
+    serve_head(&node);
+    source.finalized_head().await.unwrap();
+    node.answer(method, Value::Null);
+    node.take_requests();
+
+    let at_head = call(&source).await.unwrap_err();
+
+    (before_any_head, at_head, node.take_requests())
+}
+
+fn assert_retryable_only_at_or_below_a_head(before_any_head: &ChainError, at_head: &ChainError) {
+    assert!(
+        matches!(before_any_head, ChainError::BlockPastHead(n) if *n == HEAD),
+        "{before_any_head:?}"
+    );
+    assert_eq!(before_any_head.disposition(), Disposition::StopProcess);
+    assert!(
+        matches!(at_head, ChainError::BlockNotFound(n) if *n == HEAD),
+        "{at_head:?}"
+    );
+    assert_eq!(at_head.disposition(), Disposition::Retry);
+}
+
+#[tokio::test]
+async fn a_null_block_hash_is_retryable_only_at_or_below_a_head_the_node_reported() {
+    let (before_any_head, at_head, requests) = null_answer("chain_getBlockHash", async |source| {
+        source.block_ref(HEAD).await
+    })
+    .await;
+
+    assert_retryable_only_at_or_below_a_head(&before_any_head, &at_head);
+    assert_eq!(methods(&requests), ["chain_getBlockHash"]);
+}
+
+#[tokio::test]
+async fn a_null_header_for_a_numbered_block_is_retryable_only_at_or_below_a_head() {
+    let (before_any_head, at_head, requests) = null_answer("chain_getHeader", async |source| {
+        source.block_ref(HEAD).await
+    })
+    .await;
+
+    assert_retryable_only_at_or_below_a_head(&before_any_head, &at_head);
     assert_eq!(
-        methods(&node.take_requests()),
+        methods(&requests),
         ["chain_getBlockHash", "chain_getHeader"]
     );
 }
 
 #[tokio::test]
-async fn pins_a_null_block_hash_as_retryable_with_no_head_seen() {
-    let node = Node::start().await;
-    node.answer("chain_getBlockHash", Value::Null);
-    let source = source(&node).await;
+async fn a_null_code_hash_is_retryable_only_at_or_below_a_head_the_node_reported() {
+    let (before_any_head, at_head, requests) =
+        null_answer("state_getStorageHash", async |source| {
+            source.code_hash(HEAD).await
+        })
+        .await;
 
-    let err = source.block_ref(HEAD).await.unwrap_err();
-
-    assert!(
-        matches!(err, ChainError::BlockNotFound(n) if n == HEAD),
-        "{err:?}"
-    );
-    assert_eq!(err.disposition(), Disposition::Retry);
-    assert_eq!(methods(&node.take_requests()), ["chain_getBlockHash"]);
-}
-
-#[tokio::test]
-async fn pins_a_null_code_hash_as_unknown_which_stops_the_process() {
-    let node = node_at_head().await;
-    node.answer("state_getStorageHash", Value::Null);
-    let source = source(&node).await;
-
-    let err = source.code_hash(HEAD).await.unwrap_err();
-
-    assert!(matches!(err, ChainError::Unknown(_)), "{err:?}");
-    assert_eq!(err.disposition(), Disposition::StopProcess);
+    assert_retryable_only_at_or_below_a_head(&before_any_head, &at_head);
     assert_eq!(
-        node.take_requests(),
+        requests,
         [
             request("chain_getBlockHash", json!([HEAD.get()])),
             request(
@@ -346,6 +444,43 @@ async fn pins_a_null_code_hash_as_unknown_which_stops_the_process() {
             ),
         ]
     );
+}
+
+#[tokio::test]
+async fn each_error_answer_has_its_variant_and_disposition() {
+    use Disposition::{Retry, StopProcess};
+    let cases = [
+        (-32029, "Too Many Requests", "RateLimited", Retry),
+        (-32004, "Too Many Requests", "RateLimited", Retry),
+        (-32603, "Internal error", "ServerError", Retry),
+        (-32000, "Server error", "ServerError", Retry),
+        (4003, DISCARDED, "StatePruned", StopProcess),
+        (4001, DISCARDED_IN_A_RANGE, "StatePruned", StopProcess),
+        (-32000, DISCARDED, "StatePruned", StopProcess),
+        (4003, HEADER_NOT_FOUND, "BlockNotFound", Retry),
+        (4003, UNKNOWN_BLOCK_IN_A_CALL, "BlockNotFound", Retry),
+        (4001, HEADER_NOT_FOUND_IN_A_RANGE, "BlockNotFound", Retry),
+        (4003, RUNTIME_API_FAILED, "Unknown", StopProcess),
+        (4002, "count exceeds maximum value", "Unknown", StopProcess),
+        (-32601, "Method not found", "Unknown", StopProcess),
+    ];
+    let node = node_at_head().await;
+    let source = source(&node).await;
+    source.finalized_head().await.unwrap();
+
+    for (code, message, expected, disposition) in cases {
+        node.script("state_call", [error(code, message)]);
+        node.take_requests();
+
+        let err = source
+            .runtime_api(head(), metadata_versions())
+            .await
+            .unwrap_err();
+
+        assert_eq!(variant(&err), expected, "{code} {message}");
+        assert_eq!(err.disposition(), disposition, "{code} {message}");
+        assert_eq!(methods(&node.take_requests()), ["state_call"]);
+    }
 }
 
 #[tokio::test]

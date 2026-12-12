@@ -349,9 +349,17 @@ The runner stages run with this shape on the keyed node, with a `SubxtSource` on
 **Decision.** `Disconnected`, `RateLimited`, and `Unknown` carry the `subxt::Error` they came from, boxed. `classify` (D21) has these arms:
 - `DisconnectedWillReconnect` is `Disconnected`, wherever subxt nests it.
 - The client's own `RequestTimeout`, in the reconnecting client's shape and the plain client's, is `ChainError::Timeout` with `after: elapsed`.
-- JSON-RPC user error code `-32029` or `-32004` is `RateLimited`. Both are in `RATE_LIMIT_CODES`, and `-32029` is the one the keyed node sends.
-- `BlockNotFound` and `MetadataMissing` come from the subxt errors that mean them.
-- The node's state error codes stay `Unknown` and stop the process: 4003 for an unknown block on `state_getStorage`, `state_call` and `state_getKeysPaged`, and for a failing runtime API; 4001 for an unknown block on `state_queryStorageAt`; 4002 for a `state_getKeysPaged` count above 1000 (`spikes/crates/chain-errors`, `node-error-codes`).
+- A JSON-RPC error answer is read by its code and its message, in this order:
+  - Code `-32029` or `-32004` is `RateLimited`. Both are in `RATE_LIMIT_CODES`, and `-32029` is the one the keyed node sends.
+  - A message that holds `State already discarded` is `StatePruned { method, block }`.
+  - A message that holds `UnknownBlock` or `unknown Block` is an unknown block.
+  - Code `-32603` or `-32000` is `ServerError { method, block, code, message }`.
+  - Any other answer is `Unknown`. That covers 4003 for a failing runtime API, 4002 for a `state_getKeysPaged` count above 1000, and every code with no arm.
+- The two messages are matched under any code, and without regard to case.
+- An unknown block is `BlockNotFound` when the block is at or below the highest finalized head that `finalized_head` has read on this `SubxtSource`. Otherwise it is `BlockPastHead`. A `null` in place of a block's hash, its header, or its `:code` hash follows the same rule.
+- A `null` header for the hash that the node gave as its finalized head is `HeadNotFound`. So is an unknown-block answer to the two requests that read the head before its number is known.
+- `ServerError`, `BlockNotFound`, and `HeadNotFound` are retried. `StatePruned` and `BlockPastHead` stop the process, and so does `Unknown`.
+- `MetadataMissing` comes from the subxt error that means it. subxt's own `BlockNotFound` follows the rule for an unknown block.
 - A decode error carries the spec of the metadata used for the decode. `DecodeError.spec` is `executed_by` for storage and events, and `state` for a runtime API result. `DecodeKind` derives `Debug, Clone, Copy, PartialEq, Eq`. Events decode with subxt 0.50.3's `decode_fields_unchecked_as::<T>()` (`spikes/crates/chain-errors`, `P18`).
 
 The client is subxt's reconnecting client, behind the `reconnecting-rpc-client` feature, which the manifest names. It retries one URL forever and has no failover, so the indexer uses the first URL of `chain.urls` (D30). Our own timeouts bound every wait on it:
@@ -359,11 +367,22 @@ The client is subxt's reconnecting client, behind the `reconnecting-rpc-client` 
 - `connect` builds the client with `ReconnectingRpcClient::builder().request_timeout(chain.rpc_timeout + 30 s)`, so our timeout fires first, and the `RequestTimeout` arm is a second line of defence.
 - `connect` wraps the build in `tokio::time::timeout(chain.rpc_timeout, builder.build(url))`. On timeout it makes one plain `RpcClient::from_url` attempt and puts that attempt's error in the message. The message names the URL's index in `BT_CHAIN__URLS`, never the URL.
 
-**Reason.** `Unknown` stops the process, so each error that a healthy run can meet has an arm of its own.
+**Reason.** `Unknown` stops the process, so each error that a run can meet and outlive has an arm of its own.
+
+The first version of this decision left every state error code and every server error as `Unknown`. It assumed one healthy archive node behind the key. Two starts on 2026-12-11 died on the first answer of another kind of node. A public archive node that lagged answered one call with `Internal error (-32603)`. A node that prunes state answered `UnknownBlock: State already discarded (4003)`. Finding B1 of [improvements](improvements.md) records both.
+
+- `-32603` and `-32000` say that the node failed, not that the request is wrong. The same request can succeed on the next attempt.
+- A block at or below a finalized head that the node reported exists. An answer that the block is unknown comes from a node that is behind that head, which one URL with several backends produces. A retry can reach a backend that has the block.
+- A block above every head the process has seen may not exist. A command that is given such a number fails at once, and does not retry a block that will never come.
+- `StatePruned` is not transient. A node that prunes state gives the same answer on every attempt, so a retry only delays the message. The remedy is an archive node in `chain.urls`, and a new URL takes a restart. The error therefore stops the process, and its message names the block and says that `chain.urls` needs an archive node. It is `StopProcess` and not `StopJob`, because one node serves every job.
+- The node has no code of its own for a pruned state or an unknown block, so the message is the only evidence. A gateway in front of the node can pass the text on under a code of its own, so the message is matched under any code.
+- `crates/chain/tests/node.rs` sends each of these answers from a JSON-RPC server and asserts the variant and its disposition. The messages in it are written by hand after the two answers above, because the output of the two starts was not kept.
+
+The other arms:
 - A raw call in flight at a dropped socket fails with `DisconnectedWillReconnect` (`spikes/crates/chain-errors`, `P14`).
 - The keyed node answers a rate limit with `-32029` (`spikes/crates/chain-errors`, `ratelimit-classify`). subxt's `is_rpc_limit_reached` matches only chainHead's `limitReached`, and subxt sends 1 request and gives up on `-32029` (`spikes/crates/chain-errors`, `subxt-no-retry-on-limit`).
 - Both clients have their own request timeout of 60 s, below `rpc_timeout`. A hung call fails at 60.00 s as `OtherRpcClientError(Client(RpcError(RequestTimeout)))`. With `request_timeout` above `rpc_timeout` the outer timeout fires first, and the arm turns the client's timeout into `Timeout` (`spikes/crates/chain-errors`, `client-request-timeout`). When a node lists `archive_v1_*` methods, as the keyed node does, `runtime_apis().call_raw` tries `archive_v1_call` and then `state_call`, so it fails only after two client timeouts, 120 s at the default. Our outer timeout bounds it.
-- An unknown hash, a pruned block, and a failing runtime API all answer code 4003 on the single-block reads, so no separate variant can tell them apart (`spikes/crates/chain-errors`, `unknown-block`).
+- An unknown hash, a pruned block, and a failing runtime API all answer code 4003 on the single-block reads, and an unknown block answers 4001 on `state_queryStorageAt`, so the code cannot tell them apart (`spikes/crates/chain-errors`, `unknown-block`, `node-error-codes`).
 - `MetadataNotFound` comes only from `OfflineClient::at_block`, and a real call with no metadata registered returns it (`spikes/crates/chain-errors`, `P15`, `metadata-missing`).
 - `size_of::<subxt::Error>()` is 240 bytes, which trips `clippy::result_large_err` by value (`spikes/crates/chain-errors`, `P16`).
 - A block number alone cannot fill `DecodeError.spec`, so `classify` takes the spec.
@@ -377,6 +396,10 @@ The client's waits:
 
 **Alternatives considered.**
 - *subxt's `is_rpc_limit_reached` for rate limits.* It never matches a JSON-RPC rate limit.
+- *Keep every state error and server error as `Unknown`.* One answer of a node that lags stops every job.
+- *Retry `StatePruned`.* The node answers the same until the retry policy gives up, and the operator learns the cause only then.
+- *Retry every unknown block.* A command that is given a block number past the head would retry a block that does not exist.
+- *Match the two messages only under 4003 and 4001.* A gateway that changes the code would turn a pruned state into a retry or into `Unknown`.
 - *The client's default `request_timeout` of 60 s.* It fires before `rpc_timeout`, so the client, not our timeout, ends a slow call.
 - *Move to the next URL after repeated failures.* subxt has no mechanism for it.
 - *Call `build` with no timeout.* A wrong URL hangs the process with no error.

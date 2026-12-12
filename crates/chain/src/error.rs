@@ -24,9 +24,43 @@ pub enum ChainError {
         /// How long the call ran.
         after: Duration,
     },
-    /// The node has no block with this number.
+    /// The node answered JSON-RPC `-32603` or `-32000`. It failed on its side, and the same
+    /// request can succeed later.
+    #[error("{method} at block {block} failed on the node with code {code}: {message}")]
+    ServerError {
+        /// The RPC method.
+        method: &'static str,
+        /// The block the call was for.
+        block: BlockNumber,
+        /// The JSON-RPC error code.
+        code: i32,
+        /// The node's message.
+        message: String,
+    },
+    /// The node has no block with this number yet. A node that lags behind a finalized head
+    /// answers this until it catches up.
     #[error("block {0} not found on node")]
     BlockNotFound(BlockNumber),
+    /// The node has no block with this number, and no finalized head the process has seen is at
+    /// or past it, so nothing says that the block exists.
+    #[error(
+        "block {0} not found on node, and the node has reported no finalized head at or past it"
+    )]
+    BlockPastHead(BlockNumber),
+    /// The node returned no header for the hash it gave as its finalized head.
+    #[error("the node has no header for the finalized head it reported")]
+    HeadNotFound,
+    /// The node prunes old state, and the state of this block is gone.
+    #[error(
+        "the node keeps no state for block {block}, which {method} asked for. \
+         Set chain.urls to an archive node"
+    )]
+    StatePruned {
+        /// The RPC method.
+        method: &'static str,
+        /// The block whose state the node no longer holds.
+        block: BlockNumber,
+    },
     /// The node served no metadata for this spec.
     #[error("no metadata for spec {0}")]
     MetadataMissing(SpecVersion),
@@ -37,7 +71,7 @@ pub enum ChainError {
     /// its integer type.
     #[error(transparent)]
     Math(#[from] MathError),
-    /// Any node error that `classify` does not recognize.
+    /// A node error that no arm of `classify` matches.
     #[error("unclassified node error")]
     Unknown(#[source] Box<subxt::Error>),
 }
@@ -55,7 +89,9 @@ impl HasDisposition for ChainError {
             Self::Disconnected(_)
             | Self::RateLimited(_)
             | Self::Timeout { .. }
-            | Self::BlockNotFound(_) => Disposition::Retry,
+            | Self::ServerError { .. }
+            | Self::BlockNotFound(_)
+            | Self::HeadNotFound => Disposition::Retry,
             Self::Decode(DecodeError {
                 kind: DecodeKind::State,
                 ..
@@ -64,6 +100,9 @@ impl HasDisposition for ChainError {
                 kind: DecodeKind::Event,
                 ..
             }) => Disposition::StopProcess,
+            // A retry asks the same node, which answers the same. The operator changes
+            // `chain.urls`, or the block number, and starts again.
+            Self::StatePruned { .. } | Self::BlockPastHead(_) => Disposition::StopProcess,
             Self::MetadataMissing(_) | Self::Math(_) | Self::Unknown(_) => Disposition::StopProcess,
         }
     }

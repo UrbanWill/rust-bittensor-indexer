@@ -195,6 +195,8 @@ After a netuid is registered again, the new subnet's APY mixes in the old subnet
 
 ### B1. A transient node error stops the whole process
 
+**Status.** Done. `classify` reads a JSON-RPC error by its code and its message. `-32603` and `-32000` are the new `ChainError::ServerError`, which retries. An unknown-block answer, or a `null` hash, header, or `:code` hash, retries as `BlockNotFound` when the block is at or below a finalized head the source has read, and stops as `BlockPastHead` otherwise. A `null` header for the finalized hash retries as `HeadNotFound`. `State already discarded` is `ChainError::StatePruned { method, block }`, which stops the process with a message that asks for an archive node in `chain.urls`. D22 is revised.
+
 **P1, bug, read.** Only two JSON-RPC codes have a retry arm. Every other node error becomes `ChainError::Unknown` (`crates/chain/src/source.rs:461-485`), and `Unknown` has the disposition `StopProcess` (`crates/chain/src/error.rs:67`), so the first such answer ends the run with no retry (`crates/chain/src/retry.rs:56`).
 
 Two real starts on 2026-12-11 died this way. Their output was read in the terminal and not kept:
