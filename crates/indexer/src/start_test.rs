@@ -324,8 +324,8 @@ async fn a_short_run_exports_every_documented_metric_and_no_other() {
         }
     };
     within(committed_the_head).await;
-    let state = AppState::new(store.clone(), store.clone(), Default::default(), None);
-    tokio::spawn(bt_api::refresh_ready_gauge(state.clone(), token.clone()));
+    let state = AppState::new(store.clone(), store.clone(), Default::default());
+    tokio::spawn(bt_api::refresh_gauges(state.clone(), token.clone()));
     let request = axum::http::Request::get("/healthz")
         .body(axum::body::Body::empty())
         .unwrap();

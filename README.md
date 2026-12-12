@@ -31,7 +31,9 @@ bt-indexer ingest
 ```
 
 A yield is `null` until its job has 7 days of history, so a start at the head serves no yield
-for the first 7 days.
+for the first 7 days. `/readyz` does not wait for that history. It answers 200 once every job
+has committed a block and follows the head, and `GET /status` gives the `history_seconds` of
+each job.
 
 The setting is stored with the job's checkpoint. `ingest` refuses to start when the setting
 differs from the stored one, and its error names both. These commands show and change the

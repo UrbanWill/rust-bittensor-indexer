@@ -10,7 +10,6 @@ use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use axum::response::Response;
 use bt_api::{ApiConfig, AppState};
-use bt_domain::BlockNumber;
 use bt_store::{PoolSettings, Store};
 use sqlx::Row as _;
 use std::fmt::{self, Write};
@@ -108,8 +107,8 @@ pub async fn get(app: Router, path: &str) -> Answer {
 
 /// The state of a server whose compat routes and ops routes read through the one pool of
 /// `store`.
-pub fn state(store: Store, config: ApiConfig, basket_floor: Option<BlockNumber>) -> AppState {
-    AppState::new(store.clone(), store, config, basket_floor)
+pub fn state(store: Store, config: ApiConfig) -> AppState {
+    AppState::new(store.clone(), store, config)
 }
 
 /// A store whose database refuses every connection. It connects on first use, and a query fails
@@ -127,19 +126,30 @@ pub fn no_database() -> Store {
     Store::connect_lazy(&format!("postgres://bt:secret@{closed}/bt"), settings).unwrap()
 }
 
-/// Writes the head 9,491,345 and a live row for each compat job that covers its window and has
-/// committed the newest block its schedule selects.
+/// Writes the head 9,491,345 and a live row for each job that has committed the newest block
+/// its schedule selects.
+///
+/// Each job started at the head 3,691 blocks earlier, at 12 s a block, so `prices` and
+/// `epochs` hold 44,292 s of history, `validators` and `identities` 44,400 s, and `baskets`
+/// 42,000 s.
 pub async fn caught_up(store: &Store) {
     let mut tx = store.begin().await.unwrap();
     for statement in [
-        "INSERT INTO chain_head (id, finalized_block, finalized_ts) VALUES (1, 9491345, now())",
+        "INSERT INTO chain_head (id, finalized_block, finalized_ts) \
+         VALUES (1, 9491345, '2026-11-12T16:10:12Z')",
         "INSERT INTO checkpoint \
-             (worker, mode, start_block, last_block, last_block_ts, target_block, blocks_per_sec) \
-         VALUES ('prices', 'live', 9260462, 9491345, now(), 9491345, 1), \
-                ('validators', 'live', 9491000, 9491300, now(), 9491345, 1), \
-                ('epochs', 'live', 9260462, 9491345, now(), 9491345, 1), \
-                ('baskets', 'live', 9260500, 9491000, now(), 9491345, 1), \
-                ('identities', 'live', 9491000, 9491300, now(), 9491345, 1)",
+             (worker, mode, start_setting, start_block, start_block_ts, last_block, \
+              last_block_ts, target_block, blocks_per_sec) \
+         VALUES ('prices', 'live', 'head', 9487654, '2026-11-12T03:52:00Z', 9491345, \
+                 '2026-11-12T16:10:12Z', 9491345, 1), \
+                ('validators', 'live', 'head', 9487600, '2026-11-12T03:41:12Z', 9491300, \
+                 '2026-11-12T16:01:12Z', 9491345, 1), \
+                ('epochs', 'live', 'head', 9487654, '2026-11-12T03:52:00Z', 9491345, \
+                 '2026-11-12T16:10:12Z', 9491345, 1), \
+                ('baskets', 'live', 'head', 9487500, '2026-11-12T03:21:12Z', 9491000, \
+                 '2026-11-12T15:01:12Z', 9491345, 1), \
+                ('identities', 'live', 'head', 9487600, '2026-11-12T03:41:12Z', 9491300, \
+                 '2026-11-12T16:01:12Z', 9491345, 1)",
     ] {
         sqlx::query(statement).execute(&mut *tx).await.unwrap();
     }

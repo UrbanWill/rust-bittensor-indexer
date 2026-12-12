@@ -12,7 +12,7 @@ mod state;
 pub use compat::{PoolDto, pool_dtos};
 pub use error::ApiError;
 pub use openapi::openapi_json;
-pub use ops::refresh_ready_gauge;
+pub use ops::refresh_gauges;
 pub use state::{ApiConfig, AppState};
 
 use axum::Router;

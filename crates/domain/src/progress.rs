@@ -92,6 +92,21 @@ impl Checkpoint {
             ts,
         })
     }
+
+    /// The chain time from the first block the job committed to the last, in whole seconds.
+    ///
+    /// `None` while one of the two times is not known: before the first commit, and after
+    /// `checkpoint set` until the next commit, because a row moved back has no `last_block_ts`.
+    ///
+    /// A yield is measured over the last 30 days of this span, so the span of a yield on a
+    /// subnet older than the job's history is the smaller of the two.
+    pub fn history(&self) -> Option<Duration> {
+        let first = self.start_block_ts?;
+        let secs = self.last_block_ts.0.signed_duration_since(first.0);
+        u64::try_from(secs.num_seconds())
+            .ok()
+            .map(Duration::from_secs)
+    }
 }
 
 /// How far a job is from the newest block its schedule selects.
@@ -201,6 +216,43 @@ mod tests {
 
     fn every(k: u32) -> Schedule {
         Schedule::Every(NonZeroU32::new(k).unwrap())
+    }
+
+    /// A row whose last block has the time 1,739,482,836, and whose first block was committed
+    /// at `first_block_secs`.
+    fn first_committed_at(first_block_secs: i64) -> Checkpoint {
+        let first = Utc.timestamp_opt(first_block_secs, 0).unwrap();
+        Checkpoint {
+            start_block_ts: Some(Timestamp(first)),
+            ..cp(Mode::Live, 9_260_462, 9_491_345, 0.0)
+        }
+    }
+
+    #[test]
+    fn a_history_is_the_chain_time_from_the_first_committed_block_to_the_last() {
+        let history = |first| first_committed_at(first).history().map(|d| d.as_secs());
+
+        assert_eq!(history(1_739_482_836), Some(0));
+        assert_eq!(history(1_739_438_556), Some(44_280));
+        assert_eq!(history(1_736_026_836), Some(3_456_000));
+    }
+
+    #[test]
+    fn a_job_that_has_committed_nothing_has_no_history() {
+        let fresh = cp(Mode::Backfill, 9_260_462, 9_260_461, 0.0);
+
+        assert_eq!(fresh.history(), None);
+    }
+
+    /// `checkpoint set` clears `last_block_ts` to the Unix epoch until the next commit.
+    #[test]
+    fn a_row_moved_back_has_no_history_until_its_next_commit() {
+        let moved_back = Checkpoint {
+            last_block_ts: Timestamp(Utc.timestamp_opt(0, 0).unwrap()),
+            ..first_committed_at(1_739_396_436)
+        };
+
+        assert_eq!(moved_back.history(), None);
     }
 
     fn at(schedule: Schedule, cp: &Checkpoint, head: u32) -> Progress {

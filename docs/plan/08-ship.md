@@ -61,7 +61,7 @@ This stage packages the indexer so that someone else can run it: the Docker imag
   - The known limits include release 2's missing events and positions.
   - No command depends on a file outside the repository.
 - **Concepts.** None new.
-- **Check (M5).** On a clean machine, `docker compose up` with a node URL starts every job, `bt-indexer status` shows their progress, and `curl -si localhost:8080/readyz | head -1` prints `HTTP/1.1 200 OK` once every window is covered.
+- **Check (M5).** On a clean machine, `docker compose up` with a node URL starts every job, `bt-indexer status` shows their progress, and `curl -si localhost:8080/readyz | head -1` prints `HTTP/1.1 200 OK` once every job has caught up with the head.
 
 ## Step 61. `chore(release): tag v0.1.0 with a generated changelog`
 

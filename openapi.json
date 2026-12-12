@@ -75,14 +75,15 @@
         "tags": [
           "ops"
         ],
-        "summary": "200 when the database answers and every compat job that `ingest` runs is ready. Otherwise\n503, whose problem `detail` lists each failure, separated by `; `. A job that\n`jobs.<name>.enabled` turns off does not count.",
+        "summary": "200 when the database answers, holds exactly the migrations of this binary, and every job\nthat `ingest` runs follows the head. Otherwise 503, whose problem `detail` lists each\nfailure, separated by `; `.",
+        "description": "How far back a job's history reaches does not count. `GET /status` reports it, and a value\nthat the history does not cover yet is `null` in its own response.",
         "operationId": "readyz",
         "responses": {
           "200": {
-            "description": "The database answers and every compat job is ready"
+            "description": "The database answers, its migrations are those of this binary, and every job that `ingest` runs has committed a block and is at most `api.max_lag_blocks` behind the head"
           },
           "503": {
-            "description": "The database does not answer, or a compat job is not ready. `detail` lists each failure, separated by `; `",
+            "description": "The database does not answer, its migrations differ, or a job lags or has committed nothing. `detail` lists each failure, separated by `; `",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -99,7 +100,7 @@
         "tags": [
           "ops"
         ],
-        "summary": "Where each job is, and whether `/readyz` would answer 200.",
+        "summary": "Where each job is, how much history it holds, and whether `/readyz` would answer 200.",
         "operationId": "status",
         "responses": {
           "200": {
@@ -487,11 +488,11 @@
             "items": {
               "type": "string"
             },
-            "description": "One line per compat job that is not ready, such as\n`\"epochs: backfill, 41345 blocks behind\"`. Empty when `ready`."
+            "description": "One line per failure of the readiness check, such as\n`\"epochs: backfill, 41345 blocks behind\"`. Empty when `ready`."
           },
           "ready": {
             "type": "boolean",
-            "description": "Whether `/readyz` would find every compat job ready."
+            "description": "Whether `/readyz` would answer 200: the database holds the migrations of this binary,\nand every job that `ingest` runs follows the head. A short history does not count."
           },
           "workers": {
             "type": "array",
@@ -708,6 +709,7 @@
           "mode",
           "start",
           "start_block",
+          "history_seconds",
           "last_block",
           "last_block_time",
           "target_block",
@@ -735,6 +737,15 @@
             ],
             "format": "int64",
             "description": "Seconds the backfill needs at its current rate. `null` in live mode, at rate 0, and when\n`lag_blocks` is `null`.",
+            "minimum": 0
+          },
+          "history_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Seconds of chain time from the first block the job committed to `last_block`. A yield\nis `null` while the history of its job is under 7 days, and its window is whole at 30\ndays. `null` while one of the two times is not known: before the first commit, after\n`checkpoint set` until the next commit, and for a row that holds no time for its first\nblock.",
             "minimum": 0
           },
           "lag_blocks": {

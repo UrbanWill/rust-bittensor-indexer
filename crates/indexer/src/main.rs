@@ -430,8 +430,8 @@ async fn serve(config: config::Serve) -> anyhow::Result<ExitCode> {
     Ok(logged("serve", ended))
 }
 
-/// Connections in the pool of the ops routes. `/readyz`, `/status` and the `bt_api_ready` gauge
-/// are its only readers.
+/// Connections in the pool of the ops routes. `/readyz`, `/status` and the gauges that
+/// `refresh_gauges` sets are its only readers.
 const OPS_DB_CONNECTIONS: u32 = 2;
 
 async fn run_serve(
@@ -454,9 +454,8 @@ async fn run_serve(
     let pools = vec![("api", db.clone()), ("ops", ops_db.clone())];
     tokio::spawn(report_pools(pools, token.clone()));
 
-    let basket_floor = basket_floor(&VersionTable::seed()?);
-    let state = AppState::new(db, ops_db, config.api, basket_floor);
-    tokio::spawn(bt_api::refresh_ready_gauge(state.clone(), token.clone()));
+    let state = AppState::new(db, ops_db, config.api);
+    tokio::spawn(bt_api::refresh_gauges(state.clone(), token.clone()));
     tracing::info!(addr = %listen_addr, "serving the API");
     axum::serve(listener, bt_api::router(state))
         .with_graceful_shutdown(token.cancelled_owned())

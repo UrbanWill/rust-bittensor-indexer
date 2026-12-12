@@ -301,6 +301,8 @@ where E: HasDisposition + Display, F: FnMut() -> Fut, Fut: Future<Output = Resul
 
 ## D20. Measure lag and readiness against the schedule
 
+[D46](#d46-make-readiness-mean-that-the-jobs-follow-the-head-and-report-each-jobs-history-apart-from-it) keeps the lag rule below and drops the history that readiness asked for next to it.
+
 **Decision.** `newest_scheduled(schedule, head)` is the reference point. Percent done is `(last_block − start_block) / (newest_scheduled(schedule, head) − start_block)`, and 100 when the divisor is not positive. A job is behind when `last_block < newest_scheduled(schedule, head − max_lag_blocks)`. `bt-domain` holds one table from worker name to `Schedule`.
 
 **Reason.** The checkpoint row does not hold the schedule, and the lag of an `Every(k)` job cannot be computed without it (`spikes/crates/runner`, `P25`). Measured against the raw head, readiness fails the moment the head reaches the next scheduled block for the 100- and 500-block jobs, and stays failed until that snapshot commits. On synthetic heads, the rule above gives no false failure at 9,612,400 or 9,612,500, and real lag at 9,612,451 still fails (`spikes/crates/api`, `ready-schedule`). Percent done against the raw head prints 0.0 % for a caught-up `validators` job (`spikes/crates/runner`, `progress`).
@@ -895,7 +897,7 @@ The check for a lower block has a limit, which [chain data](design/02-chain-data
 - The tracker stores each upgrade it finds as a row with no metadata, adds it to the table in memory, and then stores and publishes the head.
 - A row's metadata is fetched when a read first decodes with the spec, at the block that read is for. `Runtimes::report_fetched` hands it to a task of `ingest`, which stores it. Reads that miss one spec at the same time fetch it once. Migration `0009` makes `metadata` nullable.
 - No job learns specs at its start. A job whose next block is at or before the table's first row fails at the start.
-- `serve` still takes the first block of the `baskets` job from `fixtures/specs.csv`, because it must answer before any `ingest` has run. That row is fixed history, and `ingest` reads the same row from the table.
+- `serve` still takes the first block of the `baskets` job from `fixtures/specs.csv`, because it must answer before any `ingest` has run. That row is fixed history, and `ingest` reads the same row from the table. [D46](#d46-make-readiness-mean-that-the-jobs-follow-the-head-and-report-each-jobs-history-apart-from-it) removes this read, because readiness no longer asks how far back `baskets` reaches.
 
 **Reason.** Following the head needed the state of old blocks, which finding B2 of [improvements](improvements.md) measured.
 
@@ -970,3 +972,37 @@ The settings are compared, and not the blocks, because `head` and `window` give 
 - *Read the time of the block in `set` from the node.* The command would need the node URL, the spec table, and the state of an old block, to fill a time that the next commit sets within seconds.
 - *Let `serve` read `jobs.<name>.enabled` from its own settings.* Two processes with different environments would disagree, and `/readyz` would then wait for a job that never starts.
 - *Let a snapshot job take any start.* It skips to the newest scheduled block whatever the start says, so the setting would promise a history that the job never reads.
+
+## D46. Make readiness mean that the jobs follow the head, and report each job's history apart from it
+
+This decision replaces the history part of the readiness rule that [D20](#d20-measure-lag-and-readiness-against-the-schedule) measures. The lag rule of D20 stays.
+
+**Decision.**
+
+- `/readyz` answers 200 when three things hold. The database answers `SELECT 1` within one second. The database holds exactly the migrations of the binary. Every job that `ingest` runs has committed a block and is not behind, by the rule of D20 and `api.max_lag_blocks`.
+- A job with no checkpoint row is not ready, and neither is a job whose row has committed nothing. A job that `jobs.<name>.enabled` turns off does not count ([D45](#d45-configure-each-jobs-start-store-the-setting-with-the-checkpoint-and-find-a-window-by-chain-time)).
+- How far back a job's history reaches is not part of readiness. `GET /status` reports it for every job as `history_seconds`, the chain time from the first block the job committed to the last. The gauge `bt_history_seconds{worker}` carries the same value. Both sit next to the job's `start` setting, which is the history the operator asked for.
+- `history_seconds` is `null`, and the gauge has no series, while one of the two times is not known.
+- `bt_api_ready` and the `CompatReadyFalse` alert keep their names and still follow `/readyz`.
+- `serve` no longer reads `fixtures/specs.csv`, and `AppState` no longer holds the first block of `baskets`.
+
+**Reason.** `/readyz` answered 503 until each job's `start_block` lay far enough behind the head: 7,800 blocks for `prices` and 223,200 for `epochs` and `baskets`. A run that started at the head answered 503 for its whole 12 hours while every data route answered 200, and it would have done so for 31 days. A load balancer that reads `/readyz` would have kept that deployment out for a month. D45 makes a start at the head a setting, so the case is a supported one.
+
+A probe has to say whether to send traffic. The routes can answer as soon as the jobs follow the head. What a short history changes is the value of a yield, and the response says so. A yield whose covered span is under 7 days is `null`, and `window_seconds` gives the span behind every other yield ([D40](#d40-annualize-a-yield-over-the-span-the-indexer-covers)). So the change hides no short history from a client. Before D40 the 503 was the only signal, which is why this decision comes after it.
+
+The old rule held its lengths as block counts in a table of its own, next to the 31 days in two jobs and the 30 days of a yield. The counts assumed 12 s a block. A window start is now found by chain time, so a default start failed the block count until the head had moved on by the blocks that missed slots cost. The new rule holds no length. The need of a job is its own `start` setting, and `/status` shows the setting and the history side by side.
+
+`history_seconds` is one subtraction over two columns of the checkpoint row. The span of a yield is built from the same two columns, so `/status` and `window_seconds` agree: for a subnet older than the job's history, `window_seconds` is the smaller of `history_seconds` and 30 days.
+
+A job that has committed nothing is not ready, although its lag can be inside the limit. A job that starts at the head has a row one block below its first block before its first commit, and its table is empty. The old rule asked this of `validators` and `identities` only, because the other jobs had to hold a window.
+
+The schema check is new in the probe. `serve` checks the migrations once, at its start. A migration that runs later, under a newer `ingest`, leaves the old `serve` reading a schema it does not know. Its probe now fails, and the load balancer takes it out.
+
+**Alternatives considered.**
+- *Keep the history in `/readyz` and shorten it to the 7-day minimum.* A start at the head would still answer 503 for 7 days, with every route answering.
+- *Add a second probe for a complete history.* No client can act on it. A client that needs a yield reads `null` or `window_seconds` in the response it already has.
+- *Report whether the history is complete, as a flag per job.* The flag needs a length per job, which is the table this decision removes. The lengths that matter are those of the values, 24 hours for a price change and 7 and 30 days for a yield, and [API](design/05-api.md#report-readiness-apart-from-history) lists them next to the field.
+- *Report the history of `epochs` and `baskets` only, cut at the 30 days of a yield.* It would be exactly `window_seconds`. It would also need a list of the jobs that feed a yield, and it would say nothing about `prices`.
+- *Set the gauge in `ingest`, next to `bt_start_block`.* The writer does not keep the two times of its row current in memory. `serve` already reads the table every 10 seconds for `bt_api_ready`.
+- *Alert on a short history.* A start at the head is a setting. The alert would fire for 7 days on a deployment that works as configured.
+- *Leave the schema check to the start of `serve`.* A rolling upgrade then leaves old processes in the pool, answering 500 from statements against changed tables.

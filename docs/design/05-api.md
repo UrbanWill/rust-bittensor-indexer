@@ -236,7 +236,6 @@ pub fn router(state: AppState) -> Router {
 pub struct AppState {
     db: PgPool,
     config: Arc<ApiConfig>,
-    basket_floor: Option<BlockNumber>,
 }
 ```
 
@@ -276,6 +275,7 @@ Handlers receive domain types, not strings. Custom extractors parse and validate
             "mode": "live",
             "start": "window:2d",
             "start_block": 9469262,
+            "history_seconds": 264972,
             "last_block": 9491343,
             "last_block_time": "2026-11-12T16:09:48Z",
             "target_block": 9491345,
@@ -292,6 +292,7 @@ Handlers receive domain types, not strings. Custom extractors parse and validate
             "mode": "backfill",
             "start": "window:31d",
             "start_block": 9260462,
+            "history_seconds": 2274456,
             "last_block": 9450000,
             "last_block_time": "2026-11-06T22:21:36Z",
             "target_block": 9491345,
@@ -309,32 +310,53 @@ Handlers receive domain types, not strings. Custom extractors parse and validate
 - **`lag_blocks`** is the distance from `last_block` to the newest block the job's schedule selects at or below the finalized head. For an every-block job that is the head itself. For `validators`, which runs at multiples of 100, a job that has committed block 9,491,300 has a lag of 0 until the head reaches 9,491,400. Without this rule a healthy 100-block job would always look up to 99 blocks behind.
 - **`percent_done`** is `(last_block − start_block) / (newest_scheduled(schedule, head) − start_block) × 100`, and 100 when that divisor is not positive. Against the raw head, a caught-up `validators` job would print 0 % and a caught-up `baskets` job 99.85 % ([D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule)).
 - **`eta_seconds`** is `lag_blocks / blocks_per_sec` in backfill mode, and `null` in live mode.
-- **`ready`** and **`not_ready`** give the result of the readiness check below, with one reason per failing job.
+- **`ready`** and **`not_ready`** give the result of the readiness check below, with one line per failure. A short history is not a failure.
+- **`history_seconds`** is the chain time from the first block the job committed to `last_block`. [Report readiness apart from history](#report-readiness-apart-from-history) says what it tells an operator.
 - **`disabled`** names the jobs that `jobs.<name>.enabled` turns off. `ingest` does not run them, and the readiness check does not count them. Such a job has an entry in `workers` only when it ran before, and that entry has `"enabled": false`.
 - **`start`** is the `jobs.<name>.start` setting that gave `start_block`. It is `null` for a row from before the setting was stored, until the next start of `ingest` ([ingestion](03-ingestion.md#start-each-job-where-its-setting-says)).
 
 One function in `bt-domain`, `progress(checkpoint, schedule, head)`, computes these fields from a checkpoint row, the job's `Schedule`, and the head row. The checkpoint row does not hold the schedule, so `bt-domain` also holds one table from worker name to `Schedule`, and every caller reads it. `bt-indexer status`, `GET /status`, `/readyz`, and the progress log line all call the same function, so they agree.
 
-## Report readiness per job window
+## Report readiness apart from history
 
 - **`/healthz`** returns 200 while the process runs, also while the data routes shed load. Docker or Kubernetes uses it to restart a stuck process. The shed layers wrap only the data routes, so a busy process is not restarted ([middleware stack](#middleware-stack)).
-- **`/readyz`** returns 200 only when the database answers `SELECT 1` within one second and every job has covered the history its routes read. Otherwise it returns 503 with a problem body that lists the failing jobs. A load balancer uses it to stop sending traffic, and the `CompatReadyFalse` alert pages on it.
+- **`/readyz`** says whether to send traffic to this process. It returns 200 with an empty body when the checks below pass. Otherwise it returns 503 with a problem body whose `detail` lists each failure, separated by `; `. A load balancer uses it to stop sending traffic, and the `CompatReadyFalse` alert pages on it.
 
-A job is behind when `last_block < newest_scheduled(schedule, head − api.max_lag_blocks)`, with `max_lag_blocks` at default 50 ([D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule)). A job is ready when it is not behind and its history reaches back far enough. The test reads the lag against the schedule, not the raw head. For `validators` and `identities` (every 100 blocks) and `baskets` (every 500), the lag at the raw head jumps to 100 or 500 when the head reaches the next scheduled block. A limit on that lag would fail `/readyz` from that block until the snapshot commits, every cycle. On synthetic heads, a healthy job stays ready at 9,612,400 and 9,612,500, and a real lag at 9,612,451 still fails (`spikes/crates/api`, `ready-schedule`).
+`/readyz` runs these checks in order ([D46](../decisions.md#d46-make-readiness-mean-that-the-jobs-follow-the-head-and-report-each-jobs-history-apart-from-it)). Each of the first three stops the probe when it fails. The last three run for every job, and `detail` lists every job that fails one:
 
-| Job | History its routes read | Ready when |
-|---|---|---|
-| `prices` | 26 hours before the tip, for `/pools` | `start_block` is at least 7,800 blocks before the head (26 hours at 12 seconds per block) |
-| `epochs` | 30 days of epochs, for the APYs | `start_block` is at least 223,200 blocks before the head (31 days) |
-| `baskets` | 30 days of snapshots, for the root APR | `start_block` is at least 223,200 blocks before the head, or `start_block` is the first scheduled block at or after the spec 441 floor |
-| `validators` | The current snapshot | The job has committed one snapshot |
-| `identities` | The current snapshot | The job has committed one snapshot |
+| Check | Failure in `detail` |
+|---|---|
+| The database answers `SELECT 1` within one second | `database: no answer to SELECT 1 within 1 s`, or `database: unavailable` |
+| The database holds exactly the migrations of this binary | `database: migrations do not match this binary` |
+| The head tracker has written a head | `chain: no finalized head yet` |
+| Every job that `ingest` runs has a checkpoint row | `epochs: no checkpoint` |
+| Every such job is not behind | `epochs: backfill, 41345 blocks behind` |
+| Every such job has committed a block | `prices: no block committed` |
 
-The spec 441 clause never binds in release 1. The floor is 8,765,684, the block after spec 441's upgrade block, and `basket_floor(&VersionTable)` returns it. `serve` computes it once at start and passes it to the handlers in `AppState`, because `bt-api` does not depend on `bt-chain` ([ingestion](03-ingestion.md#start-each-job-where-its-setting-says)). The first scheduled block at or after it is 8,766,000. The 31-day window started much later, at about 9,260,462 at the head measured on 2026-11-12 ([D3](../decisions.md#d3-set-the-milestone-scope-by-what-release-1-reads)). It stays for release 2.
+A job is behind when `last_block < newest_scheduled(schedule, head − api.max_lag_blocks)`, with `max_lag_blocks` at default 50 ([D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule)). The test reads the lag against the schedule, not the raw head. For `validators` and `identities` (every 100 blocks) and `baskets` (every 500), the lag at the raw head jumps to 100 or 500 when the head reaches the next scheduled block. A limit on that lag would fail `/readyz` from that block until the snapshot commits, every cycle. On synthetic heads, a healthy job stays ready at 9,612,400 and 9,612,500, and a real lag at 9,612,451 still fails (`spikes/crates/api`, `ready-schedule`).
 
-The block counts assume 12 seconds per block, which matches the measured 12.0 s, so they are approximate. A window start is found by chain time ([ingestion](03-ingestion.md#start-each-job-where-its-setting-says)). On a chain that misses slots, the default window of 31 days therefore holds a few blocks less than 223,200, and `epochs` passes this test a little after it has caught up, when the head has moved on by those blocks.
+A job that started at the head has a lag of 0 before its first commit, and its table is empty. The last check keeps `/readyz` at 503 until that commit, which took 131 s for a `validators` snapshot at 8 in flight.
 
-A backfill runs from `start_block` toward the head. The last 26 hours or 31 days are complete only when the job reaches the head, so the lag test is what holds `/readyz` at 503 during a backfill.
+A job that `jobs.<name>.enabled` turns off is not checked. `serve` checks the migrations at its start too. The probe checks them again because a newer `ingest` can migrate the database while an older `serve` runs.
+
+**How far back a job's history reaches is not a readiness check.** A deployment that starts every job at the head answers 200 once each job has committed its first block. What a short history changes is one kind of value, and the response that holds the value says so. A yield whose covered span is under 7 days is `null`, and `window_seconds` gives the span behind every other yield ([D40](../decisions.md#d40-annualize-a-yield-over-the-span-the-indexer-covers)). A 24-hour price change with no row a day back is `null`.
+
+An operator reads the history of each job in three places:
+
+- `history_seconds` of each worker in `GET /status`, next to `start`, the setting that the history was configured with.
+- The gauge `bt_history_seconds{worker}`, which the API sets every 10 seconds ([observability](07-observability.md#api)).
+- `window_seconds` of a yield.
+
+`history_seconds` is `last_block_time` minus the chain time of the first block the job committed. It grows during a backfill and keeps growing once the job is live. It is `null` while one of the two times is not known: before the first commit, after `bt-indexer checkpoint set` until the next commit, and for a row from before the time was stored that has no stored row to take it from.
+
+| Job | What its `history_seconds` tells |
+|---|---|
+| `prices` | The 24-hour change of `/pools` reads a row from 24 to 26 hours before the newest one, so it needs 86,400 |
+| `epochs` | The APY of a subnet stake is `null` under 604,800 (7 days), and its window is whole at 2,592,000 (30 days) |
+| `baskets` | The same two values for the APR of a root stake |
+| `validators`, `identities` | Nothing. Each keeps only its newest snapshot |
+
+The value counts chain time, not rows. A table with a retention policy holds less than a long history says ([storage](04-storage.md#drop-old-chunks-with-retention-policies)). No route reads more than the last 30 days.
 
 ## Middleware stack
 

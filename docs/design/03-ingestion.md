@@ -326,7 +326,7 @@ In this example, the jobs first ran at the head of 9,490,862, measured on 2026-1
 
 ### The API
 
-`GET /status` returns the same data as JSON, with the readiness result. It is an operations route. [API](05-api.md#get-status) gives the shape.
+`GET /status` returns the same data as JSON, with the readiness result and each job's `history_seconds`. It is an operations route. [API](05-api.md#get-status) gives the shape.
 
 ### Metrics, the dashboard, and logs
 

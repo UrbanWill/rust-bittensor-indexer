@@ -4,7 +4,7 @@ mod health;
 mod ready;
 mod status;
 
-pub use ready::refresh_ready_gauge;
+pub use ready::refresh_gauges;
 
 use crate::AppState;
 use utoipa_axum::router::OpenApiRouter;

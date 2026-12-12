@@ -1,6 +1,6 @@
 //! `GET /status`: where each job is, from the `checkpoint` and `chain_head` tables.
 
-use super::ready::jobs_ready;
+use super::ready::{Jobs, other_migrations};
 use crate::error::Problem;
 use crate::{ApiError, AppState};
 use axum::Json;
@@ -18,9 +18,10 @@ pub struct StatusDto {
     /// The head the tracker last wrote. `null` before its first write.
     #[schema(required = true)]
     pub chain: Option<ChainDto>,
-    /// Whether `/readyz` would find every compat job ready.
+    /// Whether `/readyz` would answer 200: the database holds the migrations of this binary,
+    /// and every job that `ingest` runs follows the head. A short history does not count.
     pub ready: bool,
-    /// One line per compat job that is not ready, such as
+    /// One line per failure of the readiness check, such as
     /// `"epochs: backfill, 41345 blocks behind"`. Empty when `ready`.
     pub not_ready: Vec<String>,
     /// The jobs that `jobs.<name>.enabled` turns off, ordered by name. `ingest` does not run
@@ -60,6 +61,13 @@ pub struct WorkerDto {
     /// Where the job's history starts.
     #[schema(value_type = u32)]
     pub start_block: BlockNumber,
+    /// Seconds of chain time from the first block the job committed to `last_block`. A yield
+    /// is `null` while the history of its job is under 7 days, and its window is whole at 30
+    /// days. `null` while one of the two times is not known: before the first commit, after
+    /// `checkpoint set` until the next commit, and for a row that holds no time for its first
+    /// block.
+    #[schema(required = true)]
+    pub history_seconds: Option<u64>,
     /// The last block committed.
     #[schema(value_type = u32)]
     pub last_block: BlockNumber,
@@ -89,7 +97,7 @@ pub struct WorkerDto {
     pub last_commit_age_seconds: u64,
 }
 
-/// Where each job is, and whether `/readyz` would answer 200.
+/// Where each job is, how much history it holds, and whether `/readyz` would answer 200.
 #[utoipa::path(
     get,
     path = "/status",
@@ -101,20 +109,14 @@ pub struct WorkerDto {
     ),
 )]
 pub(super) async fn status(State(s): State<AppState>) -> Result<Json<StatusDto>, ApiError> {
-    let head = s.ops_db.chain_head().await?;
-    let checkpoints = s.ops_db.checkpoints().await?;
-    let disabled = s.ops_db.disabled_jobs().await?;
-    let not_ready = jobs_ready(head, &checkpoints, &disabled, &s)
-        .err()
-        .unwrap_or_default();
+    let other_migrations = other_migrations(&s.ops_db).await?;
+    let jobs = Jobs::read(&s.ops_db).await?;
+    let not_ready = match other_migrations {
+        Some(failure) => vec![failure],
+        None => jobs.not_ready(s.config.max_lag_blocks),
+    };
 
-    Ok(Json(StatusDto::new(
-        head,
-        &checkpoints,
-        disabled,
-        not_ready,
-        Utc::now(),
-    )))
+    Ok(Json(StatusDto::new(jobs, not_ready, Utc::now())))
 }
 
 fn mode_schema() -> Object {
@@ -125,13 +127,12 @@ fn mode_schema() -> Object {
 }
 
 impl StatusDto {
-    fn new(
-        head: Option<Head>,
-        checkpoints: &[Checkpoint],
-        disabled: Vec<String>,
-        not_ready: Vec<String>,
-        now: DateTime<Utc>,
-    ) -> StatusDto {
+    fn new(jobs: Jobs, not_ready: Vec<String>, now: DateTime<Utc>) -> StatusDto {
+        let Jobs {
+            head,
+            checkpoints,
+            disabled,
+        } = jobs;
         let workers = checkpoints
             .iter()
             .map(|cp| {
@@ -164,6 +165,7 @@ impl WorkerDto {
             mode: cp.mode,
             start: cp.start.map(|start| start.to_string()),
             start_block: cp.start_block,
+            history_seconds: cp.history().map(|history| history.as_secs()),
             last_block: cp.last_block,
             last_block_time: cp.last_block_ts,
             target_block: cp.target_block,

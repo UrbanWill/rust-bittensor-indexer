@@ -229,7 +229,7 @@ This stage serves the five routes that tao-data-api calls, with the error format
 
 ## Step 50. `feat(api): report readiness per job window on /readyz`
 
-- **Goal.** `/readyz` and the `ready` and `not_ready` fields of `/status`, per [readiness](../design/05-api.md#report-readiness-per-job-window), and the `bt_api_ready` gauge.
+- **Goal.** `/readyz` and the `ready` and `not_ready` fields of `/status`, per [readiness](../design/05-api.md#report-readiness-apart-from-history), and the `bt_api_ready` gauge.
 - **Files.** `crates/domain/src/readiness.rs`, `crates/api/src/{state.rs,ops/ready.rs,ops/status.rs}`, the `serve` subcommand.
 - **Shape.**
 
@@ -250,7 +250,7 @@ This stage serves the five routes that tao-data-api calls, with the error format
   - The 503 body goes through `problem()` from step 43.
   - `basket_floor` is step 38's `basket_floor(&VersionTable)`, 8,765,684, because release 1's `runtime_version` holds no row for spec 441 (step 24).
   - `serve` in `crates/indexer` computes it once at start from `VersionTable::seed()` and puts it in `AppState`, so `bt-api` never depends on `bt-chain`.
-  - `baskets` is ready when it covers its window or its `start_block` is the first scheduled block at or after that floor, and in release 1 the window always starts later, so the window decides ([API](../design/05-api.md#report-readiness-per-job-window)).
+  - `baskets` is ready when it covers its window or its `start_block` is the first scheduled block at or after that floor, and in release 1 the window always starts later, so the window decides ([API](../design/05-api.md#report-readiness-apart-from-history)).
   - `/status` and `/readyz` call the same function.
 - **Concepts.**
   - *A background task on `tokio::time::interval`.* The gauge refreshes every 10 s in a loop that also selects on the shutdown token. Trap: `setInterval` fires whether or not the last run finished. An awaited `tick()` cannot overlap itself, but after a slow run the default `MissedTickBehavior::Burst` fires the missed ticks at once. Set `MissedTickBehavior::Delay`. Source: [tokio, `time::interval`](https://docs.rs/tokio/1.54.1/tokio/time/fn.interval.html).

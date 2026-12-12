@@ -518,6 +518,8 @@ Both stake routes then become one indexed join. Repeat the load test with row co
 
 ### E2. `/readyz` reports incomplete history as not ready
 
+**Status.** Done. `/readyz` answers 200 when the database answers, holds exactly the migrations of the binary, and every job that `ingest` runs has committed a block and is at most `api.max_lag_blocks` behind. The table of history lengths in `readiness.rs` is gone, and `serve` no longer reads the spec file for it. `GET /status` gives each job's `history_seconds` next to its `start` setting, and the gauge `bt_history_seconds{worker}` carries the same value. [D46](decisions.md#d46-make-readiness-mean-that-the-jobs-follow-the-head-and-report-each-jobs-history-apart-from-it) records the rule. The default starts of `epochs` and `baskets` are still one 31-day constant in each job.
+
 **P2, operability, measured.** `/readyz` answered 503 for the whole run while every data route answered 200. The run started at the head, and `epochs` and `baskets` each need 223,200 blocks behind the head, so that deployment would stay out of a load balancer for 31 days. A default start reaches back 32 days and becomes ready when its backfill ends, which took 8 hours 12 minutes in the README's run.
 
 The rule is a table of constants in `crates/domain/src/readiness.rs:11-48`. The window lengths are defined in three places in the code (`crates/ingest/src/jobs/epochs.rs:10`, `baskets.rs:13`, `readiness.rs:14`), next to the 30-day period in `apy.rs` and the 33-day retention in the migrations.

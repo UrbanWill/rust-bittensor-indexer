@@ -1,6 +1,5 @@
 //! What every handler can read.
 
-use bt_domain::BlockNumber;
 use bt_store::Store;
 use serde::Deserialize;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -39,25 +38,17 @@ pub struct AppState {
     pub(crate) db: Store,
     pub(crate) ops_db: Store,
     pub(crate) config: Arc<ApiConfig>,
-    pub(crate) basket_floor: Option<BlockNumber>,
 }
 
 impl AppState {
     /// The state over the pool of the compat routes, the pool of the ops routes, and the `api.*`
     /// settings. The ops routes read through `ops_db` alone, so compat requests that hold every
-    /// connection of `db` cannot fail `/readyz`. `basket_floor` is the first block the `baskets`
-    /// job can read, which readiness accepts in place of its full window.
-    pub fn new(
-        db: Store,
-        ops_db: Store,
-        config: ApiConfig,
-        basket_floor: Option<BlockNumber>,
-    ) -> AppState {
+    /// connection of `db` cannot fail `/readyz`.
+    pub fn new(db: Store, ops_db: Store, config: ApiConfig) -> AppState {
         AppState {
             db,
             ops_db,
             config: Arc::new(config),
-            basket_floor,
         }
     }
 }

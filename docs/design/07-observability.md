@@ -151,6 +151,7 @@ The starvation test in [quality](09-quality.md#prove-that-a-stalled-writer-does-
 | `bt_http_requests_total` | counter | `route`, `method`, `status` |
 | `bt_http_request_seconds` | histogram | `route`, `method` |
 | `bt_api_ready` | gauge | 1 when `/readyz` would answer 200, 0 otherwise. The API recomputes it every 10 s |
+| `bt_history_seconds` | gauge | `worker`. The chain time from the first block the job committed to its last, the `history_seconds` of `GET /status`. The API sets it every 10 s from the `checkpoint` table. A job that has committed nothing has no series |
 
 `route` is the matched route template, such as `/subnets/{netuid}/validators`, or `unmatched` when no route matched. Shed requests count as `status="503"` on their route. The exporter renders these names and labels as listed (`spikes/crates/api`, `metrics-names`).
 
@@ -237,7 +238,7 @@ Prometheus loads the rules from `deploy/prometheus/alerts.yaml`, which `promethe
 - **`IndexerDown`** covers a process that has exited. Prometheus cannot scrape its metrics, so no lag or staleness rule can fire for it.
 - **`IndexerStalled`** fires per worker when the last commit is older than five schedule intervals at 12 s per block, and never sooner than 120 s. That is 120 s for `prices` and `epochs`, 6,000 s for `validators` and `identities`, and 30,000 s for `baskets`. It covers every worker, including `positions` in release 2. It also covers a crash loop, because the commit age survives a restart, and a decode error, because that error stops the process before it commits.
 - **`IndexerLagging`** fires only for a job in live mode. A job in backfill is far behind by design. A 100-block job's lag jumps to 100 at each scheduled block, so the alert stays quiet only if that snapshot commits within 5 minutes. A `validators` snapshot took 131 s at 8 in flight and 451 s at 1.
-- **`CompatReadyFalse`** fires when `/readyz` has been false for 5 minutes, or when the API process is down. [API](05-api.md#get-status) defines readiness.
+- **`CompatReadyFalse`** fires when `/readyz` has been false for 5 minutes, or when the API process is down. [API](05-api.md#report-readiness-apart-from-history) defines readiness: the database answers, its migrations are those of the binary, and every job follows the head. A short history does not fire it. `bt_history_seconds` shows that, and no alert reads it, because a start at the head is a setting and not a fault.
 - **`ApiErrorRate`** counts every 5xx except 503. A 503 is the API protecting itself, by shedding load or by reporting the database unavailable, so it is not a fault in the code.
 - **`ApiOverloaded`** counts the 503 responses of every route except `/readyz`, whose 503 means not ready and belongs to `CompatReadyFalse`. Sustained shedding means the API needs more capacity, which is work for the next day and not a page. A database that is down pages through `CompatReadyFalse`.
 - **`PositionDriftHigh`** fires when more than 1% of the settles in the last day corrected a position by more than 1 alpha. The bucket `le="1"` is 1 whole alpha, because the metric divides the stored raw drift by 10^9. It checks correctness, not uptime. The 1% threshold is a starting value. Ordinary growth from emissions shows up as drift too, so set the threshold from a week of measured normal drift.

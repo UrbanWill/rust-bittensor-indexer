@@ -46,7 +46,7 @@ impl Failing {
         };
 
         Failing {
-            router: router_with(compat, support::state(store, config, None)),
+            router: router_with(compat, support::state(store, config)),
             slow,
         }
     }
@@ -123,7 +123,7 @@ async fn an_unknown_path_answers_404() {
 
 #[tokio::test]
 async fn a_netuid_that_is_not_a_u16_answers_400_before_any_query() {
-    let app = router(support::state(no_database(), ApiConfig::default(), None));
+    let app = router(support::state(no_database(), ApiConfig::default()));
 
     for (netuid, detail) in [
         ("70000", "Invalid URL: Cannot parse `70000` to a `u16`"),

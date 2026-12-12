@@ -104,7 +104,8 @@ cleanup() {
     [[ -z $tmp ]] || rm -rf "$tmp"
 }
 
-# Starts `serve` and waits until /readyz answers 200, so no route reads a half-filled window.
+# Starts `serve` and waits until /readyz answers 200, so the load meets a server that reads
+# the seeded database.
 # $2 is api.max_concurrent_requests, or empty for the default. A server that already answers
 # on the port would take the load in the place of this build, so it refuses to start beside one.
 start_server() {

@@ -21,7 +21,7 @@ async fn requests_are_recorded_by_route_template_method_and_status() {
     let snapshotter = recorder.snapshotter();
     let _local = metrics::set_default_local_recorder(&recorder);
     let compat = Router::new().route("/subnets/{netuid}/validators", get(|| async {}));
-    let state = support::state(support::no_database(), ApiConfig::default(), None);
+    let state = support::state(support::no_database(), ApiConfig::default());
     let app = router_with(compat, state);
 
     for (method, path) in [

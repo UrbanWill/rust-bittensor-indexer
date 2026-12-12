@@ -9,7 +9,7 @@ Each milestone ends with a check that someone else can run. A milestone is done 
 | M2 | History windows, then `validators`, `epochs`, `baskets`, and `identities` with backfill | `status` shows each job's backfill progress and each job reaching live, and the README records the backfill time per job |
 | M3 | The five original routes | The route tests in `crates/api/tests/compat/` pass, a load test at 200 requests per second keeps p99 below 100 ms, and an overload run answers with 503 |
 | M4 | The `/v1` API | Every `/v1` route answers with the conventions of [API](05-api.md#move-every-route-under-v1-planned), and its route tests check each body against `openapi.json`. The five original routes are gone |
-| M5 | Ship release 1 | On a clean machine, `docker compose up` with a node URL starts every job, `bt-indexer status` shows their progress, and `/readyz` returns 200 once every window is covered |
+| M5 | Ship release 1 | On a clean machine, `docker compose up` with a node URL starts every job, `bt-indexer status` shows their progress, and `/readyz` returns 200 once every job has caught up with the head |
 | R2 | Events, positions, then the release 2 analytics | Each release 2 milestone below keeps its own check |
 
 ## Release 1
@@ -80,7 +80,7 @@ M5 starts once M4 is closed. It no longer waits for a shadow run.
 - The dashboards, the alert rules, and a runbook section for each alert.
 - A README that opens with `docker compose up` and shows the `bt-indexer status` output, a dashboard screenshot, the architecture diagram, the measured numbers, and the known limits.
 
-**Check.** On a clean machine, `docker compose up` with a node URL starts every job. `bt-indexer status` shows their progress, and `/readyz` returns 200 once every window is covered.
+**Check.** On a clean machine, `docker compose up` with a node URL starts every job. `bt-indexer status` shows their progress, and `/readyz` returns 200 once every job has caught up with the head.
 
 ## Release 2
 
