@@ -115,7 +115,7 @@ The analytics queries live in `store`, so the compile-time checks of `sqlx` cove
 
 The dependency direction is fixed. `domain` depends on nothing in the workspace. `chain` and `store` depend on `domain`. `ingest` depends on `chain` and `store`. `api` depends on `store` and `domain`, never on `chain`, so the API keeps working when the node is down. `chain` may not depend on `store`, so when it finds a new spec it returns a `#[must_use] NewRuntime`, and `ingest` stores it in the `runtime_version` table ([D8](../decisions.md#d8-find-the-spec-table-by-bisection-over-code-and-persist-only-the-specs-a-job-window-touches)).
 
-A type that two crates name lives in `domain`, so the direction above holds. These are `Head`, `NewRuntime`, `Timestamp`, `BlockState`, and each job's rows struct ([D33](../decisions.md#d33-put-the-types-that-several-crates-name-in-bt-domain)).
+A type that two crates name lives in `domain`, so the direction above holds. These are `Head`, `StoredRuntime`, `Timestamp`, `BlockState`, and each job's rows struct ([D33](../decisions.md#d33-put-the-types-that-several-crates-name-in-bt-domain)).
 
 ### Subcommands
 
@@ -199,7 +199,7 @@ The `serve` subcommand reads from the database only. Clients call the data route
 
 ## Runtime requirements
 
-- **An archive node.** The jobs read storage and call runtime APIs at old blocks, 31 days back in release 1 and back to block 4,920,350 in release 2. A pruned node keeps only recent state, so a backfill fails on it. Name the node with `BT_CHAIN__URLS`.
+- **An archive node for a backfill.** The jobs read storage and call runtime APIs at old blocks, 31 days back in release 1 and back to block 4,920,350 in release 2. A pruned node keeps only recent state, so a backfill fails on it. Name the node with `BT_CHAIN__URLS`. Once every job follows the head, the indexer reads state only at the head and its parent, which a pruned node serves. Two more cases need old state: a restart across a runtime upgrade, and a first start after an upgrade that `fixtures/specs.csv` lacks. [Chain data](02-chain-data.md#what-still-needs-the-state-of-old-blocks) lists them. A node without the state stops the run with a message that names the block.
 - **A node fast enough for the backfill.** The release 1 backfill is about 757,672 calls at the measured head, and the indexer caps itself at 120 calls a second ([D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight)). On 2026-11-12 the keyed archive node, a hosted endpoint that takes an API key, allowed 200 calls a second per key. The public archive node ran at about 9 calls a second at 4 in flight, with no rate-limit error (`spikes/crates/chain-errors`, `P32`). Run your own node or use a keyed endpoint for the backfills, and your own node for release 2.
 - **PostgreSQL 17 with TimescaleDB 2.x.** The `deploy/compose.yaml` file starts both.
 - **Disk.** [Storage](04-storage.md) estimates the size.

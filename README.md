@@ -1,7 +1,10 @@
 # Bittensor indexer
 
 A Rust indexer for the Bittensor chain. `bt-indexer ingest` reads prices, validators, epoch
-dividends, validator baskets, and subnet identities from an archive node into TimescaleDB.
+dividends, validator baskets, and subnet identities from a Subtensor node into TimescaleDB.
+A backfill needs an archive node. Once every job follows the head, the indexer reads state only
+at the head and its parent. A restart across a runtime upgrade needs the state of the blocks it
+missed ([chain data](docs/design/02-chain-data.md#what-still-needs-the-state-of-old-blocks)).
 `bt-indexer status` shows where each job is. The design is in [docs/design](docs/design)
 and the build plan in [docs/plan](docs/plan/README.md).
 

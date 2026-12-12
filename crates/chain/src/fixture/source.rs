@@ -27,12 +27,13 @@ use crate::{BlockSource, ChainError, RuntimeCall, StoragePage, StorageQuery, Ver
 /// For tests of the code that drives reads, `synthetic` makes blocks with no files behind them,
 /// `with_latency`, `panic_at`, and `fail_at` make calls slow, fatal, or failing, and `calls`,
 /// `in_flight`, and `max_in_flight` count the calls. A call is one `BlockSource` method call
-/// about a block.
+/// about a block, and `take_asked` gives the block of each. `set_head` moves the finalized head.
 pub struct FixtureSource {
     blocks: BTreeMap<BlockNumber, Fixture>,
     metadata: HashMap<SpecVersion, Vec<u8>>,
     specs: Option<VersionTable>,
     served: Mutex<Vec<(BlockNumber, SpecVersion)>>,
+    head: Mutex<Option<BlockNumber>>,
     calls: Calls,
 }
 
@@ -79,6 +80,7 @@ impl FixtureSource {
             metadata,
             specs: None,
             served: Mutex::default(),
+            head: Mutex::default(),
             calls: Calls::default(),
         })
     }
@@ -112,6 +114,7 @@ impl FixtureSource {
             metadata: HashMap::new(),
             specs: None,
             served: Mutex::default(),
+            head: Mutex::default(),
             calls: Calls::default(),
         }
     }
@@ -144,6 +147,19 @@ impl FixtureSource {
     pub fn fail_at(mut self, block: BlockNumber) -> FixtureSource {
         self.calls.fail_at = Some(block);
         self
+    }
+
+    /// Makes block `n` the finalized head from now on, as a chain that moved on would. Until the
+    /// first call the head is the highest block. A head that no fixture records is an error of
+    /// `finalized_head`.
+    pub fn set_head(&self, n: BlockNumber) {
+        *self.head.lock().unwrap_or_else(PoisonError::into_inner) = Some(n);
+    }
+
+    /// Returns the block of each call the source has received since the last `take_asked`, in
+    /// the order the calls began.
+    pub fn take_asked(&self) -> Vec<BlockNumber> {
+        self.calls.take_asked()
     }
 
     /// Returns how many calls the source has received.
@@ -254,12 +270,14 @@ fn read_fixture(path: &Path) -> Result<Fixture, FixtureError> {
 
 impl BlockSource for FixtureSource {
     async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
-        let head = self
-            .blocks
-            .values()
-            .next_back()
+        let set = *self.head.lock().unwrap_or_else(PoisonError::into_inner);
+        let head = match set {
+            Some(n) => self.blocks.get(&n),
+            None => self.blocks.values().next_back(),
+        };
+        let head = head
             .map(Fixture::at)
-            .ok_or_else(|| ChainError::other("no fixture is loaded"))?;
+            .ok_or_else(|| ChainError::other("no fixture records the finalized head"))?;
         let _call = self.calls.begin(head.number).await?;
         Ok(head)
     }
@@ -540,6 +558,24 @@ mod tests {
         let later = BlockNumber::new(U.get() + 10);
         let s = source(&[later, U]);
         assert_eq!(s.finalized_head().await.unwrap().number, later);
+    }
+
+    #[tokio::test]
+    async fn a_set_head_is_the_finalized_head_and_each_call_gives_its_block() {
+        let later = BlockNumber::new(U.get() + 10);
+        let s = source(&[later, U]);
+        s.take_asked();
+
+        s.set_head(U);
+        let moved_back = s.finalized_head().await.unwrap().number;
+        s.block_ref(later).await.unwrap();
+        s.set_head(BlockNumber::new(1));
+        let unrecorded = s.finalized_head().await.unwrap_err();
+
+        assert_eq!(moved_back, U);
+        assert_eq!(s.take_asked(), [U, later]);
+        assert_eq!(s.take_asked(), []);
+        assert!(unknown(unrecorded).contains("no fixture records the finalized head"));
     }
 
     #[tokio::test]

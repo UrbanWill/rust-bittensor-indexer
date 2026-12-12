@@ -6,8 +6,8 @@ mod support;
 use bt_chain::{Chain, FixtureError, FixtureSource, RetryPolicy, RpcLimits, VersionTable};
 use bt_domain::{BlockNumber, Checkpoint, History, Schedule};
 use bt_ingest::{
-    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, PricesJob, ReadPlan, RunnerDeps, RunnerError,
-    Supervisor, open_checkpoint, read_stage,
+    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, HEAD_POLL_INTERVAL, PricesJob, ReadPlan, RunnerDeps,
+    RunnerError, Supervisor, open_checkpoint, read_stage,
 };
 use std::num::NonZeroUsize;
 use std::path::Path;
@@ -130,6 +130,7 @@ async fn shutdown_failed_job_cancels_the_rest() {
         store.clone(),
         Arc::new(RwLock::new(table)),
         heads,
+        HEAD_POLL_INTERVAL,
         HOUR,
     );
     let deps = RunnerDeps {
@@ -238,7 +239,14 @@ async fn shutdown_during_the_head_retry_wait_is_ok() {
     let table = Arc::new(RwLock::new(VersionTable::seed().unwrap()));
     let (heads, _head) = watch::channel(None);
     let mut supervisor = Supervisor::new(token.clone());
-    supervisor.spawn_head(Arc::clone(&chain), store, table, heads, HOUR);
+    supervisor.spawn_head(
+        Arc::clone(&chain),
+        store,
+        table,
+        heads,
+        HEAD_POLL_INTERVAL,
+        HOUR,
+    );
     let running = tokio::spawn(supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT));
     failed_once(&chain).await;
 

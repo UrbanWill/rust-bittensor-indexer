@@ -94,11 +94,11 @@ The decode evidence:
 
 ## D8. Find the spec table by bisection over `:code`, and persist only the specs a job window touches
 
-**Decision.** `runtime_version.first_block` is the upgrade block, the first block whose state reports the spec (`first_state_block` in `spikes/data/specs.csv`). The spec executes from `first_block + 1`. The table is found by bisection over `state_getStorageHash(":code")`, with `state_getRuntimeVersion` at n−1 and n to confirm each boundary. One `:code` hash check per range end and per new head rules out a new spec. `chain` returns a `#[must_use] NewRuntime`, which `bt-domain` defines (D33), and `ingest` stores it.
+**Decision.** `runtime_version.first_block` is the upgrade block, the first block whose state reports the spec (`first_state_block` in `spikes/data/specs.csv`). The spec executes from `first_block + 1`. The table is found by bisection over `state_getStorageHash(":code")`, with `state_getRuntimeVersion` at n−1 and n to confirm each boundary. D44 replaced the rest of this paragraph: how a run learns an upgrade, and what it stores. The first version hashed `:code` at each range end and at each new head, and `chain` returned a `NewRuntime` with the metadata of each spec it found.
 
 The product's committed spec file is `fixtures/specs.csv`. `bt-indexer chain specs --from 4920349` writes it by bisection. Its first row is a base row: spec 219 at block 4,920,349, the spec in force at the start block, so `executed_by(4920350)` is 219. The other rows are the 106 mainnet specs, 233 to 490, from dTAO to 2026-11-12, and they equal the rows of `spikes/data/specs.csv`. They span about 4.57 million blocks, from 4,920,350 to the head of 2026-11-12 (D3).
 
-The in-memory table is seeded from `fixtures/specs.csv` and holds every row of the file, from M0. From M1, `runtime_version` gets a row, with its metadata, only for a spec that a job window touches, the first time a job needs that spec. The file has 107 rows.
+The in-memory table was seeded from `fixtures/specs.csv` and held every row of the file, from M0. From M1, `runtime_version` got a row, with its metadata, only for a spec that a job window touched. D44 replaced both rules: `runtime_version` is the one table and holds every row, and a row gets its metadata when a read first decodes with the spec. The file has 107 rows.
 
 The table gives these boundaries (`spikes/crates/chain-specs`, `item-eras`):
 - Baskets drop `weights` at mainnet spec 464 (block 9,088,597). Mainnet ran 459 and then 464 (`spikes/crates/chain-decode`, `era-basket-weights`).
@@ -567,19 +567,19 @@ See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), wh
 
 **Decision.**
 - `Head` lives in `crates/domain/src/head.rs`.
-- `NewRuntime` lives in `crates/domain/src/runtime.rs` and keeps `#[must_use]`.
+- `StoredRuntime`, a row of `runtime_version` with its metadata, lives in `crates/domain/src/runtime.rs`. It was `NewRuntime` until D44, when `chain` stopped returning it.
 - `BlockState` and each job's rows struct (`Prices`, `Epochs`, `Baskets`, `Identities`, `Validators`) live in `crates/domain/src/rows.rs`, because both `bt-chain` and `bt-store` name them.
 - `Timestamp(pub chrono::DateTime<Utc>)` lives in `crates/domain/src/time.rs`.
 - `bt-store` never depends on `bt-chain`.
 
 **Reason.** Any other home for these types breaks the layering of the [overview](design/01-overview.md#workspace-layout).
 - With `Head` in `bt-ingest` and `Store::upsert_chain_head(&Head)` in `bt-store`, the two packages depend on each other. `bt-api` also reads `chain_head`, and it may not use `bt-ingest`.
-- With `NewRuntime` or `Epochs` in `bt-chain` and named by `bt-store`, `bt-api` depends on `bt-chain` through `bt-store`, which the overview forbids.
+- With `StoredRuntime` or `Epochs` in `bt-chain` and named by `bt-store`, `bt-api` depends on `bt-chain` through `bt-store`, which the overview forbids.
 - With these types in `bt-domain`, the workspace is acyclic and layered as the overview says.
 
 **Alternatives considered.**
 - *Let `bt-store` depend on `bt-chain`.* `bt-api` then depends on the chain crate.
-- *Give each store function its own tuple shape, such as `&[(BlockRef, Vec<EpochDividend>)]`.* Every job's write would need its own conversion, and `Head` and `NewRuntime` would still need a shared home.
+- *Give each store function its own tuple shape, such as `&[(BlockRef, Vec<EpochDividend>)]`.* Every job's write would need its own conversion, and `Head` and `StoredRuntime` would still need a shared home.
 
 ## D34. Keep one fixture per test case, and record it by running the job's own read
 
@@ -640,7 +640,7 @@ The tests behind D8:
 - The rows up to spec 490 equal `spikes/data/specs.csv`. No test checks this. The command `diff <(tail -n +3 fixtures/specs.csv) <(tail -n +2 ../rust-bittensor-indexer-rnd/spikes/data/specs.csv | cut -d, -f1,4)` prints only the 7 rows after 490.
 - Baskets drop `weights` at spec 464. `baskets_with_weights`, `baskets_head`, and `basket_summary_loses_weights_after_459` check it.
 - `Delegates` becomes `PerU16` at spec 432, and the `NetUid` newtype starts there. `delegates_u16_at_424`, `delegates_at_432_first`, and `delegates_becomes_per_u16_at_432` check the first. `identities_before_432` and `validators_before_432`, against `identities_head` and `validators_head`, check the keys.
-- The `:code` check per range end and per new head, `NewRuntime`, and the persisted table belong to M1, which has no test yet.
+- The check of each new head and the persisted table are D44's. Its tests are the `upgrades_to` tests in `crates/chain/src/upgrades.rs`, `crates/chain/tests/specs.rs`, the last three tests of `crates/chain/tests/node.rs`, and `crates/ingest/tests/head.rs`.
 
 Every storage and runtime API row of `docs/shape-changes.md` has a fixture test on each side that a job reaches, with these exceptions:
 - `current_alpha_price` takes a `NetUid` from spec 432. `prices` calls it only where `current_alpha_price_all` is not declared, which is specs 290 to 385, so no job reaches its side from 432.
@@ -884,3 +884,48 @@ The check for a lower block has a limit, which [chain data](design/02-chain-data
 - *Keep only the highest head.* The jobs read at or below a head that this client reported, so the check would always pass and would catch no node that is behind.
 - *Put the hash in `Head` and in `chain_head`.* The reader would still need the block's specs to build a `BlockRef`, and the stored hash would have no reader.
 - *Fail a read that the node is behind for.* The node catches up within seconds, and a stop would end every job.
+
+## D44. Learn a runtime upgrade from the head, and keep the one spec table in the database
+
+**Decision.**
+
+- `runtime_version` is the spec table of a run. `load_specs` reads it into memory at the start. `fixtures/specs.csv` only completes the history below what the table holds. An empty table takes every row of the file. A table whose first row is one of the file's rows takes the rows it lacks. Any other table is left as it is.
+- The table is complete from its first row through the last head stored in `chain_head`. That head is the last head whose spec was checked, and it survives a restart.
+- The head tracker checks each new head before it publishes it. `finalized_head` returns the head's state spec. When the table gives the head's block that spec, the tracker makes no further request. Otherwise `Chain::upgrades_to` searches by the bisection of D8 between the last stored head and the new one. With no stored head it starts at the table's last row. It starts at that row too when the row is above the stored head, which a crash between the two writes leaves.
+- The tracker stores each upgrade it finds as a row with no metadata, adds it to the table in memory, and then stores and publishes the head.
+- A row's metadata is fetched when a read first decodes with the spec, at the block that read is for. `Runtimes::report_fetched` hands it to a task of `ingest`, which stores it. Reads that miss one spec at the same time fetch it once. Migration `0009` makes `metadata` nullable.
+- No job learns specs at its start. A job whose next block is at or before the table's first row fails at the start.
+- `serve` still takes the first block of the `baskets` job from `fixtures/specs.csv`, because it must answer before any `ingest` has run. That row is fixed history, and `ingest` reads the same row from the table.
+
+**Reason.** Following the head needed the state of old blocks, which finding B2 of [improvements](improvements.md) measured.
+
+- Each new head hashed `:code` at the head and at the last known upgrade block. That block grows older with every head. In a 12-hour run, one of the two calls per head read a block that was 7,837 blocks behind by the end, and its value never changes.
+- A start searched from the last row of `fixtures/specs.csv`, which is compiled into the binary. The file was about 60,000 blocks behind the chain on 2026-12-11, and every older binary searches further back.
+- The metadata of a spec was fetched at the spec's upgrade block.
+
+A node that keeps only recent state can serve none of the three, and a start on such a node failed. The head read already holds what the check needs. A spec never goes down, so a head that reports the table's spec proves that no upgrade lies between the last checked head and this one. A search is needed only when the spec differs, and then only over the blocks since the last checked head, because the table is already complete below it.
+
+The table needs one owner for that rule to hold. With the file merged into the table in memory at each start, the table a run used was not the table the database held, and it changed with the binary. Now a row exists in the database or it is not in the table. The file still saves a first start from a search of the whole chain, which took 843 s (D35). The file only adds rows that a search would also find, so its age no longer changes what a run asks the node.
+
+A job used to learn the specs of its next range at its start, with two `:code` hashes for each row in the range. That read state at each row's upgrade block, which is old state on every restart. The table is complete through the last stored head, and the tracker covers every later block before a job may read it, so those hashes proved nothing new.
+
+Metadata is about 0.45 MB a spec, and release 1 decodes with few specs (D8). A row therefore holds none until a read needs it. Fetching at the block of that read needs no state that the read does not need itself.
+
+What still needs an archive node:
+
+- A backfill, which reads each block of a job's history.
+- A restart across an upgrade, when the node no longer has the state of the last stored head.
+- A first start after an upgrade that the file lacks, because the search starts at the file's last row.
+
+Each stops the run with `StatePruned`, whose message names the block (D22). That is acceptable, because none of them is the steady state, and the message says what to change.
+
+A crash is safe at each step. A row stored without its head is found again as the start of the next search. A metadata that was fetched and not stored is fetched again by the next run.
+
+**Alternatives considered.**
+- *Keep the hash of `:code` at each head and compare it with the last one.* It costs two requests a head, and the head read already returns the spec.
+- *Record the block where a spec was first seen as its upgrade block.* It is wrong for a head that jumps several blocks, and D8 rejected it for a reader that skips blocks.
+- *Start an empty table from the first head, with no file.* A first start then needs no old state. A backfill below that head would have to search the whole chain, and the table would need a way to hold a part it has not searched.
+- *Fetch the metadata of a new spec when the upgrade is found.* A search after a long stop then fetches metadata for specs that no job decodes with, and a first start would fetch it at blocks that only an archive node has.
+- *Store a fetched metadata inside the read.* `chain` may not depend on `store` (D8).
+- *Keep the two hashes per row at a job's start.* Every restart then reads state at the last upgrade block.
+

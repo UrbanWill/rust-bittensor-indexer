@@ -13,15 +13,15 @@ use bt_api::AppState;
 use bt_chain::{BlockSource, Chain, Decodes, Item, RetryPolicy, VersionTable, declares};
 use bt_domain::{BlockNumber, BlockRef, BlockState, next_range, retention_covers};
 use bt_ingest::{
-    BasketsJob, EpochsJob, GAP_CHECK_INTERVAL, IdentitiesJob, Job, JobModes, ReadPlan, RunnerDeps,
-    Supervisor, ValidatorsJob, basket_floor, learn_specs, load_specs, open_checkpoint,
+    BasketsJob, EpochsJob, GAP_CHECK_INTERVAL, HEAD_POLL_INTERVAL, IdentitiesJob, Job, JobModes,
+    ReadPlan, RunnerDeps, Supervisor, ValidatorsJob, basket_floor, load_specs, open_checkpoint,
 };
 use bt_store::{IngestLock, PoolSettings, Store};
 use clap::{Parser, Subcommand};
 use humantime_serde::re::humantime;
 use std::num::NonZeroUsize;
 use std::process::ExitCode;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
@@ -190,6 +190,7 @@ async fn start_ingest(
         );
     }
     let (table, runtimes) = load_specs(&store).await?;
+    let (runtimes, fetched_metadata) = runtimes.report_fetched();
     let baskets_floor = basket_floor(&table);
     let table = Arc::new(RwLock::new(table));
     let limits = config.chain.limits();
@@ -204,7 +205,6 @@ async fn start_ingest(
         head: tracker.finalized_head().await?.number,
         store: store.clone(),
         table: Arc::clone(&table),
-        tracker: Arc::clone(&tracker),
         chain,
         heads,
         channel_capacity: config.ingest.channel_capacity(),
@@ -223,7 +223,15 @@ async fn start_ingest(
     jobs.start(&mut supervisor, IdentitiesJob, modes, None)
         .await?;
     supervisor.spawn_gap_check(store.clone(), GAP_CHECK_INTERVAL);
-    supervisor.spawn_head(tracker, store, table, tx, node_retry_for);
+    supervisor.spawn_metadata_store(fetched_metadata, store.clone());
+    supervisor.spawn_head(
+        tracker,
+        store,
+        table,
+        tx,
+        HEAD_POLL_INTERVAL,
+        node_retry_for,
+    );
 
     Ok(supervisor)
 }
@@ -232,7 +240,6 @@ struct JobStarter<S: BlockSource> {
     head: BlockNumber,
     store: Store,
     table: Arc<RwLock<VersionTable>>,
-    tracker: Arc<Chain<S>>,
     chain: Chain<S>,
     heads: watch::Receiver<Option<BlockState>>,
     channel_capacity: NonZeroUsize,
@@ -248,8 +255,16 @@ impl<S: BlockSource> JobStarter<S> {
         spec_floor: Option<BlockNumber>,
     ) -> anyhow::Result<()> {
         let from = open_checkpoint(&self.store, &job, self.head, spec_floor).await?;
+        // The head tracker completes the table up to each head before it publishes it. Nothing
+        // completes it downwards, so a job that goes on below the first row cannot run.
         if let Some(range) = next_range(&from, job.history(), job.schedule(), self.head) {
-            learn_specs(&self.tracker, &self.store, &self.table, range).await?;
+            let table = self.table.read().unwrap_or_else(PoisonError::into_inner);
+            anyhow::ensure!(
+                table.spec_at(*range.start()).is_some(),
+                "the spec table has no row before block {}, where {} goes on",
+                range.start(),
+                J::NAME,
+            );
         }
         let deps = RunnerDeps {
             chain: Arc::new(self.chain.for_worker(J::NAME)),

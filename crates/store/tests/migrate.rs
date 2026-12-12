@@ -30,6 +30,7 @@ async fn migrate_applies_once_then_reports_up_to_date() {
                 "0006_subnet_identity".to_owned(),
                 "0007_subnet".to_owned(),
                 "0008_checkpoint_start_ts".to_owned(),
+                "0009_runtime_version_metadata_optional".to_owned(),
             ]
         }
     );
@@ -90,7 +91,13 @@ async fn migration_0008_gives_a_job_that_committed_before_it_the_time_of_its_ear
 
     let report = Store::migrate(&url).await.unwrap();
 
-    assert_eq!(report.applied, ["0008_checkpoint_start_ts"]);
+    assert_eq!(
+        report.applied,
+        [
+            "0008_checkpoint_start_ts",
+            "0009_runtime_version_metadata_optional"
+        ]
+    );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
     let starts: Vec<(String, Option<i64>)> = store
         .checkpoints()
@@ -382,6 +389,43 @@ fn the_test_images_are_the_compose_image() {
         read("scripts/test-db.sh").contains(&format!("image={pinned}")),
         "scripts/test-db.sh must pin {pinned}"
     );
+}
+
+/// A database the indexer ran on before migration `0009` holds a row, with its metadata, for
+/// each spec that a job read.
+#[tokio::test]
+async fn migration_0009_keeps_the_stored_metadata_and_lets_a_row_hold_none() {
+    let url = support::empty().await;
+    migrate_through(&url, 8).await;
+    let with_metadata = "INSERT INTO runtime_version (spec_version, first_block, metadata) \
+                         VALUES (490, 9478217, 'meta'::bytea)";
+    let without_metadata =
+        "INSERT INTO runtime_version (spec_version, first_block) VALUES (491, 9520960)";
+    execute(&url, with_metadata).await.unwrap();
+    let refused_before = execute(&url, without_metadata).await;
+
+    let report = Store::migrate(&url).await.unwrap();
+    execute(&url, without_metadata).await.unwrap();
+
+    assert!(refused_before.is_err(), "{refused_before:?}");
+    assert_eq!(report.applied, ["0009_runtime_version_metadata_optional"]);
+    let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
+    let specs: Vec<(u32, u32)> = store
+        .specs()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(first_block, spec)| (spec.get(), first_block.get()))
+        .collect();
+    assert_eq!(specs, [(490, 9_478_217), (491, 9_520_960)]);
+    let with_metadata: Vec<(u32, Vec<u8>)> = store
+        .runtimes()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|rt| (rt.spec.get(), rt.metadata))
+        .collect();
+    assert_eq!(with_metadata, [(490, b"meta".to_vec())]);
 }
 
 async fn execute(url: &str, sql: &str) -> Result<(), sqlx::Error> {

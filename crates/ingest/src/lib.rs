@@ -12,7 +12,7 @@ mod writer;
 
 pub use error::RunnerError;
 pub use gap::GAP_CHECK_INTERVAL;
-pub use head::{learn_specs, load_specs};
+pub use head::{HEAD_POLL_INTERVAL, load_specs};
 pub use job::{Job, ToWriter};
 pub use jobs::{BasketsJob, EpochsJob, IdentitiesJob, PricesJob, ValidatorsJob, basket_floor};
 pub use read::{ReadPlan, read_stage, spawn_read};

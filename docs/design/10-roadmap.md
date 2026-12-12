@@ -35,7 +35,7 @@ Release 1 reads only specs 475 to 490, so its jobs exercise only the fixtures of
 ### M1. Run the `prices` job live
 
 - The `bt-store` package, the migrations for `runtime_version`, `checkpoint`, `chain_head`, and `subnet_price`, and `bt-indexer migrate`.
-- The spec table persisted in `runtime_version`, one row with its metadata for each spec a job window touches ([D8](../decisions.md#d8-find-the-spec-table-by-bisection-over-code-and-persist-only-the-specs-a-job-window-touches)). M0's in-memory table becomes its cache, and `bt-ingest` stores each `NewRuntime` that `bt-chain` returns.
+- The spec table persisted in `runtime_version`, one row for each spec, with its metadata once a read has decoded with it ([D44](../decisions.md#d44-learn-a-runtime-upgrade-from-the-head-and-keep-the-one-spec-table-in-the-database), which replaced the rule of [D8](../decisions.md#d8-find-the-spec-table-by-bisection-over-code-and-persist-only-the-specs-a-job-window-touches)). M0's in-memory table becomes its cache, and `bt-ingest` stores each upgrade that `bt-chain` finds.
 - The head tracker and the runner, with the writer, the bounded channel, the RPC permits, the timeouts, and graceful shutdown. [Ingestion](03-ingestion.md#run-every-job-on-one-runner) describes them.
 - The `prices` job in live mode, started at the head. It has no history window yet.
 - `bt-indexer status`.

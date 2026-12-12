@@ -2,30 +2,30 @@
 
 use crate::RunnerError;
 use crate::error::stopped_by_cancel;
-use bt_chain::{BlockSource, Chain, Runtimes, VersionTable};
-use bt_domain::{BlockNumber, BlockState, Disposition, HasDisposition, Head};
+use bt_chain::{BlockSource, Chain, FetchedMetadata, Runtimes, VersionTable};
+use bt_domain::{BlockNumber, BlockRef, BlockState, Disposition, HasDisposition, Head};
 use bt_store::Store;
 use std::future::Future;
-use std::ops::RangeInclusive;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, MissedTickBehavior, interval};
 use tokio_util::sync::CancellationToken;
 
 /// How often the tracker asks the node for the finalized head (D19).
-const POLL_INTERVAL: Duration = Duration::from_secs(3);
+pub const HEAD_POLL_INTERVAL: Duration = Duration::from_secs(3);
 
 pub(crate) async fn track_head<S: BlockSource>(
     chain: Arc<Chain<S>>,
     store: Store,
     table: Arc<RwLock<VersionTable>>,
     tx: watch::Sender<Option<BlockState>>,
+    every: Duration,
     give_up_after: Duration,
     token: CancellationToken,
 ) -> Result<(), RunnerError> {
     let poll = || poll_head(&chain, &store, &table, &tx);
-    poll_until_cancelled(POLL_INTERVAL, give_up_after, &token, poll).await
+    poll_until_cancelled(every, give_up_after, &token, poll).await
 }
 
 /// Runs `poll` now and then once every `every`, until `token` is cancelled.
@@ -84,7 +84,13 @@ async fn poll_head<S: BlockSource>(
     if published.is_some_and(|head| head.at.number >= at.number) {
         return Ok(());
     }
-    learn_specs(chain, store, table, at.number..=at.number).await?;
+    // The spec table is complete through the last head this stored. A head is stored only after
+    // its upgrades are, so a restart goes on from the stored one.
+    let checked = match published {
+        Some(head) => Some(head.at.number),
+        None => store.chain_head().await?.map(|head| head.number),
+    };
+    learn_upgrades(chain, store, table, checked, at).await?;
     let head = chain.block_state(at).await?;
     let stored = Head {
         number: at.number,
@@ -98,35 +104,63 @@ async fn poll_head<S: BlockSource>(
     Ok(())
 }
 
-/// Loads what earlier runs stored in `runtime_version`: the metadata cache, and the spec table,
-/// which is `fixtures/specs.csv` with each stored spec that the file lacks.
+/// Loads the spec table and the metadata cache from `runtime_version`, which is the one spec
+/// table of a run.
+///
+/// `fixtures/specs.csv` only completes the history below what the table holds. An empty table
+/// takes every row of the file, so that a first start does not search the whole chain for its
+/// upgrades. A table whose first row is one of the file's rows takes the rows it lacks, which
+/// completes a database that an earlier version filled only with the specs its jobs read. Any
+/// other table is left as it is. The file's rows carry no metadata.
 pub async fn load_specs(store: &Store) -> Result<(VersionTable, Runtimes), RunnerError> {
-    let stored = store.runtimes().await?;
-    let mut table = VersionTable::seed()?;
-    for rt in &stored {
-        if !table.contains(rt.spec) {
-            table.add(rt.spec, rt.first_block)?;
-        }
+    let seed: Vec<_> = VersionTable::seed()?.rows().collect();
+    let stored = store.specs().await?;
+    if stored.first().is_none_or(|first| seed.contains(first)) {
+        store.insert_specs(&seed).await?;
     }
-    Ok((table, Runtimes::load(stored)?))
+    let table = VersionTable::from_rows(store.specs().await?)?;
+
+    Ok((table, Runtimes::load(store.runtimes().await?)?))
 }
 
-/// Learns the specs that a read of `range` needs, stores each runtime that `chain` had no
-/// metadata for, and adds each spec that `table` lacks. Holds no lock across a call.
-pub async fn learn_specs<S: BlockSource>(
+/// Stores each upgrade at or below `head` that `table` lacks, and adds it to `table`. `checked`
+/// is the last head this was called with. Holds no lock across a call.
+async fn learn_upgrades<S: BlockSource>(
     chain: &Chain<S>,
     store: &Store,
     table: &RwLock<VersionTable>,
-    range: RangeInclusive<BlockNumber>,
+    checked: Option<BlockNumber>,
+    head: BlockRef,
 ) -> Result<(), RunnerError> {
     let known = table.read().unwrap_or_else(PoisonError::into_inner).clone();
-    for rt in chain.learn_specs(&known, range).await? {
-        store.insert_runtime(&rt).await?;
-        if !known.contains(rt.spec) {
-            let mut table = table.write().unwrap_or_else(PoisonError::into_inner);
-            table.add(rt.spec, rt.first_block)?;
+    for (first_block, spec) in chain.upgrades_to(&known, checked, head).await? {
+        store.insert_specs(&[(first_block, spec)]).await?;
+        let mut table = table.write().unwrap_or_else(PoisonError::into_inner);
+        table.add(spec, first_block)?;
+        tracing::info!(%spec, %first_block, "found a runtime upgrade");
+    }
+    Ok(())
+}
+
+/// Stores each metadata that a read fetched from the node, until `token` is cancelled or every
+/// sender of `fetched` is gone. A write that fails with a retryable error logs a warning, and
+/// the next run fetches that spec again. Any other error ends the task with it.
+pub(crate) async fn store_fetched_metadata(
+    mut fetched: mpsc::UnboundedReceiver<FetchedMetadata>,
+    store: Store,
+    token: CancellationToken,
+) -> Result<(), RunnerError> {
+    while let Some(Some(runtime)) = token.run_until_cancelled(fetched.recv()).await {
+        let spec = runtime.spec;
+        match store.save_metadata(spec, &runtime.metadata).await {
+            Ok(()) => tracing::info!(%spec, "stored the metadata of a runtime"),
+            Err(err) if err.disposition() == Disposition::Retry => {
+                tracing::warn!(%spec, error = %err, "the metadata of a runtime was not stored");
+            }
+            Err(err) => return Err(err.into()),
         }
     }
+
     Ok(())
 }
 
@@ -155,7 +189,7 @@ mod tests {
             let outcome = outcome(polls.get());
             async move { outcome }
         };
-        let polling = poll_until_cancelled(POLL_INTERVAL, GIVE_UP_AFTER, &token, poll);
+        let polling = poll_until_cancelled(HEAD_POLL_INTERVAL, GIVE_UP_AFTER, &token, poll);
         let ended = tokio::time::timeout(HOUR, polling).await.ok();
 
         (polls.get(), ended)

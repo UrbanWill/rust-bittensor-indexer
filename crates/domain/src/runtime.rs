@@ -1,11 +1,10 @@
-//! A runtime the chain crate found and the store keeps.
+//! A runtime whose metadata the store keeps.
 
 use crate::{BlockNumber, SpecVersion};
 
-/// One row of `runtime_version`: a spec, its upgrade block, and its metadata.
-#[must_use]
+/// One row of `runtime_version` that holds metadata: a spec, its upgrade block, and its metadata.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NewRuntime {
+pub struct StoredRuntime {
     /// The spec version.
     pub spec: SpecVersion,
     /// The upgrade block, the first block whose state reports `spec`.

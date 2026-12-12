@@ -44,7 +44,7 @@ pub use price::{PricePoint, PriceSource, storage_price};
 pub use progress::{Checkpoint, Mode, Progress, UnknownMode, progress, progress_of};
 pub use readiness::{NotReady, readiness};
 pub use rows::{Baskets, BlockState, Epochs, Identities, Prices, Validators};
-pub use runtime::NewRuntime;
+pub use runtime::StoredRuntime;
 pub use schedule::{
     BASKETS, EPOCHS, History, IDENTITIES, PRICES, Schedule, VALIDATORS, newest_scheduled,
     schedule_of, schedules,

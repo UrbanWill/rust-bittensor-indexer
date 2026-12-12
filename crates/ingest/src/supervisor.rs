@@ -2,9 +2,9 @@
 //! job, and the one token that stops them.
 
 use crate::gap::check_gaps;
-use crate::head::track_head;
+use crate::head::{store_fetched_metadata, track_head};
 use crate::{CommitRetry, Job, JobModes, ReadPlan, RunnerError, read_stage, write_stage};
-use bt_chain::{BlockSource, Chain, RetryPolicy, VersionTable};
+use bt_chain::{BlockSource, Chain, FetchedMetadata, RetryPolicy, VersionTable};
 use bt_domain::BlockState;
 use bt_store::Store;
 use std::num::NonZeroUsize;
@@ -44,9 +44,15 @@ impl Supervisor {
         }
     }
 
-    /// Starts the head tracker, which publishes each new finalized head on `tx`, as the block
-    /// the node finalized with its time, and records its number and time in `chain_head`. It is the only writer of `table`, and it adds a new spec before it
-    /// publishes a head past the spec's upgrade block.
+    /// Starts the head tracker, which asks the node for its finalized head at once and then
+    /// `every` interval. It publishes each new head on `tx`, as the block the node finalized with
+    /// its time, and records its number and time in `chain_head`.
+    ///
+    /// It is the only writer of `table` and of the rows of `runtime_version`. Before it
+    /// publishes a head it stores every runtime upgrade at or below that head, so `table` is
+    /// complete through the published head. A head whose state reports the spec that `table`
+    /// expects costs no request. Otherwise the tracker searches for the upgrade between the
+    /// last head it stored and the new one, and reads no older state.
     ///
     /// A poll that fails with a retryable error logs a warning, and the next tick polls again.
     /// The tracker fails, which stops the run, on an error that is not retryable, or once no
@@ -57,11 +63,23 @@ impl Supervisor {
         store: Store,
         table: Arc<RwLock<VersionTable>>,
         tx: watch::Sender<Option<BlockState>>,
+        every: Duration,
         give_up_after: Duration,
     ) {
         let token = self.token.clone();
-        self.tasks
-            .spawn(track_head(chain, store, table, tx, give_up_after, token));
+        let tracking = track_head(chain, store, table, tx, every, give_up_after, token);
+        self.tasks.spawn(tracking);
+    }
+
+    /// Starts the task that stores, in `runtime_version`, each metadata that a read fetched
+    /// from the node. `fetched` is the receiver that `Runtimes::report_fetched` returned.
+    pub fn spawn_metadata_store(
+        &mut self,
+        fetched: mpsc::UnboundedReceiver<FetchedMetadata>,
+        store: Store,
+    ) {
+        let storing = store_fetched_metadata(fetched, store, self.token.clone());
+        self.tasks.spawn(storing);
     }
 
     /// Starts the gap check, which counts the blocks missing below the `prices` checkpoint at
@@ -116,7 +134,8 @@ impl Supervisor {
 
     /// Waits until every task has ended, and returns `Ok` when each of them returned `Ok`.
     ///
-    /// The head tracker, and a job whose plan has no `until`, end only on a cancel or a failure.
+    /// The head tracker, the metadata store, the gap check, and a job whose plan has no `until`,
+    /// end only on a cancel or a failure.
     /// A run with such a task is therefore `Ok` only after the token was cancelled from outside.
     /// A job whose plan has an `until` ends by itself once its last block is committed.
     ///

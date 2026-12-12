@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO runtime_version (spec_version, first_block) SELECT * FROM UNNEST($1::integer[], $2::integer[]) ON CONFLICT (spec_version) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4Array",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fd02f1016cce678c9e404371f7ac13f2baea2e15b01492c73547d7279b5b6e57"
+}

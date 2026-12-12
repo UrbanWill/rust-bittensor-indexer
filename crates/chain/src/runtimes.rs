@@ -2,12 +2,13 @@
 
 use crate::RuntimeCall;
 use crate::{BlockSource, Chain, ChainError, DecodeError, DecodeKind};
-use bt_domain::{BlockRef, NewRuntime, SpecVersion};
+use bt_domain::{BlockRef, SpecVersion, StoredRuntime};
 use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, RwLock};
 use subxt::ArcMetadata;
 use subxt::Metadata;
 use subxt::ext::codec::{Decode, Encode};
+use tokio::sync::{Mutex, mpsc};
 
 pub(crate) const METADATA_VERSIONS: &str = "Metadata_metadata_versions";
 /// The runtime API call that returns one metadata version as `Option<RuntimeMetadataPrefixed bytes>`.
@@ -23,11 +24,24 @@ pub fn decode_metadata(bytes: &[u8]) -> Result<Metadata, subxt::ext::codec::Erro
 pub struct Runtimes {
     /// Each spec's metadata, fetched once.
     metadata: Arc<RwLock<HashMap<SpecVersion, ArcMetadata>>>,
+    /// Held across a fetch, so that reads which miss the same spec at once fetch it once.
+    fetching: Arc<Mutex<()>>,
+    /// Where each metadata fetched from the node goes, for the caller to store.
+    fetched: Option<mpsc::UnboundedSender<FetchedMetadata>>,
+}
+
+/// The metadata of a spec as the node served it, which no earlier run had stored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FetchedMetadata {
+    /// The spec version.
+    pub spec: SpecVersion,
+    /// The `RuntimeMetadataPrefixed` bytes of `spec`.
+    pub metadata: Vec<u8>,
 }
 
 impl Runtimes {
     /// Decodes the metadata of each stored runtime, as `Store::runtimes` returns them.
-    pub fn load(rows: Vec<NewRuntime>) -> Result<Runtimes, ChainError> {
+    pub fn load(rows: Vec<StoredRuntime>) -> Result<Runtimes, ChainError> {
         let metadata = rows
             .into_iter()
             .map(|rt| {
@@ -43,7 +57,20 @@ impl Runtimes {
             .collect::<Result<_, ChainError>>()?;
         Ok(Runtimes {
             metadata: Arc::new(RwLock::new(metadata)),
+            ..Runtimes::default()
         })
+    }
+
+    /// Sends each metadata that a read fetches from the node from now on to the returned
+    /// receiver, once per spec. `chain` may not depend on `store`, so the caller stores them.
+    pub fn report_fetched(self) -> (Runtimes, mpsc::UnboundedReceiver<FetchedMetadata>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let runtimes = Runtimes {
+            fetched: Some(tx),
+            ..self
+        };
+
+        (runtimes, rx)
     }
 
     pub(crate) fn get(&self, spec: SpecVersion) -> Option<ArcMetadata> {
@@ -81,6 +108,10 @@ impl Decodes {
 
 impl<S: BlockSource> Chain<S> {
     /// Returns the metadata that a read of kind `of` at `at` decodes with, and the spec it belongs to.
+    ///
+    /// The metadata of a spec is fetched when a read first decodes with it, at the block that
+    /// read is for: at `at` for a runtime API, and at its parent for storage. The node holds the
+    /// state of both, because the read itself needs it.
     pub async fn metadata(
         &self,
         at: BlockRef,
@@ -88,6 +119,10 @@ impl<S: BlockSource> Chain<S> {
     ) -> Result<(SpecVersion, ArcMetadata), ChainError> {
         let spec = of.spec(at);
 
+        if let Some(md) = self.runtimes.get(spec) {
+            return Ok((spec, md));
+        }
+        let _fetching = self.runtimes.fetching.lock().await;
         if let Some(md) = self.runtimes.get(spec) {
             return Ok((spec, md));
         }
@@ -103,15 +138,16 @@ impl<S: BlockSource> Chain<S> {
             Decodes::RuntimeApi => at,
         };
 
-        let (_, md) = self.fetch_metadata(fetch_at).await?;
+        let (metadata, md) = self.fetch_metadata(fetch_at).await?;
         self.runtimes.insert(spec, md.clone());
+        if let Some(fetched) = &self.runtimes.fetched {
+            // A receiver that is gone stores nothing, and the next run fetches the spec again.
+            let _ = fetched.send(FetchedMetadata { spec, metadata });
+        }
         Ok((spec, md))
     }
 
-    pub(crate) async fn fetch_metadata(
-        &self,
-        at: BlockRef,
-    ) -> Result<(Vec<u8>, ArcMetadata), ChainError> {
+    async fn fetch_metadata(&self, at: BlockRef) -> Result<(Vec<u8>, ArcMetadata), ChainError> {
         let bytes = self.metadata_bytes(at).await?;
         let md = decode_metadata(&bytes)
             .map_err(|e| DecodeError::state(at, Decodes::RuntimeApi, METADATA_AT_VERSION, e))?

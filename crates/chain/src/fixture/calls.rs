@@ -5,6 +5,7 @@ use crate::ChainError;
 use bt_domain::BlockNumber;
 use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 use subxt::rpcs::Error as RpcsError;
 
@@ -16,12 +17,17 @@ pub(super) struct Calls {
     received: AtomicU64,
     in_flight: AtomicUsize,
     max_in_flight: AtomicUsize,
+    asked: Mutex<Vec<BlockNumber>>,
 }
 
 impl Calls {
     #[expect(clippy::panic, reason = "`panic_at` asks for this panic")]
     pub(super) async fn begin(&self, n: BlockNumber) -> Result<InFlight<'_>, ChainError> {
         self.received.fetch_add(1, Ordering::Relaxed);
+        self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(n);
         let now = self.in_flight.fetch_add(1, Ordering::Relaxed) + 1;
         self.max_in_flight.fetch_max(now, Ordering::Relaxed);
         let call = InFlight(&self.in_flight);
@@ -40,6 +46,10 @@ impl Calls {
             return Err(ChainError::Disconnected(Box::new(lost)));
         }
         Ok(call)
+    }
+
+    pub(super) fn take_asked(&self) -> Vec<BlockNumber> {
+        std::mem::take(&mut self.asked.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     pub(super) fn received(&self) -> u64 {

@@ -36,7 +36,7 @@ pub use jobs::prices::price_source;
 pub use jobs::validators::decode_total_hotkey_alpha;
 pub use rate::{DEFAULT_IN_FLIGHT, DEFAULT_PER_SECOND, DEFAULT_TIMEOUT, RpcLimits, TokenBucket};
 pub use retry::{DEFAULT_RETRY_FOR, Retried, RetryPolicy, Retrying, retry_with_backoff};
-pub use runtimes::{Decodes, Runtimes, decode_metadata};
+pub use runtimes::{Decodes, FetchedMetadata, Runtimes, decode_metadata};
 pub use source::{
     BlockSource, ConnectError, RuntimeCall, StoragePage, StorageQuery, SubxtSource, connect,
 };

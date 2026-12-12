@@ -182,9 +182,14 @@ impl EditedFixtures {
         fs::write(path, serde_json::to_vec(&state).unwrap()).unwrap();
     }
 
+    /// The edited `cases`.
+    pub fn source(&self, cases: &[&str]) -> FixtureSource {
+        FixtureSource::load(&self.0, cases).unwrap()
+    }
+
     /// A chain over the edited `cases`.
     pub fn chain(&self, cases: &[&str]) -> Chain<FixtureSource> {
-        chain(FixtureSource::load(&self.0, cases).unwrap())
+        chain(self.source(cases))
     }
 }
 

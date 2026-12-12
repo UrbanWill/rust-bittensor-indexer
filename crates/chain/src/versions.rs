@@ -2,9 +2,6 @@
 
 use bt_domain::{BlockNumber, SpecAt, SpecVersion};
 use std::collections::BTreeMap;
-use std::iter;
-use std::ops::Bound::{Excluded, Included};
-use std::ops::RangeInclusive;
 
 /// Every runtime upgrade from the base row on, keyed by upgrade block.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +64,20 @@ impl VersionTable {
         Ok(table)
     }
 
+    /// Builds the table from its rows, each an upgrade block and its spec, in block order, as
+    /// `Store::specs` returns them. A row that is not above the row before it is `NotAbove`.
+    pub fn from_rows(
+        rows: impl IntoIterator<Item = (BlockNumber, SpecVersion)>,
+    ) -> Result<VersionTable, SpecsError> {
+        let mut table = VersionTable {
+            first_block: BTreeMap::new(),
+        };
+        for (first_block, spec) in rows {
+            table.add(spec, first_block)?;
+        }
+        Ok(table)
+    }
+
     /// Adds the row of a spec that upgraded the chain at `first_block`, after the last row. A
     /// spec or a block that is not above the last row's is `NotAbove`, and the table is unchanged.
     pub fn add(&mut self, spec: SpecVersion, first_block: BlockNumber) -> Result<(), SpecsError> {
@@ -95,27 +106,11 @@ impl VersionTable {
             .map(|(_, &spec)| spec)
     }
 
-    pub(crate) fn rows_over(
-        &self,
-        blocks: RangeInclusive<BlockNumber>,
-    ) -> Vec<(BlockNumber, SpecVersion)> {
-        let (start, end) = blocks.into_inner();
-        if end < start {
-            return Vec::new();
-        }
-        let Some(first) = self.first_block.range(..=start).next_back() else {
-            return Vec::new();
-        };
-        let inside = self.first_block.range((Excluded(start), Included(end)));
-        iter::once(first)
-            .chain(inside)
+    /// Returns the last row: the newest upgrade block the table knows, and its spec.
+    pub fn last(&self) -> Option<(BlockNumber, SpecVersion)> {
+        self.first_block
+            .last_key_value()
             .map(|(&block, &spec)| (block, spec))
-            .collect()
-    }
-
-    /// Whether a row holds `spec`.
-    pub fn contains(&self, spec: SpecVersion) -> bool {
-        self.first_block.values().any(|&row| row == spec)
     }
 
     /// Returns each row as its upgrade block and spec, in block order.
@@ -203,6 +198,23 @@ mod tests {
             let csv = format!("spec,first_block\n219,4920349\n233,{block}\n");
             assert_eq!(VersionTable::parse(&csv), Err(SpecsError::Order(3)));
         }
+    }
+
+    #[test]
+    fn version_table_from_rows_holds_the_rows_and_rejects_a_row_out_of_order() {
+        let row = |spec, block| (BlockNumber::new(block), SpecVersion::new(spec));
+        let table = VersionTable::from_rows([row(1, 10), row(2, 20)]).unwrap();
+
+        assert_eq!(table.rows().collect::<Vec<_>>(), [row(1, 10), row(2, 20)]);
+        assert_eq!(table.last(), Some(row(2, 20)));
+        assert_eq!(VersionTable::from_rows([]).unwrap().last(), None);
+        assert_eq!(
+            VersionTable::from_rows([row(2, 20), row(1, 10)]),
+            Err(SpecsError::NotAbove {
+                spec: SpecVersion::new(1),
+                first_block: BlockNumber::new(10),
+            })
+        );
     }
 
     #[test]

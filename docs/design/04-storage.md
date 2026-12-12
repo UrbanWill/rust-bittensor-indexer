@@ -86,7 +86,7 @@ CREATE EXTENSION IF NOT EXISTS timescaledb;
 CREATE TABLE runtime_version (
     spec_version  INTEGER PRIMARY KEY,
     first_block   INTEGER NOT NULL UNIQUE,
-    metadata      BYTEA NOT NULL,
+    metadata      BYTEA,
     fetched_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -112,6 +112,8 @@ CREATE TABLE chain_head (
 ```
 
 `runtime_version.first_block` is the upgrade block, the first block whose state reports the spec. The spec executes from `first_block + 1` ([D8](../decisions.md#d8-find-the-spec-table-by-bisection-over-code-and-persist-only-the-specs-a-job-window-touches)). [Chain data](02-chain-data.md#give-subxt-the-spec-and-metadata) explains how the decoder uses it. The insert names its conflict column, `ON CONFLICT (spec_version) DO NOTHING`. A bare `ON CONFLICT DO NOTHING` also swallows a second spec at an existing `first_block` without an error (`spikes/crates/store`, `runtime-insert`).
+
+`runtime_version` is the spec table of a run. A row is stored when its upgrade is found, with no metadata. `metadata` is set once, when a read first decodes with the spec, and `fetched_at` is then set to that time. Migration `0009` drops the `NOT NULL` of `metadata`, and the DDL above shows the table after it ([chain data](02-chain-data.md#keep-the-spec-table-in-the-database-and-learn-an-upgrade-from-the-head)).
 
 A job creates its `checkpoint` row on its first run. Every column but `start_block_ts` is `NOT NULL`, so the row needs a value for each before any block is read, and an insert without them fails with 23502. The first row holds `last_block = start_block − 1`, `last_block_ts = to_timestamp(0)`, `target_block = start_block − 1`, and `blocks_per_sec = 0`, inserted with `ON CONFLICT (worker) DO NOTHING`. A restart then inserts nothing and leaves `start_block` unchanged ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests), `spikes/crates/store`, `P12`). No route reads those placeholder values before the first commit. [Ingestion](03-ingestion.md#see-where-every-job-is) describes every column.
 
@@ -554,6 +556,6 @@ Release 1 needs about 2 GB. Plan for 10 GB of disk.
 - **`staking_action`**, **`transfer`**, and **`basket_flow`** depend on how many events the chain emitted. Count the events in a sample of 10,000 blocks during the first backfill, then extrapolate.
 - **`block`** has about 4.57 million rows of about 120 bytes, about 550 MB.
 - **`position`** and **`position_settle`** depend on the coldkey count. The daily reconcile writes one settle per position per day.
-- **`runtime_version`** holds one row per spec: the spec 219 base row and the 106 specs mainnet ran from the dTAO start to 2026-11-12, at most about 0.45 MB each, so under 50 MB.
+- **`runtime_version`** holds one row per spec: the spec 219 base row and the 106 specs mainnet ran from the dTAO start to 2026-11-12. A row holds metadata only once a read has decoded with its spec, at most about 0.45 MB each, so under 50 MB.
 
 Provision 100 GB of disk for release 2, and check the estimate after the first backfill.
