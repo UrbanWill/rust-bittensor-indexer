@@ -43,7 +43,7 @@ In release 2, `fixtures/blocks/` adds recorded blocks with their events, for the
 
 ### Test the store against a real database
 
-Store tests start the pinned `timescale/timescaledb:2.31.0-pg17` image with `testcontainers`, one container per test binary, and run real queries. The harness migrates one template database once. Each test then gets its own database, cloned from that template, so tests run in parallel ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)). A mock database would not catch a wrong index, a TimescaleDB restriction, or a `NUMERIC` conversion error.
+Store tests run real queries against the pinned `timescale/timescaledb:2.31.0-pg17` image. The harness migrates one template database once per test binary. Each test then gets its own database, cloned from that template, so tests run in parallel ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)). A mock database would not catch a wrong index, a TimescaleDB restriction, or a `NUMERIC` conversion error.
 
 | Isolation | Time per test (measured on 2026-11-12) |
 |---|---|
@@ -56,7 +56,10 @@ The clone keeps the hypertables, the retention jobs and the migration history, a
 The support module in `tests/support/mod.rs` follows these rules.
 
 - It holds one mutex around the clone, because two clones of one template at once fail with the same SQLSTATE 55006.
-- Each test binary names its container and removes a leftover one before it starts, because a container held in a static is not removed when the test binary exits.
+- With `BT_TEST_DATABASE_URL` set, every test binary uses that server and starts no container. `scripts/test-db.sh` starts one such server for a test run, and `scripts/test-db.sh stop` removes it.
+- With the variable unset, each test binary starts its own container with `testcontainers`. The name starts with `bt-test-` and holds the crate, the process id and a random suffix, so two runs at once never share a name. The container carries the label `bt-test=1`.
+- A container held in a static is not removed when the test binary exits. So the binary also starts a detached shell that waits for the binary's process to end, then removes the container. The shell ignores the signals of a Ctrl-C, so it also cleans up after an interrupted or killed run. The container also starts with auto-remove, so it goes away if it stops by itself.
+- Each process names its template and its databases after a random run id. Two runs that share a server never touch each other's databases. Each process holds a session advisory lock on its run id for its whole life. At start, a process drops every database of a run whose lock is free, because that run's process has ended. A run takes its lock before it creates a database, so a live run is never swept.
 - The file opens with `#![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]`, because the clippy settings for tests cover only `#[test]` functions and each test binary uses only part of the module.
 - Tests never reuse a pool that ran migrations, because a failed run keeps its advisory lock on that pool's connection.
 

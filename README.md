@@ -9,6 +9,19 @@ and the build plan in [docs/plan](docs/plan/README.md).
 
 `cargo test --workspace` needs Docker, for the test databases. It needs no Node.js.
 
+By default each test binary starts its own TimescaleDB container and removes it when it exits.
+To share one server across a run, start it first. On 2026-12-12 a warm run of the 432 tests
+took 31 s with a shared server and 58 to 78 s without one, on the same machine.
+
+```sh
+eval "$(scripts/test-db.sh)"   # exports BT_TEST_DATABASE_URL
+cargo test --workspace
+scripts/test-db.sh stop
+```
+
+Every test container, in both modes, has a name that starts with `bt-test-` and the label
+`bt-test=1`.
+
 CI also lints the committed `openapi.json` with Redocly. To run the lint locally, install
 Node.js and run:
 

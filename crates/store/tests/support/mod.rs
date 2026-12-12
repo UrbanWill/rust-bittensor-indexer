@@ -1,9 +1,16 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
-//! One TimescaleDB container per test binary, and a database of its own for each test.
+//! A TimescaleDB server for the tests, and a database of its own for each test.
+//!
+//! With `BT_TEST_DATABASE_URL` set, every test binary uses that server, which
+//! `scripts/test-db.sh` starts. Without it, each test binary starts a container of its own.
+//! Each process clones its tests' databases from a template of its own, and names both after a
+//! run id, so two runs that share a server never touch each other's databases.
 
 use bt_store::{PoolSettings, Store};
-use sqlx::{Connection, Executor, PgConnection};
-use std::process::Command;
+use sqlx::{Connection, Executor, PgConnection, Row};
+use std::collections::BTreeMap;
+use std::hash::{BuildHasher, RandomState};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use testcontainers_modules::postgres::Postgres;
 use testcontainers_modules::testcontainers::runners::AsyncRunner;
@@ -12,12 +19,19 @@ use tokio::sync::{Mutex, OnceCell};
 
 pub const IMAGE: &str = "timescale/timescaledb";
 pub const TAG: &str = "2.31.0-pg17";
+pub const DIGEST: &str = "sha256:b56a3f51991df1f79d0c1a0841cad5c5fa8058fdd6a3ee6886394a6d4c174538";
 
-const TEMPLATE: &str = "bt_template";
+const SHARED_URL: &str = "BT_TEST_DATABASE_URL";
 
 struct Server {
-    port: u16,
-    _container: ContainerAsync<Postgres>,
+    /// The URL without a database, such as `postgres://u:p@127.0.0.1:5432`.
+    base: String,
+    template: String,
+    run: i64,
+    /// Holds the advisory lock on `run` for the life of the process. When the process ends the
+    /// session ends, and a later run may drop this run's databases.
+    _liveness: Mutex<PgConnection>,
+    _container: Option<ContainerAsync<Postgres>>,
 }
 
 static SERVER: OnceCell<Server> = OnceCell::const_new();
@@ -26,21 +40,26 @@ static NEXT_DATABASE: AtomicU32 = AtomicU32::new(0);
 static CLONE: Mutex<()> = Mutex::const_new(());
 
 pub async fn migrated() -> (Store, String) {
-    let url = clone_of(TEMPLATE).await;
+    let server = server().await;
+    let url = clone_of(server, &server.template).await;
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
 
     (store, url)
 }
 
 pub async fn empty() -> String {
-    clone_of("template0").await
+    clone_of(server().await, "template0").await
 }
 
-async fn clone_of(template: &str) -> String {
-    let server = SERVER.get_or_init(start).await;
-    let database = format!("test_{}", NEXT_DATABASE.fetch_add(1, Ordering::Relaxed));
+async fn server() -> &'static Server {
+    SERVER.get_or_init(start).await
+}
+
+async fn clone_of(server: &Server, template: &str) -> String {
+    let n = NEXT_DATABASE.fetch_add(1, Ordering::Relaxed);
+    let database = format!("test_{}_{n}", server.run);
     let _guard = CLONE.lock().await;
-    let mut admin = PgConnection::connect(&url(server.port, "postgres"))
+    let mut admin = PgConnection::connect(&url(&server.base, "postgres"))
         .await
         .unwrap();
     admin
@@ -49,44 +68,157 @@ async fn clone_of(template: &str) -> String {
         .unwrap();
     admin.close().await.unwrap();
 
-    url(server.port, &database)
+    url(&server.base, &database)
 }
 
 async fn start() -> Server {
-    let name = format!(
-        "bt-test-{}-{}",
-        env!("CARGO_PKG_NAME"),
-        env!("CARGO_CRATE_NAME")
-    );
-    Command::new("docker")
-        .args(["rm", "--force", "--volumes", &name])
-        .output()
+    let (base, container) = match std::env::var(SHARED_URL) {
+        Ok(shared) => (base_of(&shared), None),
+        Err(_) => {
+            let (base, container) = start_container().await;
+            (base, Some(container))
+        }
+    };
+    let run = i64::try_from(RandomState::new().hash_one(std::process::id()) >> 1).unwrap();
+
+    let mut liveness = PgConnection::connect(&url(&base, "postgres"))
+        .await
         .unwrap();
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(run)
+        .execute(&mut liveness)
+        .await
+        .unwrap();
+    drop_dead_runs(&mut liveness, run).await;
+
+    let template = format!("bt_template_{run}");
+    liveness
+        .execute(format!("CREATE DATABASE {template} TEMPLATE template0").as_str())
+        .await
+        .unwrap();
+    Store::migrate(&url(&base, &template)).await.unwrap();
+
+    Server {
+        base,
+        template,
+        run,
+        _liveness: Mutex::new(liveness),
+        _container: container,
+    }
+}
+
+/// Drops the databases of every earlier run whose process has ended, which shows as a free
+/// advisory lock on its run id. A run takes its lock before it creates a database, so a run
+/// that is still alive is never swept.
+async fn drop_dead_runs(conn: &mut PgConnection, own: i64) {
+    let names = sqlx::query(
+        "SELECT datname FROM pg_database WHERE datname ~ '^(bt_template|test)_[0-9]+(_[0-9]+)?$'",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .unwrap();
+    let mut by_run: BTreeMap<i64, Vec<String>> = BTreeMap::new();
+    for row in names {
+        let name: String = row.get(0);
+        let run = name
+            .trim_start_matches("bt_template_")
+            .trim_start_matches("test_")
+            .split('_')
+            .next()
+            .and_then(|run| run.parse().ok());
+        if let Some(run) = run.filter(|&run| run != own) {
+            by_run.entry(run).or_default().push(name);
+        }
+    }
+
+    for (run, databases) in by_run {
+        let dead: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
+            .bind(run)
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+        if !dead {
+            continue;
+        }
+        for database in databases {
+            conn.execute(format!("DROP DATABASE IF EXISTS {database} WITH (FORCE)").as_str())
+                .await
+                .unwrap();
+        }
+        sqlx::query("SELECT pg_advisory_unlock($1)")
+            .bind(run)
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+    }
+}
+
+/// Starts this process's container. A static is never dropped, so testcontainers never removes
+/// it. A detached shell waits for this process to end and removes the container then, even
+/// after a panic or a kill.
+async fn start_container() -> (String, ContainerAsync<Postgres>) {
+    let name = format!(
+        "bt-test-{}-{}-{:08x}",
+        env!("CARGO_CRATE_NAME"),
+        std::process::id(),
+        RandomState::new().hash_one(0_u8) as u32,
+    );
+    remove_when_this_process_ends(&name);
     // The scheduler keeps a session open in the template, and cloning then fails with 55006.
     let container = Postgres::default()
         .with_name(IMAGE)
-        .with_tag(TAG)
-        .with_container_name(name)
+        .with_tag(format!("{TAG}@{DIGEST}"))
+        .with_container_name(&name)
+        .with_label("bt-test", "1")
+        .with_host_config_modifier(|config| config.auto_remove = Some(true))
         .with_cmd(["-c", "timescaledb.max_background_workers=0"])
         .start()
         .await
         .unwrap();
     let port = container.get_host_port_ipv4(5432).await.unwrap();
 
-    let mut admin = PgConnection::connect(&url(port, "postgres")).await.unwrap();
-    admin
-        .execute(format!("CREATE DATABASE {TEMPLATE} TEMPLATE template0").as_str())
-        .await
-        .unwrap();
-    admin.close().await.unwrap();
-    Store::migrate(&url(port, TEMPLATE)).await.unwrap();
+    (
+        format!("postgres://postgres:postgres@127.0.0.1:{port}"),
+        container,
+    )
+}
 
-    Server {
-        port,
-        _container: container,
+/// The shell ignores the signals of a Ctrl-C to the process group, so that it outlives the
+/// test binary it watches.
+#[expect(
+    clippy::zombie_processes,
+    reason = "the shell must outlive this process"
+)]
+fn remove_when_this_process_ends(container: &str) {
+    Command::new("sh")
+        .args([
+            "-c",
+            r#"trap '' INT TERM HUP
+               while kill -0 "$1" 2>/dev/null; do sleep 1; done
+               docker rm --force --volumes "$2" >/dev/null 2>&1"#,
+            "bt-test-watcher",
+        ])
+        .arg(std::process::id().to_string())
+        .arg(container)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+}
+
+/// `postgres://u:p@host:port/db?x=y` without `/db?x=y`.
+fn base_of(url: &str) -> String {
+    let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
+    let host = rest.split(['/', '?']).next().unwrap_or(rest);
+
+    if scheme.is_empty() {
+        host.to_owned()
+    } else {
+        format!("{scheme}://{host}")
     }
 }
 
-fn url(port: u16, database: &str) -> String {
-    format!("postgres://postgres:postgres@127.0.0.1:{port}/{database}")
+fn url(base: &str, database: &str) -> String {
+    format!("{base}/{database}")
 }

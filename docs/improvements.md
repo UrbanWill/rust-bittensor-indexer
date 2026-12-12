@@ -766,6 +766,8 @@ The binary also reaches into `bt-api` through `#[doc(hidden)] pub` items, and co
 
 ### H1. Test database containers leak, and their fixed names collide
 
+**Status.** Done. `BT_TEST_DATABASE_URL` points every test binary at one server that `scripts/test-db.sh` starts, and each process names its template and databases after a random run id and drops those of ended runs. Without the variable, each binary starts a `bt-test-` container with a unique name and the label `bt-test=1`, and a detached shell removes it when the binary's process ends.
+
 **P2, testing, read.** The test support keeps its container in a `static` (`crates/store/tests/support/mod.rs:23`). A static is never dropped, so the container is never removed. One work session left 30 `bt-test-*` containers. Each test binary names its container after itself and force-removes a container of that name at start, so two test runs at once kill each other's database.
 
 **Fix.** Start one database for a whole test run and pass its URL in an environment variable. Keep the per-binary container as the fallback, with a unique name and a label for cleanup.

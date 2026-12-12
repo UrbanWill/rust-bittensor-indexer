@@ -286,18 +286,19 @@ async fn a_constraint_violation_stops_the_process() {
 }
 
 #[test]
-fn the_test_image_is_the_compose_image() {
-    let compose = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../deploy/compose.yaml"
-    ))
-    .unwrap();
-
-    let pinned = format!("image: {}:{}@sha256:", support::IMAGE, support::TAG);
+fn the_test_images_are_the_compose_image() {
+    let read = |path: &str| {
+        std::fs::read_to_string(format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    };
+    let pinned = format!("{}:{}@{}", support::IMAGE, support::TAG, support::DIGEST);
 
     assert!(
-        compose.contains(&pinned),
-        "compose.yaml must contain {pinned}"
+        read("deploy/compose.yaml").contains(&format!("image: {pinned}")),
+        "compose.yaml must pin {pinned}"
+    );
+    assert!(
+        read("scripts/test-db.sh").contains(&format!("image={pinned}")),
+        "scripts/test-db.sh must pin {pinned}"
     );
 }
 
