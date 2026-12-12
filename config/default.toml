@@ -5,7 +5,9 @@
 # secrets, so set them only in the environment. chain.urls takes exactly one URL. A second URL is
 # an error at start, because the indexer has no failover between nodes yet.
 
-# Time to wait for tasks to finish when the process stops.
+# Time to wait for tasks to finish when the process stops. `ingest` waits for its jobs, and
+# `serve` for its requests in flight. `serve` logs how many requests it dropped at the deadline.
+# A second SIGTERM or SIGINT stops either at once.
 shutdown_timeout = "30s"
 
 [chain]
@@ -114,6 +116,13 @@ header_read_timeout = "10s"
 # Connections open at once. The next one waits in the listen backlog until one closes. Keep it
 # below the open-file limit of the process.
 max_connections = 512
+# Time a data request may run before it answers 504.
+request_timeout = "10s"
+# statement_timeout on each connection of the API. Below request_timeout.
+statement_timeout = "5s"
+# Time a request waits for a connection of the pool before it answers 503. Below
+# request_timeout.
+acquire_timeout = "2s"
 
 [telemetry]
 # "json" in production, "pretty" in development.

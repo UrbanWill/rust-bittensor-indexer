@@ -27,9 +27,18 @@ struct Failing {
 
 impl Failing {
     fn new(store: Store, max_concurrent_requests: usize) -> Failing {
+        let config = ApiConfig {
+            max_concurrent_requests,
+            ..ApiConfig::default()
+        };
+        Failing::with(store, config)
+    }
+
+    fn with(store: Store, config: ApiConfig) -> Failing {
         let slow = Arc::new(AtomicUsize::new(0));
         let entered = Arc::clone(&slow);
         let db = store.clone();
+        let sleeper = store.clone();
         let data = Router::new()
             .route(
                 "/test/slow",
@@ -39,11 +48,11 @@ impl Failing {
                 }),
             )
             .route("/test/panic", get(panics))
-            .route("/test/db", get(move || cut_by_statement_timeout(db)));
-        let config = ApiConfig {
-            max_concurrent_requests,
-            ..ApiConfig::default()
-        };
+            .route(
+                "/test/db",
+                get(move || cut_by_statement_timeout(db.clone())),
+            )
+            .route("/test/sleep", get(move || sleeps(sleeper.clone())));
 
         Failing {
             router: router_with(data, support::state(store, config)),
@@ -81,6 +90,17 @@ impl Failing {
 #[expect(clippy::panic, reason = "`/test/panic` asks for this panic")]
 async fn panics() {
     panic!("the test handler panics")
+}
+
+/// One statement of a second, under the `statement_timeout` of the pool.
+async fn sleeps(store: Store) -> Result<(), ApiError> {
+    let mut tx = store.begin().await?;
+    sqlx::query("SELECT pg_sleep(1)")
+        .execute(&mut *tx)
+        .await
+        .map_err(StoreError::from)?;
+
+    Ok(())
 }
 
 async fn cut_by_statement_timeout(store: Store) -> Result<(), ApiError> {
@@ -307,6 +327,53 @@ async fn a_request_that_runs_10_seconds_answers_504() {
         r#"{"detail":"request timed out","status":504,"title":"Gateway Timeout","type":"/problems/timeout"}"#,
     );
     assert_eq!(started.elapsed().as_secs(), 10);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_answers_504_after_the_request_timeout_it_is_given() {
+    let config = ApiConfig {
+        request_timeout: Duration::from_secs(3),
+        ..ApiConfig::default()
+    };
+    let app = Failing::with(no_database(), config);
+    let started = tokio::time::Instant::now();
+
+    let answer = app.get("/test/slow").await;
+
+    assert_eq!(answer.status, StatusCode::GATEWAY_TIMEOUT);
+    assert_eq!(started.elapsed().as_secs(), 3);
+}
+
+/// `api.statement_timeout` reaches the pool through `ApiConfig::pool`.
+#[tokio::test]
+async fn a_statement_runs_no_longer_than_the_statement_timeout_it_is_given() {
+    let (_, url) = db::migrated().await;
+    let config = ApiConfig {
+        statement_timeout: Duration::from_millis(100),
+        ..ApiConfig::default()
+    };
+    let store = Store::connect(&url, config.pool(1)).await.unwrap();
+    let app = Failing::with(store, config);
+    let started = std::time::Instant::now();
+
+    let answer = app.get("/test/sleep").await;
+
+    assert_eq!(
+        answer.status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{}",
+        answer.body
+    );
+    assert!(
+        answer.body.contains("/problems/unavailable"),
+        "{}",
+        answer.body
+    );
+    assert!(
+        started.elapsed() < Duration::from_millis(900),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 #[tokio::test]

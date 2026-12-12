@@ -17,8 +17,9 @@ use tokio_util::sync::CancellationToken;
 /// descriptor left, before it accepts again.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
-/// Serves `app` on `listener` until `shutdown` is cancelled, then waits for the requests in
-/// flight to end.
+/// Serves `app` on `listener` until `shutdown` is cancelled. It then stops accepting, closes
+/// the idle connections, and waits up to `deadline` for the requests in flight. Past it, it
+/// logs how many it drops and returns.
 ///
 /// - At most `config.max_connections` connections are open at once. The loop accepts the next
 ///   one when one closes, and until then the kernel holds it in the listen backlog.
@@ -31,13 +32,31 @@ pub fn serve(
     app: Router,
     config: &ApiConfig,
     shutdown: CancellationToken,
+    deadline: Duration,
 ) -> impl Future<Output = ()> + Send + 'static {
     let mut http = http1::Builder::new();
     http.timer(TokioTimer::new())
         .header_read_timeout(config.header_read_timeout);
     let slots = Arc::new(Semaphore::new(config.max_connections));
 
-    async move { accept(listener, app, http, slots, shutdown).await }
+    let max_connections = config.max_connections;
+    async move {
+        let connections = accept(listener, app, http, Arc::clone(&slots), shutdown).await;
+        if tokio::time::timeout(deadline, connections.shutdown())
+            .await
+            .is_ok()
+        {
+            tracing::info!("every request in flight ended");
+            return;
+        }
+        // Each connection that is still open holds a request: the shutdown closed the idle ones.
+        let dropped = max_connections.saturating_sub(slots.available_permits());
+        tracing::warn!(
+            dropped,
+            deadline = ?deadline,
+            "the shutdown deadline passed, and {dropped} requests in flight were dropped"
+        );
+    }
 }
 
 async fn accept(
@@ -46,7 +65,7 @@ async fn accept(
     http: http1::Builder,
     slots: Arc<Semaphore>,
     shutdown: CancellationToken,
-) {
+) -> GracefulShutdown {
     let connections = GracefulShutdown::new();
 
     loop {
@@ -78,6 +97,5 @@ async fn accept(
         });
     }
 
-    drop(listener);
-    connections.shutdown().await;
+    connections
 }

@@ -117,8 +117,8 @@ The server connects with a PostgreSQL role that has `SELECT` rights only. A bug 
 
 The server keeps its own `PgPool`, sized by `api.db_max_connections` (default 20). It lets in at most `api.max_concurrent_requests` requests at once (default 20), which is never more than the pool serves ([Shed load instead of queueing](#shed-load-instead-of-queueing)). It reads `database.url`, the same key as `ingest`, and the deployment sets it to the read-only role's URL. It binds to `api.listen_addr`, default `0.0.0.0:8080` ([D30](../decisions.md#d30-read-the-node-urls-the-database-url-and-the-api-address-from-config)). `/metrics` is served on a separate port (`telemetry.metrics_addr`) that is not exposed to the public. `serve` overrides its default of `0.0.0.0:9100` to `0.0.0.0:9101`, because `ingest` exports on 9100 ([D31](../decisions.md#d31-export-ingest-metrics-on-9100-and-serve-metrics-on-9101)).
 
-- Each connection sets `statement_timeout = '5s'`, so one slow query cannot hold a connection for long. `after_connect` with `SET statement_timeout = '5s'` and `PgConnectOptions::options([("statement_timeout", "5s")])` both set it on every pooled connection, and the second needs no extra round trip (`spikes/crates/store`, `statement-timeout-opt`). A query cut by the timeout fails with SQLSTATE 57014 after 5.0 s.
-- `acquire_timeout` is 2 seconds. That is shorter than the 10 second request timeout, so a request that cannot get a connection fails with 503 instead of waiting out its whole budget. A request that was let in waits for a connection only in the two cases that [Shed load instead of queueing](#shed-load-instead-of-queueing) names.
+- Each connection sets `statement_timeout` from `api.statement_timeout`, default 5 s, so one slow query cannot hold a connection for long. `after_connect` with `SET statement_timeout = '5s'` and `PgConnectOptions::options([("statement_timeout", "5s")])` both set it on every pooled connection, and the second needs no extra round trip (`spikes/crates/store`, `statement-timeout-opt`). A query cut by the timeout fails with SQLSTATE 57014 after 5.0 s.
+- `api.acquire_timeout` is 2 seconds by default. That is shorter than `api.request_timeout`, 10 seconds by default, so a request that cannot get a connection fails with 503 instead of waiting out its whole budget. `serve` refuses to start when `api.acquire_timeout` or `api.statement_timeout` is 0 or not shorter than `api.request_timeout`, and when `api.max_concurrent_requests` is 0. A request that was let in waits for a connection only in the two cases that [Shed load instead of queueing](#shed-load-instead-of-queueing) names.
 
 The server does not depend on the `chain` crate. It keeps serving while the node is down, and `/status` and `/readyz` then report the lag.
 
@@ -516,7 +516,7 @@ The shed part, applied with `.layer(...)` to the data router, from the outside i
 | Layer | Crate | Setting |
 |---|---|---|
 | `HandleErrorLayer::new(middleware_error)` | `axum` | Maps an overload error to `ApiError::Overloaded` (503 with `Retry-After: 1`) and an elapsed timeout to `ApiError::Timeout` (504) |
-| `tower::timeout::TimeoutLayer::new(d)` | `tower` | 10 seconds. The `tower` layer returns an error that `HandleErrorLayer` maps. tower-http's `TimeoutLayer::new` is deprecated since 0.6.7 and answers 408 with no body and no content type, so the stack uses the `tower` layer |
+| `tower::timeout::TimeoutLayer::new(d)` | `tower` | `api.request_timeout`, 10 seconds by default. The `tower` layer returns an error that `HandleErrorLayer` maps. tower-http's `TimeoutLayer::new` is deprecated since 0.6.7 and answers 408 with no body and no content type, so the stack uses the `tower` layer |
 | `.load_shed()` | `tower` | Rejects a request at once when the concurrency limit is full |
 | `GlobalConcurrencyLimitLayer::new(n)` | `tower` | `api.max_concurrent_requests`, default 20, shared by every data route. Config load refuses a value above what the pool serves |
 
@@ -678,4 +678,9 @@ Both settings are checked at load, and a value of 0 is refused with the key's na
 
 ## Shut down without dropping requests
 
-`bt_api::serve` stops on the `CancellationToken` of the process. On `SIGTERM`, it stops accepting connections, closes the idle ones, and finishes the requests in flight. The 10 second `TimeoutLayer` bounds each data request, so shutdown waits at most about 10 seconds. After a cancel at 200 ms, a new connection at 300 ms was refused, an idle keep-alive connection closed, an in-flight 1,500 ms request answered 200, and `serve` returned `Ok(())` at 1,504 ms. With a 2 s timeout and a hung handler, the client got 504 and `serve` returned at 2,002 ms (`spikes/crates/api`, `shutdown`). The server uses the same `CancellationToken` as the ingest jobs, so when `ingest` and `serve` run in one process, one signal stops both.
+`bt_api::serve` stops on the `CancellationToken` of the process ([D59](../decisions.md#d59-give-serve-a-shutdown-deadline-a-second-signal-and-its-timeouts-as-settings)). On `SIGTERM` or `SIGINT`, it stops accepting connections, closes the idle ones, and waits for the requests in flight.
+
+- **The wait ends at `shutdown_timeout`,** default 30 s, the key that `ingest` reads too. `api.request_timeout` ends each data request sooner, so a data request finishes or answers 504 within the wait. A request that runs past the deadline, such as one whose client reads its answer slowly, is dropped, and `serve` logs one warning with the count, as `the shutdown deadline passed, and 1 requests in flight were dropped`, with the field `dropped`. When every request ends in time, it logs `every request in flight ended`.
+- **A second signal stops the process at once,** with the error `stopped at once on a second signal, before the tasks ended` and exit code 1. This holds for `ingest` too.
+
+The server uses the same `CancellationToken` as the ingest jobs, so when `ingest` and `serve` run in one process, one signal stops both. `crates/api/tests/serve.rs` shows both endings on a real listener: a request of 300 ms answers 200 during a shutdown, and a request that hangs is dropped at a deadline of 500 ms with that warning.

@@ -633,6 +633,8 @@ A test keeps `openapi.json` equal to the generated document. No test compares a 
 
 ### E10. `serve` has no shutdown deadline, and its limits cannot be configured
 
+**Status.** Done. `serve` reads `shutdown_timeout`, waits that long for the requests in flight after a signal, and at the deadline logs one warning that says how many requests it dropped. A second SIGTERM or SIGINT ends the wait at once, in `ingest` and in `serve`, with exit code 1. `api.request_timeout`, `api.statement_timeout`, and `api.acquire_timeout` are settings, with the old values as defaults, and load refuses a pool or statement timeout that is 0 or not shorter than the request timeout, and `api.max_concurrent_requests = 0`. A test on a real listener shows a hanging request dropped at a deadline of 500 ms with that log line. [D59](decisions.md#d59-give-serve-a-shutdown-deadline-a-second-signal-and-its-timeouts-as-settings) records the choices.
+
 **P3, operability, read.** `axum::serve(...).with_graceful_shutdown(...)` has no timeout (`crates/indexer/src/main.rs:333-335`). `shutdown_timeout` applies to `ingest` only. A second SIGINT is ignored. The request timeout, statement timeout, and acquire timeout are constants. `ApiConfig` accepts `max_concurrent_requests = 0`, which sheds every request.
 
 **Fix.** Apply `shutdown_timeout` to `serve`. Treat a second signal as an immediate exit. Move the timeouts into `[api]` and validate them at load.

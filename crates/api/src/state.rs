@@ -1,7 +1,8 @@
 //! What every handler can read.
 
 use crate::cache::ResponseCache;
-use bt_store::Store;
+use bt_store::{PoolSettings, Store};
+use humantime_serde::re::humantime::format_duration;
 use serde::Deserialize;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -40,11 +41,24 @@ pub struct ApiConfig {
     /// Connections open at once, `api.max_connections`. The next one waits in the listen
     /// backlog until one closes.
     pub max_connections: usize,
+    /// How long a data request may run before it answers 504, `api.request_timeout`.
+    #[serde(with = "humantime_serde")]
+    pub request_timeout: Duration,
+    /// How long one statement of the API may run before the database cancels it,
+    /// `api.statement_timeout`. Shorter than `request_timeout`.
+    #[serde(with = "humantime_serde")]
+    pub statement_timeout: Duration,
+    /// How long a request waits for a connection of the pool, `api.acquire_timeout`. Shorter
+    /// than `request_timeout`, so a pool that cannot serve answers 503 before the request
+    /// times out.
+    #[serde(with = "humantime_serde")]
+    pub acquire_timeout: Duration,
 }
 
 impl Default for ApiConfig {
     /// Binds `0.0.0.0:8080`, with 20 connections, 20 requests at once, a lag limit of 50,
-    /// 64 MiB of bodies, a header-read timeout of 10 s, and 512 connections open at once.
+    /// 64 MiB of bodies, a header-read timeout of 10 s, 512 connections open at once, and the
+    /// timeouts of `PoolSettings::api` under a request timeout of 10 s.
     fn default() -> Self {
         ApiConfig {
             listen_addr: SocketAddr::from((Ipv4Addr::UNSPECIFIED, 8080)),
@@ -54,27 +68,58 @@ impl Default for ApiConfig {
             response_cache_bytes: 64 * 1024 * 1024,
             header_read_timeout: Duration::from_secs(10),
             max_connections: 512,
+            request_timeout: Duration::from_secs(10),
+            statement_timeout: PoolSettings::api(0).statement_timeout,
+            acquire_timeout: PoolSettings::api(0).acquire_timeout,
         }
     }
 }
 
 impl ApiConfig {
+    /// A pool of `max_connections` with the timeouts of these settings.
+    pub fn pool(&self, max_connections: u32) -> PoolSettings {
+        PoolSettings {
+            acquire_timeout: self.acquire_timeout,
+            statement_timeout: self.statement_timeout,
+            ..PoolSettings::api(max_connections)
+        }
+    }
+
     /// Checks that the pool can serve every request the server admits, so that requests do not
-    /// queue on the pool, and that no limit of a connection is 0. The error names the keys.
+    /// queue on the pool, that no limit is 0, and that a request times out only after its waits
+    /// for the pool and for a statement. The error names the keys.
     pub fn validate(&self) -> Result<(), String> {
         if self.header_read_timeout.is_zero() {
             return Err(
                 "api.header_read_timeout is 0, which closes every connection before its \
-                        first request. Set a time such as `10s`"
+                 first request. Set a time such as `10s`"
                     .to_owned(),
             );
         }
-        if self.max_connections == 0 {
-            return Err(
-                "api.max_connections is 0, which accepts no connection. Set it to 1 or \
-                        more"
-                    .to_owned(),
-            );
+        for (key, count) in [
+            ("max_connections", self.max_connections),
+            ("max_concurrent_requests", self.max_concurrent_requests),
+        ] {
+            if count == 0 {
+                return Err(format!(
+                    "api.{key} is 0, which serves nothing. Set it to 1 or more"
+                ));
+            }
+        }
+        let waits = [
+            ("statement_timeout", self.statement_timeout),
+            ("acquire_timeout", self.acquire_timeout),
+        ];
+        for (key, wait) in waits {
+            if wait.is_zero() || wait >= self.request_timeout {
+                return Err(format!(
+                    "api.{key} is {}, and api.request_timeout is {}. It must be above 0 and \
+                     below api.request_timeout, so that a database that fails answers 503 \
+                     before the request answers 504",
+                    format_duration(wait),
+                    format_duration(self.request_timeout),
+                ));
+            }
         }
         let served = self.db_max_connections / CONNECTIONS_PER_REQUEST;
         if u64::try_from(self.max_concurrent_requests).is_ok_and(|n| n <= u64::from(served)) {

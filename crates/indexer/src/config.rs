@@ -454,6 +454,9 @@ pub struct Serve {
     /// Logs, spans, and metrics. Its `metrics_addr` defaults to `0.0.0.0:9101`.
     #[serde(default)]
     pub telemetry: TelemetryConfig,
+    /// Time to wait for the requests in flight when the process stops, `shutdown_timeout`.
+    #[serde(with = "humantime_serde", default = "default_shutdown_timeout")]
+    pub shutdown_timeout: Duration,
 }
 
 const SECRETS: [&str; 2] = ["chain.urls", "database.url"];
@@ -741,7 +744,7 @@ mod tests {
             (
                 "BT_API__MAX_CONNECTIONS",
                 "0",
-                "api.max_connections is 0, which accepts no connection. Set it to 1 or more",
+                "api.max_connections is 0, which serves nothing. Set it to 1 or more",
             ),
         ] {
             with_env(&[("BT_DATABASE__URL", DATABASE), (var, value)], |_| {
@@ -764,6 +767,70 @@ mod tests {
                 Ok(())
             },
         );
+    }
+
+    #[test]
+    fn config_serve_refuses_timeouts_a_request_cannot_wait_out_and_0_requests() {
+        for (vars, error) in [
+            (
+                vec![("BT_API__STATEMENT_TIMEOUT", "10s")],
+                "api.statement_timeout is 10s, and api.request_timeout is 10s. It must be above 0 \
+                 and below api.request_timeout, so that a database that fails answers 503 before \
+                 the request answers 504",
+            ),
+            (
+                vec![
+                    ("BT_API__REQUEST_TIMEOUT", "1s"),
+                    ("BT_API__STATEMENT_TIMEOUT", "500ms"),
+                ],
+                "api.acquire_timeout is 2s, and api.request_timeout is 1s. It must be above 0 and \
+                 below api.request_timeout, so that a database that fails answers 503 before the \
+                 request answers 504",
+            ),
+            (
+                vec![("BT_API__ACQUIRE_TIMEOUT", "0s")],
+                "api.acquire_timeout is 0s, and api.request_timeout is 10s. It must be above 0 and \
+                 below api.request_timeout, so that a database that fails answers 503 before the \
+                 request answers 504",
+            ),
+            (
+                vec![("BT_API__MAX_CONCURRENT_REQUESTS", "0")],
+                "api.max_concurrent_requests is 0, which serves nothing. Set it to 1 or more",
+            ),
+        ] {
+            let mut vars = vars;
+            vars.push(("BT_DATABASE__URL", DATABASE));
+            with_env(&vars, |_| {
+                assert_eq!(load_serve().unwrap_err().to_string(), error);
+                Ok(())
+            });
+        }
+    }
+
+    #[test]
+    fn config_serve_reads_its_timeouts_and_the_shutdown_deadline() {
+        let vars = [
+            ("BT_DATABASE__URL", DATABASE),
+            ("BT_API__REQUEST_TIMEOUT", "20s"),
+            ("BT_API__STATEMENT_TIMEOUT", "8s"),
+            ("BT_API__ACQUIRE_TIMEOUT", "3s"),
+            ("BT_SHUTDOWN_TIMEOUT", "45s"),
+        ];
+        with_env(&vars, |_| {
+            let serve = load_serve().unwrap();
+            let pool = serve.api.pool(7);
+            assert_eq!(serve.api.request_timeout, Duration::from_secs(20));
+            assert_eq!(
+                (
+                    pool.max_connections,
+                    pool.statement_timeout,
+                    pool.acquire_timeout
+                ),
+                (7, Duration::from_secs(8), Duration::from_secs(3))
+            );
+            assert_eq!(serve.shutdown_timeout, Duration::from_secs(45));
+            Ok(())
+        });
     }
 
     #[test]

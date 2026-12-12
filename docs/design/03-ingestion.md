@@ -562,7 +562,7 @@ These settings control ingestion. [Quality](09-quality.md#configuration) describ
 | `reconcile.interval_blocks` | 7200 | Blocks between full reconciles (release 2) |
 | `reconcile.coldkeys_per_call` | 64 | Coldkeys per `get_stake_info_for_coldkeys` call (release 2) |
 | `reconcile.concurrency` | 4 | Reconcile calls in flight (release 2) |
-| `shutdown_timeout` | 30s | Time to wait for tasks to finish |
+| `shutdown_timeout` | 30s | Time to wait for tasks to finish. `serve` waits as long for its requests in flight. A second signal stops either command at once |
 | `api.listen_addr` | `0.0.0.0:8080` | Address where `serve` binds the API ([D30](../decisions.md#d30-read-the-node-urls-the-database-url-and-the-api-address-from-config)) |
 | `api.db_max_connections` | 20 | Connections in the API pool ([API](05-api.md)) |
 | `api.max_concurrent_requests` | 20 | Requests to the data routes running at once before the next one is shed with 503. `serve` refuses a value above `api.db_max_connections` ([API](05-api.md#shed-load-instead-of-queueing)) |

@@ -1346,3 +1346,21 @@ HTTP/2 over cleartext needs its own timeouts for streams and pings, and no clien
 - *`hyper_util::server::conn::auto::Builder`, which serves HTTP/1.1 and HTTP/2.* It needs the HTTP/2 timeouts as well, for a protocol that no client uses here.
 - *Accept every connection, and close one over the cap at once.* The client sees a reset instead of a wait, and the server spends an accept on it.
 - *A default timeout of 30 s, hyper's own.* An idle keep-alive connection would hold its slot three times as long. A proxy that keeps upstream connections closes them sooner than 10 s when told to.
+
+## D59. Give `serve` a shutdown deadline, a second signal, and its timeouts as settings
+
+**Decision.**
+
+- **`serve` reads `shutdown_timeout`,** the key that `ingest` reads, default 30 s. On a signal it stops accepting, closes the idle connections, and waits for the requests in flight up to that time. Past it, it logs one warning with the number of requests it dropped, and returns.
+- **A second SIGTERM or SIGINT ends the wait at once,** in `ingest` and in `serve`, with an error and exit code 1.
+- **The three timeouts of a request are settings:** `api.request_timeout` (10 s), `api.statement_timeout` (5 s), and `api.acquire_timeout` (2 s). `ApiConfig::pool` gives both pools of `serve` the last two.
+- **Load refuses** a statement or acquire timeout that is 0 or not shorter than the request timeout, and `api.max_concurrent_requests = 0`.
+
+**Reason.** `axum::serve` waited for every request with no limit. A request that hung, or a client that read its answer slowly, held `serve` up until the orchestrator killed it with no log line. A deadline that logs the count tells the operator what was lost. A second signal is how an operator says "now", and it was ignored.
+
+The three timeouts were constants. An operator whose database answers slowly, or whose proxy gives up sooner, could not move them. They depend on each other: a pool or statement failure must answer 503 before the request timeout answers 504, or the client gets the wrong error and waits longer. Load checks that order instead of trusting it. A concurrency limit of 0 sheds every request, which no operator wants.
+
+**Alternatives considered.**
+- *A key of its own, `api.shutdown_timeout`.* The two commands stop on the same signal in the same deployment, and one key keeps one answer to "how long does a stop take".
+- *Abort the connection tasks at the deadline.* The process exits right after, which ends them, and a test of `serve` keeps them only as long as its runtime runs.
+- *Exit with code 0 on a second signal.* The stop did not finish, and an orchestrator that restarts on failure should know.

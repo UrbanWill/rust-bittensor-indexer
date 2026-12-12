@@ -7,10 +7,14 @@
 
 mod support;
 
-use bt_api::{ApiConfig, router, serve};
+use axum::Router;
+use axum::routing::get;
+use bt_api::{ApiConfig, router, router_with, serve};
 use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use support::no_database;
+use support::{Events, no_database};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_util::sync::CancellationToken;
@@ -23,15 +27,27 @@ const PATIENCE: Duration = Duration::from_secs(10);
 const HEALTHZ: &[u8] = b"GET /healthz HTTP/1.1\r\nHost: test\r\n\r\n";
 
 /// A server of `config` on a free port of the loopback interface. It stops when the token is
-/// cancelled.
+/// cancelled, and waits 30 s for the requests in flight.
 async fn started(config: ApiConfig) -> (SocketAddr, CancellationToken) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
     let app = router(support::state(no_database(), config.clone()));
-    let token = CancellationToken::new();
-    tokio::spawn(serve(listener, app, &config, token.clone()));
+    let (addr, token, _) = serving(app, config, Duration::from_secs(30)).await;
 
     (addr, token)
+}
+
+/// `app` served with `config` and the shutdown deadline `deadline`, and the task that ends when
+/// the server has stopped.
+async fn serving(
+    app: Router,
+    config: ApiConfig,
+    deadline: Duration,
+) -> (SocketAddr, CancellationToken, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let token = CancellationToken::new();
+    let stopped = tokio::spawn(serve(listener, app, &config, token.clone(), deadline));
+
+    (addr, token, stopped)
 }
 
 fn with_timeout(header_read_timeout: Duration) -> ApiConfig {
@@ -122,4 +138,99 @@ async fn a_connection_over_the_cap_is_served_when_one_closes() {
         .expect("the second connection was not served after the first closed")
         .unwrap();
     assert_eq!(&answer, b"HTTP/1.1 200 OK\r\n");
+}
+
+/// A server whose data route `/test/hang` never answers, under a request timeout of an hour,
+/// and a flag that the route sets once a request reached it.
+fn hanging() -> (Router, ApiConfig, Arc<AtomicBool>) {
+    let config = ApiConfig {
+        request_timeout: Duration::from_secs(3_600),
+        ..ApiConfig::default()
+    };
+    let reached = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&reached);
+    let data = Router::new().route(
+        "/test/hang",
+        get(move || async move {
+            flag.store(true, Ordering::Relaxed);
+            tokio::time::sleep(Duration::from_secs(3_600)).await;
+        }),
+    );
+
+    (
+        router_with(data, support::state(no_database(), config.clone())),
+        config,
+        reached,
+    )
+}
+
+/// A shutdown closes an idle connection, and stops at its deadline while a request still runs.
+/// Its log line names the one request it dropped.
+#[tokio::test]
+async fn a_shutdown_with_a_hanging_request_ends_at_the_deadline_and_logs_what_it_dropped() {
+    let (events, _guard) = Events::record();
+    let deadline = Duration::from_millis(500);
+    let (app, config, reached) = hanging();
+    let (addr, token, stopped) = serving(app, config, deadline).await;
+    let mut idle = TcpStream::connect(addr).await.unwrap();
+    idle.write_all(HEALTHZ).await.unwrap();
+    let mut answer = [0; 17];
+    idle.read_exact(&mut answer).await.unwrap();
+    let mut hung = TcpStream::connect(addr).await.unwrap();
+    hung.write_all(b"GET /test/hang HTTP/1.1\r\nHost: test\r\n\r\n")
+        .await
+        .unwrap();
+    while !reached.load(Ordering::Relaxed) {
+        tokio::task::yield_now().await;
+    }
+
+    let cancelled = Instant::now();
+    token.cancel();
+    tokio::time::timeout(PATIENCE, stopped)
+        .await
+        .expect("the server did not stop at its deadline")
+        .unwrap();
+    let took = cancelled.elapsed();
+
+    assert!(took >= deadline, "{took:?}");
+    assert_eq!(
+        events.with("the shutdown deadline passed"),
+        [
+            "WARN message=the shutdown deadline passed, and 1 requests in flight were dropped \
+          dropped=1 deadline=500ms "
+        ]
+    );
+    let (rest_of_the_answer, _) = until_closed(&mut idle).await;
+    assert!(rest_of_the_answer.ends_with(b"\r\n\r\n"));
+}
+
+/// A request that ends before the deadline gets its answer, and the server stops after it.
+#[tokio::test]
+async fn a_shutdown_waits_for_a_request_that_ends_before_the_deadline() {
+    let (events, _guard) = Events::record();
+    let config = ApiConfig::default();
+    let data = Router::new().route(
+        "/test/slow",
+        get(|| async { tokio::time::sleep(Duration::from_millis(300)).await }),
+    );
+    let app = router_with(data, support::state(no_database(), config.clone()));
+    let (addr, token, stopped) = serving(app, config, PATIENCE).await;
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    client
+        .write_all(b"GET /test/slow HTTP/1.1\r\nHost: test\r\n\r\n")
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    token.cancel();
+    let (sent, _) = until_closed(&mut client).await;
+    tokio::time::timeout(PATIENCE, stopped)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let sent = String::from_utf8_lossy(&sent);
+    assert!(sent.starts_with("HTTP/1.1 200 OK\r\n"), "{sent}");
+    assert_eq!(events.with("every request in flight ended").len(), 1);
+    assert!(events.with("the shutdown deadline passed").is_empty());
 }

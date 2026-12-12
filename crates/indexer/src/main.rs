@@ -24,7 +24,7 @@ use bt_ingest::{
     PricesJob, ReadPlan, RunnerDeps, Supervisor, ValidatorsJob, basket_floor, load_specs,
     open_checkpoint,
 };
-use bt_store::{IngestLock, PoolSettings, Store};
+use bt_store::{IngestLock, Store};
 use clap::builder::PossibleValuesParser;
 use clap::{Parser, Subcommand};
 use std::num::NonZeroUsize;
@@ -33,7 +33,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
 /// Indexes the Bittensor chain.
@@ -442,9 +442,9 @@ async fn run_serve(
     let listen_addr = config.api.listen_addr;
     let connecting = async {
         let url = config.database.exposed_url();
-        let db = Store::connect(url, PoolSettings::api(config.api.db_max_connections)).await?;
+        let db = Store::connect(url, config.api.pool(config.api.db_max_connections)).await?;
         db.check_version().await?;
-        let ops_db = Store::connect(url, PoolSettings::api(OPS_DB_CONNECTIONS)).await?;
+        let ops_db = Store::connect(url, config.api.pool(OPS_DB_CONNECTIONS)).await?;
         anyhow::Ok((db, ops_db))
     };
     let Some(stores) = unless_cancelled(&token, connecting).await else {
@@ -458,7 +458,8 @@ async fn run_serve(
     let state = AppState::new(db, ops_db, config.api);
     tokio::spawn(bt_api::refresh_gauges(state.clone(), token.clone()));
     tracing::info!(addr = %listen_addr, "serving the API");
-    bt_api::serve(listener, bt_api::router(state), &api, token).await;
+    let deadline = config.shutdown_timeout;
+    bt_api::serve(listener, bt_api::router(state), &api, token, deadline).await;
 
     Ok(())
 }
@@ -477,8 +478,7 @@ async fn report_pools(pools: Vec<(&'static str, Store)>, token: CancellationToke
     }
 }
 
-/// Runs `running` to its end, or until SIGTERM or SIGINT. On a signal it cancels `token` and
-/// waits for `running`, which must stop on that cancel.
+/// Runs `running` to its end, or until SIGTERM or SIGINT, as `until_stopped` says.
 ///
 /// The handlers are installed before `running` is first polled, so a signal during its start
 /// stops it too.
@@ -488,15 +488,44 @@ async fn until_signalled(
 ) -> anyhow::Result<()> {
     let mut terminated = signal(SignalKind::terminate())?;
     let mut interrupted = signal(SignalKind::interrupt())?;
+    let (signals, received) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = terminated.recv() => {}
+                _ = interrupted.recv() => {}
+            }
+            if signals.send(()).is_err() {
+                return;
+            }
+        }
+    });
+
+    until_stopped(token, running, received).await
+}
+
+/// Runs `running` to its end, or until the first of `signals`. On that signal it cancels
+/// `token` and waits for `running`, which must stop on that cancel within its own deadline. A
+/// second signal stops the wait at once and returns an error, so an operator can end a stop
+/// that hangs.
+async fn until_stopped(
+    token: CancellationToken,
+    running: impl Future<Output = anyhow::Result<()>>,
+    mut signals: mpsc::UnboundedReceiver<()>,
+) -> anyhow::Result<()> {
     tokio::pin!(running);
     tokio::select! {
         ended = &mut running => return ended,
-        _ = terminated.recv() => {}
-        _ = interrupted.recv() => {}
+        Some(()) = signals.recv() => {}
     }
     tracing::info!("stopping on a signal");
     token.cancel();
-    running.await?;
+    tokio::select! {
+        ended = &mut running => ended?,
+        Some(()) = signals.recv() => {
+            anyhow::bail!("stopped at once on a second signal, before the tasks ended");
+        }
+    }
     tracing::info!("stopped");
 
     Ok(())
@@ -645,4 +674,50 @@ async fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod stop_test {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use std::future::pending;
+
+    /// A first signal cancels the token and waits for the run. A second ends the wait at once,
+    /// with an error, while the run still hangs.
+    #[tokio::test]
+    async fn a_second_signal_stops_a_run_that_hangs_at_once() {
+        let token = CancellationToken::new();
+        let (signals, received) = mpsc::unbounded_channel();
+        let hangs = async { pending::<anyhow::Result<()>>().await };
+        let stopping = tokio::spawn(until_stopped(token.clone(), hangs, received));
+
+        signals.send(()).unwrap();
+        token.cancelled().await;
+        assert!(!stopping.is_finished());
+        signals.send(()).unwrap();
+        let ended = support::within(stopping).await.unwrap();
+
+        assert_eq!(
+            ended.unwrap_err().to_string(),
+            "stopped at once on a second signal, before the tasks ended"
+        );
+    }
+
+    /// After one signal, a run that stops on the cancel ends the wait with its own result.
+    #[tokio::test]
+    async fn one_signal_waits_for_the_run_to_stop() {
+        let token = CancellationToken::new();
+        let (signals, received) = mpsc::unbounded_channel();
+        let cancelled = token.clone();
+        let stops = async move {
+            cancelled.cancelled().await;
+            anyhow::Ok(())
+        };
+
+        signals.send(()).unwrap();
+        let ended = support::within(until_stopped(token, stops, received)).await;
+
+        assert!(ended.is_ok(), "{ended:?}");
+    }
 }
