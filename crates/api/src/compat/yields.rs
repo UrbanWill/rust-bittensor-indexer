@@ -77,7 +77,14 @@ impl Yields {
     /// snapshots of the stakes on the root subnet. A span ends at the chain time of the newest
     /// block its job has committed and not at the server's clock, so a job that lags still
     /// measures its own rows.
-    pub(super) async fn read(db: &Store, stakes: &[Stake]) -> Result<Yields, StoreError> {
+    ///
+    /// `checkpoints` are the rows that gave the answer its version, so the root APRs are
+    /// computed at the `baskets` commit that the version names.
+    pub(super) async fn read(
+        db: &Store,
+        checkpoints: &[Checkpoint],
+        stakes: &[Stake],
+    ) -> Result<Yields, StoreError> {
         let on_root: Vec<Hotkey> = stakes
             .iter()
             .filter(|stake| stake.netuid == NetUid::ROOT)
@@ -86,8 +93,7 @@ impl Yields {
         if on_root.is_empty() {
             return Ok(Yields::default());
         }
-        let anchors = db.checkpoints().await?;
-        let anchor = anchors
+        let anchor = checkpoints
             .iter()
             .find(|checkpoint| checkpoint.worker == BASKETS.0);
 

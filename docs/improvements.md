@@ -552,6 +552,8 @@ Do E2 after A1 and A2. Today the 503 is the only signal that the served values c
 
 ### E4. No response cache, no `ETag`, and one `max-age` for every route
 
+**Status.** Done. Every success of a data route carries a weak `ETag`, a hash of the resource and of the checkpoint of every job the route reads, and `If-None-Match` with that tag answers 304 after one small statement. `max-age` counts down to the next block the feeding job reads, from 1,200 to 12 on `/validators` and `/v1/subnet-identities`, and is 12 on the other routes. The server keeps the JSON and the gzip of each answer in memory until a feeding job commits, within `api.response_cache_bytes` (64 MiB), and requests that ask for one answer at once share one read. An error carries no `ETag` and no `Cache-Control`, and `/healthz`, `/readyz`, and `/status` send `no-store`. `/metrics` does not, because the exporter's own listener serves it. The load test was not repeated. [D50](decisions.md#d50-tag-each-answer-with-the-commits-it-was-computed-from-and-keep-its-encoded-bodies) records the design.
+
 **P2, performance, measured.** Every compat route sends `cache-control: public, max-age=12` (`crates/api/src/compat/mod.rs:22`) and no validator header. A conditional request gets a full 200. `/validators` and `/v1/subnet-identities` change every 100 blocks, and a subnet's APY changes once per epoch. D25 chose no in-process cache because the old consumer cached each route itself, and D26 set the one `max-age`.
 
 **Fix.** Every response knows its data version, which is the block of the checkpoint it read. Send `ETag` from that block, answer `If-None-Match` with 304, and set `max-age` per route from the job's schedule. Keep encoded and compressed bodies in process, keyed by that block.

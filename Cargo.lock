@@ -840,6 +840,7 @@ dependencies = [
  "bt-store",
  "chrono",
  "criterion",
+ "flate2",
  "insta",
  "metrics",
  "metrics-util",

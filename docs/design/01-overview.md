@@ -67,7 +67,7 @@ The [roadmap](10-roadmap.md) orders the work.
 | Shutdown | `tokio-util` `CancellationToken` and `tokio::task::JoinSet` | One token stops every task |
 | Tests | `cargo-nextest`, `proptest`, `insta`, `testcontainers`, and `criterion` | See [quality](09-quality.md). CI also lints `openapi.json` with the Redocly CLI that `tools/openapi/` pins |
 
-Release 1 has no rate limiter and no response cache. [API](05-api.md#shed-load-instead-of-queueing) explains what the API does instead ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)). Findings E4 and E7 of [improvements](../improvements.md) revisit both.
+Release 1 has no rate limiter. [API](05-api.md#shed-load-instead-of-queueing) explains what the API does instead ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)), and finding E7 of [improvements](../improvements.md) revisits it. The API keeps the encoded bodies of its answers in the process, with no cache server beside it ([D50](../decisions.md#d50-tag-each-answer-with-the-commits-it-was-computed-from-and-keep-its-encoded-bodies)).
 
 `Cargo.toml` pins exact versions. `axum`, `tower-http`, and `utoipa-axum` release in step, so upgrade them together.
 

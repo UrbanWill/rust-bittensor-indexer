@@ -634,18 +634,20 @@ async fn stake_validator_subnets_answers_an_empty_array_for_a_hotkey_that_is_not
         alice_with_a_bad_checksum,
         alice_in_hex,
         "hotkey-idle",
-        &without_stake,
     ] {
         let answer = get(store.clone(), &format!("/validators/{hotkey}/subnets")).await;
 
         assert_eq!(answer.status, StatusCode::OK, "{hotkey}");
         assert_eq!(answer.body, "[]", "{hotkey}");
-        assert_eq!(
-            answer.header("cache-control"),
-            Some("public, max-age=12"),
-            "{hotkey}"
-        );
+        assert_eq!(answer.header("cache-control"), None, "{hotkey}");
+        assert_eq!(answer.header("etag"), None, "{hotkey}");
     }
+
+    let answer = get(store, &format!("/validators/{without_stake}/subnets")).await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert_eq!(answer.body, "[]");
+    assert_eq!(answer.header("cache-control"), Some("public, max-age=12"));
+    assert!(answer.header("etag").is_some());
 }
 
 #[tokio::test]

@@ -452,7 +452,7 @@ The bucket, measured on 2026-11-13:
 
 ## D25. Shed load on the compat routes, and do not rate-limit or cache in process
 
-See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal. [D48](#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job) stores the sums behind the epoch APYs when the `epochs` job writes, so the stake routes no longer sum raw rows per request. This decision left a cache out because tao-data-api cached each route, and that reason is gone. A response cache is still finding E4. [D49](#d49-let-in-no-more-requests-than-the-pool-serves) replaces the limit of 64 requests on 20 connections, and answers a pool that stays full with `server overloaded`.
+See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal. [D48](#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job) stores the sums behind the epoch APYs when the `epochs` job writes, so the stake routes no longer sum raw rows per request. This decision left a cache out because tao-data-api cached each route, and that reason is gone. A response cache is still finding E4. [D49](#d49-let-in-no-more-requests-than-the-pool-serves) replaces the limit of 64 requests on 20 connections, and answers a pool that stays full with `server overloaded`. [D50](#d50-tag-each-answer-with-the-commits-it-was-computed-from-and-keep-its-encoded-bodies) adds the response cache that this decision left out.
 
 **Decision.** The API limits concurrent requests on the compat routes and answers the overflow with 503 at once (`spikes/crates/api`, `n-plus-1`). The API pool's `acquire_timeout` is 2 seconds, shorter than the 10 second request timeout. Release 1 has no per-IP rate limit and no in-process response cache.
 
@@ -475,7 +475,7 @@ tao-data-api is one client behind one address, and it has its own per-client lim
 
 ## D26. Set `Cache-Control` on successful compat responses only
 
-See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal.
+See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal. [D50](#d50-tag-each-answer-with-the-commits-it-was-computed-from-and-keep-its-encoded-bodies) keeps the rule that an error carries no `Cache-Control`. It replaces the one `max-age=12` with a value per route, adds the `ETag`, drops the `map_response` layer, and gives the ops routes `no-store`.
 
 **Decision.** `Cache-Control: public, max-age=12` goes on successful (2xx) compat responses only. A 400 or a 503 never carries it, and the ops routes never do. A `map_response` layer on the compat router sets the header when the status is a success.
 
@@ -1096,3 +1096,52 @@ sqlx reports a full pool and a database that refuses connections as the same `Po
 - *Map every pool timeout to `server overloaded`*, as finding E1 proposed. A database that is down would then read as an overloaded server, and no request would log an error.
 - *Keep every pool timeout as `database unavailable`.* The limit removes the queue on the pool, but not the full pool that dropped requests leave behind.
 - *Hold a request's place in the limit until its connection is back in the pool.* The place would have to outlive the request, in a task that waits for the abandoned statement. The acquire timeout already bounds the wait at 2 seconds.
+
+## D50. Tag each answer with the commits it was computed from, and keep its encoded bodies
+
+**Decision.**
+
+- `Resource` names one answer of a data route: the route and the parameters that select its rows. `Resource::feeds` lists the jobs whose rows it reads: `prices` and `epochs` for the pools, `validators` for the validators, `validators`, `epochs`, and `baskets` for both stake routes, and `identities` for the subnet identities.
+- The version of an answer is, for each of those jobs, the `last_block` and the `updated_at` of its checkpoint row, or the fact that it has no row.
+- Every data handler calls `respond::answer`. It reads the checkpoint rows first, in one statement, and then the rows of the answer.
+- A success carries `ETag: W/"<16 hex digits>"`, a hash of the build, the resource and the version, under a fixed key, so every process of one build gives the same tag. A request whose `If-None-Match` holds the tag answers 304 with no body, and reads nothing after the checkpoint rows.
+- A success carries `Cache-Control: public, max-age=N`. N is the seconds until the first of the feeding jobs is due to read its next block, at 12 seconds a block from the chain time of its last block. It is at least 12 and at most the job's interval times 12.
+- A success carries `Vary: accept-encoding`. An error carries no `ETag` and no `Cache-Control`, as [D26](#d26-set-cache-control-on-successful-compat-responses-only) set. The ops routes send `Cache-Control: no-store`.
+- `ResponseCache` keeps, for each resource, the JSON of one version and its gzip. `api.response_cache_bytes` bounds it, 64 MiB by default. Each resource counts for its bodies plus 256 bytes, and past the bound the resource asked for longest ago is dropped.
+- Requests that ask for one answer at one version share one read. The first reads and encodes, and the others wait for its body.
+- The routes, their paths, and their bodies do not change. [API](design/05-api.md#answer-304-to-a-client-that-holds-the-newest-answer-and-encode-each-answer-once) gives the details.
+
+**Reason.** `/validators` and `/v1/subnet-identities` change every 100 blocks, which is 20 minutes, and every request read the rows, encoded 576,372 bytes, and compressed them. In the load test gzip took 57% of the server's busy samples on `/validators`. A client that polled got the whole body each time, because no response carried a validator.
+
+[D25](#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process) left a cache out because the one consumer cached each route. That consumer is no longer the goal ([D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal)).
+
+*The version.* A job writes its rows and its checkpoint in one transaction, so the checkpoint rows of the feeding jobs name the state of every row the answer reads. One job is not enough for most routes. The pools join `subnet`, which `epochs` writes, and with `prices` alone a registration would change the day-ago values under an unchanged tag. A stake row takes the stake and the take from `validators`, the sums from `epochs`, and the root APR from `baskets`. A test moves each of the five jobs in turn and checks, for six routes, that the tag changes for exactly the jobs the route reads.
+
+The block alone does not name a state. `checkpoint set` moves a job back to a block that it committed before, and the snapshot tables then hold newer rows than they did at that block. `updated_at` is set by every commit, and `checkpoint set` leaves it, so the pair of block and time is new after a move back. A test moves a job on and back and gets a new tag.
+
+*The order of the two reads.* The checkpoint rows are read first. If a commit lands before the rows are read, the body is newer than its tag says. The cost is one 200 that a later conditional request did not need. With the rows read first, the body would be older than its tag, and the server would answer 304 for it until the next commit. The cache has the same property: a body kept under a version is never older than that version.
+
+The root APR is now computed at the `baskets` checkpoint of that first read, which is the one in the tag. The stake rows read the `epochs` checkpoint in their own statement, as [D48](#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job) set.
+
+*A weak tag.* The JSON and its gzip are two byte sequences. A strong tag promises equal bytes, so each encoding would need a tag of its own. A weak tag promises the same answer, which is what `If-None-Match` compares, and no route serves a byte range.
+
+*The build in the tag.* The tag hashes the rows' version, not the body. A new build can encode the same rows into another body, as findings E5, A5, and A6 will. With a tag that only named the rows, a client that holds the old body would get 304 until the next commit, which is 20 minutes on `/validators` and without end while `ingest` is stopped. So the hash also takes the crate version and the text of `openapi.json`, which a test keeps equal to what the code serves. A build that changes the shape of a body gives other tags. Two server processes of one build behind a load balancer give the same tag, so a client that moves between them still gets its 304.
+
+*`max-age`.* A fixed 1,200 seconds on `/validators` would let a client serve a snapshot for up to 20 minutes after the next one landed. The value counts down to the block at which the job reads next, so the worst case stays near one block time, as it was with `max-age=12`. The job commits a block some seconds after its chain time, when the block is finalized and read. In that gap the value is 12, and a client asks again and gets a 304. The server's clock enters this value and no other. The lower and upper bound keep a wrong clock from giving 0 or a value past the interval.
+
+*The cache.* A 304 needs no body, so it serves a client that polls. The cache serves the others: a 200 at a version that another request has already encoded sends the kept bytes. One version per resource is enough, because a request always asks for the newest one. The bound is in bytes because the bodies range from 2 bytes to 576,372. The 256 bytes per resource stand for the key and the map entries, so that a flood of distinct hotkeys with empty answers is bounded too. A unit test asks for 256 hotkeys on a bound that fits 10, and the bytes never pass the bound.
+
+*One read for requests at once.* When a job commits, every request in flight for that route misses the cache. Each would read the rows, encode them, and compress them, on up to 20 connections at once, for the same bytes. A body is a `tokio::sync::OnceCell`. `get_or_try_init` runs the first caller's read and lets the others wait. A caller that fails or is dropped leaves the cell empty, and the next caller runs its own read. A test holds the first request's statement with a lock, sends a second request, and finds one read counted and two equal answers. With the sharing taken out, the same test counted two reads.
+
+*The cost.* Every data request now reads the checkpoint rows, five rows through one statement, also when its body is kept. A stake request with a root stake read them before.
+
+**Alternatives considered.**
+- *A tag from the hash of the body.* It is exact, and it needs the body. A 304 would cost the read, the encoding, and the hash, or it would depend on the cache still holding the body. A tag from the version answers 304 for any hotkey after one small statement.
+- *A strong tag per encoding.* It allows byte ranges, which no route serves, and it doubles the tags a test and a client must tell apart.
+- *The block of one checkpoint as the tag*, as finding E4 proposed. Most routes read two or three jobs, and a block number comes back after `checkpoint set`.
+- *A key that each process draws at its start.* No tag then matches across a restart, which covers every change of encoding. It also makes every revalidation at another replica a full 200, which defeats the tag behind a load balancer. The API document covers a change of shape without that cost. A change of encoding that leaves the document as it is, such as another number format, still needs a new crate version.
+- *A fixed `max-age` per route*, 12 for a route of an every-block job and 1,200 for a snapshot route. It is simpler, and it doubles the worst age of a snapshot.
+- *`moka` or another cache crate.* It brings eviction by weight and shared loads in one type. The cache here is about 150 lines over a `HashMap`, a `BTreeMap`, and `OnceCell`, and adds no dependency beyond `flate2`, which `tower-http` already built.
+- *Let `CompressionLayer` compress each response.* It keeps one code path, and it compresses the same 576,372 bytes for every request.
+- *Keep each cached answer for a fixed time, without reading the checkpoints.* A hit would need no statement. A body would then be served after its rows changed, for up to that time.
+- *No sharing between requests at once.* The cache stays simpler by one `OnceCell`. Every commit of `validators` then costs up to 20 reads and compressions of the same list.

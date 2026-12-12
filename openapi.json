@@ -36,6 +36,20 @@
         "responses": {
           "200": {
             "description": "One pool per subnet. Empty before the first block",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=N`. N is the seconds until the rows are due to change, and at least 12"
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "A weak validator of the answer. Send it back in `If-None-Match`"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -46,6 +60,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
           },
           "503": {
             "description": "The database is unavailable, or the server is overloaded. Carries `Retry-After: 1`",
@@ -149,6 +166,20 @@
         "responses": {
           "200": {
             "description": "One row per hotkey with stake on the subnet. Empty for a subnet with none",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=N`. N is the seconds until the rows are due to change, and at least 12"
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "A weak validator of the answer. Send it back in `If-None-Match`"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -159,6 +190,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
           },
           "400": {
             "description": "The netuid is not a `u16`",
@@ -203,6 +237,20 @@
         "responses": {
           "200": {
             "description": "One identity per subnet that has one",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=N`. N is the seconds until the rows are due to change, and at least 12"
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "A weak validator of the answer. Send it back in `If-None-Match`"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -210,6 +258,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
           },
           "503": {
             "description": "The database is unavailable, or the server is overloaded. Carries `Retry-After: 1`",
@@ -244,6 +295,20 @@
         "responses": {
           "200": {
             "description": "One row per validator with stake, by rank",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=N`. N is the seconds until the rows are due to change, and at least 12"
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "A weak validator of the answer. Send it back in `If-None-Match`"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -254,6 +319,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
           },
           "503": {
             "description": "The database is unavailable, or the server is overloaded. Carries `Retry-After: 1`",
@@ -298,7 +366,21 @@
         ],
         "responses": {
           "200": {
-            "description": "One row per subnet the hotkey has stake on. Empty for a hotkey that is not an SS58 address with prefix 42, as the squid answers",
+            "description": "One row per subnet the hotkey has stake on. Empty for a hotkey that is not an SS58 address with prefix 42, as the squid answers, and then with neither header",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=N`. N is the seconds until the rows are due to change, and at least 12"
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "A weak validator of the answer. Send it back in `If-None-Match`"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -309,6 +391,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
           },
           "503": {
             "description": "The database is unavailable, or the server is overloaded. Carries `Retry-After: 1`",

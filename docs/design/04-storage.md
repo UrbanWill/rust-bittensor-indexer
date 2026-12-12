@@ -23,7 +23,7 @@ A continuous aggregate is a materialized view that TimescaleDB refreshes on a sc
 
 TimescaleDB is still PostgreSQL. `sqlx` checks every query against it at compile time, one backup covers all the data, and one transaction can write a fact and the checkpoint that covers it. A column store such as ClickHouse would scan faster, but it adds a second system to run, back up, and keep consistent with PostgreSQL. At the size estimated below, PostgreSQL with compression is enough. The [decisions log](../decisions.md#d15-one-postgresql-database-with-timescaledb) records the trade.
 
-Release 1 keeps no response cache. The [decisions log](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process) explains why.
+No table and no second system holds responses. The API keeps the encoded bodies of its answers in its own memory, keyed by the checkpoints they were computed from ([D50](../decisions.md#d50-tag-each-answer-with-the-commits-it-was-computed-from-and-keep-its-encoded-bodies)).
 
 ## Store values in exact types
 

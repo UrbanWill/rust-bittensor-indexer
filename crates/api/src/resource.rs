@@ -1,0 +1,71 @@
+//! What each data route answers with, and which jobs' rows it is computed from.
+
+use bt_domain::{
+    BASKETS, BLOCK_SECS, BlockNumber, Checkpoint, EPOCHS, Hotkey, IDENTITIES, NetUid, PRICES,
+    Schedule, Timestamp, VALIDATORS,
+};
+
+/// One answer of a data route: the route, with the parameters that select its rows. It is the
+/// key of the answer in the cache, and it does not hold the route's path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Resource {
+    /// Every subnet's pool.
+    Pools,
+    /// Every validator with stake.
+    Validators,
+    /// The stakes on one subnet.
+    SubnetStakes(NetUid),
+    /// The stakes of one hotkey.
+    HotkeyStakes(Hotkey),
+    /// Every subnet's identity.
+    SubnetIdentities,
+}
+
+impl Resource {
+    /// The jobs whose rows the answer reads, each with its schedule. A commit of any of them can
+    /// change the answer, and nothing else does.
+    ///
+    /// - The pools join `subnet`, which `epochs` writes, for each registration.
+    /// - A stake row holds the stake and the take from `validators`, the epoch sums from
+    ///   `epochs`, and at netuid 0 the snapshots from `baskets`.
+    pub(crate) fn feeds(self) -> &'static [(&'static str, Schedule)] {
+        match self {
+            Self::Pools => &[PRICES, EPOCHS],
+            Self::Validators => &[VALIDATORS],
+            Self::SubnetStakes(_) | Self::HotkeyStakes(_) => &[VALIDATORS, EPOCHS, BASKETS],
+            Self::SubnetIdentities => &[IDENTITIES],
+        }
+    }
+
+    /// The version of the answer that `checkpoints` gives, and the seconds from `now` for which
+    /// that answer stays the newest: until the first of the feeding jobs is due to commit again,
+    /// and one block time for a job with no row.
+    pub(crate) fn freshness(self, checkpoints: &[Checkpoint], now: Timestamp) -> (Version, u64) {
+        let rows = self.feeds().iter().map(|(worker, schedule)| {
+            let row = checkpoints.iter().find(|cp| cp.worker == *worker);
+            (row, *schedule)
+        });
+        let version = rows
+            .clone()
+            .map(|(row, _)| row.map(|cp| (cp.last_block, cp.updated_at)))
+            .collect();
+        let fresh_secs = rows
+            .map(|(row, schedule)| {
+                row.map_or(BLOCK_SECS, |cp| {
+                    schedule.fresh_secs(cp.last_block, cp.last_block_ts, now)
+                })
+            })
+            .min()
+            .unwrap_or(BLOCK_SECS);
+
+        (Version(version), fresh_secs)
+    }
+}
+
+/// Everything an answer was computed from: for each job of `Resource::feeds`, in that order, the
+/// last block it committed and when it committed. `None` for a job with no checkpoint row.
+///
+/// The time is part of it because a block number comes back. `checkpoint set` moves a job to a
+/// block it has committed before, over rows that differ from those it had then.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Version(Vec<Option<(BlockNumber, Timestamp)>>);

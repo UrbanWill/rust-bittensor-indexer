@@ -1,12 +1,15 @@
 //! The HTTP API that `bt-indexer serve` runs. It reads the database and never the node.
 
 mod amount;
+mod cache;
 mod compat;
 mod error;
 mod extract;
 mod middleware;
 mod openapi;
 mod ops;
+mod resource;
+mod respond;
 mod state;
 
 pub use compat::{PoolDto, pool_dtos};

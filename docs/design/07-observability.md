@@ -150,6 +150,8 @@ The starvation test in [quality](09-quality.md#prove-that-a-stalled-writer-does-
 |---|---|---|
 | `bt_http_requests_total` | counter | `route`, `method`, `status` |
 | `bt_http_request_seconds` | histogram | `route`, `method` |
+| `bt_api_cache_answers_total` | counter | `outcome`. `miss` for a 200 whose request read the rows and encoded them, `hit` for a 200 whose body was kept or was being encoded by another request. A 304 counts in neither, and shows as `status="304"` in `bt_http_requests_total` |
+| `bt_api_cache_bytes` | gauge | The bytes that the kept bodies count against `api.response_cache_bytes`, set at each 200 of a data route |
 | `bt_api_ready` | gauge | 1 when `/readyz` would answer 200, 0 otherwise. The API recomputes it every 10 s |
 | `bt_history_seconds` | gauge | `worker`. The chain time from the first block the job committed to its last, the `history_seconds` of `GET /status`. The API sets it every 10 s from the `checkpoint` table. A job that has committed nothing has no series |
 

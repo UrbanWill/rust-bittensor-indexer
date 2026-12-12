@@ -165,6 +165,12 @@ the 20 connections
 near 2 s in the tables below match the wait for a connection under the old default. The load
 test was not repeated with the new one.
 
+Also since these runs, the server keeps each answer's JSON and gzip in memory until a job
+commits, and answers 304 to a client that sends back the `ETag` of the newest answer
+([D50](docs/decisions.md#d50-tag-each-answer-with-the-commits-it-was-computed-from-and-keep-its-encoded-bodies)).
+In the runs below it encoded and compressed the body for every request, which took most of
+the server's time on `/validators`.
+
 Also since these runs, the sums behind the epoch APYs moved from the request to the `epochs` job
 ([D48](docs/decisions.md#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job)).
 The figures below for `/subnets/1/validators` and `/validators/{hotkey}/subnets` are from before

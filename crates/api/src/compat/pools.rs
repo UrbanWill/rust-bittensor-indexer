@@ -2,9 +2,11 @@
 //! the day before.
 
 use crate::error::Problem;
+use crate::resource::Resource;
+use crate::respond::{Asked, answer};
 use crate::{ApiError, AppState};
-use axum::Json;
 use axum::extract::State;
+use axum::response::Response;
 use bt_domain::{BlockNumber, NetUid, market_cap, price_change_1d, rao_to_tao, volume_1d};
 use bt_store::PoolRow;
 use serde::Serialize;
@@ -73,19 +75,28 @@ fn pool_dto(cur: &PoolRow, day_ago: Option<&PoolRow>) -> PoolDto {
     tag = "compat",
     operation_id = "pools",
     responses(
-        (status = 200, description = "One pool per subnet. Empty before the first block", body = Vec<PoolDto>),
+        (status = 200, description = "One pool per subnet. Empty before the first block", body = Vec<PoolDto>,
+            headers(
+                ("ETag" = String, description = "A weak validator of the answer. Send it back in \
+                    `If-None-Match`"),
+                ("Cache-Control" = String, description = "`public, max-age=N`. N is the seconds \
+                    until the rows are due to change, and at least 12"),
+            )),
+        (status = 304, description = "The answer that `If-None-Match` names is still the newest. \
+            No body. Carries the `ETag` and `Cache-Control` of the 200"),
         (status = 503, description = "The database is unavailable, or the server is overloaded. \
             Carries `Retry-After: 1`", body = Problem, content_type = "application/problem+json"),
         (status = 504, description = "The request ran past 10 seconds", body = Problem,
             content_type = "application/problem+json"),
     ),
 )]
-pub(super) async fn list(State(s): State<AppState>) -> Result<Json<Vec<PoolDto>>, ApiError> {
-    let Some(pools) = s.db.pools_at_tip().await? else {
-        return Ok(Json(Vec::new()));
-    };
+pub(super) async fn list(State(s): State<AppState>, asked: Asked) -> Result<Response, ApiError> {
+    answer(&s, Resource::Pools, &asked, |_| async {
+        let pools = s.db.pools_at_tip().await?;
 
-    Ok(Json(pool_dtos(&pools.rows)))
+        Ok(pools.map_or_else(Vec::new, |pools| pool_dtos(&pools.rows)))
+    })
+    .await
 }
 
 /// The body of `GET /pools` for `rows`, each subnet's row at the tip block with its day-ago row.

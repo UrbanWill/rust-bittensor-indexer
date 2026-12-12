@@ -103,6 +103,9 @@ db_max_connections = 20
 max_concurrent_requests = 20
 # Lag in blocks, against the schedule, above which /readyz reports a job behind.
 max_lag_blocks = 50
+# The most bytes of encoded response bodies the data routes keep in memory, here 64 MiB. Past
+# it, the answer asked for longest ago is dropped. 0 keeps none.
+response_cache_bytes = 67108864
 
 [telemetry]
 # "json" in production, "pretty" in development.

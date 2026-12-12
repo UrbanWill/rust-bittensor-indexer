@@ -326,10 +326,17 @@ async fn a_short_run_exports_every_documented_metric_and_no_other() {
     within(committed_the_head).await;
     let state = AppState::new(store.clone(), store.clone(), Default::default());
     tokio::spawn(bt_api::refresh_gauges(state.clone(), token.clone()));
-    let request = axum::http::Request::get("/healthz")
-        .body(axum::body::Body::empty())
-        .unwrap();
-    bt_api::router(state).oneshot(request).await.unwrap();
+    // A data route sets the metrics of the response cache.
+    for path in ["/healthz", "/pools"] {
+        let request = axum::http::Request::get(path)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let answer = bt_api::router(state.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), axum::http::StatusCode::OK, "{path}");
+    }
     within(async {
         while !rendered.render().contains("bt_api_ready") {
             tokio::time::sleep(Duration::from_millis(10)).await;

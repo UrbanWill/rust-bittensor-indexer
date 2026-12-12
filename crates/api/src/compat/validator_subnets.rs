@@ -5,10 +5,14 @@ use super::yields::{YieldDto, Yields};
 use crate::amount::AmountString;
 use crate::error::Problem;
 use crate::extract::{ApiPath, CompatHotkey};
+use crate::resource::Resource;
+use crate::respond::{Asked, answer};
 use crate::{ApiError, AppState};
 use axum::Json;
 use axum::extract::State;
-use bt_domain::NetUid;
+use axum::response::{IntoResponse, Response};
+use bt_domain::{Checkpoint, Hotkey, NetUid};
+use bt_store::Store;
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -35,7 +39,16 @@ pub struct ValidatorSubnetDto {
     params(("hotkey" = String, Path, description = "The hotkey, as an SS58 address with prefix 42")),
     responses(
         (status = 200, description = "One row per subnet the hotkey has stake on. Empty for a \
-            hotkey that is not an SS58 address with prefix 42, as the squid answers", body = Vec<ValidatorSubnetDto>),
+            hotkey that is not an SS58 address with prefix 42, as the squid answers, and then \
+            with neither header", body = Vec<ValidatorSubnetDto>,
+            headers(
+                ("ETag" = String, description = "A weak validator of the answer. Send it back in \
+                    `If-None-Match`"),
+                ("Cache-Control" = String, description = "`public, max-age=N`. N is the seconds \
+                    until the rows are due to change, and at least 12"),
+            )),
+        (status = 304, description = "The answer that `If-None-Match` names is still the newest. \
+            No body. Carries the `ETag` and `Cache-Control` of the 200"),
         (status = 503, description = "The database is unavailable, or the server is overloaded. \
             Carries `Retry-After: 1`", body = Problem, content_type = "application/problem+json"),
         (status = 504, description = "The request ran past 10 seconds", body = Problem,
@@ -45,12 +58,27 @@ pub struct ValidatorSubnetDto {
 pub(super) async fn list(
     ApiPath(CompatHotkey(hotkey)): ApiPath<CompatHotkey>,
     State(s): State<AppState>,
-) -> Result<Json<Vec<ValidatorSubnetDto>>, ApiError> {
+    asked: Asked,
+) -> Result<Response, ApiError> {
     let Some(hotkey) = hotkey else {
-        return Ok(Json(Vec::new()));
+        return Ok(Json(Vec::<ValidatorSubnetDto>::new()).into_response());
     };
-    let stakes = s.db.hotkey_stakes(hotkey).await?;
-    let yields = Yields::read(&s.db, &stakes).await?;
+    let resource = Resource::HotkeyStakes(hotkey);
+
+    answer(&s, resource, &asked, |checkpoints| {
+        rows(&s.db, checkpoints, hotkey)
+    })
+    .await
+}
+
+/// The body: the stakes of `hotkey`, each with its yield as of `checkpoints`.
+async fn rows(
+    db: &Store,
+    checkpoints: Vec<Checkpoint>,
+    hotkey: Hotkey,
+) -> Result<Vec<ValidatorSubnetDto>, ApiError> {
+    let stakes = db.hotkey_stakes(hotkey).await?;
+    let yields = Yields::read(db, &checkpoints, &stakes).await?;
 
     let rows = stakes.iter().map(|stake| ValidatorSubnetDto {
         netuid: stake.netuid,
@@ -58,5 +86,5 @@ pub(super) async fn list(
         stake_yield: yields.of(stake).into(),
     });
 
-    Ok(Json(rows.collect()))
+    Ok(rows.collect())
 }

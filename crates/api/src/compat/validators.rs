@@ -2,9 +2,11 @@
 
 use crate::amount::AmountString;
 use crate::error::Problem;
+use crate::resource::Resource;
+use crate::respond::{Asked, answer};
 use crate::{ApiError, AppState};
-use axum::Json;
 use axum::extract::State;
+use axum::response::Response;
 use bt_domain::{Hotkey, ValidatorRow};
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -56,17 +58,26 @@ fn rank(mut rows: Vec<ValidatorRow>) -> Vec<ValidatorDto> {
     tag = "compat",
     operation_id = "validators",
     responses(
-        (status = 200, description = "One row per validator with stake, by rank", body = Vec<ValidatorDto>),
+        (status = 200, description = "One row per validator with stake, by rank", body = Vec<ValidatorDto>,
+            headers(
+                ("ETag" = String, description = "A weak validator of the answer. Send it back in \
+                    `If-None-Match`"),
+                ("Cache-Control" = String, description = "`public, max-age=N`. N is the seconds \
+                    until the rows are due to change, and at least 12"),
+            )),
+        (status = 304, description = "The answer that `If-None-Match` names is still the newest. \
+            No body. Carries the `ETag` and `Cache-Control` of the 200"),
         (status = 503, description = "The database is unavailable, or the server is overloaded. \
             Carries `Retry-After: 1`", body = Problem, content_type = "application/problem+json"),
         (status = 504, description = "The request ran past 10 seconds", body = Problem,
             content_type = "application/problem+json"),
     ),
 )]
-pub(super) async fn list(State(s): State<AppState>) -> Result<Json<Vec<ValidatorDto>>, ApiError> {
-    let rows = s.db.staked_validators().await?;
-
-    Ok(Json(rank(rows)))
+pub(super) async fn list(State(s): State<AppState>, asked: Asked) -> Result<Response, ApiError> {
+    answer(&s, Resource::Validators, &asked, |_| async {
+        Ok(rank(s.db.staked_validators().await?))
+    })
+    .await
 }
 
 #[cfg(test)]

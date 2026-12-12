@@ -40,7 +40,7 @@ pub use format::{VolumeWentDown, market_cap, price_change_1d, rao_to_tao, volume
 pub use head::Head;
 pub use identity::SubnetIdentity;
 pub use netuid::NetUid;
-pub use plan::{Ewma, FIRST_DTAO_BLOCK, next_range};
+pub use plan::{BLOCK_SECS, Ewma, FIRST_DTAO_BLOCK, next_range};
 pub use price::{PricePoint, PriceSource, storage_price};
 pub use progress::{Checkpoint, Mode, Progress, UnknownMode, progress, progress_of};
 pub use readiness::{NotReady, readiness};

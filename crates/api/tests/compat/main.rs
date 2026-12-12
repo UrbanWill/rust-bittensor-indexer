@@ -2,6 +2,7 @@
 //! The compat routes through the router, on seeded rows, with the exact bodies they answer.
 
 mod admission;
+mod conditional;
 mod identities;
 mod pools;
 mod stake;

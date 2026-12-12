@@ -9,6 +9,7 @@ axum.workspace = true
 bt-domain.workspace = true
 bt-store.workspace = true
 chrono.workspace = true
+flate2.workspace = true
 metrics.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -1,9 +1,11 @@
 //! `GET /v1/subnet-identities`: the owner-set identity of every subnet, from `subnet_identity`.
 
 use crate::error::Problem;
+use crate::resource::Resource;
+use crate::respond::{Asked, answer};
 use crate::{ApiError, AppState};
-use axum::Json;
 use axum::extract::State;
+use axum::response::Response;
 use bt_domain::{BlockNumber, NetUid, SubnetIdentity};
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -59,24 +61,33 @@ pub struct SubnetIdentityDto {
     tag = "compat",
     operation_id = "subnet_identities",
     responses(
-        (status = 200, description = "One identity per subnet that has one", body = SubnetIdentitiesBody),
+        (status = 200, description = "One identity per subnet that has one", body = SubnetIdentitiesBody,
+            headers(
+                ("ETag" = String, description = "A weak validator of the answer. Send it back in \
+                    `If-None-Match`"),
+                ("Cache-Control" = String, description = "`public, max-age=N`. N is the seconds \
+                    until the rows are due to change, and at least 12"),
+            )),
+        (status = 304, description = "The answer that `If-None-Match` names is still the newest. \
+            No body. Carries the `ETag` and `Cache-Control` of the 200"),
         (status = 503, description = "The database is unavailable, or the server is overloaded. \
             Carries `Retry-After: 1`", body = Problem, content_type = "application/problem+json"),
         (status = 504, description = "The request ran past 10 seconds", body = Problem,
             content_type = "application/problem+json"),
     ),
 )]
-pub(super) async fn list(
-    State(s): State<AppState>,
-) -> Result<Json<SubnetIdentitiesBody>, ApiError> {
-    let rows = s.db.subnet_identities().await?;
+pub(super) async fn list(State(s): State<AppState>, asked: Asked) -> Result<Response, ApiError> {
+    answer(&s, Resource::SubnetIdentities, &asked, |_| async {
+        let rows = s.db.subnet_identities().await?;
 
-    Ok(Json(SubnetIdentitiesBody {
-        subnets: rows
-            .into_iter()
-            .map(|(updated, identity)| SubnetIdentityDto::new(updated, identity))
-            .collect(),
-    }))
+        Ok(SubnetIdentitiesBody {
+            subnets: rows
+                .into_iter()
+                .map(|(updated, identity)| SubnetIdentityDto::new(updated, identity))
+                .collect(),
+        })
+    })
+    .await
 }
 
 impl SubnetIdentityDto {

@@ -566,6 +566,7 @@ These settings control ingestion. [Quality](09-quality.md#configuration) describ
 | `api.listen_addr` | `0.0.0.0:8080` | Address where `serve` binds the API ([D30](../decisions.md#d30-read-the-node-urls-the-database-url-and-the-api-address-from-config)) |
 | `api.db_max_connections` | 20 | Connections in the API pool ([API](05-api.md)) |
 | `api.max_concurrent_requests` | 20 | Requests to the data routes running at once before the next one is shed with 503. `serve` refuses a value above `api.db_max_connections` ([API](05-api.md#shed-load-instead-of-queueing)) |
+| `api.response_cache_bytes` | 67108864 | The most bytes of encoded bodies the data routes keep in memory, 64 MiB. 0 keeps none ([API](05-api.md#answer-304-to-a-client-that-holds-the-newest-answer-and-encode-each-answer-once)) |
 | `api.max_lag_blocks` | 50 | Lag in blocks, against the schedule, above which `/readyz` reports a job behind ([D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule)) |
 | `telemetry.log_format` | `json` | `json` in production, `pretty` in development ([Observability](07-observability.md)) |
 | `telemetry.otlp_endpoint` | none | OpenTelemetry collector for spans. Unset, spans appear only in the logs |

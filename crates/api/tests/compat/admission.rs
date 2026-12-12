@@ -51,15 +51,29 @@ async fn waiting_requests(
         .map(|path| tokio::spawn(support::get(app.clone(), path)))
         .collect();
     let all = i64::try_from(paths.len()).unwrap();
-    while waiting_for_a_lock(admin).await < all {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    until("each statement waits for the lock", async || {
+        waiting_for_a_lock(admin).await >= all
+    })
+    .await;
 
     requests
 }
 
+/// Returns once `holds` answers true, asking every 10 ms. A state that never comes fails the
+/// test after 30 s, where a bare loop would hang it.
+pub(crate) async fn until(what: &str, holds: impl AsyncFn() -> bool) {
+    let waiting = async {
+        while !holds().await {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+
+    let waited = tokio::time::timeout(Duration::from_secs(30), waiting).await;
+    assert!(waited.is_ok(), "after 30 s it does not hold that {what}");
+}
+
 /// The sessions of this database that wait for a lock.
-async fn waiting_for_a_lock(admin: &Store) -> i64 {
+pub(crate) async fn waiting_for_a_lock(admin: &Store) -> i64 {
     let mut tx = admin.begin().await.unwrap();
 
     sqlx::query_scalar(

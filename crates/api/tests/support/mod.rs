@@ -23,7 +23,10 @@ use tracing::span;
 pub struct Answer {
     pub status: StatusCode,
     pub headers: HeaderMap,
+    /// The body as text. A byte that is not UTF-8, as gzip has, reads as U+FFFD.
     pub body: String,
+    /// The body as it was sent.
+    pub bytes: Vec<u8>,
 }
 
 impl Answer {
@@ -34,7 +37,8 @@ impl Answer {
         Answer {
             status: parts.status,
             headers: parts.headers,
-            body: String::from_utf8(body.to_vec()).unwrap(),
+            body: String::from_utf8_lossy(&body).into_owned(),
+            bytes: body.to_vec(),
         }
     }
 
@@ -100,7 +104,16 @@ impl Visit for Fields {
 }
 
 pub async fn get(app: Router, path: &str) -> Answer {
-    let request = Request::get(path).body(Body::empty()).unwrap();
+    get_with(app, path, &[]).await
+}
+
+/// `get`, with each of `headers` as `(name, value)` on the request.
+pub async fn get_with(app: Router, path: &str, headers: &[(&str, &str)]) -> Answer {
+    let mut request = Request::get(path);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let request = request.body(Body::empty()).unwrap();
 
     Answer::of(app.oneshot(request).await.unwrap()).await
 }

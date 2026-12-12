@@ -1,5 +1,6 @@
 //! What every handler can read.
 
+use crate::cache::ResponseCache;
 use bt_store::Store;
 use serde::Deserialize;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -27,16 +28,21 @@ pub struct ApiConfig {
     /// Lag in blocks, against the schedule, above which a job counts as behind,
     /// `api.max_lag_blocks`.
     pub max_lag_blocks: u32,
+    /// The most bytes of encoded bodies the data routes keep in memory,
+    /// `api.response_cache_bytes`. With 0 they keep none.
+    pub response_cache_bytes: usize,
 }
 
 impl Default for ApiConfig {
-    /// Binds `0.0.0.0:8080`, with 20 connections, 20 requests at once, and a lag limit of 50.
+    /// Binds `0.0.0.0:8080`, with 20 connections, 20 requests at once, a lag limit of 50, and
+    /// 64 MiB of bodies.
     fn default() -> Self {
         ApiConfig {
             listen_addr: SocketAddr::from((Ipv4Addr::UNSPECIFIED, 8080)),
             db_max_connections: 20,
             max_concurrent_requests: 20,
             max_lag_blocks: 50,
+            response_cache_bytes: 64 * 1024 * 1024,
         }
     }
 }
@@ -60,12 +66,13 @@ impl ApiConfig {
     }
 }
 
-/// The state every handler shares. Cloning shares the pools and the settings.
+/// The state every handler shares. Cloning shares the pools, the settings, and the bodies.
 #[derive(Clone)]
 pub struct AppState {
     pub(crate) db: Store,
     pub(crate) ops_db: Store,
     pub(crate) config: Arc<ApiConfig>,
+    pub(crate) cache: Arc<ResponseCache>,
 }
 
 impl AppState {
@@ -76,6 +83,7 @@ impl AppState {
         AppState {
             db,
             ops_db,
+            cache: Arc::new(ResponseCache::new(config.response_cache_bytes)),
             config: Arc::new(config),
         }
     }

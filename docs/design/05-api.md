@@ -212,11 +212,16 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(subnet_validators::list))
         .routes(routes!(validator_subnets::list))
         .routes(routes!(subnet_identities::list))
-        .layer(axum::middleware::map_response(cache_control_on_success)) // 2xx only
 }
 
-/// Sets `Cache-Control: public, max-age=12` when `res.status().is_success()`.
-async fn cache_control_on_success(res: Response) -> Response;
+/// What every data handler returns: 304, or the body with its `ETag` and `Cache-Control`.
+/// `read` gets the checkpoint rows and returns the value to encode.
+async fn answer<T: Serialize, F: Future<Output = Result<T, ApiError>>>(
+    s: &AppState,
+    resource: Resource,
+    asked: &Asked,
+    read: impl FnOnce(Vec<Checkpoint>) -> F,
+) -> Result<Response, ApiError>;
 
 pub fn router(state: AppState) -> Router {
     let cfg = &state.config;
@@ -372,7 +377,7 @@ The common part, from the outside in:
 | `PropagateRequestIdLayer::x_request_id()` | `tower-http` | Copies `x-request-id` to the response |
 | `CorsLayer::permissive()` | `tower-http` | Any origin. It sits outside every layer that can fail, so a 503 or a 504 also carries the CORS headers. `permissive()` allows every method, not only `GET` |
 | `CatchPanicLayer::custom(panic_response)` | `tower-http` | Turns a handler panic into `ApiError::Internal`, a 500 problem response. A panic does not leak a concurrency permit |
-| `CompressionLayer::new()` | `tower-http` | gzip and br |
+| `CompressionLayer::new()` | `tower-http` | gzip, for a body that is not encoded yet. A data route sends its body already in gzip, from the cache, and the layer passes it on |
 
 The shed part, applied with `.layer(...)` to the compat router, from the outside in:
 
@@ -409,11 +414,61 @@ A fast 503 lets a client retry or fall back at once. A request that waits 10 sec
 
 We do not rate-limit per client IP. Behind a reverse proxy every client shares the proxy's address, so a per-IP limit belongs at the proxy. Decision [D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process) records this, and finding E7 of [improvements](../improvements.md) revisits it.
 
-## Do not cache in process
+## Answer 304 to a client that holds the newest answer, and encode each answer once
 
-Release 1 has no in-process response cache, and every request runs its queries. Finding E4 of [improvements](../improvements.md) plans an `ETag` from the block of the data, a 304 answer to `If-None-Match`, and an in-process cache keyed by that block.
+<a id="do-not-cache-in-process"></a>
 
-Successful (2xx) responses of the five data routes carry `Cache-Control: public, max-age=12`, one block time ([D26](../decisions.md#d26-set-cache-control-on-successful-compat-responses-only)). A `map_response` layer on their router sets it only when the status is a success, as in the code above. A 400 or 503 never carries it, so a client never caches an error (`spikes/crates/api`, `cache-control-2xx`). The ops routes do not carry it either. The load test of the [roadmap](10-roadmap.md#m3-serve-the-five-original-routes) missed its p99 target on the two stake routes. Finding S1 took the sums of raw rows out of their requests, and the load test was not repeated since. Finding E4 adds the cache. With canned data, the stack added a p99 of 1.88 ms at 200 requests a second (measured on 2026-11-12, AMD Ryzen 5 5600X, release build).
+An answer changes only when a job commits. `/validators` and `/v1/subnet-identities` change every 100 blocks, and the others change with a job that commits every block. Decision [D50](../decisions.md#d50-tag-each-answer-with-the-commits-it-was-computed-from-and-keep-its-encoded-bodies) records the design below.
+
+**A resource and its version.** `Resource` in `bt-api` names one answer: the route, with the parameters that select its rows. It does not hold the path, so a renamed route keeps its cache key. A query parameter that selects rows, as a later route will take, becomes a field of its `Resource`. A query string on a route that takes none selects nothing, so it changes neither the key nor the tag. `Resource::feeds` lists the jobs whose rows the answer reads.
+
+| Resource | Jobs | Why |
+|---|---|---|
+| `Pools` | `prices`, `epochs` | The `subnet_price` rows, and each registration in `subnet`, which `epochs` writes |
+| `Validators` | `validators` | The `validator` rows |
+| `SubnetStakes(netuid)`, `HotkeyStakes(hotkey)` | `validators`, `epochs`, `baskets` | The stake and the take, the epoch sums, and at netuid 0 the basket snapshots |
+| `SubnetIdentities` | `identities` | The `subnet_identity` rows |
+
+The version of an answer is, for each of those jobs, the last block of its `checkpoint` row and the time of that commit, `updated_at`. A job with no row counts as its own state. A job writes its rows and its checkpoint in one transaction, so no row of the answer changes while the version stays. The time is part of the version because `checkpoint set` moves a job back to a block it has committed before, over rows that differ from the ones it had then.
+
+**The request.** Every data handler calls `respond::answer`.
+
+1. It reads the `checkpoint` rows, in one statement. They give the version.
+2. It makes the `ETag` from the resource and the version.
+3. When `If-None-Match` holds that tag, it answers 304 with no body and reads nothing else.
+4. Otherwise it takes the body from the cache, or reads the rows and encodes them.
+
+The version is read before the rows. A commit that lands between the two puts newer rows under the older version. The client then holds a newer body than its tag says, and its next conditional request gets a 200 that it did not need. In the other order, older rows would carry the newer version, and a client would be told 304 for them until the next commit.
+
+**The headers of a success.**
+
+| Header | Value |
+|---|---|
+| `ETag` | `W/"` and 16 hex digits and `"`. A hash of the build, the resource and the version. Every process of one build gives the same tag |
+| `Cache-Control` | `public, max-age=N` |
+| `Vary` | `accept-encoding` |
+| `Content-Encoding` | `gzip`, when the client reads gzip and the body has 32 bytes or more |
+
+- **The tag is weak.** The same tag goes with the JSON and with its gzip, which are two byte sequences for one answer. `If-None-Match` compares weakly, so a client may send the tag with or without `W/`. A list of tags and `*` match as RFC 9110 says.
+- **The tag differs per resource.** `/subnets/7/validators` and `/subnets/8/validators` have different tags at the same version.
+- **Every process of one build gives the same tag.** The hash has a fixed key, and takes the crate version and the API document. A client that revalidates at another replica, or after a restart, gets its 304. A build that changes the shape of a body changes the API document, so it gives other tags and no client keeps a body of the old shape.
+- **`max-age`** is the time until the answer is due to change. `Schedule::fresh_secs` in `bt-domain` takes the chain time of the job's last block, adds 12 seconds for each block up to the next one the job reads, and subtracts the server's clock. The result is at least 12, also when the next block is overdue, and at most the job's interval times 12, also when the server's clock runs behind. A route with several jobs takes the smallest. A route that an every-block job feeds therefore says 12. `/validators` and `/v1/subnet-identities` say up to 1,200 right after a commit, and 12 near the next one. A fixed 1,200 would let a client serve a snapshot for 20 minutes after the next one landed.
+- **A 304** carries the same `ETag`, `Cache-Control`, and `Vary`.
+- **An error carries none of them.** A 400, a 404, a 503, or a 504 has no `ETag` and no `Cache-Control`, so a client never stores an error ([D26](../decisions.md#d26-set-cache-control-on-successful-compat-responses-only)). A read that fails leaves nothing in the cache.
+- **A hotkey that does not decode** answers `200 []` with neither header, because the answer reads no row. Finding E6 answers 400.
+- **The ops routes** `/healthz`, `/readyz`, and `/status` send `Cache-Control: no-store` on every answer. `/metrics` is served by the exporter's own listener on its own port, which sets no such header.
+
+**The cache.** `ResponseCache` holds, for each resource, the bodies of one version: the JSON, and its gzip once a client has asked for it.
+
+- **It never serves a body of another version.** A request names the version it read. When the cache holds another one for that resource, the request gets empty bodies, which replace the old ones.
+- **It is bounded in bytes.** `api.response_cache_bytes` is the bound, 64 MiB by default. Each resource counts for its bodies plus 256 bytes. When the total passes the bound, the cache drops the resource that was asked for longest ago, until it fits. A body larger than the bound is served and not kept. With a bound of 0 the cache keeps nothing. A client that asks for many distinct hotkeys therefore fills the cache up to the bound and no further, and each new hotkey pushes out the oldest.
+- **Requests for one answer share one read.** Each body is a `tokio::sync::OnceCell`. The first request for a resource at a version reads the rows and encodes them. A request that asks for the same answer meanwhile waits for that body and holds no connection. When the first one fails or is dropped, the next in line reads for itself. Without this, each commit of `validators` would make every request in flight read, encode, and compress the whole list. On that route gzip took 57% of the server's busy samples in the load test.
+- **The gzip** is made by `flate2` at its default level, as `CompressionLayer` made it for each request before. The cache keeps it, so a version is compressed once. The JSON and the gzip are encoded on the task of the request that asks first.
+- **Two metrics** show its work: `bt_api_cache_answers_total{outcome}` and `bt_api_cache_bytes` ([observability](07-observability.md#api)).
+
+A request reads the checkpoint rows even when the body is in the cache, so every data request costs one small statement. A stake request for a root stake read those rows before, for the span of the root APR, and now takes them from this read.
+
+The load test of the [roadmap](10-roadmap.md#m3-serve-the-five-original-routes) missed its p99 target on the two stake routes, and it was not repeated since findings S1 and E4. With canned data, the stack added a p99 of 1.88 ms at 200 requests a second (measured on 2026-11-12, AMD Ryzen 5 5600X, release build, before the cache).
 
 ## Describe the API with OpenAPI
 

@@ -8,7 +8,7 @@ use std::time::Duration;
 pub const FIRST_DTAO_BLOCK: BlockNumber = BlockNumber::new(4_920_350);
 
 /// The slot time of the chain. A block takes this long or, after a missed slot, longer.
-pub(crate) const BLOCK_SECS: u64 = 12;
+pub const BLOCK_SECS: u64 = 12;
 
 pub(crate) fn first_scheduled(schedule: Schedule, n: BlockNumber) -> BlockNumber {
     match schedule {
