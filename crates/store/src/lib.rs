@@ -18,7 +18,7 @@ pub use epochs::insert_epoch_dividends;
 pub use error::StoreError;
 pub use identities::{IdentityChanges, identity_changes, sync_identities};
 pub use prices::insert_prices;
-pub use queries::pools::{PoolRow, PoolTotals, PoolsAtTip};
+pub use queries::pools::{PoolRow, PoolsAtTip};
 pub use queries::stake::{EpochSpan, Stake};
 pub use validators::replace_validators;
 

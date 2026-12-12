@@ -10,7 +10,7 @@ use std::collections::HashMap;
 /// Whose stake rows an answer lists. A subnet's epochs lie together in the table and a hotkey's
 /// do not, so the store sums each through an index of its own.
 #[derive(Clone, Copy, Debug)]
-pub enum StakesOf {
+pub(crate) enum StakesOf {
     /// Every hotkey's stake on one subnet.
     Subnet(NetUid),
     /// One hotkey's stake on every subnet.
@@ -98,23 +98,6 @@ impl Yields {
                 .map_or(0, |first| window_secs(epochs.anchor, first)),
         })
     }
-}
-
-/// The epoch windows of the stakes that the answer of a stake route lists, without those on the
-/// root subnet, read as the route reads them. `compat diff` looks among them for a window that
-/// the squid's SQL fails on.
-#[doc(hidden)]
-pub async fn stake_epoch_windows(db: &Store, of: StakesOf) -> Result<Vec<EpochWindow>, StoreError> {
-    let stakes = match of {
-        StakesOf::Subnet(netuid) => db.subnet_stakes(netuid).await?,
-        StakesOf::Hotkey(hotkey) => db.hotkey_stakes(hotkey).await?,
-    };
-    let yields = Yields::read(db, of, &stakes).await?;
-
-    Ok(stakes
-        .iter()
-        .filter_map(|stake| yields.epoch_window(stake))
-        .collect())
 }
 
 impl Epochs {

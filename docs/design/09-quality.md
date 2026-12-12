@@ -199,11 +199,11 @@ GitHub Actions runs these jobs. A pull request merges only when all of them pass
 |---|---|
 | Format | `cargo fmt --all --check` |
 | Lint | `cargo clippy --workspace --all-targets -- -D warnings`. Each `ChainError` variant that carries a `subxt::Error` boxes it, because it is 240 bytes by value and would otherwise trip `clippy::result_large_err` ([D22](../decisions.md#d22-classify-chain-errors-by-what-the-node-sends-and-bound-the-clients-waits-with-our-own-timeouts)) |
-| Test | `cargo nextest run --workspace`, with Docker available for `testcontainers` and Node.js for the schema test |
+| Test | `cargo nextest run --workspace`, with Docker available for `testcontainers` |
 | SQL metadata | `cargo sqlx prepare --workspace --check` |
 | Dependencies | `cargo deny check`, for licenses, security advisories, and duplicate versions |
 | Unused dependencies | `cargo machete` |
-| OpenAPI | Generate `openapi.json` and fail if it differs from the committed file |
+| OpenAPI | Generate `openapi.json` and fail if it differs from the committed file. Lint the committed file with Redocly from `tools/openapi` |
 | Docs | `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS="-D warnings"` |
 | Coverage | `cargo llvm-cov nextest`, reported on the pull request. CI does not enforce a threshold |
 | Image | Build the Docker image |

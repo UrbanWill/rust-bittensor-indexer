@@ -1,18 +1,15 @@
-//! `GET /v1/subnet-identities`. The squid's lines are cited at its commit 9e1ac38.
+//! `GET /v1/subnet-identities`.
 
 use crate::support::no_database;
-use crate::{assert_tda_schema, db, get};
+use crate::{db, get};
 use axum::http::StatusCode;
 use bt_store::Store;
 
-/// The rows of `subnet-identities.test.ts:8-19` in the squid.
-const SQUID_ROWS: &str = "(64, 'Chutes', 'Serverless compute', 'https://chutes.ai', \
+/// A subnet with every field but `additional` set, and one with a name alone.
+const ROWS: &str = "(64, 'Chutes', 'Serverless compute', 'https://chutes.ai', \
      'https://github.com/chutesai/chutes', 'https://discord.gg/chutes', 'support@chutes.ai', \
      'https://example.com/logo.png', NULL, 9000), \
      (1, 'Apex', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 8900)";
-
-/// A subnet whose owner left every field empty, which the squid's rows lack.
-const EMPTY_ROW: &str = "(0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 100)";
 
 async fn seeded(rows: &[&str]) -> Store {
     let (store, _) = db::migrated().await;
@@ -33,8 +30,8 @@ async fn seeded(rows: &[&str]) -> Store {
 }
 
 #[tokio::test]
-async fn identities_matches_the_golden_body() {
-    let store = seeded(&[SQUID_ROWS]).await;
+async fn identities_lists_each_subnet_by_netuid_with_null_for_a_field_never_set() {
+    let store = seeded(&[ROWS]).await;
 
     let answer = get(store, "/v1/subnet-identities").await;
 
@@ -42,16 +39,6 @@ async fn identities_matches_the_golden_body() {
     assert_eq!(answer.header("content-type"), Some("application/json"));
     assert_eq!(answer.header("cache-control"), Some("public, max-age=12"));
     insta::assert_snapshot!(answer.body);
-}
-
-#[tokio::test]
-async fn identities_passes_the_zod_schema() {
-    let store = seeded(&[SQUID_ROWS, EMPTY_ROW]).await;
-
-    let answer = get(store, "/v1/subnet-identities").await;
-
-    assert_eq!(answer.status, StatusCode::OK);
-    assert_tda_schema("subnet-identities", &answer.body);
 }
 
 #[tokio::test]

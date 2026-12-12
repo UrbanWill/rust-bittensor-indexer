@@ -9,7 +9,6 @@ mod validators;
 mod yields;
 
 pub use pools::{PoolDto, pool_dtos};
-pub use yields::{StakesOf, stake_epoch_windows};
 
 use crate::AppState;
 use axum::http::HeaderValue;

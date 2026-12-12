@@ -9,7 +9,7 @@ mod openapi;
 mod ops;
 mod state;
 
-pub use compat::{PoolDto, StakesOf, pool_dtos, stake_epoch_windows};
+pub use compat::{PoolDto, pool_dtos};
 pub use error::ApiError;
 pub use openapi::openapi_json;
 pub use ops::refresh_ready_gauge;

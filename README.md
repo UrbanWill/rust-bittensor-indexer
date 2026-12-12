@@ -7,9 +7,15 @@ and the build plan in [docs/plan](docs/plan/README.md).
 
 ## Run the tests
 
-`cargo test --workspace` needs Docker, for the test databases, and Node.js, for the tests that
-run tao-data-api's schemas and lint the OpenAPI document. Install the Node packages once with
-`npm ci --prefix tests/compat`. Without them those tests fail. They do not skip.
+`cargo test --workspace` needs Docker, for the test databases. It needs no Node.js.
+
+CI also lints the committed `openapi.json` with Redocly. To run the lint locally, install
+Node.js and run:
+
+```sh
+npm ci --prefix tools/openapi
+npm exec --prefix tools/openapi --no -- redocly lint openapi.json
+```
 
 ## Measured backfill
 

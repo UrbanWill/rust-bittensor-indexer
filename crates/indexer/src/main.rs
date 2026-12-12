@@ -1,6 +1,5 @@
 //! The `bt-indexer` binary.
 
-mod compat_diff;
 mod config;
 mod fixture;
 mod metadata;
@@ -38,11 +37,6 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Compare our compat routes with the squid's.
-    Compat {
-        #[command(subcommand)]
-        cmd: CompatCmd,
-    },
     /// Inspect the chain.
     Chain {
         #[command(subcommand)]
@@ -119,36 +113,6 @@ enum ChainCmd {
         /// from the block's storage. The counts go to stderr.
         #[arg(long)]
         stake: bool,
-    },
-}
-
-#[derive(Subcommand)]
-enum CompatCmd {
-    /// Compare each route with the squid's at a block both sides served, and print every
-    /// difference. Exits with failure on any difference.
-    Diff {
-        /// The squid's base URL. It is a secret, never printed.
-        #[arg(long, env = "SQUID_URL", hide_env_values = true, value_parser = compat_diff::SecretUrl("--squid"))]
-        squid: url::Url,
-        /// Our API's base URL, never printed either. Omit it to use `api.listen_addr`, through
-        /// the loopback address when it binds every address.
-        #[arg(long, env = "INDEXER_URL", hide_env_values = true, value_parser = compat_diff::SecretUrl("--indexer"))]
-        indexer: Option<url::Url>,
-        /// The route. Omit it to compare every route.
-        #[arg(long, value_enum)]
-        route: Option<compat_diff::Route>,
-        /// How long, from the start, every route but `/pools` waits for both sides to serve the
-        /// same snapshot. A route whose window stays closed is skipped. `0s` never waits.
-        #[arg(long, default_value = "9m", value_parser = humantime::parse_duration)]
-        wait: std::time::Duration,
-        /// The seed that picks the 50 random hotkeys of `/validators/{hotkey}/subnets`. Omit it
-        /// to take one from the clock. The run prints its seed, and the same seed picks the same
-        /// hotkeys from the same `/validators`.
-        #[arg(long)]
-        seed: Option<u64>,
-        /// Print one JSON line instead of text.
-        #[arg(long)]
-        json: bool,
     },
 }
 
@@ -388,17 +352,6 @@ async fn main() -> ExitCode {
 
 async fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
     match cmd {
-        Cmd::Compat {
-            cmd:
-                CompatCmd::Diff {
-                    squid,
-                    indexer,
-                    route,
-                    wait,
-                    seed,
-                    json,
-                },
-        } => return compat_diff::run(squid, indexer, route, wait, seed, json).await,
         Cmd::Chain {
             cmd: ChainCmd::Spec { block },
         } => {

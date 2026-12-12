@@ -1,6 +1,6 @@
-//! `GET /validators`. The squid has no test of this route.
+//! `GET /validators`.
 
-use crate::{assert_tda_schema, db, get};
+use crate::{db, get};
 use axum::http::StatusCode;
 use bt_store::Store;
 use serde::Deserialize;
@@ -35,7 +35,7 @@ const ROWS: &[ValidatorRow] = &[
 ];
 
 /// The body for `ROWS`: the stake of 0 left out, then ranks from 1 with the tie broken by hotkey.
-const GOLDEN_BODY: &str = concat!(
+const BODY: &str = concat!(
     r#"[{"hotkey":"5C8etthaGJi5SkQeEDSaK32ABBjkhwDeK9ksQCTLEGM3EH14","name":"Alpha","global_weighted_stake":"18446744073709551620","global_nominators":12,"active_subnets":3,"rank":1},"#,
     r#"{"hotkey":"5C7LYpP2ZH3tpKbvVvwiVe54AapxErdPBbvkYhe6y9ZBkqWt","name":"Tie low","global_weighted_stake":"5000","global_nominators":7,"active_subnets":1,"rank":2},"#,
     r#"{"hotkey":"5CGYyLcrWUfBDKExbvRjDQinEoCZWQmD6SjaXBLhny6A2wjE","name":null,"global_weighted_stake":"5000","global_nominators":0,"active_subnets":0,"rank":3},"#,
@@ -74,7 +74,7 @@ struct Ranked {
 }
 
 #[tokio::test]
-async fn validators_matches_the_golden_body() {
+async fn validators_ranks_by_stake_and_leaves_out_a_stake_of_0() {
     let store = seeded(ROWS).await;
 
     let answer = get(store, "/validators").await;
@@ -82,7 +82,7 @@ async fn validators_matches_the_golden_body() {
     assert_eq!(answer.status, StatusCode::OK);
     assert_eq!(answer.header("content-type"), Some("application/json"));
     assert_eq!(answer.header("cache-control"), Some("public, max-age=12"));
-    assert_eq!(answer.body, GOLDEN_BODY);
+    assert_eq!(answer.body, BODY);
 }
 
 #[tokio::test]
@@ -113,16 +113,6 @@ async fn validators_rank_breaks_ties_by_hotkey() {
             (ALICE_SS58, 5)
         ]
     );
-}
-
-#[tokio::test]
-async fn validators_passes_the_zod_schema() {
-    let store = seeded(ROWS).await;
-
-    let answer = get(store, "/validators").await;
-
-    assert_eq!(answer.status, StatusCode::OK);
-    assert_tda_schema("validators", &answer.body);
 }
 
 #[tokio::test]

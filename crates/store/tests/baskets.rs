@@ -209,26 +209,3 @@ async fn the_table_rejects_a_null_rate_bits() {
     assert_eq!(sqlstate(&err).as_deref(), Some("23502"), "{err:?}");
     assert_eq!(rows(&url).await.unwrap(), []);
 }
-
-#[tokio::test]
-async fn basket_times_reads_a_time_range_with_both_of_its_ends() {
-    let (store, _) = support::migrated().await;
-    insert(&store, &batch()).await.unwrap();
-    let at = |s: i64| Timestamp(secs(s));
-    let snapshot = |hotkey: u8, s: i64| (Hotkey::new([hotkey; 32]), at(s));
-
-    let both_times = store.basket_times(at(1_759_000_000), at(1_759_012_000));
-    let the_later = store.basket_times(at(1_759_000_001), at(1_759_012_000));
-    let between = store.basket_times(at(1_759_000_001), at(1_759_011_999));
-
-    assert_eq!(
-        both_times.await.unwrap(),
-        [
-            snapshot(1, 1_759_000_000),
-            snapshot(2, 1_759_000_000),
-            snapshot(1, 1_759_012_000),
-        ]
-    );
-    assert_eq!(the_later.await.unwrap(), [snapshot(1, 1_759_012_000)]);
-    assert_eq!(between.await.unwrap(), []);
-}

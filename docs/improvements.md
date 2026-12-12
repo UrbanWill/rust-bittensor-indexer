@@ -706,6 +706,8 @@ Retries are invisible too. The 12-hour log has 0 WARN and 0 ERROR lines, while t
 
 ### G1. About 4,800 lines exist only to compare with the squid
 
+**Status.** Partly done. The `compat diff` command, `squid_sql_fails`, the four store reads only it used, `stake_epoch_windows`, the Zod schemas, the shadow-run script, and the `reqwest` dependency are deleted, so `aws-lc-sys` is no longer built. The Redocly lint runs as its own CI step from `tools/openapi/`, and `cargo test` needs no Node. The independent check that recomputes served values from node storage is not built, because it needs a live node to prove and `bt-indexer chain validators --stake` already checks stake against the node.
+
 **P2, design, measured.** These parts have no purpose once compatibility is dropped:
 
 | Part | Where | Lines |

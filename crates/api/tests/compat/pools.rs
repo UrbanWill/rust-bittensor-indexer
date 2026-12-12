@@ -1,7 +1,7 @@
-//! `GET /pools`. The squid has no test of this route.
+//! `GET /pools`.
 
 use crate::support::{one_connection, prepared_plan};
-use crate::{assert_tda_schema, db, get};
+use crate::{db, get};
 use axum::http::StatusCode;
 use bt_store::Store;
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
@@ -53,10 +53,8 @@ const ROWS: &[PriceRow] = &[
 
 const U128_MAX: &str = "340282366920938463463374607431768211455";
 
-/// The body the squid's own code prints for these rows. The rows its SQL selects from `ROWS` were
-/// run through the `rows.map` callback, `raoToTao`, and `computeMarketCap` of
-/// `api/src/routes/pools.ts` (squid commit 9e1ac38) under Node.
-const SQUID_BODY: &str = concat!(
+/// The body for `ROWS`.
+const BODY: &str = concat!(
     r#"[{"netuid":1,"total_tao":"45000000000000","total_alpha":"4900000000000000","price":"0.0234","price_change_1_day":"5.8823529411764705","market_cap":"114660000000000","tao_volume_24_hr":"654321000000000000"},"#,
     r#"{"netuid":2,"total_tao":"7","total_alpha":"123456789","price":"0.000000001","price_change_1_day":"-66.6666666666666666","market_cap":"0.123456789","tao_volume_24_hr":"0"},"#,
     r#"{"netuid":3,"total_tao":"0","total_alpha":"0","price":"0","price_change_1_day":"0","market_cap":"0","tao_volume_24_hr":"0"},"#,
@@ -98,7 +96,7 @@ async fn price(
 }
 
 #[tokio::test]
-async fn pools_matches_the_golden_body() {
+async fn pools_compares_each_subnet_at_the_tip_with_its_row_a_day_before() {
     let store = seeded(ROWS).await;
 
     let answer = get(store.clone(), "/pools").await;
@@ -106,20 +104,10 @@ async fn pools_matches_the_golden_body() {
     assert_eq!(answer.status, StatusCode::OK);
     assert_eq!(answer.header("content-type"), Some("application/json"));
     assert_eq!(answer.header("cache-control"), Some("public, max-age=12"));
-    assert_eq!(answer.body, SQUID_BODY);
+    assert_eq!(answer.body, BODY);
     let pools = store.pools_at_tip().await.unwrap().unwrap();
     assert_eq!(pools.tip_block.get(), 1_000);
     assert_eq!(pools.tip_ts.0, tip());
-}
-
-#[tokio::test]
-async fn pools_passes_the_zod_schema() {
-    let store = seeded(ROWS).await;
-
-    let answer = get(store, "/pools").await;
-
-    assert_eq!(answer.status, StatusCode::OK);
-    assert_tda_schema("pools", &answer.body);
 }
 
 #[tokio::test]

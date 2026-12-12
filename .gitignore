@@ -10,9 +10,5 @@
 .env
 .direnv/
 
-# Installed by `npm ci --prefix tests/compat` for the schema test.
-/tests/compat/node_modules
-
-# The record `scripts/shadow-run.sh` appends to, and what its runs wrote to stderr.
-/runs.jsonl
-/runs.log
+# Installed by `npm ci --prefix tools/openapi` for the OpenAPI lint.
+/tools/openapi/node_modules

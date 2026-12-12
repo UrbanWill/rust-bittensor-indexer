@@ -129,7 +129,6 @@ A type that two crates name lives in `domain`, so the direction above holds. The
 | `bt-indexer chain specs` | Finds each spec's upgrade block by bisection and writes `fixtures/specs.csv` ([D8](../decisions.md#d8-find-the-spec-table-by-bisection-over-code-and-persist-only-the-specs-a-job-window-touches)) |
 | `bt-indexer metadata diff` | Compares the metadata of every spec and lists the storage items, runtime APIs, and events whose shape changed |
 | `bt-indexer fixture record` | Runs one job's read at one block against a node through a recording source, and writes the requests and answers into `fixtures/` for offline tests ([D34](../decisions.md#d34-keep-one-fixture-per-test-case-and-record-it-by-running-the-jobs-own-read)) |
-| `bt-indexer compat diff --squid <url>` | Fetches the five compat routes from the squid and from the indexer at the same time and prints every field that differs |
 
 You can run `ingest` and `serve` as one process for a demo, or as two processes in production so each restarts on its own.
 

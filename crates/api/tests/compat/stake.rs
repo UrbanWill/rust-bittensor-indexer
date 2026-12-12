@@ -1,8 +1,8 @@
-//! `GET /subnets/{netuid}/validators` and `GET /validators/{hotkey}/subnets`, on the rows that
-//! `validators.test.ts` seeds in the squid (commit 9e1ac38).
+//! `GET /subnets/{netuid}/validators` and `GET /validators/{hotkey}/subnets`, on rows that hold
+//! one case of the APY each.
 
 use crate::support::{one_connection, prepared_plan};
-use crate::{assert_tda_schema, db, get};
+use crate::{db, get};
 use axum::http::StatusCode;
 use bt_domain::{
     Apy, BasketPoint, EpochSums, EpochWindow, EpochYield, Hotkey, NetUid, RootWindow, Timestamp,
@@ -46,8 +46,7 @@ const BASKET_RATE_ONE: f64 = 4_294_967_296.0;
 const BASKET_RATE_STEP: i128 = (1 << 22) + 1;
 
 /// `1.001^8766 − 1`. The earner has 12 hourly epochs of 0.1% on a subnet 12 hours old, so the
-/// year holds 730.5 of its windows. The squid asserts only that the value is above 0, because
-/// its window ends at its clock.
+/// year holds 730.5 of its windows.
 const EARNER_APY: f64 = 6_383.445_495_408_301;
 
 /// `1.00125^8766 − 1`: the earner's APY before a take of 20%.
@@ -58,9 +57,8 @@ const EARNER_GROSS_APY: f64 = 56_990.491_525_164_8;
 const EARNER_APY_OVER_30_DAYS: f64 = 0.157_227_431_223_045_8;
 const EARNER_GROSS_APY_OVER_30_DAYS: f64 = 0.200_227_298_655_211;
 
-/// The squid's `NOW()`, and here the `last_block_ts` of both checkpoints. It is on the hour, as
-/// the squid's rows are. It is also more than 30 days before any run of this test, so a window
-/// that ended at the clock would hold no row.
+/// The `last_block_ts` of both checkpoints, on the hour. It is more than 30 days before any run
+/// of this test, so a window that ended at the clock would hold no row.
 fn head() -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2025, 11, 12, 16, 0, 0).unwrap()
 }
@@ -69,7 +67,7 @@ fn hours(from: i64, to: i64) -> Vec<i64> {
     (from..=to).collect()
 }
 
-/// `validators.test.ts:53-63`: each hotkey's epochs on a subnet, as hours before the head.
+/// Each hotkey's epochs on a subnet, as hours before the head.
 fn dividends() -> Vec<(Hotkey, i32, Vec<i64>)> {
     vec![
         (EARNER, MEASURED_NETUID, hours(1, 12)),
@@ -87,8 +85,7 @@ fn falling_share_prices() -> [f64; 11] {
     std::array::from_fn(|i| 1.0 - 0.05 * i as f64)
 }
 
-/// `validators.test.ts:33-47`: each fund's share price per daily snapshot, and the snapshot at
-/// which it holds no shares.
+/// Each fund's share price per daily snapshot, and the snapshot at which it holds no shares.
 fn baskets() -> Vec<(Hotkey, [f64; 11], Option<usize>)> {
     let falling = falling_share_prices();
     let mut dust_redemption = falling;
@@ -106,7 +103,7 @@ fn baskets() -> Vec<(Hotkey, [f64; 11], Option<usize>)> {
     ]
 }
 
-/// `validators.test.ts:65-73`: every row has a stake of 1,000.
+/// Every row has a stake of 1,000.
 fn stakes() -> Vec<(Hotkey, i32)> {
     let mut stakes = vec![
         (EARNER, MEASURED_NETUID),
@@ -120,8 +117,8 @@ fn stakes() -> Vec<(Hotkey, i32)> {
     stakes
 }
 
-/// The rows of `validators.test.ts:75-136`. The squid's windows end at `NOW()`. Ours end at the
-/// checkpoints, so both checkpoints stand at `head()`.
+/// The rows of every case. The windows end at the checkpoints, so both checkpoints stand at
+/// `head()`.
 async fn seeded() -> Store {
     let (store, _) = db::migrated().await;
     let mut tx = store.begin().await.unwrap();
@@ -228,15 +225,14 @@ async fn stake(tx: &mut PgTransaction<'_>, hotkey: Hotkey, netuid: i32, alpha_st
     .unwrap();
 }
 
-/// `validators.test.ts:30-31`: the rate starts at 2^70 bits and grows by `i × (2^22 + 1)` bits
-/// in interval `i`.
+/// The rate starts at 2^70 bits and grows by `i × (2^22 + 1)` bits in interval `i`.
 fn basket_rate_at(i: usize) -> i128 {
     let i = i128::try_from(i).unwrap();
     (1 << 70) + BASKET_RATE_STEP * i * (i + 1) / 2
 }
 
-/// `validators.test.ts:204-213`: each interval's new shares per rao at that interval's share
-/// price, over the 10 days the snapshots span.
+/// Each interval's new shares per rao at that interval's share price, over the 10 days the
+/// snapshots span.
 fn falling_price_root_apr() -> f64 {
     let window_yield: f64 = falling_share_prices()
         .iter()
@@ -306,7 +302,7 @@ fn assert_close(got: Option<f64>, want: f64) {
     );
 }
 
-/// Passes when the two agree to 10 decimal places, as the squid's `toBeCloseTo(_, 10)` does.
+/// Passes when the two agree to 10 decimal places.
 #[track_caller]
 fn assert_ten_places(got: Option<f64>, want: f64) {
     let got = got.expect("a value");
@@ -314,7 +310,7 @@ fn assert_ten_places(got: Option<f64>, want: f64) {
 }
 
 #[tokio::test]
-async fn stake_subnet_validators_matches_the_golden_body() {
+async fn stake_subnet_validators_serves_null_below_10_epochs_and_for_the_gross_at_a_full_take() {
     let store = seeded().await;
 
     let answer = get(store, "/subnets/7/validators").await;
@@ -351,22 +347,6 @@ async fn stake_subnet_validators_serves_the_root_apr_with_a_null_gross_at_netuid
         assert_eq!(apy_of(&rows, fund), (None, None), "{fund:?}");
     }
     assert_eq!(rows.len(), 4);
-}
-
-#[tokio::test]
-async fn stake_subnet_validators_passes_the_zod_schema() {
-    let store = seeded().await;
-
-    for path in [
-        "/subnets/7/validators",
-        "/subnets/0/validators",
-        "/subnets/9/validators",
-    ] {
-        let answer = get(store.clone(), path).await;
-
-        assert_eq!(answer.status, StatusCode::OK, "{path}");
-        assert_tda_schema("subnet-validators", &answer.body);
-    }
 }
 
 #[tokio::test]
@@ -416,7 +396,7 @@ async fn stake_subnet_validators_answers_an_empty_array_for_an_unknown_netuid() 
 }
 
 #[tokio::test]
-async fn stake_validator_subnets_matches_the_golden_body() {
+async fn stake_validator_subnets_serves_0_for_no_dividend_and_the_root_apr_at_netuid_0() {
     let store = seeded().await;
 
     let idle = get(store.clone(), &subnets_of(IDLE)).await;
@@ -471,23 +451,6 @@ async fn stake_validator_subnets_measures_each_subnet_over_its_own_window() {
         (Some(0.0), None)
     );
     assert_eq!(apy_at(&rows(&sparse.body), &MEASURED_NETUID), (None, None));
-}
-
-#[tokio::test]
-async fn stake_validator_subnets_passes_the_zod_schema() {
-    let store = seeded().await;
-
-    for path in [
-        subnets_of(EARNER),
-        subnets_of(IDLE),
-        subnets_of(ROOT_FALLING_PRICE),
-        subnets_of(ALICE),
-    ] {
-        let answer = get(store.clone(), &path).await;
-
-        assert_eq!(answer.status, StatusCode::OK, "{path}");
-        assert_tda_schema("validator-subnets", &answer.body);
-    }
 }
 
 #[tokio::test]
