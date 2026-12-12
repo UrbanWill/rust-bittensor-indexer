@@ -132,7 +132,7 @@ impl<S: BlockSource> Chain<S> {
                 let parent = at
                     .number
                     .prev()
-                    .ok_or_else(|| ChainError::other("block 0 has no parent"))?;
+                    .ok_or_else(|| ChainError::unexpected("block 0 has no parent"))?;
                 self.block_ref(parent).await?
             }
             Decodes::RuntimeApi => at,

@@ -140,7 +140,10 @@ pub async fn run_range<J: Job, S: BlockSource>(
         DEFAULT_CHANNEL_CAPACITY,
         commit_policy(DEFAULT_COMMIT_RETRY_FOR),
     );
-    supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT).await
+    supervisor
+        .run(DEFAULT_SHUTDOWN_TIMEOUT)
+        .await
+        .map_err(|failed| failed.error)
 }
 
 #[cfg(test)]

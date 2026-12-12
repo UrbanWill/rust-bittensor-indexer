@@ -11,9 +11,7 @@ pub async fn source(
     chain: &ChainConfig,
     rpc_timeout: Duration,
 ) -> Result<SubxtSource, ConnectError> {
-    let client = connect(&chain.exposed_urls(), 0, rpc_timeout).await?;
-
-    Ok(SubxtSource::new(client))
+    connect(&chain.exposed_urls(), 0, rpc_timeout).await
 }
 
 /// A chain over the node of `chain` as `wrap` shows it, for a subcommand that makes its calls and

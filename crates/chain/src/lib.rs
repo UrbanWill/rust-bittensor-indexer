@@ -28,7 +28,7 @@ mod upgrades;
 mod versions;
 pub use config::Subtensor;
 pub use diff::{Change, changes};
-pub use error::{ChainError, DecodeError, DecodeKind};
+pub use error::{Call, ChainError, DecodeError, DecodeKind};
 pub use events::{StakeAdded, stake_added_at};
 pub use fixture::{Fixture, FixtureError, FixtureSource, Recorder};
 pub use items::{EVENTS, Item, READS, declares};
@@ -120,21 +120,21 @@ impl<S: BlockSource> Chain<S> {
         &self.source
     }
 
-    #[tracing::instrument(level = "debug", name = "rpc", skip_all, fields(method = method))]
+    #[tracing::instrument(level = "debug", name = "rpc", skip_all, fields(method = call.method))]
     async fn call<T, Fut>(
         &self,
-        method: &'static str,
-        block: BlockNumber,
+        call: Call,
         mut request: impl FnMut() -> Fut,
     ) -> Result<T, ChainError>
     where
         Fut: Future<Output = Result<T, ChainError>>,
     {
         let worker = self.worker;
+        let method = call.method;
         let retried = Retried {
             retrying: &self.retrying,
             method,
-            block,
+            block: call.block,
         };
         retry_with_backoff(&self.limits.retry, &self.token, &retried, || {
             let attempt = request();
@@ -143,7 +143,9 @@ impl<S: BlockSource> Chain<S> {
                     .limits
                     .admit(worker)
                     .await
-                    .map_err(|_closed| ChainError::other("the node call permits are closed"))?;
+                    .map_err(|_closed| {
+                        ChainError::unexpected(format!("{call}: the node call permits are closed"))
+                    })?;
 
                 let _in_flight = InFlight::start(worker);
                 self.calls.fetch_add(1, Ordering::Relaxed);
@@ -151,8 +153,7 @@ impl<S: BlockSource> Chain<S> {
                 let result = match time::timeout(self.limits.timeout, attempt).await {
                     Ok(result) => result,
                     Err(_elapsed) => Err(ChainError::Timeout {
-                        method,
-                        block,
+                        call,
                         after: self.limits.timeout,
                     }),
                 };
@@ -165,7 +166,7 @@ impl<S: BlockSource> Chain<S> {
                     "outcome" => outcome(&result),
                 )
                 .increment(1);
-                if let Err(ChainError::Disconnected(_)) = &result {
+                if let Err(ChainError::Disconnected { .. }) = &result {
                     metrics::counter!("bt_rpc_disconnects_total").increment(1);
                 }
                 result
@@ -176,27 +177,33 @@ impl<S: BlockSource> Chain<S> {
 
     /// Returns block `n` with both of its specs.
     pub async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
-        self.call("chain_getBlockHash", n, || self.source.block_ref(n))
-            .await
+        self.call(Call::at("chain_getBlockHash", n), || {
+            self.source.block_ref(n)
+        })
+        .await
     }
 
     /// Returns the finalized head with both of its specs.
     pub async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
-        self.call("chain_getFinalizedHead", BlockNumber::new(0), || {
+        self.call(Call::head("chain_getFinalizedHead"), || {
             self.source.finalized_head()
         })
         .await
     }
 
     async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
-        self.call("state_getStorageHash", n, || self.source.code_hash(n))
-            .await
+        self.call(Call::at("state_getStorageHash", n), || {
+            self.source.code_hash(n)
+        })
+        .await
     }
 
     /// Returns the spec that the state of block `n` reports.
     pub async fn spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
-        self.call("state_getRuntimeVersion", n, || self.source.spec(n))
-            .await
+        self.call(Call::at("state_getRuntimeVersion", n), || {
+            self.source.spec(n)
+        })
+        .await
     }
 
     /// Reads raw storage at `at`.
@@ -205,8 +212,10 @@ impl<S: BlockSource> Chain<S> {
             StorageQuery::Keys(_) => "state_queryStorageAt",
             StorageQuery::Prefix { .. } => "state_getKeysPaged",
         };
-        self.call(method, at.number, || self.source.storage(at, q.clone()))
-            .await
+        self.call(Call::at(method, at.number), || {
+            self.source.storage(at, q.clone())
+        })
+        .await
     }
 
     /// Calls a runtime API at `at` and returns the raw SCALE result.
@@ -215,7 +224,7 @@ impl<S: BlockSource> Chain<S> {
         at: BlockRef,
         call: RuntimeCall,
     ) -> Result<Vec<u8>, ChainError> {
-        self.call("state_call", at.number, || {
+        self.call(Call::at("state_call", at.number), || {
             self.source.runtime_api(at, call.clone())
         })
         .await

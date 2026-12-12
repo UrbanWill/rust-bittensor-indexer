@@ -50,7 +50,7 @@ impl<S: BlockSource> Recorder<S> {
         if at.number == self.block {
             return Ok(());
         }
-        Err(ChainError::other(format!(
+        Err(ChainError::unexpected(format!(
             "the recorder keeps block {}, and the read asked for block {}",
             self.block, at.number
         )))
@@ -147,7 +147,7 @@ impl<S: BlockSource> BlockSource for Recorder<S> {
             METADATA_AT_VERSION => {
                 let result = self.inner.runtime_api(at, call).await?;
                 let prefixed = Option::<Vec<u8>>::decode(&mut result.as_slice())
-                    .map_err(|e| ChainError::other(format!("the metadata result: {e}")))?;
+                    .map_err(|e| ChainError::unexpected(format!("the metadata result: {e}")))?;
                 if let Some(prefixed) = prefixed {
                     self.kept().metadata.insert(at.spec.state, prefixed);
                 }
@@ -323,6 +323,6 @@ mod tests {
             .storage(other, StorageQuery::Keys(vec![vec![1]]))
             .await
             .unwrap_err();
-        assert!(matches!(err, ChainError::Unknown(_)));
+        assert!(matches!(err, ChainError::Unexpected(_)));
     }
 }

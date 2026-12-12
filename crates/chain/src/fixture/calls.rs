@@ -1,7 +1,7 @@
 //! What a test asks of a `FixtureSource` around its answers: a wait, a panic, a failure, and
 //! counts of its calls.
 
-use crate::ChainError;
+use crate::{Call, ChainError};
 use bt_domain::BlockNumber;
 use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -22,7 +22,11 @@ pub(super) struct Calls {
 
 impl Calls {
     #[expect(clippy::panic, reason = "`panic_at` asks for this panic")]
-    pub(super) async fn begin(&self, n: BlockNumber) -> Result<InFlight<'_>, ChainError> {
+    pub(super) async fn begin(
+        &self,
+        method: &'static str,
+        n: BlockNumber,
+    ) -> Result<InFlight<'_>, ChainError> {
         self.received.fetch_add(1, Ordering::Relaxed);
         self.asked
             .lock()
@@ -43,7 +47,10 @@ impl Calls {
                 "the fixture source was told to fail at block {n}"
             ));
             let lost = subxt::Error::OtherRpcClientError(lost);
-            return Err(ChainError::Disconnected(Box::new(lost)));
+            return Err(ChainError::Disconnected {
+                call: Call::at(method, n),
+                source: Box::new(lost),
+            });
         }
         Ok(call)
     }

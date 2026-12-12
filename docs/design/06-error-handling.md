@@ -8,34 +8,42 @@ Library crates define their errors with `thiserror`. Only the binary uses `anyho
 
 ```rust
 // crates/chain
+/// A node call. `block` is `None` for the read of the finalized head, whose number is not known
+/// yet. It shows as `chain_getBlockHash at block 9699400`, or as
+/// `chain_getFinalizedHead for the finalized head`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Call { pub method: &'static str, pub block: Option<BlockNumber> }
+
 #[derive(Debug, thiserror::Error)]
 pub enum ChainError {
-    #[error("node connection lost, client is reconnecting")]
-    Disconnected(#[source] Box<subxt::Error>),
-    #[error("rpc request limit reached")]
-    RateLimited(#[source] Box<subxt::Error>),
-    #[error("{method} at block {block} timed out after {after:?}")]
-    Timeout { method: &'static str, block: BlockNumber, after: Duration },
-    #[error("{method} at block {block} failed on the node with code {code}: {message}")]
-    ServerError { method: &'static str, block: BlockNumber, code: i32, message: String },
-    #[error("block {0} not found on node")]
-    BlockNotFound(BlockNumber),
-    #[error("the node has not finalized block {0}, which an earlier answer reported as finalized")]
-    BlockNotFinalized(BlockNumber),
-    #[error("block {0} is past every finalized head the node has reported")]
-    BlockPastHead(BlockNumber),
-    #[error("the node has no header for the finalized head it reported")]
-    HeadNotFound,
-    #[error("the node keeps no state for block {block}, which {method} asked for. Set chain.urls to an archive node")]
-    StatePruned { method: &'static str, block: BlockNumber },
+    #[error("{call}: the node connection was lost, and the client is reconnecting")]
+    Disconnected { call: Call, #[source] source: Box<subxt::Error> },
+    #[error("{call}: the node limited the request rate with code {code}")]
+    RateLimited { call: Call, code: i32 },
+    #[error("{call} timed out after {after:?}")]
+    Timeout { call: Call, after: Duration },
+    #[error("{call} failed on the node with code {code}: {message}")]
+    ServerError { call: Call, code: i32, message: String },
+    #[error("{method} at block {block}: the node does not have the block yet")]
+    BlockNotFound { method: &'static str, block: BlockNumber },
+    #[error("{method} at block {block}: the node has not finalized the block, which an earlier answer reported as finalized")]
+    BlockNotFinalized { method: &'static str, block: BlockNumber },
+    #[error("{method} at block {block}: the block is past every finalized head the node has reported")]
+    BlockPastHead { method: &'static str, block: BlockNumber },
+    #[error("{method}: the node has no header for the finalized head it reported")]
+    HeadNotFound { method: &'static str },
+    #[error("{method} at block {block}: the node keeps no state for the block, and answered with code {code}. Set chain.urls to an archive node")]
+    StatePruned { method: &'static str, block: BlockNumber, code: i32 },
     #[error("no metadata for spec {0}")]
     MetadataMissing(SpecVersion),
     #[error(transparent)]
     Decode(#[from] DecodeError),
     #[error(transparent)]
     Math(#[from] MathError),
-    #[error("unclassified node error")]
-    Unknown(#[source] Box<subxt::Error>),
+    #[error("{call}: unclassified node error{}: {message}", code_text(*.code))]
+    Unknown { call: Call, code: Option<i32>, message: String },
+    #[error("{0}")]
+    Unexpected(String),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -69,9 +77,11 @@ pub enum StoreError {
 }
 ```
 
-`Disconnected`, `RateLimited`, and `Unknown` carry the `subxt::Error` they came from, and each boxes it, because it is 240 bytes by value. Unboxed, it trips `clippy::result_large_err` on every function that returns `Result<_, ChainError>`, and CI runs Clippy with `-D warnings` ([D22](../decisions.md#d22-classify-chain-errors-by-what-the-node-sends-and-bound-the-clients-waits-with-our-own-timeouts), `spikes/crates/chain-errors`).
+`Disconnected` carries the `subxt::Error` it came from, and boxes it, because it is 240 bytes by value. Unboxed, it trips `clippy::result_large_err` on every function that returns `Result<_, ChainError>`, and CI runs Clippy with `-D warnings` ([D22](../decisions.md#d22-classify-chain-errors-by-what-the-node-sends-and-bound-the-clients-waits-with-our-own-timeouts), `spikes/crates/chain-errors`). `Unknown` keeps the text of its `subxt::Error`, and `ServerError` the node's message. `SubxtSource` redacts the node's URL, its host, and its key from both with the rule that `connect` applies to its own errors, because a gateway in front of the node can quote the URL in an answer.
 
-An error carries the context that a person needs to reproduce it. `DecodeError` names the block, the spec, and the storage item, runtime API, or event, so the log line alone tells you which fixture to record.
+An error carries the context that a person needs to reproduce it. Each variant that a node call returns names the RPC method and the block, and the JSON-RPC code when the node answered with one. `RateLimited`, `ServerError`, and `StatePruned` always come from a coded answer, and `Unknown` carries the code when there was one. `BlockNotFound` and `BlockPastHead` carry no code, because they come from a `null` answer as often as from an error answer, and the text of the answer is what classifies them. `DecodeError` names the block, the spec, and the storage item, runtime API, or event, so the log line alone tells you which fixture to record.
+
+`Unexpected` holds a message of the indexer's own, such as two answers of the node that contradict each other, or a fixture that lacks a value. It stops the process. Such a message never travels inside a `subxt::Error`, so `Unknown` means only an error of the node client that no arm classifies.
 
 `Overflow` holds an `i128`, so it can report a `u128` such as `SubnetVolume` or the raw bits of a fixed-point value. The `NUMERIC(39,0)` columns need sqlx's `bigdecimal` feature, because sqlx has no `i128` mapping.
 
@@ -105,17 +115,19 @@ pub enum Disposition {
 impl ChainError {
     pub fn disposition(&self) -> Disposition {
         match self {
-            Self::Disconnected(_)
-            | Self::RateLimited(_)
+            Self::Disconnected { .. }
+            | Self::RateLimited { .. }
             | Self::Timeout { .. }
             | Self::ServerError { .. }
-            | Self::BlockNotFound(_)
-            | Self::BlockNotFinalized(_)
-            | Self::HeadNotFound => Disposition::Retry,
+            | Self::BlockNotFound { .. }
+            | Self::BlockNotFinalized { .. }
+            | Self::HeadNotFound { .. } => Disposition::Retry,
             Self::Decode(DecodeError { kind: DecodeKind::State, .. }) => Disposition::StopJob,
             Self::Decode(DecodeError { kind: DecodeKind::Event, .. }) => Disposition::StopProcess,
-            Self::StatePruned { .. } | Self::BlockPastHead(_) => Disposition::StopProcess,
-            Self::MetadataMissing(_) | Self::Math(_) | Self::Unknown(_) => Disposition::StopProcess,
+            Self::StatePruned { .. } | Self::BlockPastHead { .. } => Disposition::StopProcess,
+            Self::MetadataMissing(_) | Self::Math(_) | Self::Unknown { .. } | Self::Unexpected(_) => {
+                Disposition::StopProcess
+            }
         }
     }
 }
@@ -147,32 +159,34 @@ Release 2 adds jobs that no release 1 route reads. For those, `StopJob` stops on
 impl SubxtSource {
     async fn classified<T>(
         &self,
-        method: &'static str,
-        block: BlockNumber,
+        call: Call,
         spec: Option<SpecVersion>,
         request: impl Future<Output = Result<T, subxt::Error>>,
     ) -> Result<T, ChainError> {
         let started = Instant::now();
-        request.await.map_err(|err| classify(err, method, block, spec, self.seen_head(), started.elapsed()))
+        request.await.map_err(|err| {
+            let class = classify(err, call, spec, self.seen_head(), started.elapsed());
+            redacted(class, &self.url)
+        })
     }
 }
 
 impl<S: BlockSource> Chain<S> {
-    async fn call<T, Fut>(&self, method: &'static str, block: BlockNumber, mut request: impl FnMut() -> Fut) -> Result<T, ChainError>
+    async fn call<T, Fut>(&self, call: Call, mut request: impl FnMut() -> Fut) -> Result<T, ChainError>
     where
         Fut: Future<Output = Result<T, ChainError>>,
     {
-        let retried = Retried { retrying: &self.retrying, method, block };
+        let retried = Retried { retrying: &self.retrying, method: call.method, block: call.block };
         retry_with_backoff(&self.limits.retry, &self.token, &retried, || {
             let attempt = request();
             async move {
                 let _permit = self.limits.permits.acquire().await;
                 self.limits.rate.take().await;
                 let result = match tokio::time::timeout(self.limits.timeout, attempt).await {
-                    Err(_elapsed) => Err(ChainError::Timeout { method, block, after: self.limits.timeout }),
+                    Err(_elapsed) => Err(ChainError::Timeout { call, after: self.limits.timeout }),
                     Ok(result) => result,
                 };
-                if let Err(ChainError::Disconnected(_)) = &result {
+                if let Err(ChainError::Disconnected { .. }) = &result {
                     metrics::counter!("bt_rpc_disconnects_total").increment(1);
                 }
                 result
@@ -184,39 +198,45 @@ impl<S: BlockSource> Chain<S> {
 
 fn classify(
     err: subxt::Error,
-    method: &'static str,
-    block: BlockNumber,
+    call: Call,
     spec: Option<SpecVersion>,
     head: Option<BlockNumber>,
     elapsed: Duration,
 ) -> ChainError {
+    let unknown = |err: &subxt::Error, code| ChainError::Unknown { call, code, message: err.to_string() };
     // subxt decodes only runtime API results here, so `spec` is the block's state spec. Storage
     // decodes through frame-decode with `executed_by` and builds its own `DecodeError`.
     // `spec` is None inside `block_ref` and `finalized_head`, which decode no runtime value.
-    let decode = |err: subxt::Error| match spec {
-        Some(spec) => ChainError::Decode(DecodeError { kind: DecodeKind::State, block, spec, item: method, reason: Box::new(err) }),
-        None => ChainError::Unknown(Box::new(err)),
+    let decode = |err: subxt::Error| match (spec, call.block) {
+        (Some(spec), Some(block)) => ChainError::Decode(DecodeError { kind: DecodeKind::State, block, spec, item: call.method, reason: Box::new(err) }),
+        _ => unknown(&err, None),
     };
+    let mut code = None;
     match rpc_error(&err) {
-        Some(RpcsError::DisconnectedWillReconnect(_)) => return ChainError::Disconnected(Box::new(err)),
-        Some(e) if is_request_timeout(e) => return ChainError::Timeout { method, block, after: elapsed },
-        Some(RpcsError::User(answer)) => match NodeAnswer::of(answer) {
-            Some(NodeAnswer::RateLimited) => return ChainError::RateLimited(Box::new(err)),
-            Some(NodeAnswer::StatePruned) => return ChainError::StatePruned { method, block },
-            Some(NodeAnswer::UnknownBlock) => return not_found(block, head),
-            Some(NodeAnswer::ServerError) => {
-                return ChainError::ServerError { method, block, code: answer.code, message: answer.message.clone() };
+        Some(RpcsError::DisconnectedWillReconnect(_)) => return ChainError::Disconnected { call, source: Box::new(err) },
+        Some(e) if is_request_timeout(e) => return ChainError::Timeout { call, after: elapsed },
+        Some(RpcsError::User(answer)) => {
+            code = Some(answer.code);
+            match (NodeAnswer::of(answer), call.block) {
+                (Some(NodeAnswer::RateLimited), _) => return ChainError::RateLimited { call, code: answer.code },
+                (Some(NodeAnswer::StatePruned), Some(block)) => {
+                    return ChainError::StatePruned { method: call.method, block, code: answer.code };
+                }
+                (Some(NodeAnswer::UnknownBlock), _) => return not_found(call, head),
+                (Some(NodeAnswer::ServerError), _) => {
+                    return ChainError::ServerError { call, code: answer.code, message: answer.message.clone() };
+                }
+                (Some(NodeAnswer::StatePruned) | None, _) => {}
             }
-            None => {}
-        },
+        }
         Some(RpcsError::Decode(_) | RpcsError::Deserialization(_)) => return decode(err),
         _ => {}
     }
     if err.is_disconnected_will_reconnect() {
-        return ChainError::Disconnected(Box::new(err));
+        return ChainError::Disconnected { call, source: Box::new(err) };
     }
     match err {
-        subxt::Error::OnlineClientAtBlockError(OnlineClientAtBlockError::BlockNotFound { .. }) => not_found(block, head),
+        subxt::Error::OnlineClientAtBlockError(OnlineClientAtBlockError::BlockNotFound { .. }) => not_found(call, head),
         subxt::Error::OfflineClientAtBlockError(OfflineClientAtBlockError::MetadataNotFound { spec_version }) => {
             ChainError::MetadataMissing(SpecVersion(spec_version))
         }
@@ -226,17 +246,19 @@ fn classify(
         | subxt::Error::RuntimeApiError(RuntimeApiError::CouldNotDecodeResponse(_))
         | subxt::Error::StorageError(StorageError::NoValueFound) => decode(err),
         subxt::Error::EventsError(ref e) if !matches!(e, EventsError::CannotFetchEventBytes(_)) => decode(err),
-        other => ChainError::Unknown(Box::new(other)),
+        other => unknown(&other, code),
     }
 }
 
 /// A block at or below `head`, the highest finalized head the node has reported, exists, so the
-/// node lags and a retry can find it. Nothing says that any other block exists.
-fn not_found(block: BlockNumber, head: Option<BlockNumber>) -> ChainError {
-    if head.is_some_and(|head| block <= head) {
-        ChainError::BlockNotFound(block)
-    } else {
-        ChainError::BlockPastHead(block)
+/// node lags and a retry can find it. Nothing says that any other block exists. A call for the
+/// finalized head has no block, and the head it asked for is the one the node does not know.
+fn not_found(call: Call, head: Option<BlockNumber>) -> ChainError {
+    let method = call.method;
+    match call.block {
+        None => ChainError::HeadNotFound { method },
+        Some(block) if head.is_some_and(|head| block <= head) => ChainError::BlockNotFound { method, block },
+        Some(block) => ChainError::BlockPastHead { method, block },
     }
 }
 
@@ -271,7 +293,7 @@ const SERVER_ERROR_CODES: [i32; 2] = [-32603, -32000];
 fn is_request_timeout(err: &RpcsError) -> bool { /* as `is_request_timeout` in `spikes/crates/chain-errors/src/classify.rs` */ }
 ```
 
-The arms follow `spikes/crates/chain-errors/src/chain_error.rs`, which tests them against the errors that a dropped socket, a rate limit, a bad block, and a hung call produce on subxt 0.50.3 ([D22](../decisions.md#d22-classify-chain-errors-by-what-the-node-sends-and-bound-the-clients-waits-with-our-own-timeouts)). `classify` takes the block number and the spec, not a `BlockRef`, because the first calls of a read have no `BlockRef` yet. `spec` is `None` for the calls inside `block_ref` and `finalized_head`, and `finalized_head` passes block 0. `DecodeError.spec` is the spec of the metadata used for the decode. That is `executed_by` for storage and events, and `state` for a runtime API result. `MetadataMissing` takes the spec from the error itself.
+The arms follow `spikes/crates/chain-errors/src/chain_error.rs`, which tests them against the errors that a dropped socket, a rate limit, a bad block, and a hung call produce on subxt 0.50.3 ([D22](../decisions.md#d22-classify-chain-errors-by-what-the-node-sends-and-bound-the-clients-waits-with-our-own-timeouts)). `classify` takes the call and the spec, not a `BlockRef`, because the first calls of a read have no `BlockRef` yet. `spec` is `None` for the calls inside `block_ref` and `finalized_head`. The read of the finalized head has no block, so its `Call` holds `None`, and neither an error nor the warning of a retry shows a placeholder block. `DecodeError.spec` is the spec of the metadata used for the decode. That is `executed_by` for storage and events, and `state` for a runtime API result. `MetadataMissing` takes the spec from the error itself.
 
 - `rpc_error` finds the `subxt::rpcs::Error` wherever subxt nested it. A raw legacy call puts it in `OtherRpcClientError`, and subxt's own calls put it inside a `BackendError` in `StorageError::CannotFetchValue`, `RuntimeApiError::CannotCallApi`, and the other fetch wrappers. The wrappers hold the `BackendError` without `#[source]`, so `Error::source()` cannot reach it, and `rpc_error` names each wrapper (`rpc_error` in `spikes/crates/chain-errors/src/classify.rs`). Raw legacy calls need `.map_err(subxt::Error::from)` before they reach `classified`.
 - `DisconnectedWillReconnect` is `Disconnected`. A raw call in flight when the socket drops gets it, and subxt does not replay that call. subxt replays its own backend calls internally, in a loop with no backoff, so they return `Ok` after the reconnect. A call made while the socket is down queues and waits, with no error, until `chain.rpc_timeout`.
@@ -325,7 +347,7 @@ The client has its own timeout too, 60 s by default, which is below `chain.rpc_t
 | `StaleCommit`: the job's checkpoint is above the last block of the batch | Any writer | `StopProcess` | Roll back the transaction and stop the process. The newer rows stay |
 | The job's checkpoint is at the last block of the batch | Any writer | none | Not an error. An earlier attempt committed the batch and its reply was lost. Write nothing |
 | A channel closes before its end-of-range message | Runner | `StopProcess` | Stop the process. An upstream task died |
-| A task panics | Runner | `StopProcess` | Stop the process |
+| A task panics | Runner | `StopProcess` | Stop the process. The error names the task that panicked |
 | Open reconcile request at the folder's next block | Position folder (release 2) | none | Wait. Not an error |
 | `SIGTERM` or `SIGINT` | Supervisor | none | Commit what each writer holds, then exit with code 0 |
 | A task still running at `shutdown_timeout` after a signal | Supervisor | none | Abort it, log a warning that says how many tasks it aborted, and still exit with code 0. The abort rolls back its transaction |
@@ -343,7 +365,9 @@ In release 2 the `events` job filters events by name before decoding. A new even
 
 ### Every failure ends the process
 
-Each job runs its read stage and its writer as tasks in one `JoinSet`, and the supervisor holds one `JoinSet` of jobs and the head tracker. Every task returns `Result<(), RunnerError>`. The supervisor takes the first `Err` from `join_next`, or the first `JoinError`, cancels the token, and exits with code 1.
+The supervisor holds every task of a run in one `tokio_util::task::JoinMap`, keyed by a `Task`: the head tracker, the gap check, the metadata store, and each job's read stage and writer. Every task returns `Result<(), RunnerError>`. The supervisor takes the first `Err` from `join_next`, or the first `JoinError`, which `JoinMap` returns with the task's key, so a panic names its task too. It logs that error at `error` level with `task` (`head`, `gap_check`, `metadata_store`, `read`, or `write`), `worker`, and the error chain in `error`, and only then cancels the token. Each task that fails after it is logged at `warn`. `Supervisor::run` returns the first error as a `TaskFailed { task, error }`, whose text is, for example, `the read stage of validators failed`, followed by the `RunnerError`. The one exception is `RunnerError::UpstreamClosed`, which a failed read stage causes in its writer: a later error replaces it as the cause.
+
+`bt-indexer ingest` and `serve` start the logs before anything else that can fail, except the config and, for `serve`, the listener. The error that ends either command is logged at `error` level through `tracing`, as `ingest stopped on an error` with the chain in `error`, before the logs stop, and the process exits with code 1. An error before the logs start, such as a config error, is printed to stderr.
 
 Three rules keep a failure from looking like success.
 

@@ -22,6 +22,20 @@ worker=epochs mode=backfill from=9449501 to=9450000 head=9491345 lag=41345 rate=
 
 A job logs once when it switches mode, as `worker=prices mode=live block=9491343`. It logs the switch back to backfill the same way.
 
+## Log every failure
+
+A failure that stops the process leaves `error` lines in the log, so the log alone says what stopped and where.
+
+- The first task of the supervisor that fails logs one `error` line before it stops the others. The line has `task` (`head`, `gap_check`, `metadata_store`, `read`, or `write`), `worker` (the job's name, or `head`), and `error`, the error chain. Each node error in the chain names its RPC method, its block, and the JSON-RPC code when the node sent one.
+
+  ```
+  level=ERROR task=read worker=validators error="state_call at block 4920350 timed out after 90s" the read stage of validators failed, and every task stops
+  ```
+
+- Each task that fails while the others stop logs one `warn` line with the same fields.
+- `ingest` and `serve` then log the error that ends them at `error`, as `ingest stopped on an error`, before the logs stop. Only an error before the logs start, such as a config error, goes to stderr alone.
+- A node call or a commit that waits for its next attempt logs one `warn` line per wait after the first, with `worker`, `method`, `block` (none for the read of the finalized head), `attempt`, and `error`.
+
 ## Name spans after the work
 
 The span tree follows the runner, so a slow batch shows where it spent its time.

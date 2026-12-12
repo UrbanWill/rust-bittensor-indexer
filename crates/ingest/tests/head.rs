@@ -6,7 +6,7 @@ mod support;
 
 use bt_chain::{BlockSource, Chain, Decodes, FixtureSource, VersionTable};
 use bt_domain::{BlockNumber, BlockState, Head, SpecVersion, StoredRuntime};
-use bt_ingest::{DEFAULT_SHUTDOWN_TIMEOUT, RunnerError, Supervisor, load_specs};
+use bt_ingest::{DEFAULT_SHUTDOWN_TIMEOUT, Supervisor, TaskFailed, load_specs};
 use bt_store::Store;
 use serde_json::json;
 use std::fs;
@@ -70,7 +70,7 @@ struct Tracker {
     table: Arc<RwLock<VersionTable>>,
     head: watch::Receiver<Option<BlockState>>,
     token: CancellationToken,
-    running: JoinHandle<Result<(), RunnerError>>,
+    running: JoinHandle<Result<(), TaskFailed>>,
 }
 
 impl Tracker {

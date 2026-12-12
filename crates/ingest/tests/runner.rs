@@ -5,8 +5,8 @@ mod support;
 use bt_chain::{Chain, ChainError, FixtureSource, RetryPolicy};
 use bt_domain::{BlockNumber, BlockState, Mode, Schedule};
 use bt_ingest::{
-    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, ReadPlan, RunnerDeps, RunnerError, Supervisor,
-    ToWriter, run_range, write_stage,
+    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, ReadPlan, RunnerDeps, RunnerError, Supervisor, Task,
+    TaskFailed, ToWriter, run_range, write_stage,
 };
 use bt_store::{Store, StoreError};
 use std::num::{NonZeroU32, NonZeroUsize};
@@ -161,7 +161,7 @@ async fn a_failed_read_stops_the_run_with_its_error() {
         .unwrap_err();
 
     assert!(
-        matches!(err, RunnerError::Chain(ChainError::Disconnected(_))),
+        matches!(err, RunnerError::Chain(ChainError::Disconnected { .. })),
         "{err:?}"
     );
     assert_eq!(
@@ -212,7 +212,16 @@ async fn a_run_with_no_end_fails_once_the_head_sender_is_gone() {
         .await
         .unwrap_err();
 
-    assert!(matches!(err, RunnerError::UpstreamClosed), "{err:?}");
+    assert!(
+        matches!(
+            err,
+            TaskFailed {
+                task: Task::Write { .. },
+                error: RunnerError::UpstreamClosed
+            }
+        ),
+        "{err:?}"
+    );
     assert_eq!(
         store.checkpoint(WORKER).await.unwrap().last_block,
         BlockNumber::new(102)

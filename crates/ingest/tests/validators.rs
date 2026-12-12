@@ -9,8 +9,8 @@ use bt_domain::{
     ValidatorRow, ValidatorSnapshot, ValidatorSubnetRow, Validators, validator_snapshot,
 };
 use bt_ingest::{
-    DEFAULT_SHUTDOWN_TIMEOUT, Job, JobModes, ReadPlan, RunnerDeps, RunnerError, Supervisor,
-    ValidatorsJob, open_checkpoint, run_range,
+    DEFAULT_SHUTDOWN_TIMEOUT, Job, JobModes, ReadPlan, RunnerDeps, RunnerError, Supervisor, Task,
+    TaskFailed, ValidatorsJob, open_checkpoint, run_range,
 };
 use bt_store::{Store, StoreError};
 use std::collections::BTreeSet;
@@ -198,8 +198,10 @@ async fn a_writer_that_fell_behind_fails_and_the_newer_snapshot_stays() {
     assert!(
         matches!(
             ended,
-            Err(RunnerError::Store(StoreError::StaleCommit { worker: "validators", stored, batch }))
-                if stored == BlockNumber::new(9_490_000) && batch == behind
+            Err(TaskFailed {
+                task: Task::Write { job: "validators" },
+                error: RunnerError::Store(StoreError::StaleCommit { worker: "validators", stored, batch }),
+            }) if stored == BlockNumber::new(9_490_000) && batch == behind
         ),
         "{ended:?}"
     );

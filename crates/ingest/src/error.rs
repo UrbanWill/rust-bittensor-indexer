@@ -3,6 +3,7 @@
 use bt_chain::{ChainError, SpecsError};
 use bt_domain::{BlockNumber, Disposition, HasDisposition};
 use bt_store::StoreError;
+use std::fmt;
 use tokio::task::JoinError;
 use tokio_util::sync::CancellationToken;
 
@@ -32,8 +33,75 @@ pub enum RunnerError {
         source: JoinError,
     },
     /// A task of the supervisor panicked.
-    #[error("a task panicked")]
+    #[error("the task panicked")]
     TaskPanicked(#[source] JoinError),
+}
+
+/// A task of the supervisor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Task {
+    /// The head tracker.
+    HeadTracker,
+    /// The gap check.
+    GapCheck,
+    /// The task that stores the metadata a read fetched.
+    MetadataStore,
+    /// The read stage of a job.
+    Read {
+        /// The job's name.
+        job: &'static str,
+    },
+    /// The writer of a job.
+    Write {
+        /// The job's name.
+        job: &'static str,
+    },
+}
+
+impl Task {
+    /// The task's kind: `head`, `gap_check`, `metadata_store`, `read`, or `write`.
+    pub fn kind(self) -> &'static str {
+        match self {
+            Self::HeadTracker => "head",
+            Self::GapCheck => "gap_check",
+            Self::MetadataStore => "metadata_store",
+            Self::Read { .. } => "read",
+            Self::Write { .. } => "write",
+        }
+    }
+
+    /// The `worker` label of the task's node calls and commits: the job's name, `head` for the
+    /// head tracker, or `None` for a task that has no worker.
+    pub fn worker(self) -> Option<&'static str> {
+        match self {
+            Self::HeadTracker => Some("head"),
+            Self::GapCheck | Self::MetadataStore => None,
+            Self::Read { job } | Self::Write { job } => Some(job),
+        }
+    }
+}
+
+impl fmt::Display for Task {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::HeadTracker => f.write_str("the head tracker"),
+            Self::GapCheck => f.write_str("the gap check"),
+            Self::MetadataStore => f.write_str("the metadata store"),
+            Self::Read { job } => write!(f, "the read stage of {job}"),
+            Self::Write { job } => write!(f, "the writer of {job}"),
+        }
+    }
+}
+
+/// The error that ended a task of the supervisor, with the task.
+#[derive(Debug, thiserror::Error)]
+#[error("{task} failed")]
+pub struct TaskFailed {
+    /// The task.
+    pub task: Task,
+    /// Its error.
+    #[source]
+    pub error: RunnerError,
 }
 
 impl HasDisposition for RunnerError {
@@ -47,6 +115,17 @@ impl HasDisposition for RunnerError {
             | Self::TaskPanicked(_) => Disposition::StopProcess,
         }
     }
+}
+
+/// The text of `err` and of each error under it, joined by `: `.
+pub(crate) fn error_chain(err: &dyn std::error::Error) -> String {
+    let mut text = err.to_string();
+    let mut source = err.source();
+    while let Some(cause) = source {
+        text = format!("{text}: {cause}");
+        source = cause.source();
+    }
+    text
 }
 
 /// Whether `err` is what a cancel of `token` left behind, and not a failure.

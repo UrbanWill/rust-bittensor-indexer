@@ -87,15 +87,15 @@ fn metadata_versions() -> RuntimeCall {
 
 fn variant(err: &ChainError) -> &'static str {
     match err {
-        ChainError::Disconnected(_) => "Disconnected",
-        ChainError::RateLimited(_) => "RateLimited",
+        ChainError::Disconnected { .. } => "Disconnected",
+        ChainError::RateLimited { .. } => "RateLimited",
         ChainError::ServerError { .. } => "ServerError",
         ChainError::StatePruned { .. } => "StatePruned",
-        ChainError::BlockNotFound(_) => "BlockNotFound",
-        ChainError::BlockNotFinalized(_) => "BlockNotFinalized",
-        ChainError::BlockPastHead(_) => "BlockPastHead",
-        ChainError::HeadNotFound => "HeadNotFound",
-        ChainError::Unknown(_) => "Unknown",
+        ChainError::BlockNotFound { .. } => "BlockNotFound",
+        ChainError::BlockNotFinalized { .. } => "BlockNotFinalized",
+        ChainError::BlockPastHead { .. } => "BlockPastHead",
+        ChainError::HeadNotFound { .. } => "HeadNotFound",
+        ChainError::Unknown { .. } => "Unknown",
         _ => "another variant",
     }
 }
@@ -131,11 +131,9 @@ async fn node_at_head() -> Node {
 }
 
 async fn source(node: &Node) -> SubxtSource {
-    let client = connect(&[node.url()], 0, Duration::from_secs(10))
+    connect(&[node.url()], 0, Duration::from_secs(10))
         .await
-        .unwrap();
-
-    SubxtSource::new(client)
+        .unwrap()
 }
 
 /// A source over `node` that has read the node's finalized head, as the head tracker does
@@ -270,7 +268,11 @@ async fn code_32029_is_rate_limited_and_retryable() {
 
     let err = source.block_ref(HEAD).await.unwrap_err();
 
-    assert!(matches!(err, ChainError::RateLimited(_)), "{err:?}");
+    assert_eq!(
+        err.to_string(),
+        "chain_getBlockHash at block 9699400: the node limited the request rate with code -32029"
+    );
+    assert_eq!(variant(&err), "RateLimited");
     assert_eq!(err.disposition(), Disposition::Retry);
     assert_eq!(methods(&node.take_requests()), ["chain_getBlockHash"]);
 }
@@ -302,8 +304,8 @@ async fn state_already_discarded_is_state_pruned_and_stops_the_process() {
 
     assert_eq!(
         err.to_string(),
-        "the node keeps no state for block 9699400, which state_getStorageHash asked for. \
-         Set chain.urls to an archive node"
+        "state_getStorageHash at block 9699400: the node keeps no state for the block, and \
+         answered with code 4003. Set chain.urls to an archive node"
     );
     assert_eq!(variant(&err), "StatePruned");
     assert_eq!(err.disposition(), Disposition::StopProcess);
@@ -332,19 +334,19 @@ async fn an_unknown_block_is_retryable_only_at_or_below_a_head_the_node_reported
 
     let before_any_head = before_any_head.unwrap_err();
     assert!(
-        matches!(before_any_head, ChainError::BlockPastHead(n) if n == HEAD),
+        matches!(before_any_head, ChainError::BlockPastHead { block, .. } if block == HEAD),
         "{before_any_head:?}"
     );
     assert_eq!(before_any_head.disposition(), Disposition::StopProcess);
     let at_head = at_head.unwrap_err();
     assert!(
-        matches!(at_head, ChainError::BlockNotFound(n) if n == HEAD),
+        matches!(at_head, ChainError::BlockNotFound { block, .. } if block == HEAD),
         "{at_head:?}"
     );
     assert_eq!(at_head.disposition(), Disposition::Retry);
     let past_head = past_head.unwrap_err();
     assert!(
-        matches!(past_head, ChainError::BlockPastHead(n) if n == above_head.number),
+        matches!(past_head, ChainError::BlockPastHead { block, .. } if block == above_head.number),
         "{past_head:?}"
     );
     assert_eq!(
@@ -364,7 +366,7 @@ async fn a_null_header_for_the_finalized_hash_is_head_not_found_and_retryable() 
 
     let err = source.finalized_head().await.unwrap_err();
 
-    assert!(matches!(err, ChainError::HeadNotFound), "{err:?}");
+    assert!(matches!(err, ChainError::HeadNotFound { .. }), "{err:?}");
     assert_eq!(err.disposition(), Disposition::Retry);
     assert_eq!(
         methods(&node.take_requests()),
@@ -380,7 +382,7 @@ async fn an_unknown_block_answer_about_the_finalized_head_is_head_not_found() {
 
     let err = source.finalized_head().await.unwrap_err();
 
-    assert!(matches!(err, ChainError::HeadNotFound), "{err:?}");
+    assert!(matches!(err, ChainError::HeadNotFound { .. }), "{err:?}");
     assert_eq!(err.disposition(), Disposition::Retry);
 }
 
@@ -401,7 +403,7 @@ async fn null_answer<T: std::fmt::Debug>(
 
 fn assert_retryable_at_the_head(err: &ChainError) {
     assert!(
-        matches!(err, ChainError::BlockNotFound(n) if *n == HEAD),
+        matches!(err, ChainError::BlockNotFound { block, .. } if *block == HEAD),
         "{err:?}"
     );
     assert_eq!(err.disposition(), Disposition::Retry);
@@ -486,12 +488,13 @@ async fn a_hash_from_a_node_whose_finalized_head_is_below_the_block_is_not_trust
 
     assert_eq!(polled.number, lagging);
     assert!(
-        matches!(err, ChainError::BlockNotFinalized(n) if n == below_the_first_head),
+        matches!(err, ChainError::BlockNotFinalized { block, .. } if block == below_the_first_head),
         "{err:?}"
     );
     assert_eq!(
         err.to_string(),
-        "the node has not finalized block 9699398, which an earlier answer reported as finalized"
+        "chain_getBlockHash at block 9699398: the node has not finalized the block, which an \
+         earlier answer reported as finalized"
     );
     assert_eq!(err.disposition(), Disposition::Retry);
     assert_eq!(
@@ -561,14 +564,15 @@ async fn a_block_past_the_node_s_finalized_head_is_not_looked_up_and_stops_the_p
 
     for err in [&before_any_head, &after_the_head] {
         assert!(
-            matches!(err, ChainError::BlockPastHead(n) if *n == past_head),
+            matches!(err, ChainError::BlockPastHead { block, .. } if *block == past_head),
             "{err:?}"
         );
         assert_eq!(err.disposition(), Disposition::StopProcess);
     }
     assert_eq!(
         before_any_head.to_string(),
-        "block 9699401 is past every finalized head the node has reported"
+        "chain_getBlockHash at block 9699401: the block is past every finalized head the node \
+         has reported"
     );
     assert_eq!(
         methods(&requests_of_the_first_call),
@@ -634,6 +638,41 @@ async fn each_error_answer_has_its_variant_and_disposition() {
 }
 
 #[tokio::test]
+async fn a_failing_runtime_api_names_the_call_and_the_code() {
+    let node = node_at_head().await;
+    node.script("state_call", [error(4003, RUNTIME_API_FAILED)]);
+    let source = source_at_head(&node).await;
+
+    let err = source
+        .runtime_api(head(), metadata_versions())
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        "state_call at block 9699400: unclassified node error with code 4003: Other RPC client \
+         error: User error: Client error: Execution failed: Execution aborted due to trap: wasm \
+         trap: wasm `unreachable` instruction executed (4003)"
+    );
+}
+
+#[tokio::test]
+async fn a_node_message_that_quotes_the_url_is_redacted() {
+    let node = node_at_head().await;
+    let quoted: &'static str = format!("upstream {} failed", node.url()).leak();
+    node.script("chain_getBlockHash", [error(-32603, quoted)]);
+    let source = source_at_head(&node).await;
+
+    let err = source.block_ref(HEAD).await.unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        "chain_getBlockHash at block 9699400 failed on the node with code -32603: upstream \
+         <redacted> failed"
+    );
+}
+
+#[tokio::test]
 async fn a_dropped_socket_is_disconnected_and_the_next_call_reconnects() {
     let node = node_at_head().await;
     node.script(
@@ -646,7 +685,7 @@ async fn a_dropped_socket_is_disconnected_and_the_next_call_reconnects() {
     let requests_of_the_failed_call = node.take_requests();
     let again = source.block_ref(HEAD).await;
 
-    assert!(matches!(err, ChainError::Disconnected(_)), "{err:?}");
+    assert!(matches!(err, ChainError::Disconnected { .. }), "{err:?}");
     assert_eq!(err.disposition(), Disposition::Retry);
     assert_eq!(
         methods(&requests_of_the_failed_call),
@@ -763,8 +802,8 @@ async fn a_search_that_needs_state_a_pruning_node_dropped_is_state_pruned_at_tha
 
     assert_eq!(
         err.to_string(),
-        "the node keeps no state for block 9693957, which state_getStorageHash asked for. \
-         Set chain.urls to an archive node"
+        "state_getStorageHash at block 9693957: the node keeps no state for the block, and \
+         answered with code 4003. Set chain.urls to an archive node"
     );
     assert_eq!(err.disposition(), Disposition::StopProcess);
     assert_eq!(node.count("state_getStorageHash"), 2);

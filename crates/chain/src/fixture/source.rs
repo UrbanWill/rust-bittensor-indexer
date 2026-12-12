@@ -186,7 +186,7 @@ impl FixtureSource {
             .clone()
     }
 
-    fn block_at(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
+    fn block_at(&self, method: &'static str, n: BlockNumber) -> Result<BlockRef, ChainError> {
         if let Some(fixture) = self.blocks.get(&n) {
             return Ok(fixture.at());
         }
@@ -200,7 +200,7 @@ impl FixtureSource {
         let child = n
             .next()
             .and_then(|child| self.blocks.get(&child))
-            .ok_or(ChainError::BlockNotFound(n))?;
+            .ok_or(ChainError::BlockNotFound { method, block: n })?;
         let e = SpecVersion::new(child.spec.executed_by);
         Ok(BlockRef {
             number: n,
@@ -212,28 +212,31 @@ impl FixtureSource {
         })
     }
 
-    fn state_spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
+    fn state_spec(&self, method: &'static str, n: BlockNumber) -> Result<SpecVersion, ChainError> {
         if let Some(fixture) = self.blocks.get(&n) {
             return Ok(SpecVersion::new(fixture.spec.state));
         }
         match self.specs.as_ref().and_then(|table| table.state(n)) {
             Some(spec) => Ok(spec),
-            None => self.block_at(n).map(|at| at.spec.state),
+            None => self.block_at(method, n).map(|at| at.spec.state),
         }
     }
 
-    fn fixture(&self, at: BlockRef) -> Result<&Fixture, ChainError> {
+    fn fixture(&self, method: &'static str, at: BlockRef) -> Result<&Fixture, ChainError> {
         self.blocks
             .get(&at.number)
-            .ok_or(ChainError::BlockNotFound(at.number))
+            .ok_or(ChainError::BlockNotFound {
+                method,
+                block: at.number,
+            })
     }
 
     /// A node finds a block by the hash a read sends, so a read whose hash is not the one this
     /// source gives the block's number is an error.
-    fn check_hash(&self, at: BlockRef) -> Result<(), ChainError> {
-        let served = self.block_at(at.number)?.hash;
+    fn check_hash(&self, method: &'static str, at: BlockRef) -> Result<(), ChainError> {
+        let served = self.block_at(method, at.number)?.hash;
         if at.hash != served {
-            return Err(ChainError::other(format!(
+            return Err(ChainError::unexpected(format!(
                 "block {} has the hash {served:?}, and the read sent {:?}",
                 at.number, at.hash
             )));
@@ -242,16 +245,15 @@ impl FixtureSource {
     }
 
     fn metadata(&self, spec: SpecVersion) -> Result<(u32, &[u8]), ChainError> {
-        let bytes = self
-            .metadata
-            .get(&spec)
-            .ok_or_else(|| ChainError::other(format!("no metadata is loaded for spec {spec}")))?;
+        let bytes = self.metadata.get(&spec).ok_or_else(|| {
+            ChainError::unexpected(format!("no metadata is loaded for spec {spec}"))
+        })?;
         // `RuntimeMetadataPrefixed` is the magic `meta`, then the version byte.
         let version = bytes
             .strip_prefix(b"meta")
             .and_then(|rest| rest.first())
             .ok_or_else(|| {
-                ChainError::other(format!("the metadata of spec {spec} has no `meta` prefix"))
+                ChainError::unexpected(format!("the metadata of spec {spec} has no `meta` prefix"))
             })?;
         Ok((u32::from(*version), bytes))
     }
@@ -277,20 +279,28 @@ impl BlockSource for FixtureSource {
         };
         let head = head
             .map(Fixture::at)
-            .ok_or_else(|| ChainError::other("no fixture records the finalized head"))?;
-        let _call = self.calls.begin(head.number).await?;
+            .ok_or_else(|| ChainError::unexpected("no fixture records the finalized head"))?;
+        let _call = self
+            .calls
+            .begin("chain_getFinalizedHead", head.number)
+            .await?;
         Ok(head)
     }
 
     async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
-        let _call = self.calls.begin(n).await?;
-        self.block_at(n)
+        let method = "chain_getBlockHash";
+        let _call = self.calls.begin(method, n).await?;
+        self.block_at(method, n)
     }
 
     async fn storage(&self, at: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
-        let _call = self.calls.begin(at.number).await?;
-        self.check_hash(at)?;
-        let fixture = self.fixture(at)?;
+        let method = match q {
+            StorageQuery::Keys(_) => "state_queryStorageAt",
+            StorageQuery::Prefix { .. } => "state_getKeysPaged",
+        };
+        let _call = self.calls.begin(method, at.number).await?;
+        self.check_hash(method, at)?;
+        let fixture = self.fixture(method, at)?;
         let pair = |e: &Entry| (e.key.0.clone(), e.value.as_ref().map(|v| v.0.clone()));
         let entries = match q {
             StorageQuery::Keys(keys) => keys
@@ -302,7 +312,7 @@ impl BlockSource for FixtureSource {
                         .find(|e| e.key.0 == *key)
                         .map(pair)
                         .ok_or_else(|| {
-                            ChainError::other(format!(
+                            ChainError::unexpected(format!(
                                 "block {} has no recorded key 0x{}",
                                 at.number,
                                 hex::encode(key)
@@ -320,7 +330,7 @@ impl BlockSource for FixtureSource {
                     .iter()
                     .find(|p| p.prefix.0 == prefix)
                     .ok_or_else(|| {
-                        ChainError::other(format!(
+                        ChainError::unexpected(format!(
                             "block {} has no recorded prefix 0x{}",
                             at.number,
                             hex::encode(&prefix)
@@ -340,8 +350,9 @@ impl BlockSource for FixtureSource {
     }
 
     async fn runtime_api(&self, at: BlockRef, call: RuntimeCall) -> Result<Vec<u8>, ChainError> {
-        let _call = self.calls.begin(at.number).await?;
-        self.check_hash(at)?;
+        let method = "state_call";
+        let _call = self.calls.begin(method, at.number).await?;
+        self.check_hash(method, at)?;
         let spec = at.spec.state;
         match call.name.as_str() {
             METADATA_VERSIONS => {
@@ -351,7 +362,7 @@ impl BlockSource for FixtureSource {
             METADATA_AT_VERSION => {
                 let (version, bytes) = self.metadata(spec)?;
                 if call.args != version.encode() {
-                    return Err(ChainError::other(format!(
+                    return Err(ChainError::unexpected(format!(
                         "the metadata of spec {spec} is version {version}, and the call asked for 0x{}",
                         hex::encode(&call.args)
                     )));
@@ -363,13 +374,13 @@ impl BlockSource for FixtureSource {
                 Ok(Some(bytes).encode())
             }
             name => self
-                .fixture(at)?
+                .fixture(method, at)?
                 .calls
                 .iter()
                 .find(|c| c.name == name && c.args.0 == call.args)
                 .map(|c| c.result.0.clone())
                 .ok_or_else(|| {
-                    ChainError::other(format!(
+                    ChainError::unexpected(format!(
                         "block {} has no recorded call {name}(0x{})",
                         at.number,
                         hex::encode(&call.args)
@@ -379,20 +390,22 @@ impl BlockSource for FixtureSource {
     }
 
     async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
-        let _call = self.calls.begin(n).await?;
+        let method = "state_getStorageHash";
+        let _call = self.calls.begin(method, n).await?;
         if self.specs.is_none() {
-            return Err(ChainError::other(format!(
+            return Err(ChainError::unexpected(format!(
                 "fixtures record no runtime code hash, and block {n} asked for one"
             )));
         }
         let mut code = [0; 32];
-        code[..4].copy_from_slice(&self.state_spec(n)?.get().to_le_bytes());
+        code[..4].copy_from_slice(&self.state_spec(method, n)?.get().to_le_bytes());
         Ok(code)
     }
 
     async fn spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
-        let _call = self.calls.begin(n).await?;
-        self.state_spec(n)
+        let method = "state_getRuntimeVersion";
+        let _call = self.calls.begin(method, n).await?;
+        self.state_spec(method, n)
     }
 }
 
@@ -456,10 +469,10 @@ mod tests {
         FixtureSource::new(blocks.iter().map(|&n| upgrade_block(n)).collect(), metadata).unwrap()
     }
 
-    fn unknown(err: ChainError) -> String {
+    fn unexpected(err: ChainError) -> String {
         match err {
-            ChainError::Unknown(e) => e.to_string(),
-            other => panic!("expected Unknown, got {other:?}"),
+            ChainError::Unexpected(text) => text,
+            other => panic!("expected Unexpected, got {other:?}"),
         }
     }
 
@@ -483,18 +496,18 @@ mod tests {
         let s = source(&[U]);
         let at = s.block_ref(U).await.unwrap();
         let key = s.storage(at, StorageQuery::Keys(vec![vec![1], vec![3]]));
-        assert!(unknown(key.await.unwrap_err()).contains("no recorded key 0x03"));
+        assert!(unexpected(key.await.unwrap_err()).contains("no recorded key 0x03"));
         let prefix = StorageQuery::Prefix {
             prefix: vec![8],
             start: None,
             page: 2,
         };
         let prefix = s.storage(at, prefix).await.unwrap_err();
-        assert!(unknown(prefix).contains("no recorded prefix 0x08"));
+        assert!(unexpected(prefix).contains("no recorded prefix 0x08"));
         let missing = s.runtime_api(at, call(PRICE, &[2])).await.unwrap_err();
-        assert!(unknown(missing).contains("no recorded call"));
+        assert!(unexpected(missing).contains("no recorded call"));
         assert_eq!(s.runtime_api(at, call(PRICE, &[1])).await.unwrap(), [42]);
-        assert!(unknown(s.code_hash(U).await.unwrap_err()).contains("no runtime code hash"));
+        assert!(unexpected(s.code_hash(U).await.unwrap_err()).contains("no runtime code hash"));
     }
 
     #[tokio::test]
@@ -502,13 +515,13 @@ mod tests {
         let s = source(&[U]);
         let other = BlockNumber::new(U.get() + 1);
         let err = s.block_ref(other).await.unwrap_err();
-        assert!(matches!(err, ChainError::BlockNotFound(n) if n == other));
+        assert!(matches!(err, ChainError::BlockNotFound { block, .. } if block == other));
         let at = BlockRef {
             number: other,
             ..s.block_ref(U).await.unwrap()
         };
         let err = s.storage(at, StorageQuery::Keys(vec![vec![1]])).await;
-        assert!(matches!(err, Err(ChainError::BlockNotFound(n)) if n == other));
+        assert!(matches!(err, Err(ChainError::BlockNotFound { block, .. }) if block == other));
     }
 
     #[tokio::test]
@@ -527,9 +540,9 @@ mod tests {
 
         let sent = "has the hash 0x0707070707070707070707070707070707070707070707070707070707070707, \
                     and the read sent 0x0808080808080808080808080808080808080808080808080808080808080808";
-        assert_eq!(unknown(read), format!("Other error: block {U} {sent}"));
-        assert!(unknown(called.unwrap_err()).contains(sent));
-        assert!(unknown(metadata.await.unwrap_err()).contains(sent));
+        assert_eq!(unexpected(read), format!("block {U} {sent}"));
+        assert!(unexpected(called.unwrap_err()).contains(sent));
+        assert!(unexpected(metadata.await.unwrap_err()).contains(sent));
         assert!(s.storage(recorded, key).await.is_ok());
     }
 
@@ -575,7 +588,7 @@ mod tests {
         assert_eq!(moved_back, U);
         assert_eq!(s.take_asked(), [U, later]);
         assert_eq!(s.take_asked(), []);
-        assert!(unknown(unrecorded).contains("no fixture records the finalized head"));
+        assert!(unexpected(unrecorded).contains("no fixture records the finalized head"));
     }
 
     #[tokio::test]
@@ -620,7 +633,7 @@ mod tests {
         let md = s.runtime_api(at, call(METADATA_AT_VERSION, &16u32.encode()));
         assert_eq!(md.await.unwrap(), Some(metadata_file(16, 90)).encode());
         let other = s.runtime_api(at, call(METADATA_AT_VERSION, &15u32.encode()));
-        assert!(unknown(other.await.unwrap_err()).contains("is version 16"));
+        assert!(unexpected(other.await.unwrap_err()).contains("is version 16"));
 
         assert_eq!(
             s.served(),

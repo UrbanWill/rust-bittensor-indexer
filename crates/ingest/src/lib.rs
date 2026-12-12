@@ -10,7 +10,7 @@ mod runner;
 mod supervisor;
 mod writer;
 
-pub use error::RunnerError;
+pub use error::{RunnerError, Task, TaskFailed};
 pub use gap::GAP_CHECK_INTERVAL;
 pub use head::{HEAD_POLL_INTERVAL, load_specs};
 pub use job::{Job, ToWriter};

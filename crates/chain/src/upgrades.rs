@@ -27,7 +27,7 @@ impl<S: BlockSource> Chain<S> {
             return Ok(Vec::new());
         }
         let Some((last_row, mut spec)) = table.last() else {
-            return Err(ChainError::other(
+            return Err(ChainError::unexpected(
                 "the spec table is empty, so nothing says where the search for an upgrade starts",
             ));
         };
@@ -40,7 +40,7 @@ impl<S: BlockSource> Chain<S> {
             (lo, spec) = upgrade;
         }
         if spec != head.spec.state {
-            return Err(ChainError::other(format!(
+            return Err(ChainError::unexpected(format!(
                 "block {} reports spec {}, and the search for upgrades from block {start} ended \
                  at spec {spec}",
                 head.number, head.spec.state
@@ -77,7 +77,7 @@ impl<S: BlockSource> Chain<S> {
                 Ordering::Greater => return Ok(Some((BlockNumber::new(hi), after))),
                 Ordering::Equal => lo = hi,
                 Ordering::Less => {
-                    return Err(ChainError::other(format!(
+                    return Err(ChainError::unexpected(format!(
                         "spec went down from {before} to {after} at block {hi}"
                     )));
                 }
@@ -219,10 +219,10 @@ mod tests {
             .collect())
     }
 
-    fn unknown(err: ChainError) -> String {
+    fn unexpected(err: ChainError) -> String {
         match err {
-            ChainError::Unknown(reason) => reason.to_string(),
-            other => panic!("expected Unknown, got {other:?}"),
+            ChainError::Unexpected(text) => text,
+            other => panic!("expected Unexpected, got {other:?}"),
         }
     }
 
@@ -256,7 +256,7 @@ mod tests {
             .next_upgrade(BlockNumber::new(1), BlockNumber::new(1000))
             .await
             .unwrap_err();
-        let reason = unknown(err);
+        let reason = unexpected(err);
         assert!(
             reason.ends_with("spec went down from 3 to 2 at block 500"),
             "{reason}"
@@ -343,14 +343,14 @@ mod tests {
             upgrades_to(&chain, &[(490, 100)], Some(1_000), head(1_010, 491)).await;
         let empty_table = upgrades_to(&chain, &[], None, head(1_010, 491)).await;
 
-        assert!(unknown(below_the_checked_head.unwrap_err()).ends_with(
+        assert!(unexpected(below_the_checked_head.unwrap_err()).ends_with(
             "block 900 reports spec 489, and the search for upgrades from block 1000 ended at \
                  spec 490"
         ));
-        assert!(unknown(no_code_change.unwrap_err()).ends_with(
+        assert!(unexpected(no_code_change.unwrap_err()).ends_with(
             "block 1010 reports spec 491, and the search for upgrades from block 1000 ended \
                  at spec 490"
         ));
-        assert!(unknown(empty_table.unwrap_err()).contains("the spec table is empty"));
+        assert!(unexpected(empty_table.unwrap_err()).contains("the spec table is empty"));
     }
 }

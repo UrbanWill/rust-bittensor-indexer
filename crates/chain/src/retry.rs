@@ -98,8 +98,8 @@ pub struct Retried<'a> {
     pub retrying: &'a Retrying,
     /// The RPC method, or `commit` for a writer's transaction.
     pub method: &'static str,
-    /// The block the operation is for.
-    pub block: BlockNumber,
+    /// The block the operation is for, or `None` for a read of the finalized head.
+    pub block: Option<BlockNumber>,
 }
 
 /// Runs `op` until it succeeds, fails with an error that is not `Disposition::Retry`, or has
@@ -146,7 +146,7 @@ where
             tracing::warn!(
                 worker = retried.retrying.worker,
                 method = retried.method,
-                block = retried.block.get(),
+                block = retried.block.map(BlockNumber::get),
                 attempt,
                 error = %err,
                 "the attempt failed, and the next one follows a wait"
@@ -203,7 +203,7 @@ mod tests {
         Retried {
             retrying,
             method: "test_call",
-            block: BlockNumber::new(7),
+            block: Some(BlockNumber::new(7)),
         }
     }
 

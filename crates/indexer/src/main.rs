@@ -152,13 +152,32 @@ async fn block_at<S: BlockSource>(
     Ok(at)
 }
 
-async fn ingest(config: config::Ingest) -> anyhow::Result<()> {
+/// Runs `ingest` until a signal or a failure. Its error is logged before the logs stop, so the
+/// error is `Ok(ExitCode::FAILURE)`, and only an error before the logs start is an `Err`.
+async fn ingest(config: config::Ingest) -> anyhow::Result<ExitCode> {
+    let _telemetry = bt_telemetry::init(&config.telemetry)?;
     let token = CancellationToken::new();
-    until_signalled(token.clone(), run_ingest(config, token)).await
+    let ended = until_signalled(token.clone(), run_ingest(config, token)).await;
+
+    Ok(logged("ingest", ended))
+}
+
+/// Logs the error that ended `command` at `error`, with its chain, and returns the exit code.
+fn logged(command: &str, ended: anyhow::Result<()>) -> ExitCode {
+    match ended {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            tracing::error!(
+                command,
+                error = format!("{err:#}"),
+                "{command} stopped on an error"
+            );
+            ExitCode::FAILURE
+        }
+    }
 }
 
 async fn run_ingest(config: config::Ingest, token: CancellationToken) -> anyhow::Result<()> {
-    let _telemetry = bt_telemetry::init(&config.telemetry)?;
     let starting = async {
         let lock = IngestLock::acquire(config.database.exposed_url()).await?;
         let supervisor = start_ingest(&config, &token).await?;
@@ -285,21 +304,29 @@ impl<S: BlockSource> JobStarter<S> {
     }
 }
 
-async fn serve(config: config::Serve) -> anyhow::Result<()> {
+/// Runs `serve` until a signal or a failure, and logs its error as `ingest` does.
+async fn serve(config: config::Serve) -> anyhow::Result<ExitCode> {
+    let listen_addr = config.api.listen_addr;
+    let listener = TcpListener::bind(listen_addr)
+        .await
+        .with_context(|| format!("cannot listen on {listen_addr}"))?;
+    let _telemetry = bt_telemetry::init(&config.telemetry)?;
     let token = CancellationToken::new();
-    until_signalled(token.clone(), run_serve(config, token)).await
+    let ended = until_signalled(token.clone(), run_serve(config, listener, token)).await;
+
+    Ok(logged("serve", ended))
 }
 
 /// Connections in the pool of the ops routes. `/readyz`, `/status` and the `bt_api_ready` gauge
 /// are its only readers.
 const OPS_DB_CONNECTIONS: u32 = 2;
 
-async fn run_serve(config: config::Serve, token: CancellationToken) -> anyhow::Result<()> {
+async fn run_serve(
+    config: config::Serve,
+    listener: TcpListener,
+    token: CancellationToken,
+) -> anyhow::Result<()> {
     let listen_addr = config.api.listen_addr;
-    let listener = TcpListener::bind(listen_addr)
-        .await
-        .with_context(|| format!("cannot listen on {listen_addr}"))?;
-    let _telemetry = bt_telemetry::init(&config.telemetry)?;
     let connecting = async {
         let url = config.database.exposed_url();
         let db = Store::connect(url, PoolSettings::api(config.api.db_max_connections)).await?;
@@ -365,6 +392,8 @@ async fn unless_cancelled<T>(
 async fn main() -> ExitCode {
     match run(Cli::parse().cmd).await {
         Ok(code) => code,
+        // `ingest` and `serve` log their own errors once the logs have started. What reaches
+        // here came before, such as a config error, or from a command that writes no log.
         Err(err) => {
             eprintln!("Error: {err:?}");
             ExitCode::FAILURE
@@ -465,12 +494,12 @@ async fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
                 println!("applied {name}");
             }
         }
-        Cmd::Ingest => ingest(config::load()?).await?,
+        Cmd::Ingest => return ingest(config::load()?).await,
         Cmd::Openapi => {
             let doc = bt_api::openapi_json().context("cannot serialize the OpenAPI document")?;
             print!("{doc}");
         }
-        Cmd::Serve => serve(config::load_serve()?).await?,
+        Cmd::Serve => return serve(config::load_serve()?).await,
         Cmd::Status { watch } => {
             let db = config::load::<config::Db>()?;
             status::run(db.database.exposed_url(), watch).await?

@@ -647,6 +647,8 @@ Step 59 of `docs/plan/08-ship.md` plans the alerts and dashboards. Its clause ab
 
 ### F2. The error that stops the process has no context and bypasses the log
 
+**Status.** Done. Each node error names its RPC method, its block (none for the read of the finalized head, which no longer shows block 0), and the JSON-RPC code when the node sent one, and the indexer's own messages have their own variant, `Unexpected`. The supervisor keys its tasks by `Task`, logs the first failure at ERROR with the task, the worker, and the error chain before it cancels the rest, logs later failures at WARN, and returns `TaskFailed`. `ingest` and `serve` log their final error through `tracing` before the logs stop. The WARN line per retry came with B4.
+
 **P1, operability, measured.** A real failure printed only `Error: unclassified node error` with a cause chain. `ChainError::Unknown` carries no method, block, or worker (`crates/chain/src/error.rs:40-42`). `RunnerError` adds no job name. `main` prints the error with `eprintln!` (`crates/indexer/src/main.rs:383`), after the logging guard is dropped, so the JSON log has no ERROR line for the failure.
 
 Retries are invisible too. The 12-hour log has 0 WARN and 0 ERROR lines, while the metrics count more than 150 retried node calls. A call that keeps failing can hold a job for about 13 minutes without a log line. Three of the 40 validator snapshots in the run took 267, 566, and 567 seconds where the median was 46 seconds, and no line says why.

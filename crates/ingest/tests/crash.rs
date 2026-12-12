@@ -175,7 +175,7 @@ async fn crash_mid_batch() {
     assert!(
         matches!(
             crashed,
-            Err(RunnerError::Chain(ChainError::Disconnected(_)))
+            Err(RunnerError::Chain(ChainError::Disconnected { .. }))
         ),
         "{crashed:?}"
     );
@@ -273,7 +273,9 @@ async fn a_commit_that_keeps_failing_gives_up_at_its_own_time_bound() {
         .unwrap();
     let started = Instant::now();
 
-    let ended = within(supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT)).await;
+    let ended = within(supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT))
+        .await
+        .map_err(|failed| failed.error);
 
     let took = started.elapsed();
     assert!(

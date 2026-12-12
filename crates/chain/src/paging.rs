@@ -36,7 +36,7 @@ pub(crate) async fn read_all_pages<S: BlockSource>(
         start = read.entries.last().map(|(key, _)| key.clone());
         for (key, value) in read.entries {
             let value = value.ok_or_else(|| {
-                ChainError::other(format!(
+                ChainError::unexpected(format!(
                     "block {} lists key 0x{} with no value",
                     at.number,
                     hex::encode(&key)
@@ -159,7 +159,7 @@ mod tests {
             if let (Some(fail), Some(start)) = (self.fail_after, &start)
                 && *start == Self::key(fail)
             {
-                return Err(ChainError::other("page failed"));
+                return Err(ChainError::unexpected("page failed"));
             }
             let entries = (0..self.len)
                 .map(Self::key)

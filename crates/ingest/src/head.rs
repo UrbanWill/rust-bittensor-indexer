@@ -174,7 +174,11 @@ mod tests {
     const HOUR: Duration = Duration::from_secs(3600);
 
     fn retryable() -> RunnerError {
-        ChainError::BlockNotFound(BlockNumber::new(7)).into()
+        ChainError::BlockNotFound {
+            method: "chain_getBlockHash",
+            block: BlockNumber::new(7),
+        }
+        .into()
     }
 
     /// Polls with the tracker's interval. Poll `n`, from 1, returns `outcome(n)`. Returns the
@@ -217,7 +221,7 @@ mod tests {
         assert!(
             matches!(
                 ended,
-                Some(Err(RunnerError::Chain(ChainError::BlockNotFound(_))))
+                Some(Err(RunnerError::Chain(ChainError::BlockNotFound { .. })))
             ),
             "{ended:?}"
         );

@@ -253,7 +253,7 @@ async fn commit_batch<J: Job>(
     let retried = Retried {
         retrying: &retry.retrying,
         method: "commit",
-        block: cp.last_block,
+        block: Some(cp.last_block),
     };
     match retry_with_backoff(&retry.policy, token, &retried, traced).await {
         Ok(()) => Ok(Committed::Done),

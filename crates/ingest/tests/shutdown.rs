@@ -7,7 +7,7 @@ use bt_chain::{Chain, FixtureError, FixtureSource, RetryPolicy, RpcLimits, Versi
 use bt_domain::{BlockNumber, Checkpoint, History, Schedule};
 use bt_ingest::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, HEAD_POLL_INTERVAL, PricesJob, ReadPlan, RunnerDeps,
-    RunnerError, Supervisor, open_checkpoint, read_stage,
+    RunnerError, Supervisor, Task, TaskFailed, open_checkpoint, read_stage,
 };
 use std::num::NonZeroUsize;
 use std::path::Path;
@@ -166,8 +166,10 @@ async fn shutdown_failed_job_cancels_the_rest() {
     assert!(
         matches!(
             &stopped,
-            Ok(Err(RunnerError::ReadPanicked { block, source }))
-                if *block == HEAD && source.is_panic()
+            Ok(Err(TaskFailed {
+                task: Task::Read { job: "test" },
+                error: RunnerError::ReadPanicked { block, source },
+            })) if *block == HEAD && source.is_panic()
         ),
         "{stopped:?}"
     );
