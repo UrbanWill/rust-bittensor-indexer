@@ -26,6 +26,7 @@ The `domain` crate is pure, so its tests need no database and no node.
 - `Chain::metadata` calls `block_ref(n − 1)` on a cache miss. For a recorded block n, `FixtureSource` answers `BlockRef { number: n − 1, hash: [0; 32], spec: SpecAt { executed_by: e, state: e } }`, where `e` is the fixture's `executed_by`.
 - Metadata calls never go in the fixture's `calls`. At an upgrade block the two fetches would collide on one key, because both specs serve V16 with the same argument.
 - For paged reads it flattens the recorded pages and cuts them again at the requested size after `start`, so a read returns the same keys at any page size.
+- A node finds a block by the hash a read sends. `FixtureSource` therefore compares the hash of a `storage` or `runtime_api` read with the hash it serves for the block's number, and a read with another hash is an error.
 
 We record at least one block per era for each value a job reads, one before and one after each shape change that `bt-indexer metadata diff` reports. For example, the price has eras at specs 290 (block 5,947,548) and 391 (block 7,782,857), and the basket runtime API dropped `weights` at mainnet spec 464 (block 9,088,597).
 
@@ -62,6 +63,18 @@ The support module in `tests/support/mod.rs` follows these rules.
 - Each process names its template and its databases after a random run id. Two runs that share a server never touch each other's databases. Each process holds a session advisory lock on its run id for its whole life. At start, a process drops every database of a run whose lock is free, because that run's process has ended. A run takes its lock before it creates a database, so a live run is never swept.
 - The file opens with `#![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]`, because the clippy settings for tests cover only `#[test]` functions and each test binary uses only part of the module.
 - Tests never reuse a pool that ran migrations, because a failed run keeps its advisory lock on that pool's connection.
+
+### Test the node client against a JSON-RPC server
+
+`FixtureSource` replaces `SubxtSource`, so no test above sends a request. `crates/chain/tests/node.rs` tests `SubxtSource` itself. A JSON-RPC server over WebSocket listens on a loopback port (`crates/chain/tests/jsonrpc/mod.rs`). A test gives it a script per method. Each reply is a result, an error with a code and a message, `null`, or a closed socket. The server keeps every request it received.
+
+Each test connects through `connect`, makes one `BlockSource` call, and asserts three things:
+
+- the `ChainError` variant,
+- its disposition,
+- the raw requests of the call, in order, and for the reads their parameters, so a read that sent the wrong hash fails.
+
+The cases are a head, a block with and without a spec table, a paged read, a rate limit, an internal error, a pruned state, an unknown block, a `null` hash, header, and `:code` hash, and a closed socket. The error messages are written by hand after the answers that finding B1 of [improvements](../improvements.md) quotes. No answer of a real node was recorded.
 
 ### Test the runner end to end without a node
 

@@ -296,6 +296,8 @@ The metadata in `fixtures/metadata/490.scale` declares `DelegateInfoRuntimeApi.g
 
 ### B9. The node client has no test against a JSON-RPC server
 
+**Status.** Done. `crates/chain/tests/jsonrpc/mod.rs` is a JSON-RPC server over WebSocket that answers each method from a script with a result, an error, `null`, or a closed socket, and keeps every request. `crates/chain/tests/node.rs` drives `SubxtSource` through `connect` against it and asserts the `ChainError` variant, its disposition, and the raw requests of each call. `FixtureSource` fails a `storage` or `runtime_api` read whose hash is not the one it serves for the block's number. The error messages are written by hand after the answers that B1 quotes, because no answer of a real node was kept.
+
 **P2, testing, read.** The classification tests build `subxt::Error` values by hand. No test replays the node answers that failed in the real runs. `FixtureSource` looks a fixture up by block number only (`crates/chain/src/fixture/source.rs:209-213`), so a read that sent the wrong hash would pass.
 
 **Fix.** Add a small JSON-RPC test server that replays recorded answers and errors. Assert the error variant, the disposition, and the number of raw requests per call. Make `FixtureSource` check the hash.

@@ -874,6 +874,7 @@ dependencies = [
  "scale-info",
  "serde",
  "serde_json",
+ "soketto",
  "subxt",
  "thiserror 2.0.21",
  "tokio",

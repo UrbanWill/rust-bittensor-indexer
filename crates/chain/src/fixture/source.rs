@@ -212,6 +212,19 @@ impl FixtureSource {
             .ok_or(ChainError::BlockNotFound(at.number))
     }
 
+    /// A node finds a block by the hash a read sends, so a read whose hash is not the one this
+    /// source gives the block's number is an error.
+    fn check_hash(&self, at: BlockRef) -> Result<(), ChainError> {
+        let served = self.block_at(at.number)?.hash;
+        if at.hash != served {
+            return Err(ChainError::other(format!(
+                "block {} has the hash {served:?}, and the read sent {:?}",
+                at.number, at.hash
+            )));
+        }
+        Ok(())
+    }
+
     fn metadata(&self, spec: SpecVersion) -> Result<(u32, &[u8]), ChainError> {
         let bytes = self
             .metadata
@@ -258,6 +271,7 @@ impl BlockSource for FixtureSource {
 
     async fn storage(&self, at: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
         let _call = self.calls.begin(at.number).await?;
+        self.check_hash(at)?;
         let fixture = self.fixture(at)?;
         let pair = |e: &Entry| (e.key.0.clone(), e.value.as_ref().map(|v| v.0.clone()));
         let entries = match q {
@@ -309,6 +323,7 @@ impl BlockSource for FixtureSource {
 
     async fn runtime_api(&self, at: BlockRef, call: RuntimeCall) -> Result<Vec<u8>, ChainError> {
         let _call = self.calls.begin(at.number).await?;
+        self.check_hash(at)?;
         let spec = at.spec.state;
         match call.name.as_str() {
             METADATA_VERSIONS => {
@@ -476,6 +491,28 @@ mod tests {
         };
         let err = s.storage(at, StorageQuery::Keys(vec![vec![1]])).await;
         assert!(matches!(err, Err(ChainError::BlockNotFound(n)) if n == other));
+    }
+
+    #[tokio::test]
+    async fn a_read_with_the_right_number_and_the_wrong_hash_fails() {
+        let s = source(&[U]);
+        let recorded = s.block_ref(U).await.unwrap();
+        let wrong_hash = BlockRef {
+            hash: BlockHash([8; 32]),
+            ..recorded
+        };
+
+        let key = StorageQuery::Keys(vec![vec![1]]);
+        let read = s.storage(wrong_hash, key.clone()).await.unwrap_err();
+        let called = s.runtime_api(wrong_hash, call(PRICE, &[1])).await;
+        let metadata = s.runtime_api(wrong_hash, call(METADATA_VERSIONS, &[]));
+
+        let sent = "has the hash 0x0707070707070707070707070707070707070707070707070707070707070707, \
+                    and the read sent 0x0808080808080808080808080808080808080808080808080808080808080808";
+        assert_eq!(unknown(read), format!("Other error: block {U} {sent}"));
+        assert!(unknown(called.unwrap_err()).contains(sent));
+        assert!(unknown(metadata.await.unwrap_err()).contains(sent));
+        assert!(s.storage(recorded, key).await.is_ok());
     }
 
     #[tokio::test]
