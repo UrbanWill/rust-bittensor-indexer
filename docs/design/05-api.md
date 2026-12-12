@@ -66,7 +66,7 @@ These forms used the indexes in `EXPLAIN` at synthetic release 1 sizes (4,644,00
 
 ### Rules the five routes share
 
-- **Each field has one JSON type.** An integer amount is a JSON string, so a JavaScript client does not lose digits above 2^53. A count or an APY is a JSON number.
+- **Each field has one JSON type.** An integer amount is a JSON string, so a JavaScript client does not lose digits above 2^53. A count, a ratio, or an APY is a JSON number.
 - **Every error is a problem body.** An error answers `application/problem+json`, the same format as every other route.
 - **Accounts are SS58 strings with prefix 42.**
 - **No query parameters.** The routes declare none and ignore any that arrive. Finding E6 answers 400 for an unknown parameter.
@@ -82,9 +82,10 @@ The body is a bare JSON array with one object per subnet.
 | `total_tao` | string | Rao, an integer. It is the pool's TAO reserve | Never |
 | `total_alpha` | string | Raw alpha (10^9 per alpha), an integer. It is the alpha reserve plus `alpha_out` | Never |
 | `price` | string | TAO per alpha as a decimal. At most 9 fraction digits, trailing zeros stripped, no `.` when the value is whole, and `"0"` for zero | Never |
-| `price_change_1_day` | string | Percent, so 5 % is `"5"`, not `"0.05"`. Truncated toward zero to at most 16 fraction digits, with trailing zeros stripped. A negative value has a `-` prefix. `"0"` when there is no price a day before, or that price is 0 | Never |
+| `price_change_1d` | number or null | The ratio `(price − day-ago price) / day-ago price`, so a rise of 5 % is `0.05` and a fall to a third is `-0.6666666666666666`. `0` means the price is the same | When the subnet has no day-ago row, and when the day-ago price is 0 |
 | `market_cap` | string | Rao, not TAO, as a decimal with at most 9 fraction digits and trailing zeros stripped | Never |
-| `tao_volume_24_hr` | string | Rao, an integer. `"0"` when there is no row a day before, or the volume counter went down | Never |
+| `volume_1d_rao` | string or null | Rao, an integer. The rise of the chain's lifetime volume since the day-ago row. `"0"` means nothing traded | When the subnet has no day-ago row, and when the lifetime volume went down |
+| `day_ago_block` | number or null | The block of the day-ago row | When the subnet has no day-ago row |
 
 Rows and windows:
 
@@ -92,7 +93,8 @@ Rows and windows:
 - **One row per subnet** comes from the rows at exactly the tip block. A subnet with no row at the tip block is left out. Root (netuid 0) never has a row, so it never appears.
 - **The day-ago row** for a subnet is its newest row with `tip time − 26 h < ts ≤ tip time − 24 h`. The window is anchored on the tip time, not on the wall clock.
 - **Order** is `netuid` ascending.
-- A subnet younger than about 24 hours, or one with a gap in the 24 to 26 hour window, reports `"0"` for both the price change and the volume. A client cannot tell that from a flat day. Finding A2 serves `null` there.
+- A subnet younger than about 24 hours, or one with a gap in the 24 to 26 hour window, has no day-ago row. Its `price_change_1d`, `volume_1d_rao`, and `day_ago_block` are `null`, so a client can tell a missing measurement from a flat day. Every key is always present.
+- The chain only adds to a subnet's lifetime volume. When the day-ago row holds a larger value than the tip row, `volume_1d_rao` is `null`, and the handler logs one warning with the netuid and both values.
 
 ### `GET /validators`
 

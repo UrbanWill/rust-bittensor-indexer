@@ -22,7 +22,7 @@ These numbers feed the five routes in [API](05-api.md#the-five-routes-served-tod
 - A netuid is given to a new subnet after the subnet that held it is removed. The bound on `registered_block` keeps a subnet from being compared with the subnet before it ([storage](04-storage.md#subnets)). A netuid with no `subnet` row has no day-ago row.
 - Rows are ordered by `netuid` ascending.
 
-**The fields.** Every field except `netuid` is a JSON string, so an integer amount keeps every digit.
+**The fields.** Every amount is a JSON string, so an integer amount keeps every digit. The price change is a JSON number, and `day_ago_block` is a JSON integer.
 
 | Field | Unit | Definition |
 |---|---|---|
@@ -31,8 +31,9 @@ These numbers feed the five routes in [API](05-api.md#the-five-routes-served-tod
 | `total_alpha` | raw alpha, integer | `alpha_reserve + alpha_out`. Sum the two in Rust as `u64`. Each is below 2^63, so the sum fits |
 | `price` | TAO per alpha, decimal | `fmt_scaled::<9>(price)` |
 | `market_cap` | rao, decimal | `fmt_scaled::<9>(price × total_alpha)`, with the product in `u128` |
-| `price_change_1_day` | percent, decimal | See below |
-| `tao_volume_24_hr` | rao, integer | `lifetime_volume(current) − lifetime_volume(day-ago)`. It is `"0"` when there is no day-ago row or when the counter went down. This is current behaviour. Finding A2 serves `null` there, and logs a warning when the counter went down |
+| `price_change_1d` | ratio, `f64` | See below |
+| `volume_1d_rao` | rao, integer | `lifetime_volume(current) − lifetime_volume(day-ago)`. It is `null` when there is no day-ago row, and when the counter went down |
+| `day_ago_block` | | The `block_number` of the day-ago row, a JSON integer. It is `null` when there is no day-ago row |
 
 `price` is the stored integer in rao per whole alpha. `market_cap` is in rao, not TAO, and keeps up to 9 fraction digits. Both inputs come from `BIGINT` columns, so each is below 2^63, and the product fits `u128`.
 
@@ -44,35 +45,41 @@ These numbers feed the five routes in [API](05-api.md#the-five-routes-served-tod
 
 **Price change.** Let `cur` be the current price and `old` the day-ago price, both integers in rao per alpha.
 
-- If there is no day-ago row, or `old` is 0, the value is `"0"`. This is current behaviour. Finding A2 serves `null` there.
-- Otherwise `scaled = trunc((cur − old) × 10^18 / old)`, where `trunc` rounds toward zero.
-- The percent is `scaled × 100` printed with 18 fraction digits. That is the same string as `fmt_scaled::<16>(|scaled|)`, so the value has at most 16 fraction digits.
-- A negative `scaled` gets a `-` prefix. A change that truncates to 0 is `"0"`, with no sign.
-- For example, `cur = 1` and `old = 3` give `"-66.6666666666666666"`.
+- If there is no day-ago row, or `old` is 0, the value is `null`.
+- Otherwise the value is the ratio `(cur − old) / old`, a JSON number. A rise of 5% is `0.05`.
+- The subtraction runs on the integers, as `|cur − old|`, and one `f64` division follows. The sign is added afterwards, so an equal price gives `0` and never `-0`.
+- While both prices are below 2^53 rao per alpha, which is 9,007,199 TAO per alpha, `|cur − old|` and `old` convert to `f64` exactly. The division rounds once, so the value is the `f64` nearest the exact ratio. Above 2^53 each operand rounds once as well, and the relative error stays below 2^-51.
+- For example, `cur = 1` and `old = 3` give `-0.6666666666666666`.
 
-A subnet registered less than about 24 hours ago, or one with no row in the 24 to 26 hour window, therefore reports `price_change_1_day = "0"` and `tao_volume_24_hr = "0"`, not null. No `/pools` field is ever null today. A client cannot tell a flat day from a missing measurement, which finding A2 fixes.
+Dividing first and subtracting 1 afterwards loses digits. With `cur = 1,000,000,001` and `old = 1,000,000,000` it gives `1.000000082740371e-9`, and the rule above gives `1e-9`.
 
-**Rust helpers.** These functions use integer math only. `bt-domain` denies `clippy::arithmetic_side_effects` with `#![deny(clippy::arithmetic_side_effects)]` at the top of `crates/domain/src/lib.rs` ([error handling](06-error-handling.md)), so their bodies use only operations that lint accepts ([D27](../decisions.md#d27-hold-amounts-in-u128-and-write-the-format-helpers-lint-clean)). The signatures are these.
+**Volume.** `SubnetVolume` is a lifetime counter, and the chain only adds to it. The volume of the day is the rise of the counter since the day-ago row.
+
+- If there is no day-ago row, the value is `null`.
+- If the counter at the tip is below the counter of the day-ago row, the value is `null`, and the handler logs one warning that names the netuid and both values. The bound on `registered_block` already keeps the counter of an earlier subnet out, so this case means the stored rows are wrong.
+- `"0"` means the subnet has a day-ago row and nothing traded.
+
+A subnet registered less than about 24 hours ago, or one with no row in the 24 to 26 hour window, therefore reports `null` for `price_change_1d`, `volume_1d_rao`, and `day_ago_block`. A client can tell a missing measurement from a flat day, and `day_ago_block` says which row a value was measured against.
+
+**Rust helpers.** `bt-domain` denies `clippy::arithmetic_side_effects` with `#![deny(clippy::arithmetic_side_effects)]` at the top of `crates/domain/src/lib.rs` ([error handling](06-error-handling.md)), so the bodies use only operations that lint accepts ([D27](../decisions.md#d27-hold-amounts-in-u128-and-write-the-format-helpers-lint-clean)). The lint covers integer arithmetic, and the one `f64` division of the price change is outside it. The signatures are these.
 
 ```rust
 /// Prints `value / 10^SCALE` with at most `SCALE` fraction digits, trailing zeros removed.
 pub fn fmt_scaled<const SCALE: u32>(value: u128) -> String;
 pub fn rao_to_tao(rao: u64) -> String;
 pub fn market_cap(price: u64, total_alpha: u64) -> String;
-pub fn price_change_1_day(cur: u64, old: Option<u64>) -> String;
-pub fn tao_volume_24_hr(cur: u128, old: Option<u128>) -> u128;
+pub fn price_change_1d(cur: u64, old: Option<u64>) -> Option<f64>;
+pub fn volume_1d(cur: u128, old: Option<u128>) -> Result<Option<u128>, VolumeWentDown>;
 ```
 
-The bodies are in `spikes/crates/api/src/format_lint.rs`. The lint rejects plain `/` and `%` in `fmt_scaled`, the `u128` product in `market_cap`, an `i128` expression in `price_change_1_day`, and `cur - old` in `tao_volume_24_hr` (`spikes/crates/api`, `P33`). Each body uses an operation the lint accepts instead.
+The lint rejects plain `/` and `%` in `fmt_scaled`, the `u128` product in `market_cap`, and `cur - old` in `volume_1d` (`spikes/crates/api`, `P33`). Each body uses an operation the lint accepts instead.
 
 - `fmt_scaled` divides by `const { NonZeroU128::new(10u128.pow(SCALE)).unwrap() }`. The divisor is computed at compile time, so a `SCALE` above 38 fails the build.
 - `market_cap` multiplies with `u128::strict_mul`. Two `u64` values always fit a `u128` product.
-- `price_change_1_day` filters `old` through `NonZeroU64`, computes `u128::from(cur.abs_diff(old)).strict_mul(10^18) / NonZeroU128::from(old)`, and adds the `-` only when `cur < old` and the result is not 0. `|cur − old| × 10^18` stays below 2^128.
-- `tao_volume_24_hr` is `old.and_then(|old| cur.checked_sub(old)).unwrap_or(0)`.
+- `price_change_1d` drops an `old` of 0, divides `cur.abs_diff(old) as f64` by `old as f64`, and negates the result when `cur < old`.
+- `volume_1d` is `Ok(None)` with no `old`, `Ok(Some(cur − old))` from `checked_sub`, and `Err(VolumeWentDown { cur, old })` when the subtraction underflows. The caller decides what a counter that went down becomes, and `/pools` serves `null` and logs.
 
 The unit tests in `crates/domain/src/format.rs` pin each case above.
-
-The division truncates toward zero, because it runs on the absolute difference and the sign is added afterwards. The ×100 step disappears because printing `scaled × 100` with 18 digits equals printing `scaled` with 16.
 
 ### `/validators`
 

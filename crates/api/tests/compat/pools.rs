@@ -1,10 +1,11 @@
 //! `GET /pools`.
 
-use crate::support::{one_connection, prepared_plan};
+use crate::support::{Events, one_connection, prepared_plan};
 use crate::{db, get};
 use axum::http::StatusCode;
 use bt_store::Store;
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
+use serde_json::json;
 use sqlx::PgTransaction;
 
 const TIP_BLOCK: i32 = 1_000;
@@ -23,8 +24,8 @@ const HOUR: i64 = 3_600;
 
 /// The rows at the tip block, each with the day-ago row its line names.
 ///
-/// - 1: the newest of the four rows around the 24 to 26 hour window is 24.5 hours old. Its row
-///   one block before the tip is not current.
+/// - 1: the newest of the four rows around the 24 to 26 hour window is 24.5 hours old, at block
+///   700. Its row one block before the tip is not current.
 /// - 2: the day-ago row is 24 hours old, on the window's inclusive end. The price fell to a
 ///   third, and the volume counter went down.
 /// - 3: the only older row is 26 hours old, on the window's exclusive end, so there is none.
@@ -34,32 +35,33 @@ const HOUR: i64 = 3_600;
 #[rustfmt::skip]
 const ROWS: &[PriceRow] = &[
     (10, 0, TIP_BLOCK, 2_000_000_000, 1_000_000_000, 2_000_000_000, 500_000_000, "100"),
-    (10, 24 * HOUR + 12, 0, 2_000_000_000, 1, 1, 1, "100"),
+    (10, 24 * HOUR + 12, 719, 2_000_000_000, 1, 1, 1, "100"),
     (5, 0, TIP_BLOCK, i64::MAX, i64::MAX, i64::MAX, i64::MAX, U128_MAX),
-    (5, 25 * HOUR, 0, 0, 1, 1, 1, "40"),
+    (5, 25 * HOUR, 650, 0, 1, 1, 1, "40"),
     (3, 0, TIP_BLOCK, 0, 0, 0, 0, "0"),
-    (3, 26 * HOUR, 0, 7, 1, 1, 1, "1"),
+    (3, 26 * HOUR, 550, 7, 1, 1, 1, "1"),
     (4, 12, TIP_BLOCK - 1, 1, 1, 1, 1, "1"),
-    (4, 25 * HOUR, 0, 1, 1, 1, 1, "1"),
+    (4, 25 * HOUR, 650, 1, 1, 1, 1, "1"),
     (2, 0, TIP_BLOCK, 1, 7, 123_000_000, 456_789, "5"),
-    (2, 24 * HOUR, 0, 3, 1, 1, 1, "10"),
+    (2, 24 * HOUR, 720, 3, 1, 1, 1, "10"),
     (1, 0, TIP_BLOCK, 23_400_000, 45_000_000_000_000, 4_000_000_000_000_000, 900_000_000_000_000, "1654321000000000000"),
     (1, 12, TIP_BLOCK - 1, 23_000_000, 1, 1, 1, "1"),
-    (1, 23 * HOUR, 0, 1, 1, 1, 1, "1"),
-    (1, 24 * HOUR + 30 * 60, 0, 22_100_000, 1, 1, 1, "1000000000000000000"),
-    (1, 25 * HOUR + 30 * 60, 0, 999, 1, 1, 1, "1"),
-    (1, 27 * HOUR, 0, 7, 1, 1, 1, "1"),
+    (1, 23 * HOUR, 800, 1, 1, 1, 1, "1"),
+    (1, 24 * HOUR + 30 * 60, 700, 22_100_000, 1, 1, 1, "1000000000000000000"),
+    (1, 25 * HOUR + 30 * 60, 600, 999, 1, 1, 1, "1"),
+    (1, 27 * HOUR, 500, 7, 1, 1, 1, "1"),
 ];
 
 const U128_MAX: &str = "340282366920938463463374607431768211455";
 
-/// The body for `ROWS`.
+/// The body for `ROWS`. Subnet 3 has no day-ago row, so each value that needs one is `null`.
+/// Subnet 5 has one whose price is 0, and the counter of subnet 2 went down.
 const BODY: &str = concat!(
-    r#"[{"netuid":1,"total_tao":"45000000000000","total_alpha":"4900000000000000","price":"0.0234","price_change_1_day":"5.8823529411764705","market_cap":"114660000000000","tao_volume_24_hr":"654321000000000000"},"#,
-    r#"{"netuid":2,"total_tao":"7","total_alpha":"123456789","price":"0.000000001","price_change_1_day":"-66.6666666666666666","market_cap":"0.123456789","tao_volume_24_hr":"0"},"#,
-    r#"{"netuid":3,"total_tao":"0","total_alpha":"0","price":"0","price_change_1_day":"0","market_cap":"0","tao_volume_24_hr":"0"},"#,
-    r#"{"netuid":5,"total_tao":"9223372036854775807","total_alpha":"18446744073709551614","price":"9223372036.854775807","price_change_1_day":"0","market_cap":"170141183460469231694793815568.465002498","tao_volume_24_hr":"340282366920938463463374607431768211415"},"#,
-    r#"{"netuid":10,"total_tao":"1000000000","total_alpha":"2500000000","price":"2","price_change_1_day":"0","market_cap":"5000000000","tao_volume_24_hr":"0"}]"#,
+    r#"[{"netuid":1,"total_tao":"45000000000000","total_alpha":"4900000000000000","price":"0.0234","price_change_1d":0.058823529411764705,"market_cap":"114660000000000","volume_1d_rao":"654321000000000000","day_ago_block":700},"#,
+    r#"{"netuid":2,"total_tao":"7","total_alpha":"123456789","price":"0.000000001","price_change_1d":-0.6666666666666666,"market_cap":"0.123456789","volume_1d_rao":null,"day_ago_block":720},"#,
+    r#"{"netuid":3,"total_tao":"0","total_alpha":"0","price":"0","price_change_1d":null,"market_cap":"0","volume_1d_rao":null,"day_ago_block":null},"#,
+    r#"{"netuid":5,"total_tao":"9223372036854775807","total_alpha":"18446744073709551614","price":"9223372036.854775807","price_change_1d":null,"market_cap":"170141183460469231694793815568.465002498","volume_1d_rao":"340282366920938463463374607431768211415","day_ago_block":650},"#,
+    r#"{"netuid":10,"total_tao":"1000000000","total_alpha":"2500000000","price":"2","price_change_1d":0.0,"market_cap":"5000000000","volume_1d_rao":"0","day_ago_block":719}]"#,
 );
 
 /// `rows`, and each of `subnets` as `(netuid, registered_block)`.
@@ -115,6 +117,7 @@ async fn price(
 async fn pools_compares_each_subnet_at_the_tip_with_its_row_a_day_before() {
     let from_block_0 = [1, 2, 3, 4, 5, 10].map(|netuid| (netuid, 0));
     let store = seeded(ROWS, &from_block_0).await;
+    let (events, _guard) = Events::record();
 
     let answer = get(store.clone(), "/pools").await;
 
@@ -122,6 +125,13 @@ async fn pools_compares_each_subnet_at_the_tip_with_its_row_a_day_before() {
     assert_eq!(answer.header("content-type"), Some("application/json"));
     assert_eq!(answer.header("cache-control"), Some("public, max-age=12"));
     assert_eq!(answer.body, BODY);
+    assert_eq!(
+        events.with("lifetime volume"),
+        [
+            "WARN message=a subnet's lifetime volume went down, so its volume over the day is \
+          null netuid=2 lifetime_volume=5 day_ago_lifetime_volume=10 "
+        ]
+    );
     let pools = store.pools_at_tip().await.unwrap().unwrap();
     assert_eq!(pools.tip_block.get(), 1_000);
     assert_eq!(pools.tip_ts.0, tip());
@@ -149,17 +159,25 @@ async fn pools_compares_a_subnet_only_with_rows_from_its_registration_block_on()
     let answer = get(store, "/pools").await;
 
     let pools: Vec<serde_json::Value> = serde_json::from_str(&answer.body).unwrap();
-    let changes: Vec<(i64, &str, &str)> = pools
+    let changes: Vec<serde_json::Value> = pools
         .iter()
         .map(|pool| {
-            (
-                pool["netuid"].as_i64().unwrap(),
-                pool["price_change_1_day"].as_str().unwrap(),
-                pool["tao_volume_24_hr"].as_str().unwrap(),
-            )
+            json!([
+                pool["netuid"],
+                pool["price_change_1d"],
+                pool["volume_1d_rao"],
+                pool["day_ago_block"]
+            ])
         })
         .collect();
-    assert_eq!(changes, [(6, "100", "60"), (7, "0", "0"), (8, "0", "0")]);
+    assert_eq!(
+        changes,
+        [
+            json!([6, 1.0, "60", 400]),
+            json!([7, null, null, null]),
+            json!([8, null, null, null])
+        ]
+    );
 }
 
 #[tokio::test]

@@ -92,6 +92,8 @@ Do A1 before C1 and E2. Today the 503 from `/readyz` is the only signal that the
 
 ### A2. `price_change_1_day` and `tao_volume_24_hr` are `"0"` when there is no day-old row
 
+**Status.** Done. `/pools` serves `price_change_1d`, a JSON number ratio, `volume_1d_rao`, and `day_ago_block` in place of the two fields. All three are `null` with no day-old row. The price change is also `null` for a day-old price of 0. The volume is also `null` when the lifetime counter went down, and the handler then logs a warning with the netuid and both values.
+
 **P1, bug, measured.** All 136 pools reported `"price_change_1_day": "0"` and `"tao_volume_24_hr": "0"` 12 hours into the run, when no row was a day old. `price_change_1_day` returns `"0"` when there is no old price (`crates/domain/src/format.rs:35-38`). `tao_volume_24_hr` returns 0 when there is no old volume, and also when the lifetime counter went down (`format.rs:54-56`).
 
 A client cannot tell a flat market from a missing measurement. The same happens for a subnet younger than 24 hours and for any gap in the 24-to-26-hour lookup window.

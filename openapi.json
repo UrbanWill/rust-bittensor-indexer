@@ -363,17 +363,27 @@
       },
       "PoolDto": {
         "type": "object",
-        "description": "One subnet's pool. Every amount is a string, formatted as the squid formats it.",
+        "description": "One subnet's pool. Every amount is a string. Every key is always present.",
         "required": [
           "netuid",
           "total_tao",
           "total_alpha",
           "price",
-          "price_change_1_day",
+          "price_change_1d",
           "market_cap",
-          "tao_volume_24_hr"
+          "volume_1d_rao",
+          "day_ago_block"
         ],
         "properties": {
+          "day_ago_block": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The block of the day-ago row, which is the subnet's newest row from 26 to 24 hours before\nthe newest block. `null` when the subnet has no row there.",
+            "minimum": 0
+          },
           "market_cap": {
             "type": "string",
             "description": "`price × total_alpha`, in rao, with at most 9 fraction digits."
@@ -388,13 +398,13 @@
             "type": "string",
             "description": "TAO per alpha, with at most 9 fraction digits."
           },
-          "price_change_1_day": {
-            "type": "string",
-            "description": "The percent change of the price since the day-ago row, so 5% is `\"5\"`. `\"0\"` with no\nday-ago price."
-          },
-          "tao_volume_24_hr": {
-            "type": "string",
-            "description": "The rao traded since the day-ago row. `\"0\"` with no day-ago row, or when the counter\nwent down."
+          "price_change_1d": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The change of the price since the day-ago row, as the ratio `(price − old) / old`, so a\nrise of 5% is 0.05. `null` with no day-ago row, and when the day-ago price is 0. 0 means\nthe price is the same."
           },
           "total_alpha": {
             "type": "string",
@@ -403,6 +413,13 @@
           "total_tao": {
             "type": "string",
             "description": "The TAO reserve, in rao."
+          },
+          "volume_1d_rao": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The rao traded since the day-ago row. `null` with no day-ago row, and when the chain's\nlifetime counter went down. `\"0\"` means nothing traded."
           }
         }
       },

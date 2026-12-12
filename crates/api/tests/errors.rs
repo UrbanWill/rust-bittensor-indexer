@@ -10,14 +10,11 @@ use axum::http::{Method, Request, StatusCode};
 use axum::routing::get;
 use bt_api::{ApiConfig, ApiError, router, router_with};
 use bt_store::{Store, StoreError};
-use std::fmt::{self, Write};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use support::{Answer, caught_up, db, no_database};
+use support::{Answer, Events, caught_up, db, no_database};
 use tower::ServiceExt;
-use tracing::field::{Field, Visit};
-use tracing::span;
 
 const HOUR: Duration = Duration::from_secs(3600);
 
@@ -109,62 +106,6 @@ impl Answer {
         );
         assert_eq!(self.header("access-control-allow-origin"), Some("*"));
         assert_eq!(self.header("x-request-id"), Some("from-the-client"));
-    }
-}
-
-/// The log events of the thread it is the default subscriber of, each as its level and then its
-/// `name=value` fields, with a space after each. An event's text is its `message` field.
-#[derive(Clone, Default)]
-struct Events(Arc<Mutex<Vec<String>>>);
-
-impl Events {
-    /// Records the events of this thread until the guard is dropped.
-    fn record() -> (Events, tracing::subscriber::DefaultGuard) {
-        let events = Events::default();
-        let guard = tracing::subscriber::set_default(events.clone());
-        (events, guard)
-    }
-
-    /// The events recorded so far whose fields contain `text`.
-    fn with(&self, text: &str) -> Vec<String> {
-        let events = self.0.lock().unwrap();
-        events
-            .iter()
-            .filter(|event| event.contains(text))
-            .cloned()
-            .collect()
-    }
-}
-
-impl tracing::Subscriber for Events {
-    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
-        true
-    }
-
-    fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
-        span::Id::from_u64(1)
-    }
-
-    fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
-
-    fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
-
-    fn event(&self, event: &tracing::Event<'_>) {
-        let mut fields = Fields(format!("{} ", event.metadata().level()));
-        event.record(&mut fields);
-        self.0.lock().unwrap().push(fields.0);
-    }
-
-    fn enter(&self, _: &span::Id) {}
-
-    fn exit(&self, _: &span::Id) {}
-}
-
-struct Fields(String);
-
-impl Visit for Fields {
-    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
-        write!(self.0, "{}={value:?} ", field.name()).unwrap();
     }
 }
 

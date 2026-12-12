@@ -19,6 +19,8 @@ const LIFETIME_VOLUME: &str = "subnet_price.lifetime_volume";
 pub struct PoolRow {
     /// The subnet.
     pub netuid: NetUid,
+    /// The block of the row.
+    pub block: BlockNumber,
     /// Rao per whole alpha.
     pub price: u64,
     /// The TAO reserve, in rao.
@@ -69,6 +71,7 @@ impl Store {
                SELECT tip.ts AS "tip_ts!", tip.block_number AS "tip_block!",
                    c.netuid, c.price, c.tao_reserve, c.alpha_reserve, c.alpha_out,
                    c.lifetime_volume,
+                   d.block_number AS "old_block?",
                    d.price AS "old_price?", d.tao_reserve AS "old_tao_reserve?",
                    d.alpha_reserve AS "old_alpha_reserve?", d.alpha_out AS "old_alpha_out?",
                    d.lifetime_volume AS "old_lifetime_volume?"
@@ -83,7 +86,8 @@ impl Store {
                ) c
                LEFT JOIN subnet r ON r.netuid = c.netuid
                LEFT JOIN LATERAL (
-                   SELECT p.price, p.tao_reserve, p.alpha_reserve, p.alpha_out, p.lifetime_volume
+                   SELECT p.block_number, p.price, p.tao_reserve, p.alpha_reserve, p.alpha_out,
+                       p.lifetime_volume
                    FROM subnet_price p
                    WHERE p.netuid = c.netuid
                        AND p.ts > tip.ts - INTERVAL '26 hours'
@@ -109,6 +113,7 @@ struct PoolPairRecord {
     alpha_reserve: i64,
     alpha_out: i64,
     lifetime_volume: BigDecimal,
+    old_block: Option<i32>,
     old_price: Option<i64>,
     old_tao_reserve: Option<i64>,
     old_alpha_reserve: Option<i64>,
@@ -129,6 +134,7 @@ fn pools_from(rows: Vec<PoolPairRecord>) -> Result<Option<PoolsAtTip>, StoreErro
             let netuid = NetUid::new(fit(NETUID, r.netuid)?);
             let cur = pool_row(
                 netuid,
+                tip_block,
                 r.price,
                 r.tao_reserve,
                 r.alpha_reserve,
@@ -136,14 +142,16 @@ fn pools_from(rows: Vec<PoolPairRecord>) -> Result<Option<PoolsAtTip>, StoreErro
                 &r.lifetime_volume,
             )?;
             let day_ago = match (
+                r.old_block,
                 r.old_price,
                 r.old_tao_reserve,
                 r.old_alpha_reserve,
                 r.old_alpha_out,
                 r.old_lifetime_volume,
             ) {
-                (Some(price), Some(tao), Some(alpha), Some(out), Some(volume)) => {
-                    Some(pool_row(netuid, price, tao, alpha, out, &volume)?)
+                (Some(block), Some(price), Some(tao), Some(alpha), Some(out), Some(volume)) => {
+                    let block = block_from_column(BLOCK_NUMBER, block)?;
+                    Some(pool_row(netuid, block, price, tao, alpha, out, &volume)?)
                 }
                 _ => None,
             };
@@ -160,6 +168,7 @@ fn pools_from(rows: Vec<PoolPairRecord>) -> Result<Option<PoolsAtTip>, StoreErro
 
 fn pool_row(
     netuid: NetUid,
+    block: BlockNumber,
     price: i64,
     tao_reserve: i64,
     alpha_reserve: i64,
@@ -168,6 +177,7 @@ fn pool_row(
 ) -> Result<PoolRow, StoreError> {
     Ok(PoolRow {
         netuid,
+        block,
         price: amount_from_column(PRICE, price)?,
         tao_reserve: amount_from_column(TAO_RESERVE, tao_reserve)?,
         alpha_reserve: amount_from_column(ALPHA_RESERVE, alpha_reserve)?,

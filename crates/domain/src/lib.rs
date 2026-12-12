@@ -35,7 +35,7 @@ pub use basket::BasketSnapshot;
 pub use block::{BlockHash, BlockNumber, BlockNumberError, BlockRef, SpecAt, SpecVersion};
 pub use disposition::{Disposition, HasDisposition};
 pub use epoch::{EpochDividend, epoch_netuids};
-pub use format::{market_cap, price_change_1_day, rao_to_tao, tao_volume_24_hr};
+pub use format::{VolumeWentDown, market_cap, price_change_1d, rao_to_tao, volume_1d};
 pub use head::Head;
 pub use identity::SubnetIdentity;
 pub use netuid::NetUid;

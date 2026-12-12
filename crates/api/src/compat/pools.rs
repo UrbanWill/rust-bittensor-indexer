@@ -5,13 +5,13 @@ use crate::error::Problem;
 use crate::{ApiError, AppState};
 use axum::Json;
 use axum::extract::State;
-use bt_domain::{NetUid, market_cap, price_change_1_day, rao_to_tao, tao_volume_24_hr};
+use bt_domain::{BlockNumber, NetUid, market_cap, price_change_1d, rao_to_tao, volume_1d};
 use bt_store::PoolRow;
 use serde::Serialize;
 use utoipa::ToSchema;
 
-/// One subnet's pool. Every amount is a string, formatted as the squid formats it.
-#[derive(Debug, PartialEq, Eq, Serialize, ToSchema)]
+/// One subnet's pool. Every amount is a string. Every key is always present.
+#[derive(Debug, Serialize, ToSchema)]
 pub struct PoolDto {
     /// The subnet.
     #[schema(value_type = u16)]
@@ -22,30 +22,47 @@ pub struct PoolDto {
     pub total_alpha: String,
     /// TAO per alpha, with at most 9 fraction digits.
     pub price: String,
-    /// The percent change of the price since the day-ago row, so 5% is `"5"`. `"0"` with no
-    /// day-ago price.
-    pub price_change_1_day: String,
+    /// The change of the price since the day-ago row, as the ratio `(price − old) / old`, so a
+    /// rise of 5% is 0.05. `null` with no day-ago row, and when the day-ago price is 0. 0 means
+    /// the price is the same.
+    #[schema(required = true)]
+    pub price_change_1d: Option<f64>,
     /// `price × total_alpha`, in rao, with at most 9 fraction digits.
     pub market_cap: String,
-    /// The rao traded since the day-ago row. `"0"` with no day-ago row, or when the counter
-    /// went down.
-    pub tao_volume_24_hr: String,
+    /// The rao traded since the day-ago row. `null` with no day-ago row, and when the chain's
+    /// lifetime counter went down. `"0"` means nothing traded.
+    #[schema(required = true)]
+    pub volume_1d_rao: Option<String>,
+    /// The block of the day-ago row, which is the subnet's newest row from 26 to 24 hours before
+    /// the newest block. `null` when the subnet has no row there.
+    #[schema(value_type = Option<u32>, required = true)]
+    pub day_ago_block: Option<BlockNumber>,
 }
 
 /// The body row of `cur`, the subnet's row at the tip block, and `day_ago`, its newest row 24 to
 /// 26 hours before the tip.
 fn pool_dto(cur: &PoolRow, day_ago: Option<&PoolRow>) -> PoolDto {
     let total_alpha = cur.alpha_reserve.strict_add(cur.alpha_out);
-    let volume = tao_volume_24_hr(cur.lifetime_volume, day_ago.map(|row| row.lifetime_volume));
+    let day_ago_volume = day_ago.map(|row| row.lifetime_volume);
+    let volume = volume_1d(cur.lifetime_volume, day_ago_volume).unwrap_or_else(|went_down| {
+        tracing::warn!(
+            netuid = cur.netuid.get(),
+            lifetime_volume = %went_down.cur,
+            day_ago_lifetime_volume = %went_down.old,
+            "a subnet's lifetime volume went down, so its volume over the day is null"
+        );
+        None
+    });
 
     PoolDto {
         netuid: cur.netuid,
         total_tao: cur.tao_reserve.to_string(),
         total_alpha: total_alpha.to_string(),
         price: rao_to_tao(cur.price),
-        price_change_1_day: price_change_1_day(cur.price, day_ago.map(|row| row.price)),
+        price_change_1d: price_change_1d(cur.price, day_ago.map(|row| row.price)),
         market_cap: market_cap(cur.price, total_alpha),
-        tao_volume_24_hr: volume.to_string(),
+        volume_1d_rao: volume.map(|rao| rao.to_string()),
+        day_ago_block: day_ago.map(|row| row.block),
     }
 }
 

@@ -1,0 +1,98 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH tip AS (\n                   SELECT ts, block_number FROM subnet_price ORDER BY ts DESC LIMIT 1\n               )\n               SELECT tip.ts AS \"tip_ts!\", tip.block_number AS \"tip_block!\",\n                   c.netuid, c.price, c.tao_reserve, c.alpha_reserve, c.alpha_out,\n                   c.lifetime_volume,\n                   d.block_number AS \"old_block?\",\n                   d.price AS \"old_price?\", d.tao_reserve AS \"old_tao_reserve?\",\n                   d.alpha_reserve AS \"old_alpha_reserve?\", d.alpha_out AS \"old_alpha_out?\",\n                   d.lifetime_volume AS \"old_lifetime_volume?\"\n               FROM tip\n               CROSS JOIN LATERAL (\n                   SELECT s.netuid, s.price, s.tao_reserve, s.alpha_reserve, s.alpha_out,\n                       s.lifetime_volume\n                   FROM subnet_price s\n                   WHERE s.ts >= tip.ts - INTERVAL '1 minute'\n                       AND s.block_number = tip.block_number\n                   ORDER BY s.netuid\n               ) c\n               LEFT JOIN subnet r ON r.netuid = c.netuid\n               LEFT JOIN LATERAL (\n                   SELECT p.block_number, p.price, p.tao_reserve, p.alpha_reserve, p.alpha_out,\n                       p.lifetime_volume\n                   FROM subnet_price p\n                   WHERE p.netuid = c.netuid\n                       AND p.ts > tip.ts - INTERVAL '26 hours'\n                       AND p.ts <= tip.ts - INTERVAL '24 hours'\n                       AND p.block_number >= r.registered_block\n                   ORDER BY p.ts DESC LIMIT 1\n               ) d ON true\n               ORDER BY c.netuid",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tip_ts!",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 1,
+        "name": "tip_block!",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 2,
+        "name": "netuid",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 3,
+        "name": "price",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 4,
+        "name": "tao_reserve",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 5,
+        "name": "alpha_reserve",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 6,
+        "name": "alpha_out",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 7,
+        "name": "lifetime_volume",
+        "type_info": "Numeric"
+      },
+      {
+        "ordinal": 8,
+        "name": "old_block?",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 9,
+        "name": "old_price?",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 10,
+        "name": "old_tao_reserve?",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 11,
+        "name": "old_alpha_reserve?",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 12,
+        "name": "old_alpha_out?",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 13,
+        "name": "old_lifetime_volume?",
+        "type_info": "Numeric"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e9b98df1baf4d8234007ff4acddd76366e3c9dff56da467ee27a52a6b160f7b6"
+}

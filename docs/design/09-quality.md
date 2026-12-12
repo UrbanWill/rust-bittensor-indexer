@@ -11,7 +11,7 @@ Each test asserts behavior that a caller of the crate sees, such as a decoded va
 The `domain` crate is pure, so its tests need no database and no node.
 
 - Unit tests for each conversion, such as fixed-point bits to a ratio and `TaoWeight` to a fraction.
-- Unit tests for the [number format](08-analytics.md#pools) helpers, with expected strings written from the definitions in analytics, not from a run of ours. The cases include `"0"` for zero, a whole price with no decimal point, a 9-digit fraction with trailing zeros removed, a price change that truncates toward zero, the 16-digit cap, and a negative change.
+- Unit tests for the [number format](08-analytics.md#pools) helpers, with expected strings written from the definitions in analytics, not from a run of ours. The cases include `"0"` for zero, a whole price with no decimal point, and a 9-digit fraction with trailing zeros removed. The price change and the volume have a case each for a rise, a fall, no day-ago row, a day-ago price of 0, and a lifetime volume that went down.
 - `proptest` properties for arithmetic. An overflow returns an error and never wraps. Adding alpha from two subnets fails.
 - In release 2, `proptest` properties for the slippage quote, listed in [analytics](08-analytics.md#slippage-quote).
 
@@ -128,7 +128,7 @@ API tests build the real router with a test database and send requests with `tow
 
 `crates/api/tests/compat/` holds the router tests of the five data routes. Most tests seed rows in their own test database, send a request through the router, and assert the status, the headers, and the exact body. Each test's name states the rule it checks. Together they cover these rules.
 
-- `/pools` compares each subnet at the tip with its row a day before, prints every number as [analytics](08-analytics.md#pools) defines, and answers `[]` for an empty table. Two tests read the query plan. The day-ago row comes through the primary key, and the read touches no chunk that the compression policy compressed.
+- `/pools` compares each subnet at the tip with its row a day before, prints every number as [analytics](08-analytics.md#pools) defines, serves `null` for a subnet with no day-ago row beside one that has it, and answers `[]` for an empty table. Two tests read the query plan. The day-ago row comes through the primary key, and the read touches no chunk that the compression policy compressed.
 - `/validators` ranks by stake, leaves out a stake of 0, and breaks a tie in rank by hotkey.
 - `/v1/subnet-identities` lists each subnet by netuid, with null for a field that was never set. While the database is down it answers 503 without `Cache-Control`.
 - The stake routes serve a null APY below 10 epochs, a null gross APY at a take of 100 %, 0 for no dividend on a measurable subnet, and the root APR with a null gross APY at netuid 0. They order by stake and then by hotkey or netuid, and drop a stake of 0. They answer `[]` for an unknown netuid and for a hotkey that is not an SS58 prefix-42 address.
