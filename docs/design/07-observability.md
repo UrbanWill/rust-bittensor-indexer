@@ -83,7 +83,7 @@ TraceLayer::new_for_http().make_span_with(|req: &Request<_>| {
 
 ## Export these metrics
 
-The `metrics` crate records the values, and `metrics-exporter-prometheus` serves them on `telemetry.metrics_addr`. It defaults to `0.0.0.0:9100`, where `ingest` exports, and `serve` overrides the default to `0.0.0.0:9101`, so both processes can run on one host ([D31](../decisions.md#d31-export-ingest-metrics-on-9100-and-serve-metrics-on-9101)). Every name that the indexer exports has the prefix `bt_`. The database dashboard also reads `pg_*` metrics, which `postgres_exporter` exports. Every label has a fixed, small set of values. No label holds an account, a hash, or a raw path.
+The `metrics` crate records the values, and `metrics-exporter-prometheus` serves them on `telemetry.metrics_addr`. It defaults to `127.0.0.1:9100`, where `ingest` exports, and `serve` overrides the default to `127.0.0.1:9101`, so both processes can run on one host and neither is reachable from another host until a deployment names an address ([D31](../decisions.md#d31-export-ingest-metrics-on-9100-and-serve-metrics-on-9101)). Every name that the indexer exports has the prefix `bt_`. The database dashboard also reads `pg_*` metrics, which `postgres_exporter` exports. Every label has a fixed, small set of values. No label holds an account, a hash, or a raw path.
 
 The `worker` label names who made the call or the commit. That is a job, `prices`, `validators`, `epochs`, `baskets`, or `identities`, with `events`, `subnets`, and `positions` in release 2, or `head` for the head tracker's node calls.
 

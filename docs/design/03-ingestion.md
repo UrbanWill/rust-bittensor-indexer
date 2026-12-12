@@ -563,13 +563,13 @@ These settings control ingestion. [Quality](09-quality.md#configuration) describ
 | `reconcile.coldkeys_per_call` | 64 | Coldkeys per `get_stake_info_for_coldkeys` call (release 2) |
 | `reconcile.concurrency` | 4 | Reconcile calls in flight (release 2) |
 | `shutdown_timeout` | 30s | Time to wait for tasks to finish. `serve` waits as long for its requests in flight. A second signal stops either command at once |
-| `api.listen_addr` | `0.0.0.0:8080` | Address where `serve` binds the API ([D30](../decisions.md#d30-read-the-node-urls-the-database-url-and-the-api-address-from-config)) |
+| `api.listen_addr` | `127.0.0.1:8080` | Address where `serve` binds the API. A deployment sets the address its reverse proxy reaches ([D61](../decisions.md#d61-bind-to-loopback-by-default-allow-only-get-and-head-in-cors-and-leave-the-per-client-limit-to-the-proxy)) |
 | `api.db_max_connections` | 20 | Connections in the API pool ([API](05-api.md)) |
 | `api.max_concurrent_requests` | 20 | Requests to the data routes running at once before the next one is shed with 503. `serve` refuses a value above `api.db_max_connections` ([API](05-api.md#shed-load-instead-of-queueing)) |
 | `api.response_cache_bytes` | 67108864 | The most bytes of encoded bodies the data routes keep in memory, 64 MiB. 0 keeps none ([API](05-api.md#answer-304-to-a-client-that-holds-the-newest-answer-and-encode-each-answer-once)) |
 | `api.max_lag_blocks` | 50 | Lag in blocks, against the schedule, above which `/readyz` reports a job behind ([D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule)) |
 | `telemetry.log_format` | `json` | `json` in production, `pretty` in development ([Observability](07-observability.md)) |
 | `telemetry.otlp_endpoint` | none | OpenTelemetry collector for spans. Unset, spans appear only in the logs |
-| `telemetry.metrics_addr` | `0.0.0.0:9100` | Address of the `/metrics` listener. `ingest` uses the default, and `serve` overrides the default to `0.0.0.0:9101` ([D31](../decisions.md#d31-export-ingest-metrics-on-9100-and-serve-metrics-on-9101)) |
+| `telemetry.metrics_addr` | `127.0.0.1:9100` | Address of the `/metrics` listener. `ingest` uses the default, and `serve` overrides the default to `127.0.0.1:9101` ([D31](../decisions.md#d31-export-ingest-metrics-on-9100-and-serve-metrics-on-9101)). A deployment sets an address its Prometheus reaches |
 
 Two values are constants rather than keys: the API request timeout of 10 s ([API](05-api.md)) and the live `batch_max_wait` of 0.

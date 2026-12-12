@@ -1381,3 +1381,25 @@ A release build replaces `target/release`, where a running binary may live. The 
 - *A script that takes a server URL and sends requests with `oha`.* It also measures HTTP, and it needs a built server, which is the release build this avoids. `scripts/load.sh` remains for that.
 - *Seed with the Rust store functions, as the jobs write.* The seed would be slower and would need the chain types for every row. Plain SQL writes 1.2 million rows in 15 s.
 - *Keep the cache on.* It measures a hit, which costs the same on every route.
+
+## D61. Bind to loopback by default, allow only `GET` and `HEAD` in CORS, and leave the per-client limit to the proxy
+
+**Decision.**
+
+- **Every listener binds to `127.0.0.1` by default:** `api.listen_addr` at `127.0.0.1:8080`, and `telemetry.metrics_addr` at `127.0.0.1:9100`, which `serve` moves to `127.0.0.1:9101`. A deployment sets the address its proxy or its Prometheus reaches, such as `0.0.0.0:8080` in a container. `config/default.toml` says what an operator sets in production. This replaces the defaults of D30 and D31, and keeps their ports.
+- **CORS allows any origin, `GET` and `HEAD` only,** with any request header and every response header exposed.
+- **`serve` has no per-client rate limit.** The reverse proxy in front of it limits each client and terminates TLS. The shed layers of D49 stay the only limit in `serve`.
+
+**Reason.** The data is public and read-only, so an open port leaks nothing. The cost of `0.0.0.0` as a default was that a first run on a laptop, or a test host, served the expensive routes and the metrics to its whole network without anyone choosing to. A loopback default is safe when nothing is set, and the setting that opens it is one line that names the address.
+
+A preflight for `DELETE` was allowed, because `CorsLayer::permissive()` allows every method. The API answers only `GET` and `HEAD`, so CORS now says so. Any origin stays: a dashboard on any site may read public data.
+
+A limit per client needs to know the client. Behind a proxy, every request comes from the proxy's address, so `serve` would have to trust `X-Forwarded-For`, which a client can forge when no proxy rewrites it. The proxy sees each client's address and already holds the connection, so it limits there for free. A limit inside `serve` would also sit beside the concurrency limit of D49, which counts the pool's connections for all clients. Two limits with different units would shed a request for either reason, and a 429 from one and a 503 from the other would both reach the client. Leaving the per-client limit to the proxy keeps `serve`'s answer to load one rule: it serves what the pool serves, and sheds the rest at once.
+
+Docker Desktop lets a container reach a loopback listener of the host at `host.docker.internal`. A listener on `127.0.0.1:18999` of the host answered `wget` from the Prometheus container of `deploy/compose.yaml` on 2026-12-12. So the bundled Prometheus scrapes the new defaults on macOS. On Linux, `host-gateway` reaches only an address bound beyond loopback, so the metrics address must name one.
+
+**Alternatives considered.**
+- *A per-IP token bucket in `serve`, such as `tower_governor`.* It needs a trusted forwarded header behind a proxy, and a second limit beside D49.
+- *A global rate limit in requests per second.* The concurrency limit already holds the work to what the database serves, and a rate does not know how long each request takes.
+- *Keep `0.0.0.0` and warn in the log.* A warning does not stop the exposure it describes.
+- *Allow only listed origins.* The data is public, and an allow list would be one more setting that every client's operator asks to change.

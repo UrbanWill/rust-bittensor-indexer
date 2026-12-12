@@ -228,7 +228,7 @@ The image has one entry point, `bt-indexer`. The subcommand selects the role.
 | `prometheus` | `prom/prometheus` | 9090 |
 | `grafana` | `grafana/grafana` | 3000 |
 
-`ingest` and `api` start only after `migrate` has finished.
+`ingest` and `api` start only after `migrate` has finished. Every listener of the binary defaults to loopback, so these two services set `BT_API__LISTEN_ADDR=0.0.0.0:8080` and `BT_TELEMETRY__METRICS_ADDR=0.0.0.0:9100` or `0.0.0.0:9101`, which the other containers reach and the host publishes only on `127.0.0.1` ([D61](../decisions.md#d61-bind-to-loopback-by-default-allow-only-get-and-head-in-cors-and-leave-the-per-client-limit-to-the-proxy)).
 
 The `db` service sets `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` to `bt`, and has a `pg_isready` healthcheck. It publishes `127.0.0.1:55432:5432`, because port 5432 on a development machine is often taken. From the host, `export BT_DATABASE__URL=postgres://bt:bt@127.0.0.1:55432/bt`. Start it with `docker compose -f deploy/compose.yaml up -d --wait db`, so that `migrate` runs only once the healthcheck passes. `sqlx::query!` reads `DATABASE_URL`, not `BT_DATABASE__URL`, so a build that checks queries online also needs `export DATABASE_URL=$BT_DATABASE__URL`.
 

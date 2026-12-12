@@ -17,7 +17,7 @@ use tower::timeout::TimeoutLayer;
 use tower::{Layer, Service, ServiceBuilder};
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::compression::CompressionLayer;
-use tower_http::cors::CorsLayer;
+use tower_http::cors::{self, CorsLayer};
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::trace::TraceLayer;
 
@@ -65,7 +65,13 @@ pub fn common() -> impl Layer<
         .layer(TraceLayer::new_for_http())
         .layer(axum::middleware::from_fn(http_metrics))
         .layer(PropagateRequestIdLayer::x_request_id())
-        .layer(CorsLayer::permissive())
+        .layer(
+            CorsLayer::new()
+                .allow_origin(cors::Any)
+                .allow_methods([Method::GET, Method::HEAD])
+                .allow_headers(cors::Any)
+                .expose_headers(cors::Any),
+        )
         .layer(CatchPanicLayer::custom(panic_response))
         .layer(CompressionLayer::new())
 }

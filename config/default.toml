@@ -95,9 +95,19 @@ enabled = true
 # `identities` keeps only its newest snapshot, so it takes no start but "head".
 start = "head"
 
+# Every listener binds to loopback by default, so a first run on a laptop is reachable from no
+# other host. In production, put a reverse proxy in front of `serve` and set:
+#
+#   api.listen_addr            "0.0.0.0:8080" in a container, or an address the proxy reaches
+#   telemetry.metrics_addr     an address Prometheus reaches and the public does not
+#
+# The proxy terminates TLS, limits the rate of each client, and closes an idle connection to
+# `serve` within api.header_read_timeout. `serve` has no per-client limit of its own: it sheds
+# what its pool cannot serve, for every client alike.
+
 [api]
 # Address where `serve` binds the API.
-listen_addr = "0.0.0.0:8080"
+listen_addr = "127.0.0.1:8080"
 # Connections in the pool of the data routes. The ops routes read through 2 more.
 db_max_connections = 20
 # Data requests running at once before the next one is shed with 503. One request holds one
@@ -127,6 +137,9 @@ acquire_timeout = "2s"
 [telemetry]
 # "json" in production, "pretty" in development.
 log_format = "json"
-# The address of /metrics. `serve` defaults to 0.0.0.0:9101 instead.
-metrics_addr = "0.0.0.0:9100"
+# The address of /metrics. `serve` defaults to 127.0.0.1:9101 instead. Docker Desktop lets a
+# container reach a loopback listener of the host at host.docker.internal, so the Prometheus of
+# deploy/compose.yaml scrapes these defaults on macOS. On Linux, bind to an address the container
+# reaches, such as the docker0 gateway.
+metrics_addr = "127.0.0.1:9100"
 # otlp_endpoint has no default. Unset, spans appear only in the logs.

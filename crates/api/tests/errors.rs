@@ -450,3 +450,39 @@ async fn a_request_without_an_id_gets_a_uuid() {
         "{id}"
     );
 }
+
+/// A browser on any origin may read the API with `GET` and `HEAD`, and a preflight for any
+/// other method names only those two.
+#[tokio::test]
+async fn cors_allows_any_origin_to_get_and_no_other_method() {
+    let app = Failing::new(no_database(), 64);
+
+    for method in ["GET", "DELETE", "POST"] {
+        let request = Request::builder()
+            .method(Method::OPTIONS)
+            .uri("/healthz")
+            .header("origin", "https://example.com")
+            .header("access-control-request-method", method)
+            .header("access-control-request-headers", "if-none-match")
+            .body(Body::empty())
+            .unwrap();
+
+        let answer = Answer::of(app.router.clone().oneshot(request).await.unwrap()).await;
+
+        assert_eq!(
+            answer.header("access-control-allow-origin"),
+            Some("*"),
+            "{method}"
+        );
+        assert_eq!(
+            answer.header("access-control-allow-methods"),
+            Some("GET,HEAD"),
+            "{method}"
+        );
+        assert_eq!(
+            answer.header("access-control-allow-headers"),
+            Some("*"),
+            "{method}"
+        );
+    }
+}

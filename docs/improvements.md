@@ -601,6 +601,8 @@ A typo is indistinguishable from "this validator has no stake".
 
 ### E7. The defaults expose the server to every interface, with permissive CORS and no rate limit
 
+**Status.** Done. `api.listen_addr` defaults to `127.0.0.1:8080`, and `telemetry.metrics_addr` to `127.0.0.1:9100`, and `127.0.0.1:9101` for `serve`. `config/default.toml` says what an operator sets in production, and `docs/design/09-quality.md` says what the container services set. CORS allows any origin to use `GET` and `HEAD` and no other method. `serve` has no per-client rate limit: the reverse proxy limits each client, and the shed layers of D49 stay the only limit in `serve`. The repository has no container config for `serve` yet, so `0.0.0.0` is written in the compose plan of the quality document and not in `deploy/compose.yaml`. [D61](decisions.md#d61-bind-to-loopback-by-default-allow-only-get-and-head-in-cors-and-leave-the-per-client-limit-to-the-proxy) records the decision.
+
 **P2, security, measured.** `listen_addr` defaults to `0.0.0.0:8080` and `metrics_addr` to `0.0.0.0:9100` (`config/default.toml:61`, `73`). The router uses `CorsLayer::permissive()` (`crates/api/src/middleware.rs:70`), so a preflight for `DELETE` is allowed. No rate limit exists. D25 chose that because one client called from one address.
 
 The data is public and read-only, so this is not a leak. The cost is that the expensive routes are open to any client at any rate, and the one global limit sheds good clients with bad ones.

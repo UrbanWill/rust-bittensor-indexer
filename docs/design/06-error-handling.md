@@ -489,7 +489,13 @@ let app = data
             .layer(TraceLayer::new_for_http())
             .layer(axum::middleware::from_fn(http_metrics))
             .layer(PropagateRequestIdLayer::x_request_id())
-            .layer(CorsLayer::permissive())
+            .layer(
+                CorsLayer::new()
+                    .allow_origin(cors::Any)
+                    .allow_methods([Method::GET, Method::HEAD])
+                    .allow_headers(cors::Any)
+                    .expose_headers(cors::Any),
+            )
             .layer(CatchPanicLayer::custom(panic_response))
             .layer(CompressionLayer::new()),
     );

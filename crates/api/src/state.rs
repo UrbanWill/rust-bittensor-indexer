@@ -56,12 +56,12 @@ pub struct ApiConfig {
 }
 
 impl Default for ApiConfig {
-    /// Binds `0.0.0.0:8080`, with 20 connections, 20 requests at once, a lag limit of 50,
+    /// Binds `127.0.0.1:8080`, so that a first run is not reachable from other hosts, with 20 connections, 20 requests at once, a lag limit of 50,
     /// 64 MiB of bodies, a header-read timeout of 10 s, 512 connections open at once, and the
     /// timeouts of `PoolSettings::api` under a request timeout of 10 s.
     fn default() -> Self {
         ApiConfig {
-            listen_addr: SocketAddr::from((Ipv4Addr::UNSPECIFIED, 8080)),
+            listen_addr: SocketAddr::from((Ipv4Addr::LOCALHOST, 8080)),
             db_max_connections: 20,
             max_concurrent_requests: 20,
             max_lag_blocks: 50,

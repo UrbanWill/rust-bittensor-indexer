@@ -34,7 +34,7 @@ use url::Url;
 
 const DEFAULT_FILE: &str = include_str!("../../../config/default.toml");
 
-const SERVE_METRICS_ADDR: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 9101);
+const SERVE_METRICS_ADDR: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9101);
 
 /// The `chain.*` settings.
 #[derive(Debug, Deserialize)]
@@ -451,7 +451,7 @@ pub struct Serve {
     /// The listen address and the limits of the API.
     #[serde(default)]
     pub api: ApiConfig,
-    /// Logs, spans, and metrics. Its `metrics_addr` defaults to `0.0.0.0:9101`.
+    /// Logs, spans, and metrics. Its `metrics_addr` defaults to `127.0.0.1:9101`.
     #[serde(default)]
     pub telemetry: TelemetryConfig,
     /// Time to wait for the requests in flight when the process stops, `shutdown_timeout`.
@@ -833,10 +833,35 @@ mod tests {
         });
     }
 
+    /// A first run binds the API and both metrics listeners to loopback only. A deployment
+    /// names another address.
+    #[test]
+    fn config_binds_every_listener_to_loopback_unless_told_otherwise() {
+        let vars = [("BT_DATABASE__URL", DATABASE), ("BT_CHAIN__URLS", NODE)];
+        with_env(&vars, |jail| {
+            let serve = load_serve().unwrap();
+            let ingest = load::<Ingest>().unwrap();
+            for addr in [
+                serve.api.listen_addr,
+                serve.telemetry.metrics_addr,
+                ingest.telemetry.metrics_addr,
+            ] {
+                assert!(addr.ip().is_loopback(), "{addr}");
+            }
+
+            jail.set_env("BT_API__LISTEN_ADDR", "0.0.0.0:8080");
+            assert_eq!(
+                load_serve().unwrap().api.listen_addr,
+                SocketAddr::from(([0, 0, 0, 0], 8080))
+            );
+            Ok(())
+        });
+    }
+
     #[test]
     fn config_serve_metrics_default_is_overridden_by_file_and_environment() {
-        let serve_default = SocketAddr::from(([0, 0, 0, 0], 9101));
-        let ingest_default = SocketAddr::from(([0, 0, 0, 0], 9100));
+        let serve_default = SocketAddr::from(([127, 0, 0, 1], 9101));
+        let ingest_default = SocketAddr::from(([127, 0, 0, 1], 9100));
         with_env(
             &[("BT_DATABASE__URL", DATABASE), ("BT_CHAIN__URLS", NODE)],
             |jail| {

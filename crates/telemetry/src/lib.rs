@@ -65,12 +65,12 @@ pub struct TelemetryConfig {
 }
 
 impl Default for TelemetryConfig {
-    /// JSON lines, no span export, and metrics on `0.0.0.0:9100`.
+    /// JSON lines, no span export, and metrics on `127.0.0.1:9100`, which no other host reaches.
     fn default() -> Self {
         TelemetryConfig {
             log_format: LogFormat::Json,
             otlp_endpoint: None,
-            metrics_addr: SocketAddr::from((Ipv4Addr::UNSPECIFIED, 9100)),
+            metrics_addr: SocketAddr::from((Ipv4Addr::LOCALHOST, 9100)),
         }
     }
 }
