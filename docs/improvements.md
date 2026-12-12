@@ -1,0 +1,904 @@
+# Improvements
+
+This document lists the defects, risks, and design gaps found in an audit of the repository at commit `8820052`. It covers the node client, the ingestion pipeline, the database schema, the HTTP API, the binary, and the build and deployment files.
+
+The audit assumes one change of goal. The API no longer has to reproduce the answers of the reference squid, and tao-data-api is no longer the only client. Many findings exist because a choice that was right under that goal is now only a cost.
+
+## How to read a finding
+
+Each finding has a severity, a kind, and an evidence label.
+
+| Severity | Meaning |
+|---|---|
+| P0 | The system serves wrong data, loses data, or has a security hole. |
+| P1 | A likely bug, or a serious problem for performance or operation. |
+| P2 | A design or best-practice gap with a real cost. |
+| P3 | Polish. |
+
+| Evidence | Meaning |
+|---|---|
+| Measured | A command against the running system showed it. |
+| Read | It follows from the cited lines. |
+| Judgment | A best-practice opinion. The finding says which practice. |
+
+"Not observed" after a label means that the defect follows from the code and that the run did not show it happen.
+
+Effort is S (under a day), M (days), or L (a week or more).
+
+## Where the evidence comes from
+
+The measurements come from one real run. `bt-indexer ingest` and `bt-indexer serve` ran for 12 hours from block 9,699,389 against a public archive node, with PostgreSQL 17.11 and TimescaleDB 2.31.0. The run followed the head only and did no backfill.
+
+Two limits follow from that run:
+
+- The database held 12 hours of rows, not 31 days. A number for the full window is a projection, and the finding says so.
+- No load test ran. Latency under load comes from the README's load test of 2026-12.
+
+## Summary
+
+| Area | P0 | P1 | P2 | P3 |
+|---|---|---|---|---|
+| A. Values the API serves | 0 | 4 | 4 | 3 |
+| B. Node client | 0 | 3 | 7 | 1 |
+| C. Ingestion pipeline | 0 | 1 | 4 | 3 |
+| S. Storage and SQL | 0 | 1 | 6 | 3 |
+| E. HTTP API | 0 | 1 | 8 | 3 |
+| F. Observability and operation | 0 | 2 | 6 | 1 |
+| G. Rust structure | 0 | 0 | 3 | 2 |
+| H. Build, CI, deployment, tests | 0 | 0 | 4 | 2 |
+| I. Documentation | 0 | 0 | 1 | 2 |
+| Total | 0 | 12 | 43 | 20 |
+
+The audit found no P0. The 12 P1 findings are A1, A2, A3, A11, B1, B2, B4, C1, S1, E1, F1, and F2.
+
+Finding IDs use `S` for storage, so that they do not collide with the decision IDs `D1` to `D37` in `docs/decisions.md`. In this document, `D` followed by a number always names a decision.
+
+## Suggested order
+
+1. **Record the new goal and delete the compatibility code** (G1, I1). The golden tests and the Zod schemas fail when a response shape improves, so they block most of section E.
+2. **Fix the values that mislead** (A1, A2, A3, A11). A1 comes before C1 and E2, because the 503 from `/readyz` is today the only signal of a short history.
+3. **Keep the process alive on a bad node** (B1, B2, B3, B4), and make its failures visible (F2, F3).
+4. **Give the operator the missing controls** (C1, E2, F1).
+5. **Remove the per-request aggregation** (S1), then fix admission and list sizes (E1, E3, E4).
+6. **Redesign the routes as one `/v1` API** (E5 to E9, A5, A6).
+
+## A. Values the API serves
+
+### A1. `thirty_day_apy` is annualized from whatever history the database holds
+
+**P1, bug, measured.** After 12.3 hours of data, `GET /subnets/1/validators` served `"thirty_day_apy": 0.7158577133338817` for its first row. `/readyz` answered 503 at the same moment with `epochs: starts 3691 blocks before the head, needs 223200`. Nothing in the body says the window is short.
+
+The cause is the meaning of `first`. `window_secs` annualizes from "the subnet's earliest epoch" so that a new subnet is not diluted (`crates/domain/src/apy.rs:160-171`). The query supplies `min(e.ts)` over our own `epoch_dividend` rows (`crates/store/src/queries/stake.rs:134-135`). That value is the earliest epoch we stored, so the code cannot tell a subnet that is new from a database that is young. The only guard is `MIN_POINTS = 10` (`apy.rs:13`), and a subnet with a tempo of 360 blocks reaches 10 epochs in 12 hours. The root APR has the same flaw, because its span runs from the first stored snapshot to the last (`stake.rs:285`).
+
+How often this happens depends on the start:
+
+- A default deployment starts `epochs` 32 days back. Its window is short only while the backfill runs, which took about 8 hours in the README's run, and `/readyz` is 503 for that time.
+- A head-only or short-history start serves such values for 30 days. The real run was one, and C1 proposes to support that start.
+
+For a subnet that really is new, the value is the intended one. A golden test pins 12 hourly epochs of 0.1% at an APY of 6383.4 (`crates/api/tests/compat/stake.rs:48-50`). One bias remains in that case. The window starts at the time of the first epoch and still counts that epoch's dividend, so the rate is overstated, by up to about 11% at 10 epochs. One reviewer derived that figure from the code, and it is not measured.
+
+**Fix.** Make coverage an input of the domain function.
+
+- Store the chain time of each job's `start_block` in `checkpoint`, which holds only the block today, and pass that time into `EpochWindow` and `RootWindow`.
+- Take a subnet's age from its registration on the chain, not from `min(ts)` (see A11).
+- Return `null` when the covered span is shorter than a minimum, for example 7 days, and keep the `MIN_POINTS` guard per hotkey.
+- Return the window that was used, for example `window_seconds` and `earning_epochs`, next to the value.
+
+Do A1 before C1 and E2. Today the 503 from `/readyz` is the only signal that the values come from a short history.
+
+**Effort.** M.
+
+### A2. `price_change_1_day` and `tao_volume_24_hr` are `"0"` when there is no day-old row
+
+**P1, bug, measured.** All 136 pools reported `"price_change_1_day": "0"` and `"tao_volume_24_hr": "0"` 12 hours into the run, when no row was a day old. `price_change_1_day` returns `"0"` when there is no old price (`crates/domain/src/format.rs:35-38`). `tao_volume_24_hr` returns 0 when there is no old volume, and also when the lifetime counter went down (`format.rs:54-56`).
+
+A client cannot tell a flat market from a missing measurement. The same happens for a subnet younger than 24 hours and for any gap in the 24-to-26-hour lookup window.
+
+**Fix.** Serve `null` when there is no day-old row. Serve `null` and log a warning when the counter decreased. Serve the change as a JSON number ratio, and add the block of the comparison row.
+
+**Effort.** S.
+
+### A3. A second or stale ingest process can overwrite a newer snapshot
+
+**P1, bug, read.** Nothing stops two `ingest` processes from running the same job. No code takes an advisory lock (`grep -rn advisory crates` finds only a comment about the migrator).
+
+The checkpoint cannot move back, because its update has `WHERE worker = $1 AND last_block < $2` (`crates/store/src/checkpoint.rs:36-49`). The update's row count is ignored, so a stale commit that matches 0 rows still succeeds. The rows of that commit are written first. `replace_validators` runs `DELETE FROM validator_subnet` and `DELETE FROM validator` with no check against the stored `snapshot_block` (`crates/store/src/validators.rs:36-41`), and `sync_identities` has no block condition either.
+
+With two writers, the one that is behind replaces the validator set with an older one, while the checkpoint stays at the newer block. `/validators` then serves old stake under a checkpoint that says it is current. A rolling deploy, a second `docker compose up`, or a manual `ingest` creates two writers. The append tables are safe, because their inserts use `ON CONFLICT DO NOTHING`.
+
+**Fix.**
+
+- At start, take `pg_try_advisory_lock` on a dedicated connection held for the life of the process, and exit with a clear message when the lock is held.
+- As a second guard, read the checkpoint row `FOR UPDATE` at the start of a commit, and fail when its `last_block` is above the last block of the batch.
+
+Do not require the update to change one row. A commit that is retried after a lost reply changes none, and that case must still succeed (`crates/ingest/src/writer.rs:214-221`).
+
+**Effort.** S.
+
+### A4. A paged storage read ends on the first short page
+
+**P2, bug, read, not observed.** `crates/chain/src/paging.rs:35-47` treats a page with fewer keys than the page size as the last page. Substrate returns full pages until the map ends. A provider or proxy that caps `state_getKeysPaged` below 1,000 would make the first page look like the end, and the validator snapshot or the dividends would lose entries with no error. The audit has no evidence that any endpoint in use does this.
+
+**Fix.** End a paged read only on an empty page. Add a fixture mode that caps the page size, so a test covers it.
+
+**Effort.** S.
+
+### A5. A stake row means different things at netuid 0, and one field holds both an APY and an APR
+
+**P2, design, read.** `stake` is raw alpha on a subnet and rao of TAO at netuid 0. `GET /validators/{hotkey}/subnets` returns both in one array, sorted by the raw number (`docs/design/05-api.md:146` records the order as copied). `thirty_day_apy` is a compounded APY on a subnet and a simple APR at netuid 0 (`crates/api/src/compat/yields.rs:66-72`). In `/pools`, `market_cap` is in rao with 9 fraction digits, and no field name carries its unit.
+
+**Fix.** Follow the conventions that `05-api.md:399-401` already sets for the native API. Put the unit in the field name, send a stake as both `stake_alpha_raw` and `stake_value_rao`, order by value, and serve `apy` and `root_apr` as separate fields.
+
+**Effort.** M.
+
+### A6. No response says which block or time its data is from
+
+**P2, design, read.** The `/pools` handler reads `tip_block` and `tip_ts` and drops both (`crates/api/src/compat/pools.rs:67-71`). The `validator` table has `snapshot_block`, and the query does not select it. The stake routes combine three sources (validators, epochs, baskets) at three different blocks without saying so.
+
+A client cannot detect a stopped ingest or line up two routes. `05-api.md:402` already states the rule: "Every response says how fresh it is."
+
+**Fix.** Use one envelope for every list: `{"data": [...], "as_of": {"block": ..., "time": ...}, "next_cursor": ...}`. On the stake routes, report the block of each source.
+
+**Effort.** M.
+
+### A7. Retention runs on the wall clock, and the API windows are anchored on the checkpoint
+
+**P2, design, read.** `add_retention_policy(..., INTERVAL '33 days')` counts from `now()` (`crates/store/migrations/0004_epoch_dividend.sql:12`, `0005_basket_snapshot.sql:11`). The API window counts from the checkpoint's chain time (`crates/store/src/queries/stake.rs:59-66`). If `epochs` or `baskets` falls more than about 3 days behind, retention drops rows that are still inside the job's 30-day window, and the APY is computed over fewer epochs with no error. Only `subnet_price` has its retention checked against its history at start (`crates/indexer/src/main.rs:212-219`).
+
+**Fix.** Drop chunks relative to the slowest checkpoint, from a custom job or from ingest. Reporting the covered window (A1) makes the loss visible and does not prevent it.
+
+**Effort.** S.
+
+### A8. A key that the node leaves out of a storage answer decodes as the metadata default
+
+**P3, bug, read.** `crates/chain/src/source.rs:373-385` treats a key that is missing from a `state_queryStorageAt` answer like a key with no value. The decoder then substitutes the metadata default, which for `Delegates` is a take of 11,796. A key requested twice gets no value the second time, because the lookup removes the first answer. Substrate answers every key, so this is a trap and not an observed defect.
+
+**Fix.** Fail when the answer's key set differs from the request's. Look values up without removing them.
+
+**Effort.** S.
+
+### A9. An item that the metadata does not declare looks like an empty set
+
+**P3, design, read.** The `identities`, `baskets`, and `epochs` reads return an empty list when the metadata does not declare the storage item (`crates/chain/src/jobs/identities.rs:55-63`, `baskets.rs:53-59`, `epochs.rs:28-32`). The `identities` writer replaces its table with the set it receives, so "undeclared" can become deletions. The same jobs pair values with keys by position across two functions.
+
+**Fix.** Return an `Absent` variant for an undeclared item, and have the writer skip it. Return storage values as a map keyed by storage key.
+
+**Effort.** S.
+
+### A10. `chain_head` can move backwards
+
+**P3, bug, read.** `upsert_chain_head` overwrites the row with no guard (`crates/store/src/progress.rs:11-19`). After a restart against a node that lags, the stored head goes back, and lag figures computed from it shrink.
+
+**Fix.** Add `WHERE chain_head.finalized_block <= EXCLUDED.finalized_block`, and log a warning when the node reports an older head.
+
+**Effort.** S.
+
+### A11. A reused netuid inherits the previous subnet's rows
+
+**P1, bug, read, not observed.** `docs/design/02-chain-data.md:391` says a new subnet takes the lowest free netuid, "so a netuid is reused after cleanup". Every API read is keyed by `netuid` alone. The epoch sums and the "first epoch" read every row of the netuid in the window (`crates/store/src/queries/stake.rs:134-135`, `190`). The day-old price row is the newest row of the netuid that is 24 to 26 hours old (`crates/store/src/queries/pools.rs:100-104`).
+
+After a netuid is registered again, the new subnet's APY mixes in the old subnet's epochs for up to 30 days, and its first price change and volume compare against the old subnet's last rows. Two reviewers found this independently. The 12-hour run had no reused netuid.
+
+**Fix.** Record each subnet's registration block. The planned `subnet` table is already keyed by `(netuid, registered_block)`. Bound every read of a netuid by that block.
+
+**Effort.** M.
+
+## B. Node client
+
+### B1. A transient node error stops the whole process
+
+**P1, bug, read.** Only two JSON-RPC codes have a retry arm. Every other node error becomes `ChainError::Unknown` (`crates/chain/src/source.rs:461-485`), and `Unknown` has the disposition `StopProcess` (`crates/chain/src/error.rs:67`), so the first such answer ends the run with no retry (`crates/chain/src/retry.rs:56`).
+
+Two real starts on 2026-12-11 died this way. Their output was read in the terminal and not kept:
+
+- A lagging public archive node answered one call with `Internal error (-32603)`.
+- A pruned node answered `UnknownBlock: State already discarded (4003)`.
+
+A null header for a finalized hash (`source.rs:279-282`) and a null `:code` hash (`source.rs:409`) take the same path. A load-balanced endpoint can produce both. D22 records the stop as deliberate, on the assumption of one healthy keyed node.
+
+**Fix.** Classify by code and message.
+
+- Retry `-32603`, `-32000`, and "unknown block" for a block at or below a head already seen.
+- Turn `State already discarded` into `ChainError::StatePruned { method, block }` with a message that says to use an archive node.
+- Keep `Unknown` for errors that are truly unknown, and revise D22.
+
+**Effort.** S.
+
+### B2. Following the head needs archive state
+
+**P1, design, measured.** Each new head calls `learn_specs` over that one block (`crates/ingest/src/head.rs:50`). `next_upgrade` then hashes `:code` at the head and at the last known upgrade block (`crates/chain/src/upgrades.rs:84-87`). In the 12-hour run, the head tracker made 7,425 `state_getStorageHash` calls for 3,684 new heads. One of the two calls per head read block 9,695,241, which was 7,837 blocks behind the head by the end. The value never changes.
+
+At startup the search begins at the last row of `fixtures/specs.csv`, which is spec 498 at block 9,638,795. The chain was at spec 502, so the first start read state about 60,000 blocks back. A node that keeps only recent state cannot serve either read, which is why the pruned node failed.
+
+The spec table also has two sources. `VersionTable::seed` compiles `fixtures/specs.csv` into the binary (`crates/chain/src/versions.rs:41-43`), and `load_specs` merges it with the `runtime_version` rows (`crates/ingest/src/head.rs:66-75`). The seed ages with the binary, so each older binary searches further back.
+
+**Fix.**
+
+- Detect an upgrade from the head. `finalized_head` already reads the head's spec. Compare it with the table, and search only between the previous head and the new one.
+- Make the database the one spec table. Store every `(spec_version, first_block)` row found, and fetch the metadata of a spec only when a decode needs it.
+- Fetch the metadata of a new spec at the head. Today it is fetched at the spec's first block (`crates/chain/src/upgrades.rs:59-61`).
+- Store the last head whose spec was checked, so that a restart searches only the blocks it missed.
+- Keep the spec rows that `basket_floor` reads.
+
+A run that only follows the head then needs no state older than the previous poll. A restart across an upgrade still needs state for the blocks it missed.
+
+**Effort.** M.
+
+### B3. `chain.urls` accepts several URLs, and the second is never used
+
+**P2, operability, read.** `crates/indexer/src/node.rs:14` always connects to index 0. `connect` takes the index and reads only that URL (`crates/chain/src/source.rs:158-166`). The config accepts and tests a list, and `.env.example` says "One URL, or several separated by commas". An operator who sets two URLs gets no failover and no warning.
+
+D22 records the limit as one of the reconnecting client, so the code does what its decision says. The defect is that the config and `.env.example` promise more.
+
+**Fix.** Reject a list longer than one at config load, or add failover. A source with one client per URL can retry a failed call on the next URL and log the switch at WARN with the URL's index. Failover is safe only for a block that the second node has finalized, because a block's hash is looked up by number (B11).
+
+**Effort.** M.
+
+### B4. One failed head poll, or any retry that runs out, ends every job
+
+**P1, bug, read.** `track_head` returns any `poll_head` error (`crates/ingest/src/head.rs:27-33`), and the supervisor then cancels every task. A poll is idempotent, and the next one comes 3 seconds later. The retry policy gives up after 8 attempts. Errors that return at once use them up in under 30 seconds of backoff. A call that times out takes up to 8 times 90 seconds.
+
+The same policy covers database commits. The writer receives the node's retry policy (`crates/indexer/src/main.rs:225`, `crates/ingest/src/writer.rs:221`), so `chain.rpc_max_retries` also decides how long a PostgreSQL restart may take.
+
+`docs/design/06-error-handling.md:118-120` stops the whole process for an error that should stop one job, because "Every release 1 job feeds a compatibility route". That reason is gone, and `/readyz`, `bt_lag_blocks`, and commit age already signal stale data.
+
+**Fix.** Bound retries of the `Retry` class by time without a success, not by a count of attempts. Make that time a setting, cap the backoff at about 60 seconds, log a warning at each backoff, and export a `bt_job_retrying` gauge. Do not retry without any limit: once B1 widens the `Retry` class, a node error that repeats on every attempt would loop forever. Keep the process stop for decode errors, constraint errors, and bugs. Give the writer its own commit retry policy.
+
+**Effort.** M.
+
+### B5. The rate cap counts calls, and one call can send up to 4 requests
+
+**P2, bug, read.** One permit and one token wrap one `BlockSource` method (`crates/chain/src/lib.rs:124-134`). `finalized_head` sends 4 requests, `code_hash` and `spec` send 2, and a paged read sends 2 per page. `rpc_max_per_second = 120` was chosen as 60% of a provider limit of 200 requests a second (D23), so the real rate can pass that limit. The metric label names only the first request of a call, so `bt_rpc_requests_total` undercounts. D19 and D23 still say a head poll is 2 requests.
+
+**Fix.** Take the permit and the token per raw request, and label the metric with the raw method.
+
+**Effort.** S.
+
+### B6. The client sends several times the requests it needs per block
+
+**P2, performance, measured.** Three sources of waste showed in the 12-hour run:
+
+- `finalized_head` costs 4 requests before the code compares the head with the published one (`crates/ingest/src/head.rs:45-49`). 14,713 polls found 3,684 new heads, so 75% of polls did all 4 for nothing.
+- `prices` and `epochs` each page through `NetworksAdded` on every block (`crates/chain/src/jobs/prices.rs:133-139`, `epochs.rs:28-32`). `docs/design/02-chain-data.md:88` says the set is refreshed every 100 blocks.
+- Each job reads the block hash and the timestamp of the same block again.
+
+The total is about 18 requests per new block plus 12 for idle polls, where about 5 would do.
+
+**Fix.** Poll `chain_getFinalizedHead` alone, and read the header only when the hash changed. Read one shared block context per block (hash, specs, timestamp, cached netuid set) and hand it to every per-block job.
+
+**Effort.** M.
+
+### B7. The validator snapshot reads about 140 pages in sequence
+
+**P2, performance, measured.** One snapshot logged `"calls":157,"secs":"42.9"`. The job reads four whole maps one after another (`crates/chain/src/jobs/validators.rs:68-108`). The count of nominators comes from the full `StakingHotkeys` map because that reproduces the squid's figure (`crates/domain/src/validators.rs:16`, `45`, `130`).
+
+The metadata in `fixtures/metadata/490.scale` declares `DelegateInfoRuntimeApi.get_delegates`. Whether that call returns everything the snapshot needs is not checked.
+
+**Fix.** Read the four maps concurrently, since they are independent at one block hash. Evaluate the runtime API as the source. The newer `archive_v1_storage` method returns keys and values in one call, where the legacy methods need two round trips per page.
+
+**Effort.** M.
+
+### B8. Nothing checks the shape of a runtime that the indexer learns while running
+
+**P2, operability, read.** `metadata diff` walks only the seed specs (`crates/indexer/src/metadata.rs:21`). Specs 499 to 502, which the live run decodes with, have never been compared. A field that keeps its name and changes its unit still decodes, and passes into stored data.
+
+**Fix.** When `learn_specs` stores a new runtime, compare its metadata with the previous one for the items the jobs read. Log each change at WARN and export a counter.
+
+**Effort.** S.
+
+### B9. The node client has no test against a JSON-RPC server
+
+**P2, testing, read.** The classification tests build `subxt::Error` values by hand. No test replays the node answers that failed in the real runs. `FixtureSource` looks a fixture up by block number only (`crates/chain/src/fixture/source.rs:209-213`), so a read that sent the wrong hash would pass.
+
+**Fix.** Add a small JSON-RPC test server that replays recorded answers and errors. Assert the error variant, the disposition, and the number of raw requests per call. Make `FixtureSource` check the hash.
+
+**Effort.** M.
+
+### B10. Every stored runtime's metadata is decoded at start and never evicted
+
+**P3, performance, read.** `crates/chain/src/runtimes.rs:30-47` decodes every `runtime_version` row into a cache with no eviction. Four rows exist today. Release 2 plans about 115 specs.
+
+A related trap waits for release 2. The event decoder copies the spec table when it is built (`crates/chain/src/config.rs:23-27`), so it would decode blocks after a later upgrade with the old metadata.
+
+**Fix.** Decode on a cache miss and cap the cache. Share the one `Arc<RwLock<VersionTable>>` with the event decoder.
+
+**Effort.** S.
+
+### B11. A block is fetched by number, so a load-balanced endpoint can return the hash of a fork
+
+**P2, bug, read, not observed.** The head tracker publishes a block number and a time, and no hash (`crates/ingest/src/head.rs:52-58`). Each job then asks the node for the hash of that number (`crates/chain/src/source.rs:254-263`). Behind one URL with several backends, a backend that has not finalized the block yet can answer with the hash of a block on its best chain that is later abandoned. The rows of that block are then wrong, and `ON CONFLICT DO NOTHING` never corrects them.
+
+In the real run, one load-balanced endpoint answered two calls for "the head" from backends at different specs. No fork was observed, and finality on this chain is fast, so the window is short. One reviewer raised this.
+
+**Fix.** Publish the finalized hash with the head. Read a block below the head only after the same connection reports a finalized head at or past it, or check that the block is an ancestor of the finalized hash.
+
+**Effort.** M.
+
+## C. Ingestion pipeline
+
+### C1. A job's start cannot be configured, and a changed setting is ignored without a message
+
+**P1, operability, measured.** `epochs` and `baskets` hard-code `WINDOW` as 31 days (`crates/ingest/src/jobs/epochs.rs:10`, `baskets.rs:13`). `prices` has `jobs.prices.history`, and `start_block` adds one day of margin to every window (`crates/domain/src/plan.rs:14`, `33-35`), so even `"0s"` starts a day back. No setting means "start at the head" or "start at block N". In the real run, the operator inserted `checkpoint` rows with SQL to start at the head.
+
+`create_checkpoint` uses `ON CONFLICT (worker) DO NOTHING` (`crates/store/src/checkpoint.rs:64-67`). A later change to the configured history has no effect and logs nothing.
+
+D14 justifies the windows by what the compat routes read. That reason is gone.
+
+**Fix.**
+
+- Add `jobs.<name>.start` with the values `head`, `block:<n>`, `window:<duration>`, and `full`, and `jobs.<name>.enabled`.
+- Store the configured start setting in the checkpoint row. At start, compare the stored setting with the configured one. When they differ, name both in an error and exit, unless a reset flag is set. Compare the settings and not the resolved blocks, because `head` and `window` resolve to a new block at every start.
+- Add `bt-indexer checkpoint set` and `checkpoint reset`, so that no operator writes SQL.
+- Resolve a window start from chain timestamps, and drop the fixed margin of 7,200 blocks.
+
+**Effort.** M.
+
+### C2. On a cancel, the writer drops blocks that are already in its channel
+
+**P2, bug, read.** `next_event` checks the cancel first (`crates/ingest/src/writer.rs:96-98`), and the doc comment says the blocks still in the channel are dropped (`writer.rs:127-128`). In production the cost is repeated reads after a restart. `06-error-handling.md:251` says the opposite: "Every writer commits the rows it holds, because those rows belong to blocks before the failure".
+
+This explains a test that failed once and then passed 15 times, `a_failed_read_stops_the_run_with_its_error`. The writer awaits a database read before its first message. If the read stage fails block 6 while the writer still waits, the cancel wins over the five buffered blocks, and the checkpoint stays at 0 where the test expects 5. `crash_mid_batch` has the same shape. The race is read from the code and was not reproduced.
+
+**Fix.** On a cancel, close the receiver, drain it, and then commit. The outcome becomes deterministic and the tests become correct as written.
+
+**Effort.** S.
+
+### C3. The gap check covers one job and scans the whole table
+
+**P2, performance, measured.** The check runs only for `prices` (`crates/ingest/src/gap.rs:18`). Its query reads every row of `subnet_price` each hour: 41 ms for 503,336 rows in the run. The cost grows with the table. The query counts from the first stored block, so it cannot see blocks missing at the start, and it cannot see a block with some subnets missing. It reports and does not repair.
+
+**Fix.** Check contiguity when writing: the writer verifies that its batch starts at the next scheduled block after the checkpoint. That covers every job that reads each scheduled block. A `Latest` job skips blocks by design and needs no check. A block with some subnets missing needs its own check, such as a row count per block compared with the subnet count.
+
+**Effort.** S.
+
+### C4. A windowed job that was down longer than its window reads blocks that retention then drops
+
+**P2, performance, read.** `next_range` continues from the checkpoint for a windowed job, however old it is (`crates/domain/src/plan.rs:68-71`). `docs/design/03-ingestion.md:310` records it as deliberate. After a two-month stop, `epochs` would read about 430,000 blocks, and retention deletes the rows of about 194,000 of them at its next run.
+
+**Fix.** For a windowed job, start the range at the later of the checkpoint and the window start, move `start_block` to match, and log the skip. A `Latest` job already skips this way.
+
+**Effort.** S.
+
+### C5. The head tracker and the startup wiring have no behavioural test
+
+**P2, testing, read.** No test checks that heads are published in order, that an older head is ignored, or that a spec is learned before a head past its upgrade is published. `start_ingest` and `JobStarter` live in `crates/indexer/src/main.rs:206-300` and have no test. `main.rs`, `node.rs`, `metadata.rs`, `specs.rs`, and `fixture.rs` have 0 tests, and 89 of the binary's 114 tests belong to `compat diff`.
+
+**Fix.** Script the finalized head of `FixtureSource` (advance, jump, go back, fail) and assert the published values. Move `start_ingest` into `bt-ingest`. Add tests that run the built binary: `migrate` on an empty database, `serve` stopping on SIGTERM within its timeout, and a config error.
+
+**Effort.** M.
+
+### C6. `Mode` is derived and stored, and a job's identity is a string
+
+**P3, design, read.** `Mode::next` takes `self` and never reads it (`crates/domain/src/plan.rs:94-107`). The mode is stored in `checkpoint.mode` although it follows from the checkpoint and the head. Two thresholds define "behind": `ingest.live_threshold` is 20 and `api.max_lag_blocks` is 50. Job names are `&str`, matched by string comparison (`crates/domain/src/readiness.rs:36-47`).
+
+**Fix.** Make the mode a free function, use one threshold, and add an `enum JobName` with `schedule()` and `as_str()`.
+
+**Effort.** S.
+
+### C7. The checkpoint row uses sentinel values, and the runner carries one fact twice
+
+**P3, design, read.** A new checkpoint has `last_block_ts = to_timestamp(0)` (`crates/store/src/checkpoint.rs:66`), which `status` prints as a 1970 date. `blocks_per_sec` is a metric stored as state. The block number travels in `ToWriter::Rows` and again inside the rows, and the writer never compares them.
+
+**Fix.** Make the "never committed" columns nullable. Take the block from the rows.
+
+**Effort.** M.
+
+### C8. Some tests treat a quiet period on the wall clock as proof
+
+**P3, testing, read.** `crates/ingest/tests/runner.rs:343` treats 200 ms without a change as "stalled". `tests/backpressure.rs:141-157` compares two call rates over a real time window. A loaded CI runner can pause that long while reads still run.
+
+**Fix.** Use paused time where the code has no real I/O. Elsewhere wait on explicit signals, such as an in-flight count from `FixtureSource`.
+
+**Effort.** M.
+
+## S. Storage and SQL
+
+### S1. Every stake request sums 30 days of raw epoch rows again
+
+**P1, performance, measured.** `subnet_epoch_sums` for netuid 24 read 10,443 rows in 2 to 12 ms across four measurements. Netuid 24 had 10 epochs in 12.35 hours, which projects to about 610,000 to 626,000 rows per request at 30 days. The largest subnet in the README's load test had 71,162 rows, and that test already missed the target of a p99 under 100 ms.
+
+The answer changes only when a new epoch lands on the subnet, which the run saw every 20 to 74 minutes. Each request also runs 4 to 5 statements (`crates/api/src/compat/yields.rs:56-62`, `143`). On netuid 24, 467 of the 1,061 hotkeys with dividends had no stake row, and the API discards their sums.
+
+D25 rejected a cache because tao-data-api cached each route itself. That reason is gone.
+
+**Fix.** Compute when writing.
+
+- Store the take, or the gross yield, on each `epoch_dividend` row. The gross sum then becomes additive, as the net sum is.
+- Keep a `stake_yield` table keyed by `(netuid, hotkey)` with the sums, the count of earning epochs, the window, and `as_of_block`. The `epochs` job updates one subnet's rows in the transaction that commits a new epoch.
+
+Both stake routes then become one indexed join. Repeat the load test with row counts shaped like netuid 24.
+
+**Effort.** L.
+
+### S2. `ingest` and `serve` both connect as a superuser
+
+**P2, security, measured.** `select rolname, rolsuper from pg_roles` returns one role, `bt`, with `rolsuper = t`. `docs/design/05-api.md:9` says the server connects "with a PostgreSQL role that has `SELECT` rights only", and D16 describes how that role is granted. No migration and no deploy file creates it.
+
+**Fix.** Create three roles in a database init script: an owner for `migrate` and `ingest`, a role with `SELECT` only for `serve`, and a superuser used only for `CREATE EXTENSION`. Add a test that an `INSERT` through the API's URL fails.
+
+**Effort.** S.
+
+### S3. No table records an epoch
+
+**P2, schema, read.** `epoch_dividend` rejects a dividend of 0 (`crates/store/migrations/0004_epoch_dividend.sql:6`), and no row records that an epoch ran. "The subnet has 10 epochs" and "the subnet's first epoch" are rebuilt from every hotkey's dividend rows, through an extra `(netuid, ts DESC)` index and one skip scan per subnet per request. The data cannot tell an epoch where nobody earned from no epoch.
+
+**Fix.** Add `subnet_epoch (netuid, block_number, ts)`, written by the `epochs` job for every epoch block. Drop the extra index only after S1, because the current reads use it.
+
+**Effort.** M.
+
+### S4. `epoch_dividend` is not compressed and carries an index with no reader
+
+**P2, performance, measured.** `timescaledb_information.hypertables` shows compression on for `subnet_price` only. D15 says time series go in compressed hypertables. The default `ts DESC` indexes on `epoch_dividend` and `basket_snapshot` have one reader in the code, `compat diff`, through `epoch_times` and `basket_times`. `docs/design/04-storage.md` measured `epoch_dividend` at 503 MB of table and 591 MB of indexes.
+
+**Fix.** Confirm with `EXPLAIN` that no remaining query uses the two `ts DESC` indexes, then drop them. Compress `epoch_dividend` with `segmentby = 'netuid'` and an order by hotkey and time, after 7 days. Measure the per-hotkey read against a compressed chunk before shipping, because a compressed chunk has no B-tree on `hotkey`.
+
+**Effort.** S.
+
+### S5. The validator tables keep no history and rewrite every row every 100 blocks
+
+**P2, schema, measured.** In 12 hours the two tables deleted 645,000 tuples to hold 17,461 live rows (`pg_stat_user_tables`). `replace_validators` deletes everything and inserts the whole set. Readers see a consistent set, because the swap is one transaction. The cost is that stake history is thrown away and unchanged rows produce WAL and vacuum work.
+
+**Fix.** Decide whether stake history is wanted. If it is, use a snapshot hypertable keyed by `(snapshot_block, hotkey, netuid)` with a pointer to the current snapshot. If it is not, write only the rows that changed, as `sync_identities` does.
+
+**Effort.** M.
+
+### S6. `validator` stores display figures defined by the squid
+
+**P2, schema, read.** `global_weighted_stake` is "the squid's display figure in rao, not the chain's stake weight" (`docs/design/04-storage.md:172`). It is computed when the row is written and stored as `NUMERIC(39,0)` under the sort index. Changing its definition means reading every snapshot again from an archive node.
+
+**Fix.** Store the chain values it derives from (stake per subnet, moving price, TAO weight). Compute the display value in a view or under a name that states its definition.
+
+**Effort.** M.
+
+### S7. The schema version check demands an exact match, and migrations set no lock timeout
+
+**P2, operability, read.** `check_version` refuses to start when the database has a migration the binary lacks (`crates/store/src/lib.rs:131-141`, `196-214`). After `migrate` applies a new version, an older binary that restarts cannot start, even when the migration only adds a column. A binary rollback is impossible. `Store::migrate` sets no `lock_timeout` (`lib.rs:122-128`), so a DDL statement can wait behind ingest's writes while every reader queues behind it.
+
+**Fix.** Accept a database that is ahead when the extra migrations are marked additive. Run migrations with `SET lock_timeout` and a retry. Document the sequence expand, migrate, contract.
+
+**Effort.** M.
+
+### S8. `validator_subnet` invariants exist in code and not in the schema
+
+**P3, schema, measured.** Every `validator_subnet` row has a `validator` row and a stake above 0, and the schema enforces neither. The stake query uses `LEFT JOIN validator ... COALESCE(v.take, 0)` (`crates/store/src/queries/stake.rs:75-78`). If the invariant broke, the gross APY would be computed with a take of 0.
+
+**Fix.** Add a deferred foreign key and `CHECK (alpha_stake > 0)`, and use an inner join.
+
+**Effort.** S.
+
+### S9. Windows filter on time below and on block number above
+
+**P3, design, read.** The fact tables are partitioned by `ts`, and their keys contain `ts` because TimescaleDB requires the partition column in a unique key. The API bounds a window by `ts` on one side and by `block_number` on the other, and `block_number` has no index. The comments in `stake.rs:59-66` explain the planner behaviour this works around.
+
+**Fix.** Before release 2 fixes the fact tables, decide in a decision record whether to partition by `block_number`. Keys become `(netuid, block_number)`, and both window bounds become block numbers.
+
+**Effort.** L.
+
+### S10. Connections have no `application_name`, and TimescaleDB telemetry is on
+
+**P3, operability, measured.** `pg_stat_activity` shows the sessions of `ingest` and `serve` with an empty `application_name`, so an operator cannot tell them apart. `timescaledb.telemetry_level` is `basic`, which sends installation data to a third party.
+
+**Fix.** Set `application_name` per command. Turn telemetry off in the compose file, or record the choice.
+
+**Effort.** S.
+
+## E. HTTP API
+
+### E1. The server admits 64 requests onto a pool of 20 connections
+
+**P1, performance, read.** `max_concurrent_requests = 64` and `db_max_connections = 20` (`config/default.toml:63-65`). A stake request runs its statements concurrently and can hold 3 connections. Admitted requests then wait for a connection for up to `acquire_timeout`, which is 2 seconds (`crates/store/src/lib.rs:70`). The README reports a p99 just above 2 seconds for these routes and names the same timeout.
+
+`docs/design/05-api.md:335` has the heading "Shed load instead of queueing". The pool is the queue. A request that times out on the pool is answered 503 `database unavailable`, which tells the client that the database is down.
+
+**Fix.** Count connections, not requests. Limit admitted requests to `db_max_connections` divided by the most connections one request holds, which is 3 today, and validate the two settings at load. A semaphore with one permit per connection is not enough, because 20 admitted stake requests still ask for 60 connections. Map a pool timeout to the overloaded error. S1 removes the fan-out.
+
+**Effort.** S.
+
+### E2. `/readyz` reports incomplete history as not ready
+
+**P2, operability, measured.** `/readyz` answered 503 for the whole run while every data route answered 200. The run started at the head, and `epochs` and `baskets` each need 223,200 blocks behind the head, so that deployment would stay out of a load balancer for 31 days. A default start reaches back 32 days and becomes ready when its backfill ends, which took 8 hours 12 minutes in the README's run.
+
+The rule is a table of constants in `crates/domain/src/readiness.rs:11-48`. The window lengths are defined in three places in the code (`crates/ingest/src/jobs/epochs.rs:10`, `baskets.rs:13`, `readiness.rs:14`), next to the 30-day period in `apy.rs` and the 33-day retention in the migrations.
+
+Each failed probe also writes an ERROR line (see F4).
+
+**Fix.** Define `/readyz` as: the database is reachable, the migrations match, and no job lags. Report completeness in `/status`, in a gauge, and in the response bodies (A1, A6). Derive each job's need from its own configured history.
+
+Do E2 after A1 and A2. Today the 503 is the only signal that the served values come from a short history.
+
+**Effort.** S.
+
+### E3. The list routes have no limit, and no route returns one item
+
+**P2, performance, measured.** `GET /validators` returned 3,481 rows and 576,372 bytes, or 172,128 bytes with gzip. 2,526 of the rows hold less than 1 TAO. The README's load test found that 57% of the server's busy samples on this route were gzip of the body and 21% were base58 encoding. Without gzip, one run held a p99 of 71 ms. The snapshot behind it changes once every 100 blocks. A client that wants one validator must download all of them.
+
+**Fix.**
+
+- Add `GET /v1/validators/{hotkey}` and `GET /v1/subnets/{netuid}`.
+- Paginate the lists with `limit` and a keyset cursor on the indexes that already exist. Add filters such as `min_stake_rao`.
+- Store `rank` when the job writes the snapshot, so a page carries ranks without reading the whole set.
+
+**Effort.** M.
+
+### E4. No response cache, no `ETag`, and one `max-age` for every route
+
+**P2, performance, measured.** Every compat route sends `cache-control: public, max-age=12` (`crates/api/src/compat/mod.rs:22`) and no validator header. A conditional request gets a full 200. `/validators` and `/v1/subnet-identities` change every 100 blocks, and a subnet's APY changes once per epoch. D25 chose no in-process cache because the old consumer cached each route itself, and D26 set the one `max-age`.
+
+**Fix.** Every response knows its data version, which is the block of the checkpoint it read. Send `ETag` from that block, answer `If-None-Match` with 304, and set `max-age` per route from the job's schedule. Keep encoded and compressed bodies in process, keyed by that block.
+
+**Effort.** M.
+
+### E5. Paths, versioning, and casing follow the squid and differ per route
+
+**P2, design, read.** Only `/v1/subnet-identities` has a version prefix. It is camelCase and wraps its list in an object, where every other route is snake_case and returns a bare array. `/subnets/{netuid}/validators` returns every hotkey with stake, not only validators. `/pools` is a name that appears nowhere else.
+
+**Fix.** Use one prefix and one model:
+
+| Route | Returns |
+|---|---|
+| `GET /v1/subnets` | Every subnet, with pool fields and identity |
+| `GET /v1/subnets/{netuid}` | One subnet |
+| `GET /v1/subnets/{netuid}/stakes` | The hotkeys with stake on the subnet, with yield |
+| `GET /v1/validators` | Validators, paginated |
+| `GET /v1/validators/{hotkey}` | One validator |
+| `GET /v1/validators/{hotkey}/stakes` | Its stake per subnet, with yield |
+
+Keep the operations routes without a version.
+
+**Effort.** M.
+
+### E6. A malformed hotkey answers 200 with an empty list
+
+**P2, design, measured.** `/validators/notahotkey/subnets` returns 200 `[]`. `/subnets/99999/validators` returns 400. A valid netuid that is not registered returns 200 `[]`. Unknown query parameters are ignored. The first behaviour is deliberate (`docs/design/05-api.md:143`), because a 400 would have broken the old consumer.
+
+A typo is indistinguishable from "this validator has no stake".
+
+**Fix.** Answer 400 for a malformed parameter, 404 for an unknown parent resource, and 400 for an unknown query parameter.
+
+**Effort.** S.
+
+### E7. The defaults expose the server to every interface, with permissive CORS and no rate limit
+
+**P2, security, measured.** `listen_addr` defaults to `0.0.0.0:8080` and `metrics_addr` to `0.0.0.0:9100` (`config/default.toml:61`, `73`). The router uses `CorsLayer::permissive()` (`crates/api/src/middleware.rs:70`), so a preflight for `DELETE` is allowed. No rate limit exists. D25 chose that because one client called from one address.
+
+The data is public and read-only, so this is not a leak. The cost is that the expensive routes are open to any client at any rate, and the one global limit sheds good clients with bad ones.
+
+**Fix.** Default both addresses to loopback, and set `0.0.0.0` in the container config. Allow only `GET` and `HEAD` in CORS. Put a per-client rate limit in front, at a proxy or in the server.
+
+**Effort.** S.
+
+### E8. The OpenAPI document is thin, and no test checks a response against it
+
+**P2, schema, read.** `openapi.json` has no examples. `netuid` has no maximum and `hotkey` has no pattern. No route documents 500, and no response header is declared. The descriptions still call the routes "a contract with tao-data-api" (`crates/api/src/openapi.rs:13-20`).
+
+A test keeps `openapi.json` equal to the generated document. No test compares a served body with it. The schema test checks a hand copy of another project's Zod schemas (`tests/compat/tda-schemas.mjs`), through Node.
+
+**Fix.** Add examples, bounds, and a shared set of error responses with their headers. In each route test, validate the body against its schema in `openapi.json` with a JSON Schema library.
+
+**Effort.** M.
+
+### E9. Errors carry no machine-readable type
+
+**P3, design, measured.** The error body has the RFC 9457 fields, and `type` is always `about:blank`. The detail for a bad netuid is the framework's text: ``Invalid URL: Cannot parse `99999` to a `u16` ``. A client must parse English to branch, and the text names a Rust type.
+
+**Fix.** Use one `type` URI per error kind, an `invalid_params` list, and the request id as `instance`. Write the detail text in the handler.
+
+**Effort.** S.
+
+### E10. `serve` has no shutdown deadline, and its limits cannot be configured
+
+**P3, operability, read.** `axum::serve(...).with_graceful_shutdown(...)` has no timeout (`crates/indexer/src/main.rs:333-335`). `shutdown_timeout` applies to `ingest` only. A second SIGINT is ignored. The request timeout, statement timeout, and acquire timeout are constants. `ApiConfig` accepts `max_concurrent_requests = 0`, which sheds every request.
+
+**Fix.** Apply `shutdown_timeout` to `serve`. Treat a second signal as an immediate exit. Move the timeouts into `[api]` and validate them at load.
+
+**Effort.** S.
+
+### E11. The only benchmark measures the cheapest route
+
+**P3, testing, read.** `crates/api/benches/pools.rs` builds the `/pools` body with no database. `/pools` is the one route that already meets the latency target. The routes that miss it have no regression guard.
+
+**Fix.** Add a seeded benchmark of each stake route at production-shaped sizes.
+
+**Effort.** M.
+
+### E12. `serve` has no header-read timeout and no idle timeout
+
+**P2, security, read.** hyper applies its default header-read timeout of 30 seconds only when a timer is set (`hyper-1.13.0/src/common/time.rs:73-79`), and `axum::serve` in axum 0.8.9 sets none. The 10-second request timeout covers the handlers of the data routes, not the time a client takes to send its request. The server also has no limit on open connections. With the default bind to every interface (E7), a client that sends its headers slowly can hold connections open without limit.
+
+One reviewer read this in the dependency sources. No slow client was run against the server.
+
+**Fix.** Build the server loop with `hyper-util`, set a timer and `header_read_timeout`, and cap open connections. Alternatively, require a reverse proxy in front and say so in the operator document.
+
+**Effort.** S.
+
+## F. Observability and operation
+
+### F1. Nine documented metrics do not exist, and nothing alerts
+
+**P1, operability, measured.** `docs/design/07-observability.md` lists `bt_job_interval_blocks`, `bt_job_concurrency`, `bt_runtime_spec_version`, `bt_pipeline_stage_busy_seconds`, `bt_pipeline_send_wait_seconds`, `bt_batch_rows`, `bt_batch_commit_seconds`, `bt_db_pool_connections`, and `bt_db_query_seconds`. `grep` finds none of them in `crates` or `deploy`.
+
+The planned `IndexerStalled` alert uses `bt_job_interval_blocks` (`07-observability.md:193`), so it would load and never fire. Prometheus has no rule file and Grafana has no alert rule. The one dashboard has five progress panels and nothing for the API, the node, or the database.
+
+Step 59 of `docs/plan/08-ship.md` plans the alerts and dashboards. Its clause about missing metrics does not cover the three progress metrics.
+
+**Fix.** Export the missing metrics, or cut the document to what exists. Ship `deploy/prometheus/alerts.yaml` with a `promtool test rules` case per alert. Add a test that compares `/metrics` with the document's metric table.
+
+**Effort.** M.
+
+### F2. The error that stops the process has no context and bypasses the log
+
+**P1, operability, measured.** A real failure printed only `Error: unclassified node error` with a cause chain. `ChainError::Unknown` carries no method, block, or worker (`crates/chain/src/error.rs:40-42`). `RunnerError` adds no job name. `main` prints the error with `eprintln!` (`crates/indexer/src/main.rs:383`), after the logging guard is dropped, so the JSON log has no ERROR line for the failure.
+
+Retries are invisible too. The 12-hour log has 0 WARN and 0 ERROR lines, while the metrics count more than 150 retried node calls. A call that keeps failing can hold a job for about 13 minutes without a log line. Three of the 40 validator snapshots in the run took 267, 566, and 567 seconds where the median was 46 seconds, and no line says why.
+
+**Fix.** Give every `ChainError` variant its method, block, and JSON-RPC code. Wrap job errors with the worker name. Log each retry at WARN. Log the final error through `tracing` before the subscriber is dropped.
+
+**Effort.** M.
+
+### F3. Startup logs nothing and sets up the jobs one after another
+
+**P2, operability, measured.** The run's `ingest` process wrote its first log line 37 seconds after it started, and that line was DEBUG. Another start was silent for about 100 seconds. `start_ingest` connects, loads specs, and then runs `learn_specs` for each of five jobs in sequence before the head tracker starts (`crates/indexer/src/main.rs:246-255`). No step logs. The log never records the version or the settings.
+
+**Fix.** Log one INFO line at start with the version and the non-secret config, one per step, and one per job with its start block. Start the head tracker first, and run each job's `learn_specs` inside the job's task.
+
+**Effort.** S.
+
+### F4. The logs are hard to query and noisy at the wrong levels
+
+**P2, operability, measured.** Four defects share one cause, which is that the log lines were never read as an operator reads them.
+
+- 99% of the ingest log lines have no `message` key (`crates/ingest/src/writer.rs:271-280`). `rate` and `eta` are strings.
+- Two jobs write one INFO line per block each.
+- The default filter is `info,bt_=debug` (`crates/telemetry/src/lib.rs:20`), so production logs at DEBUG unless `RUST_LOG` is set. The same filter feeds the OTLP exporter.
+- A 5xx response is logged at ERROR by the trace layer, and again by `ApiError`. All ERROR lines in the run's serve log were `/readyz` probes. The lines carry no route and no request id.
+
+**Fix.** Add a message and numeric fields to the commit line, and log it at DEBUG with one INFO summary per minute. Default the filter to `info`. Configure the trace layer with an INFO span that records the matched path and the request id, and log 503 and 504 at WARN.
+
+**Effort.** S.
+
+### F5. Node latency is exported as a summary
+
+**P2, operability, measured.** `/metrics` declares `bt_rpc_request_seconds` and `bt_rpc_permit_wait_seconds` as `summary`. Buckets are set only for `bt_http_request_seconds` (`crates/telemetry/src/lib.rs:151-156`). Prometheus cannot aggregate summary quantiles across labels or instances.
+
+**Fix.** Set buckets for every `_seconds` metric.
+
+**Effort.** S.
+
+### F6. Config accepts unknown keys and some zero values
+
+**P2, operability, read.** No config struct has `deny_unknown_fields`. A misspelt `BT_` variable or section falls back to the default without a message. `ApiConfig` uses plain integers, so 0 loads.
+
+**Fix.** Add `deny_unknown_fields`, use `NonZero` types, and validate durations at load.
+
+**Effort.** S.
+
+### F7. The CLI has no `--version` and one exit code for every failure
+
+**P2, operability, measured.** `bt-indexer --version` fails with `unexpected argument`. `--help` lists the developer commands before `migrate`, `ingest`, and `serve`. `ingest --help` names no environment variable. Every error exits with 1, so a supervisor cannot tell a bad config from a node outage. `status` has no JSON output.
+
+**Fix.** Add the version with the git SHA. Group the developer commands. List the config layers in the help. Exit with 78 on a config error. Add `status --json` with the DTO of `GET /status`.
+
+**Effort.** S.
+
+### F8. No document tells an operator how to run the indexer
+
+**P2, docs, read.** `README.md` has sections for tests, measurements, and benchmarks. It names `ingest` and `status` in one sentence and shows no command to run, no setting, and no port. The real run met five facts that no operator text states:
+
+- No setting starts a job at the head (C1).
+- An archive node is needed even to follow the head (B2).
+- `/readyz` stays 503 until each job starts far enough behind the head. For a start at the head, that takes 31 days (E2).
+- Port 8080 can be taken. `BT_API__LISTEN_ADDR` changes it.
+- A public archive node can lag. One was 2,100 blocks behind the head.
+
+**Fix.** Add `docs/operate.md` with the commands in order, every `BT_` key, the ports, and those facts.
+
+**Effort.** M.
+
+### F9. Three metrics mislead or are missing
+
+**P3, operability, measured.** `bt_blocks_processed_total{worker="validators"}` read 3,701 for 37 snapshots, because it counts the chain distance covered. No metric shows the age of the finalized head, so a stalled node shows only as commit age. No `bt_build_info` exists.
+
+**Fix.** Rename the counter, add a counter of blocks read, export the head's timestamp, and export build information.
+
+**Effort.** S.
+
+## G. Rust structure
+
+### G1. About 4,800 lines exist only to compare with the squid
+
+**P2, design, measured.** These parts have no purpose once compatibility is dropped:
+
+| Part | Where | Lines |
+|---|---|---|
+| The `compat diff` command | `crates/indexer/src/compat_diff/` | 4,492 |
+| Its CLI wiring | `crates/indexer/src/main.rs` | about 45 |
+| `squid_sql_fails` and its tests | `crates/domain/src/apy.rs` | about 70 |
+| Store reads with no other caller | `pools_at`, `recent_pool_totals`, `epoch_times`, `basket_times`, and their tests | about 255 |
+| `stake_epoch_windows` | `crates/api/src/compat/yields.rs:103-118` | about 20 |
+| The Zod schemas and their checker | `tests/compat/` | |
+| The shadow-run script | `scripts/shadow-run.sh` | |
+
+Four dependencies of the binary go with them: `reqwest`, `rand`, `futures`, and `serde_json`. In the release binary, `reqwest` is the only path that builds `aws-lc-sys`, a C library, and it puts a second TLS crypto provider next to `ring` (`cargo tree -p bt-indexer -e normal,build -i aws-lc-sys`). The test build also gets `aws-lc-sys` through `testcontainers`. `cargo test` needs Node only for these tests and for the Redocly lint.
+
+The severity is P2 because dead code breaks nothing. It still comes first in the suggested order, because its tests fail when a response shape changes.
+
+The binary also reaches into `bt-api` through `#[doc(hidden)] pub` items, and compiles `bt-store`'s test helpers through a `#[path]` include (`crates/indexer/src/compat_diff/mod.rs:353-355`).
+
+**Fix.** Delete the parts in one change. Move the Redocly lint to its own CI step first, because it shares `tests/compat/`. Replace the ported golden tests in `crates/api/tests/compat/` with tests named after the rules that stay. Keep the idea of an independent check in another form: recompute a few served values from node storage at the served block.
+
+**Effort.** M.
+
+### G2. The domain crate still encodes the squid's rules
+
+**P2, design, read.** `chain_text` trims text "like JavaScript's `trim()`" with a hand-written table of 25 code points (`crates/domain/src/text.rs:1-29`). `format.rs` prints numbers "the way the squid prints them", which is response formatting inside the domain crate. `readiness.rs` is about "compat jobs". The basket interval of 500 blocks, the identity text rules, and the nominator count are all kept because the squid has them (`docs/design/02-chain-data.md:134`, `138`).
+
+**Fix.** Decide each rule on its own merits. Move formatting to `bt-api`. Replace the trim table with `str::trim` and NUL removal. Define each value from the chain in its doc comment.
+
+**Effort.** M.
+
+### G3. Amounts are typed in some places and bare integers in others
+
+**P2, design, read.** `nav_tao` is `Rao` in `basket.rs:11` and `u64` in `apy.rs:189`. Alpha amounts are `u64`. The take is `u16` in one type and `f64` in another. Only `Rao` is a newtype, so two alpha amounts, or an alpha amount and a count, can be swapped without a compile error.
+
+**Fix.** Add `Alpha`, a wide sum type, and `Take` with a `fraction()` method. Use them in the row types and the format helpers.
+
+**Effort.** M.
+
+### G4. Public items that are not a public API
+
+**P3, design, read.** `EpochSums::of` and `RootWindow::of` exist for tests and are `pub` (`crates/domain/src/apy.rs:48`, `225`). `bt_api::router_with` and `bt_chain::decode_total_hotkey_alpha` are `#[doc(hidden)] pub`. `bt-domain` has no I/O, and it still pulls in the SCALE codec and fixes the API's wire formats through its `Serialize` impls.
+
+**Fix.** Put test constructors behind a `test-util` feature. Share database test helpers through a dev-only crate. Move `DecodeAsType` to wrappers in `bt-chain`.
+
+**Effort.** M.
+
+### G5. The lints allow every `as` cast
+
+**P3, design, read.** The workspace denies `unwrap_used`, `expect_used`, `indexing_slicing`, and `panic`. It does not restrict `as`. `arithmetic_side_effects` is denied in `bt-domain` only. Non-test code outside `compat_diff` has 17 `as` casts. Several turn an amount into `f64` for the APY math (`crates/domain/src/apy.rs:156`, `261`), which loses digits above 2^53 by design. None truncates today. A later cast that truncates would pass CI.
+
+**Fix.** Deny `as_conversions` with `#[expect]` at the reviewed sites, and extend the arithmetic lint to the other crates.
+
+**Effort.** S.
+
+## H. Build, CI, deployment, and tests
+
+### H1. Test database containers leak, and their fixed names collide
+
+**P2, testing, read.** The test support keeps its container in a `static` (`crates/store/tests/support/mod.rs:23`). A static is never dropped, so the container is never removed. One work session left 30 `bt-test-*` containers. Each test binary names its container after itself and force-removes a container of that name at start, so two test runs at once kill each other's database.
+
+**Fix.** Start one database for a whole test run and pass its URL in an environment variable. Keep the per-binary container as the fallback, with a unique name and a label for cleanup.
+
+**Effort.** M.
+
+### H2. CI runs three checks, without `--locked`
+
+**P2, operability, read.** `.github/workflows/ci.yml` runs format, clippy, and the tests. It has no `--locked`, no `permissions` block, no concurrency group, and no timeout. Actions are pinned by major tag. Step 58 of `docs/plan/08-ship.md` plans the sqlx, deny, docs, and coverage jobs. It does not plan those four settings, and its drift job against tao-data-api should be dropped.
+
+**Fix.** Add `--locked`, `permissions: contents: read`, a concurrency group, and a timeout. Pin actions by SHA and add a dependency update config. Then do step 58 without the drift job.
+
+**Effort.** S.
+
+### H3. The deployment files ship default credentials
+
+**P2, security, measured.** Grafana accepts `admin` and `admin`. The database user and password are `bt` and `bt` in `deploy/compose.yaml` and `.env.example`. Compose publishes every port on `127.0.0.1` only, which limits the exposure on a development machine.
+
+**Fix.** Read both passwords from `.env` with `${VAR:?}`, so that an unset value stops the start.
+
+**Effort.** S.
+
+### H4. The compose file lacks shared memory, restart policies, and configurable ports
+
+**P2, operability, measured.** The database container has the default 64 MB of shared memory, which D36 records as exhausted by parallel statements. D36 turned parallel query off for the API pool, so the remaining risk is on the ingest pool. No service has a restart policy. The host ports are fixed, and port 8080 was taken on the machine of the real run. Steps 56 and 57 plan the image and the application services.
+
+**Fix.** Set `shm_size`, add `restart: unless-stopped`, and publish ports through variables.
+
+**Effort.** S.
+
+### H5. The build has no release profile and no dependency policy
+
+**P3, performance, read.** `Cargo.toml` has no `[profile.release]`. The OpenTelemetry gRPC exporter is always compiled, though it is off by default. No `deny.toml` exists. `docs/design/01-overview.md:73` says the manifest pins exact versions, and 14 of the 47 workspace dependencies are pinned exactly.
+
+**Fix.** Add a release profile with thin LTO and one codegen unit, and measure it with the load script. Put OTLP behind a feature. Add `deny.toml` and correct the sentence.
+
+**Effort.** S.
+
+### H6. A public repository with no licence or security policy
+
+**P3, docs, read.** No `LICENSE`, no `SECURITY.md`, and no `license` key in any manifest.
+
+**Fix.** Add them.
+
+**Effort.** S.
+
+## I. Documentation
+
+### I1. The design documents state compatibility as the goal
+
+**P2, docs, read.** `docs/README.md:3` says the indexer "replaces the reference squid for tao-data-api". `docs/design/01-overview.md:7-8` makes the squid's paths, shapes, and meanings the requirement. `05-api.md` calls the compat paths frozen. `08-analytics.md` defines each number from the squid's code. Milestones M3 and M4 close on golden tests and the shadow run. Decisions D1, D25 to D29, D36, and D37 rest on the same goal.
+
+A reader, or an agent that follows the plan, would keep the squid's quirks.
+
+**Fix.** Add a decision that drops compatibility and says what each of those decisions becomes. Rewrite the goals, the contract sections, and the milestones. Mark `docs/plan/06-compat-api.md` and `07-shadow-run.md` as history.
+
+**Effort.** M.
+
+### I2. Statements that the code contradicts
+
+**P3, docs, read.**
+
+- D15 says time series are compressed. Only `subnet_price` is (S4).
+- `05-api.md:9` and D16 describe a read-only role that does not exist (S2).
+- D19 and D23 say a head poll is 2 requests. It is 4 (B5).
+- `05-api.md:318` says the server compresses with gzip and br. Only gzip is built.
+- `01-overview.md` says compose holds the indexer and that alert rules exist.
+- `09-quality.md` describes ten CI jobs in the present tense. Three run.
+
+**Fix.** Correct each one with the change that makes it true, or mark it as planned with its step.
+
+**Effort.** S.
+
+### I3. The documents cite repositories that a reader of this one cannot open
+
+**P3, docs, read.** Evidence is cited as paths in `rust-bittensor-indexer-rnd`, `bittensor-squid`, and `tao-data-api`.
+
+**Fix.** Drop the squid and tao-data-api citations during the rewrite of I1. Quote a measured number inline with its date where a decision still depends on it.
+
+**Effort.** M.
+
+## How this document was checked
+
+The audit ran in two passes.
+
+**First pass.** Six auditors each read one area in full: storage, ingestion, the node client, the API, the binary and domain crates, and the build and deployment files. They reported 115 findings, which the first draft merged into 72. The second pass added 3. The author then read the cited lines of every finding rated P0 or P1.
+
+**Second pass.** Three reviewers on three different models checked all 72 findings of the first draft against the code and the running system. No reviewer refuted a finding in full.
+
+| Reviewer | Confirmed | Overstated | Wrong detail | Wrong citation | Flawed fix | Not verifiable |
+|---|---|---|---|---|---|---|
+| A | 57 | 9 | 2 | 2 | 2 | 0 |
+| B | 51 | 9 | 0 | 2 | 10 | 0 |
+| C | 56 | 7 | 2 | 1 | 1 | 5 |
+
+The author checked each objection against the code before changing the document. These changes followed:
+
+- **Severity lowered.** A1 from P0 to P1, because a default deployment has a short window only during its backfill. B3, E2, E3, and G1 from P1 to P2.
+- **Fix corrected.** A3 (a row-count check would fail a legitimate retry), A7, B2, B3, B4 (no unlimited retry), C1 (compare settings, not blocks), C3, C4, S3 (the index is still in use), S4, and E1 (count connections, not requests).
+- **Number or claim corrected.** A2, B4, C3 (a database test of the gap query exists), C4, C7, S1 (the page count was buffer hits of another plan), S4, S5, E2, E4, F8, G1, G3 (its example does not compile with swapped arguments), G5, H4, and H5.
+- **Citation corrected.** A1, B7, S7, E1, and G4.
+- **Finding added.** A11 (two reviewers), B11, and E12.
+- **Section renamed.** Storage findings were `D1` to `D10`, which collided with decision IDs.
+
+Three objections were not taken:
+
+- One reviewer rated B11 at P1. It stays at P2, because no fork was observed and the window is short.
+- One reviewer asked for A4 at a lower severity because nothing shows a capped endpoint. It stays at P2 with the label "not observed", because the failure would be silent and the fix is small.
+- One reviewer could not verify the 30 leaked test containers in H1. The count comes from the cleanup of an earlier work session on this machine, and the mechanism is confirmed.
+
+Some evidence cannot be reproduced now. The output of the two failed starts in B1 and the 100-second silent start in F3 were read in the terminal and not kept.
+
+## What to keep
+
+The audit also found practices that work and should survive the changes above.
+
+- A job's rows and its checkpoint commit in one transaction, and a replay converges. Tests check both against a real database.
+- Every read of a block names the block's hash. No call reads "latest" state.
+- The decoder picks metadata by what it declares, not by spec number, and takes defaults from the metadata.
+- Batch inserts use one `UNNEST` per table with `ON CONFLICT DO NOTHING`. The 34 data queries are checked `query!` macros. Four fixed statements in `crates/store/src/lib.rs` are unchecked, and no statement is built from input.
+- `u64` maps to `BIGINT` through a checked conversion, and wider values map to `NUMERIC(39,0)`. No amount is stored through an `as` cast.
+- Secrets load only from the environment, and tests show that neither `Debug` nor a load error prints them.
+- The API has one error type, and keeps the probe routes outside the concurrency limit with their own pool.
+- The OpenAPI document is generated from the handlers, and a test fails when the committed file is stale.
+- The crate graph is acyclic. `bt-domain` depends on no workspace crate, and `bt-api` does not depend on `bt-chain`.
+- Lag is measured against the newest scheduled block, so the 100-block and 500-block jobs raise no false alarm.
+- The toolchain is pinned, images are pinned by digest, and the measurements in the README name their machine and commit.
+
+## Open questions
+
+- Does netuid 24's share of the epoch rows hold over 30 days? S1's row count is a projection from 12 hours.
+- Does any endpoint in use cap `state_getKeysPaged` below 1,000 keys? The answer decides whether A4 is a trap or a live defect.
+- Does `DelegateInfoRuntimeApi.get_delegates` return what the validator snapshot needs (B7)?
+- What were the retried node calls in the run? Nothing logged them (F2).
+- Is stake history wanted (S5)?
+- Will the API face clients directly, or sit behind a gateway that caches and limits rates? The answer changes the weight of E3, E4, and E7.
+- Should the gross yield use the take at each epoch, and not the current take (S1)?
+- Has a netuid been reused on mainnet inside a 30-day window? The answer decides how soon A11 shows.
