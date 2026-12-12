@@ -146,30 +146,90 @@ async fn the_paths_of_the_first_design_answer_404() {
 }
 
 #[tokio::test]
-async fn a_netuid_that_is_not_a_u16_answers_400_before_any_query() {
+async fn a_netuid_that_is_not_a_whole_number_to_65535_answers_400_before_any_query() {
     let app = router(support::state(no_database(), ApiConfig::default()));
 
-    for (netuid, detail) in [
-        ("70000", "Invalid URL: Cannot parse `70000` to a `u16`"),
-        ("65536", "Invalid URL: Cannot parse `65536` to a `u16`"),
-        ("-1", "Invalid URL: Cannot parse `-1` to a `u16`"),
-        ("1.5", "Invalid URL: Cannot parse `1.5` to a `u16`"),
-        ("root", "Invalid URL: Cannot parse `root` to a `u16`"),
+    for netuid in ["70000", "65536", "-1", "+7", "1.5", "0x7", "7%20", "root"] {
+        for path in [
+            format!("/v1/subnets/{netuid}"),
+            format!("/v1/subnets/{netuid}/stakes"),
+        ] {
+            let request = Request::get(&path)
+                .header("x-request-id", "from-the-client")
+                .body(Body::empty())
+                .unwrap();
+
+            let answer = Answer::of(app.clone().oneshot(request).await.unwrap()).await;
+
+            answer.assert_problem(
+                StatusCode::BAD_REQUEST,
+                r#"{"detail":"the netuid is not a whole number from 0 to 65535","status":400,"title":"Bad Request","type":"about:blank"}"#,
+            );
+            assert_eq!(answer.header("cache-control"), None, "{path}");
+        }
+    }
+}
+
+/// A parameter that the route does not take, or one given twice, is not ignored, so a typo of a
+/// filter does not answer the list without the filter.
+#[tokio::test]
+async fn a_query_parameter_the_route_does_not_take_answers_400_before_any_query() {
+    let app = router(support::state(no_database(), ApiConfig::default()));
+    let alice = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
+    let takes_none =
+        |name: &str| format!("{name} is not a query parameter of this route, which takes none");
+    let takes_a_page = |name: &str| {
+        format!("{name} is not a query parameter of this route, which takes limit, cursor")
+    };
+
+    for (path, detail) in [
+        (
+            "/v1/subnets?min_stake=1".to_owned(),
+            takes_a_page("min_stake"),
+        ),
+        (
+            "/v1/subnets?limit=5&Limit=5".to_owned(),
+            takes_a_page("Limit"),
+        ),
+        ("/v1/subnets/1?limit=5".to_owned(), takes_none("limit")),
+        (
+            "/v1/subnets/1/stakes?min_stake_rao=1".to_owned(),
+            takes_a_page("min_stake_rao"),
+        ),
+        (
+            "/v1/validators?min_stake=1".to_owned(),
+            "min_stake is not a query parameter of this route, which takes limit, cursor, \
+             min_stake_rao"
+                .to_owned(),
+        ),
+        (
+            format!("/v1/validators/{alice}?cursor=01"),
+            takes_none("cursor"),
+        ),
+        (
+            format!("/v1/validators/{alice}/stakes?limit=1"),
+            takes_none("limit"),
+        ),
+        (format!("/v1/validators/{alice}/stakes?x"), takes_none("x")),
+        (
+            "/v1/subnets?limit=1&limit=2".to_owned(),
+            "the query parameter limit is given more than once".to_owned(),
+        ),
+        (
+            "/v1/validators?min_stake_rao=1&min_stake_rao=1".to_owned(),
+            "the query parameter min_stake_rao is given more than once".to_owned(),
+        ),
     ] {
-        let request = Request::get(format!("/v1/subnets/{netuid}/stakes"))
-            .header("x-request-id", "from-the-client")
-            .body(Body::empty())
-            .unwrap();
+        let answer = support::get(app.clone(), &path).await;
 
-        let answer = Answer::of(app.clone().oneshot(request).await.unwrap()).await;
-
-        answer.assert_problem(
-            StatusCode::BAD_REQUEST,
-            &format!(
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{path}");
+        assert_eq!(
+            answer.body,
+            format!(
                 r#"{{"detail":"{detail}","status":400,"title":"Bad Request","type":"about:blank"}}"#
             ),
+            "{path}"
         );
-        assert_eq!(answer.header("cache-control"), None, "{netuid}");
     }
 }
 

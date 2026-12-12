@@ -111,6 +111,7 @@ async fn every_data_route_answers_through_a_pool_of_one_connection() {
 #[tokio::test]
 async fn a_request_beyond_the_pool_is_shed_at_once_while_the_pool_is_busy() {
     let (admin, url) = db::migrated().await;
+    support::pools(&admin, &[1, 2, 3]).await;
     let acquire_timeout = PoolSettings::api(2).acquire_timeout;
     let app = serving(&url, PoolSettings::api(2)).await;
     let lock = lock_the_stakes(&admin).await;

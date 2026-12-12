@@ -1,11 +1,12 @@
 //! `GET /v1/subnets/{netuid}/stakes`: every hotkey with stake on one subnet, from
 //! `validator_subnet`, with its yield.
 
+use super::subnets::subnet_at_tip;
 use super::yields::{YieldDto, Yields, stake_value};
 use crate::amount::AmountString;
 use crate::envelope::List;
 use crate::error::Problem;
-use crate::extract::{ApiPath, ApiQuery};
+use crate::extract::{ApiQuery, NetuidPath};
 use crate::page::{self, Cursor, PageQuery};
 use crate::resource::Resource;
 use crate::respond::{Asked, Reading, answer};
@@ -55,8 +56,12 @@ pub struct SubnetStakeDto {
             )),
         (status = 304, description = "The answer that `If-None-Match` names is still the newest. \
             No body. Carries the `ETag` and `Cache-Control` of the 200"),
-        (status = 400, description = "The netuid is not a `u16`, `limit` is not from 1 to 1000, \
-            or `cursor` is not a `next_cursor` of this route", body = Problem,
+        (status = 400, description = "The netuid is not a whole number from 0 to 65535, `limit` \
+            is not from 1 to 1000, `cursor` is not a `next_cursor` of this route, or the query \
+            holds another parameter or one twice", body = Problem,
+            content_type = "application/problem+json"),
+        (status = 404, description = "The subnet has no stake, and `GET /v1/subnets/{netuid}` \
+            answers 404 for it. Root always exists", body = Problem,
             content_type = "application/problem+json"),
         (status = 503, description = "The database is unavailable, or the server is overloaded. \
             Carries `Retry-After: 1`", body = Problem, content_type = "application/problem+json"),
@@ -65,7 +70,7 @@ pub struct SubnetStakeDto {
     ),
 )]
 pub(super) async fn list(
-    ApiPath(netuid): ApiPath<NetUid>,
+    NetuidPath(netuid): NetuidPath,
     ApiQuery(query): ApiQuery<PageQuery>,
     State(s): State<AppState>,
     asked: Asked,
@@ -85,7 +90,8 @@ pub(super) async fn list(
 }
 
 /// The body: the stakes on `netuid` of `page`, each with its yield as of the checkpoints of
-/// `reading`.
+/// `reading`. An empty page of a netuid that `GET /v1/subnets/{netuid}` does not serve is
+/// `NotFound`, except at root, which has no pool and always exists.
 async fn rows(
     db: &Store,
     reading: Reading,
@@ -100,6 +106,9 @@ async fn rows(
     let (stakes, next_cursor) = page::split(stakes, page.limit, |stake| {
         Cursor::SubnetStake(stake.alpha_stake, stake.hotkey)
     });
+    if stakes.is_empty() && netuid != NetUid::ROOT && subnet_at_tip(db, netuid).await?.is_none() {
+        return Err(ApiError::NotFound { resource: "subnet" });
+    }
     let yields = Yields::read(db, &reading.checkpoints, &stakes).await?;
 
     let rows = stakes.iter().map(|stake| SubnetStakeDto {

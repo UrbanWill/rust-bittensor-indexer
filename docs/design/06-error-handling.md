@@ -425,7 +425,7 @@ pub enum ApiError {
 
 | Variant | Status | `detail` sent to the client |
 |---|---|---|
-| `BadRequest` | 400 | The message, such as ``"Invalid URL: Cannot parse `70000` to a `u16`"`` |
+| `BadRequest` | 400 | The message, such as `"the netuid is not a whole number from 0 to 65535"` |
 | `NotFound` | 404 | The message |
 | `MethodNotAllowed` | 405 | `"method not allowed"` |
 | `Overloaded` | 503, with `Retry-After: 1` | `"server overloaded"` |
@@ -438,13 +438,13 @@ pub enum ApiError {
     "type": "about:blank",
     "title": "Bad Request",
     "status": 400,
-    "detail": "Invalid URL: Cannot parse `70000` to a `u16`"
+    "detail": "the netuid is not a whole number from 0 to 65535"
 }
 ```
 
-That detail is what `ApiPath<u16>` sends for `/v1/subnets/70000/stakes` (`spikes/crates/api`). A friendlier message would need its own `Deserialize` for `NetUid`.
+That detail is what `NetuidPath` sends for `/v1/subnets/70000/stakes`.
 
-The two routes that return one item answer 404 when it does not exist, with the detail `subnet not found` or `validator not found`. A list never does: it returns 200 with an empty `data`, also for an unknown netuid or hotkey in its path. Finding E6 answers 404 there. A `limit` that is not from 1 to 1,000, a `cursor` that the route did not give, and a `min_stake_rao` that is not a whole number each answer 400, with a detail the handler writes. A hotkey that is not an SS58 address with prefix 42 answers 400, with the detail `the hotkey is not an SS58 address with prefix 42`.
+The two routes that return one item answer 404 when it does not exist, with the detail `subnet not found` or `validator not found`. A list under a netuid or a hotkey answers the same 404 when it has no row and the route of its netuid or hotkey answers 404 ([API](05-api.md#validate-every-path-and-query-value)). A query parameter the route does not take, and a parameter given twice, answer 400. A `limit` that is not from 1 to 1,000, a `cursor` that the route did not give, and a `min_stake_rao` that is not a whole number each answer 400, with a detail the handler writes. A hotkey that is not an SS58 address with prefix 42 answers 400, with the detail `the hotkey is not an SS58 address with prefix 42`.
 
 `From<StoreError> for ApiError` maps `NotFound` to `NotFound`. It maps `PoolBusy`, a pool whose connections all stayed in use for the acquire timeout, to `Overloaded`, the 503 of a request over the limit. It maps a lost connection, a pool timeout with room left in the pool, and a query cut by `statement_timeout` (SQLSTATE `57014`) to `Unavailable`, which answers 503 with `Retry-After: 1` ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)). Everything else maps to `Internal`. A slow query therefore reads as an unavailable database, not as a 500 `internal error`. The API pool's `acquire_timeout` of 2 s is shorter than the 10 s request timeout, so a pool that cannot serve answers 503 quickly instead of 504 late. [API](05-api.md#shed-load-instead-of-queueing) explains the overload design.
 

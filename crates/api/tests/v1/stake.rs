@@ -587,15 +587,55 @@ async fn subnet_stakes_pages_follow_the_cursor_through_equal_stakes() {
     assert_eq!(of_validators.status, StatusCode::BAD_REQUEST);
 }
 
+/// An empty list of stakes answers 404 when `GET /v1/subnets/{netuid}` does: the netuid has no
+/// pool at the newest block of `subnet_price`. Netuid 12 has a pool and no stake. 13 had a pool
+/// five blocks before the newest one, and has none now. Root has no pool and always exists.
 #[tokio::test]
-async fn subnet_stakes_answers_an_empty_list_for_an_unknown_netuid() {
+async fn subnet_stakes_answers_404_for_a_netuid_with_no_stake_and_no_pool() {
+    let (store, _) = db::migrated().await;
+    let mut tx = store.begin().await.unwrap();
+    price(&mut tx, 12, 0, 1_000).await;
+    price(&mut tx, 13, 5, 1_000).await;
+    tx.commit().await.unwrap();
+    let past_every_stake = format!("030000000000000001{}", "01".repeat(32));
+
+    for path in [
+        "/v1/subnets/12/stakes".to_owned(),
+        "/v1/subnets/0/stakes".to_owned(),
+        format!("/v1/subnets/12/stakes?cursor={past_every_stake}"),
+    ] {
+        let answer = get(store.clone(), &path).await;
+
+        assert_eq!(answer.status, StatusCode::OK, "{path}");
+        assert!(support::data(&answer.body).is_empty(), "{}", answer.body);
+        assert!(answer.header("etag").is_some(), "{path}");
+    }
+    for path in [
+        "/v1/subnets/13/stakes".to_owned(),
+        "/v1/subnets/65535/stakes".to_owned(),
+        format!("/v1/subnets/13/stakes?cursor={past_every_stake}"),
+    ] {
+        let answer = get(store.clone(), &path).await;
+
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(
+            answer.body,
+            r#"{"detail":"subnet not found","status":404,"title":"Not Found","type":"about:blank"}"#,
+            "{path}"
+        );
+        assert_eq!(answer.header("etag"), None, "{path}");
+    }
+}
+
+/// A subnet with stake is served without a pool, as on these seeded rows, which hold no price.
+#[tokio::test]
+async fn subnet_stakes_serves_the_stakes_of_a_subnet_with_no_pool() {
     let store = seeded().await;
 
-    let answer = get(store, "/v1/subnets/65535/stakes").await;
+    let answer = get(store, "/v1/subnets/7/stakes").await;
 
     assert_eq!(answer.status, StatusCode::OK);
-    assert!(support::data(&answer.body).is_empty(), "{}", answer.body);
-    assert_eq!(answer.header("cache-control"), Some("public, max-age=12"));
+    assert_eq!(support::data(&answer.body).len(), 4, "{}", answer.body);
 }
 
 #[tokio::test]
@@ -715,10 +755,11 @@ async fn validator_stakes_orders_by_value_then_by_netuid_with_an_unpriced_stake_
 }
 
 #[tokio::test]
-async fn validator_stakes_answers_400_for_a_hotkey_that_is_not_ss58_prefix_42() {
+async fn validator_stakes_answers_400_for_a_malformed_hotkey_and_404_for_an_unknown_one() {
     let (store, _) = db::migrated().await;
     let mut tx = store.begin().await.unwrap();
     stake(&mut tx, ALICE, MEASURED_NETUID, 1_000).await;
+    validator(&mut tx, IDLE, 0).await;
     tx.commit().await.unwrap();
     let alice_on_polkadot = "15oF4uVJwmo4TdGW7VfQxNLavjCXviqxT9S1MgbjMNHr6Sp5";
     let alice_with_a_bad_checksum = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQZ";
@@ -762,11 +803,24 @@ async fn validator_stakes_answers_400_for_a_hotkey_that_is_not_ss58_prefix_42() 
         assert_eq!(answer.header("etag"), None, "{hotkey}");
     }
 
-    let answer = get(store, &format!("/v1/validators/{without_stake}/stakes")).await;
+    let answer = get(
+        store.clone(),
+        &format!("/v1/validators/{without_stake}/stakes"),
+    )
+    .await;
     assert_eq!(answer.status, StatusCode::OK);
     assert!(support::data(&answer.body).is_empty(), "{}", answer.body);
     assert_eq!(answer.header("cache-control"), Some("public, max-age=12"));
     assert!(answer.header("etag").is_some());
+
+    let unknown = ss58(SPARSE);
+    let answer = get(store, &format!("/v1/validators/{unknown}/stakes")).await;
+    assert_eq!(answer.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        answer.body,
+        r#"{"detail":"validator not found","status":404,"title":"Not Found","type":"about:blank"}"#
+    );
+    assert_eq!(answer.header("etag"), None);
 }
 
 #[tokio::test]

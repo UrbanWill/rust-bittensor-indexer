@@ -142,7 +142,7 @@
             "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
           },
           "400": {
-            "description": "`limit` is not from 1 to 1000, or `cursor` is not a `next_cursor` of this route",
+            "description": "`limit` is not from 1 to 1000, `cursor` is not a `next_cursor` of this route, or the query holds another parameter or one twice",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -223,7 +223,7 @@
             "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
           },
           "400": {
-            "description": "The netuid is not a `u16`",
+            "description": "The netuid is not a whole number from 0 to 65535, or the query holds a parameter",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -336,7 +336,17 @@
             "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
           },
           "400": {
-            "description": "The netuid is not a `u16`, `limit` is not from 1 to 1000, or `cursor` is not a `next_cursor` of this route",
+            "description": "The netuid is not a whole number from 0 to 65535, `limit` is not from 1 to 1000, `cursor` is not a `next_cursor` of this route, or the query holds another parameter or one twice",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The subnet has no stake, and `GET /v1/subnets/{netuid}` answers 404 for it. Root always exists",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -438,7 +448,7 @@
             "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
           },
           "400": {
-            "description": "`limit` is not from 1 to 1000, `cursor` is not a `next_cursor` of this route, or `min_stake_rao` is not a whole number of rao",
+            "description": "`limit` is not from 1 to 1000, `cursor` is not a `next_cursor` of this route, `min_stake_rao` is not a whole number of rao, or the query holds another parameter or one twice",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -517,7 +527,7 @@
             "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
           },
           "400": {
-            "description": "The hotkey is not an SS58 address with prefix 42",
+            "description": "The hotkey is not an SS58 address with prefix 42, or the query holds a parameter",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -579,7 +589,7 @@
         ],
         "responses": {
           "200": {
-            "description": "One row per subnet the hotkey has stake on, the largest `stake_value_rao` first. Empty for a hotkey with none",
+            "description": "One row per subnet the hotkey has stake on, the largest `stake_value_rao` first. Empty for a validator with none",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -606,7 +616,17 @@
             "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
           },
           "400": {
-            "description": "The hotkey is not an SS58 address with prefix 42",
+            "description": "The hotkey is not an SS58 address with prefix 42, or the query holds a parameter",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The hotkey has no stake, and the newest snapshot has no validator with it",
             "content": {
               "application/problem+json": {
                 "schema": {

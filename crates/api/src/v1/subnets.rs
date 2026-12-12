@@ -4,7 +4,7 @@
 use crate::amount::AmountString;
 use crate::envelope::{Item, List};
 use crate::error::Problem;
-use crate::extract::{ApiPath, ApiQuery};
+use crate::extract::{ApiQuery, NetuidPath, NoQuery};
 use crate::page::{self, Cursor, PageQuery};
 use crate::resource::Resource;
 use crate::respond::{Asked, answer};
@@ -12,7 +12,7 @@ use crate::{ApiError, AppState};
 use axum::extract::State;
 use axum::response::Response;
 use bt_domain::{BlockNumber, NetUid, SubnetIdentity, alpha_value, price_change_1d, volume_1d};
-use bt_store::{Page, PoolRow, SubnetRow};
+use bt_store::{Page, PoolRow, Store, StoreError, SubnetRow};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -155,8 +155,9 @@ fn subnet_dto(row: &SubnetRow) -> SubnetDto {
             )),
         (status = 304, description = "The answer that `If-None-Match` names is still the newest. \
             No body. Carries the `ETag` and `Cache-Control` of the 200"),
-        (status = 400, description = "`limit` is not from 1 to 1000, or `cursor` is not a \
-            `next_cursor` of this route", body = Problem,
+        (status = 400, description = "`limit` is not from 1 to 1000, `cursor` is not a \
+            `next_cursor` of this route, or the query holds another parameter or one twice",
+            body = Problem,
             content_type = "application/problem+json"),
         (status = 503, description = "The database is unavailable, or the server is overloaded. \
             Carries `Retry-After: 1`", body = Problem, content_type = "application/problem+json"),
@@ -208,7 +209,8 @@ pub(super) async fn list(
             )),
         (status = 304, description = "The answer that `If-None-Match` names is still the newest. \
             No body. Carries the `ETag` and `Cache-Control` of the 200"),
-        (status = 400, description = "The netuid is not a `u16`", body = Problem,
+        (status = 400, description = "The netuid is not a whole number from 0 to 65535, or the \
+            query holds a parameter", body = Problem,
             content_type = "application/problem+json"),
         (status = 404, description = "The netuid has no pool at the newest block. Root has \
             none", body = Problem, content_type = "application/problem+json"),
@@ -219,29 +221,40 @@ pub(super) async fn list(
     ),
 )]
 pub(super) async fn one(
-    ApiPath(netuid): ApiPath<NetUid>,
+    NetuidPath(netuid): NetuidPath,
+    _: ApiQuery<NoQuery>,
     State(s): State<AppState>,
     asked: Asked,
 ) -> Result<Response, ApiError> {
     answer(&s, Resource::Subnet(netuid), &asked, |reading| async {
-        // The list's read, for the one netuid that comes after the one below this.
-        let from_here = Page {
-            after: netuid.get().checked_sub(1).map(NetUid::new),
-            limit: 1,
-        };
-        let subnets = s.db.subnets_at_tip(from_here).await?;
-        let row = subnets
-            .as_ref()
-            .and_then(|subnets| subnets.rows.first())
-            .filter(|row| row.pool.netuid == netuid)
+        let row = subnet_at_tip(&s.db, netuid)
+            .await?
             .ok_or(ApiError::NotFound { resource: "subnet" })?;
 
         Ok(Item {
-            data: subnet_dto(row),
+            data: subnet_dto(&row),
             as_of: reading.as_of,
         })
     })
     .await
+}
+
+/// The row of `GET /v1/subnets` for `netuid`. `None` when the netuid has no pool at the newest
+/// block.
+pub(super) async fn subnet_at_tip(
+    db: &Store,
+    netuid: NetUid,
+) -> Result<Option<SubnetRow>, StoreError> {
+    // The list's read, for the one netuid that comes after the one below this.
+    let from_here = Page {
+        after: netuid.get().checked_sub(1).map(NetUid::new),
+        limit: 1,
+    };
+    let subnets = db.subnets_at_tip(from_here).await?;
+
+    Ok(subnets
+        .and_then(|subnets| subnets.rows.into_iter().next())
+        .filter(|row| row.pool.netuid == netuid))
 }
 
 /// The body of `GET /v1/subnets` for `rows`. Public for the benchmark that times it.

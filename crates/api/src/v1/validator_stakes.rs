@@ -5,7 +5,7 @@ use super::yields::{YieldDto, Yields, stake_value};
 use crate::amount::AmountString;
 use crate::envelope::List;
 use crate::error::Problem;
-use crate::extract::HotkeyPath;
+use crate::extract::{ApiQuery, HotkeyPath, NoQuery};
 use crate::resource::Resource;
 use crate::respond::{Asked, Reading, answer};
 use crate::{ApiError, AppState};
@@ -45,7 +45,7 @@ pub struct ValidatorStakeDto {
     params(("hotkey" = String, Path, description = "The hotkey, as an SS58 address with prefix 42")),
     responses(
         (status = 200, description = "One row per subnet the hotkey has stake on, the \
-            largest `stake_value_rao` first. Empty for a hotkey with none", body = List<ValidatorStakeDto>,
+            largest `stake_value_rao` first. Empty for a validator with none", body = List<ValidatorStakeDto>,
             headers(
                 ("ETag" = String, description = "A weak validator of the answer. Send it back in \
                     `If-None-Match`"),
@@ -54,8 +54,10 @@ pub struct ValidatorStakeDto {
             )),
         (status = 304, description = "The answer that `If-None-Match` names is still the newest. \
             No body. Carries the `ETag` and `Cache-Control` of the 200"),
-        (status = 400, description = "The hotkey is not an SS58 address with prefix 42",
-            body = Problem, content_type = "application/problem+json"),
+        (status = 400, description = "The hotkey is not an SS58 address with prefix 42, or the \
+            query holds a parameter", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "The hotkey has no stake, and the newest snapshot has no \
+            validator with it", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "The database is unavailable, or the server is overloaded. \
             Carries `Retry-After: 1`", body = Problem, content_type = "application/problem+json"),
         (status = 504, description = "The request ran past 10 seconds", body = Problem,
@@ -64,6 +66,7 @@ pub struct ValidatorStakeDto {
 )]
 pub(super) async fn list(
     HotkeyPath(hotkey): HotkeyPath,
+    _: ApiQuery<NoQuery>,
     State(s): State<AppState>,
     asked: Asked,
 ) -> Result<Response, ApiError> {
@@ -72,13 +75,19 @@ pub(super) async fn list(
     answer(&s, resource, &asked, |reading| rows(&s.db, reading, hotkey)).await
 }
 
-/// The body: the stakes of `hotkey`, each with its yield as of the checkpoints of `reading`.
+/// The body: the stakes of `hotkey`, each with its yield as of the checkpoints of `reading`. No
+/// stake of a hotkey that `GET /v1/validators/{hotkey}` does not serve is `NotFound`.
 async fn rows(
     db: &Store,
     reading: Reading,
     hotkey: Hotkey,
 ) -> Result<List<ValidatorStakeDto>, ApiError> {
     let stakes = db.hotkey_stakes(hotkey).await?;
+    if stakes.is_empty() && db.validator(hotkey).await?.is_none() {
+        return Err(ApiError::NotFound {
+            resource: "validator",
+        });
+    }
     let yields = Yields::read(db, &reading.checkpoints, &stakes).await?;
 
     let rows = stakes.iter().map(|stake| ValidatorStakeDto {

@@ -24,7 +24,8 @@ async fn serving(store: &Store) -> Router {
     router(support::state(store.clone(), ApiConfig::default()))
 }
 
-/// A database where every job has committed, with one validator and its stake on subnet 7.
+/// A database where every job has committed, with one validator and its stake on subnet 7, a
+/// validator with no stake, and subnet 8 with a pool and no stake.
 async fn seeded() -> Store {
     seeded_at().await.0
 }
@@ -40,6 +41,8 @@ async fn seeded_at() -> (Store, String) {
          VALUES (decode(repeat('02', 32), 'hex'), 7, 500, 9491300)",
     )
     .await;
+    support::pools(&store, &[8]).await;
+    support::unranked_validator(&store, 3).await;
 
     (store, url)
 }
@@ -256,7 +259,6 @@ async fn each_answer_has_a_tag_of_its_own() {
     assert!(support::data(&subnet_8.body).is_empty());
 }
 
-/// No data route takes a query parameter yet, so a query string selects no other rows.
 /// A page and a filter select rows, so each is part of the answer's tag. A `limit` of 100 is the
 /// default, so it names the answer of a request with no `limit`.
 #[tokio::test]
@@ -291,8 +293,10 @@ async fn each_page_and_each_filter_has_a_tag_of_its_own() {
     assert_eq!(other_page.status, StatusCode::OK);
 }
 
+/// A parameter that no route takes is refused, not ignored, so it never shares a tag with the
+/// answer without it.
 #[tokio::test]
-async fn a_query_string_that_selects_nothing_gives_the_same_answer_and_tag() {
+async fn a_query_parameter_the_route_does_not_take_gets_no_answer_and_no_tag() {
     let app = serving(&seeded().await).await;
     let plain = support::get(app.clone(), SUBNET_7).await;
 
@@ -300,9 +304,10 @@ async fn a_query_string_that_selects_nothing_gives_the_same_answer_and_tag() {
     let held = [("if-none-match", tag(&plain))];
     let conditional = support::get_with(app, "/v1/subnets/7/stakes?page=3", &held).await;
 
-    assert_eq!(with_a_query.body, plain.body);
-    assert_eq!(tag(&with_a_query), tag(&plain));
-    assert_eq!(conditional.status, StatusCode::NOT_MODIFIED);
+    for answer in [with_a_query, conditional] {
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+        assert_eq!(answer.header("etag"), None);
+    }
 }
 
 #[tokio::test]

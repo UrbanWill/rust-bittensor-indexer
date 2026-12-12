@@ -589,6 +589,8 @@ Keep the operations routes without a version.
 
 ### E6. A malformed hotkey answers 200 with an empty list
 
+**Status.** Done. A malformed hotkey already answered 400 since E5. A netuid must now be the decimal digits of a number from 0 to 65,535, so `+7` and `0x7` answer 400 too. A query parameter that the route does not document, and a parameter given twice, answer 400 on every data route, also on the three that take no parameter. `GET /v1/subnets/{netuid}/stakes` and `GET /v1/validators/{hotkey}/stakes` answer 404 when they have no row and `GET /v1/subnets/{netuid}` or `GET /v1/validators/{hotkey}` answers 404 too, with root as the one subnet that always exists. A subnet with a pool and no stake, and a validator with no stake, still answer 200 with an empty `data`. [D55](decisions.md#d55-refuse-input-a-route-cannot-read-and-answer-404-for-a-list-whose-parent-does-not-exist) records the rule.
+
 **P2, design, measured.** `/validators/notahotkey/subnets` returns 200 `[]`. `/subnets/99999/validators` returns 400. A valid netuid that is not registered returns 200 `[]`. Unknown query parameters are ignored. The first behaviour is deliberate (`docs/design/05-api.md:143`), because a 400 would have broken the old consumer.
 
 A typo is indistinguishable from "this validator has no stake".

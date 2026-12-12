@@ -196,6 +196,42 @@ pub async fn caught_up(store: &Store) {
     tx.commit().await.unwrap();
 }
 
+/// Writes a pool for each of `netuids` at the head block that `caught_up` writes, so that
+/// `GET /v1/subnets/{netuid}` serves each of them.
+pub async fn pools(store: &Store, netuids: &[i32]) {
+    let mut tx = store.begin().await.unwrap();
+    for netuid in netuids {
+        sqlx::query(
+            "INSERT INTO subnet_price \
+                 (ts, block_number, netuid, price, tao_reserve, alpha_reserve, alpha_out, \
+                  lifetime_volume) \
+             VALUES ('2026-11-12T16:10:12Z', 9491345, $1, 1000000000, 1, 1, 1, 0)",
+        )
+        .bind(netuid)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
+    tx.commit().await.unwrap();
+}
+
+/// Writes a validator with no stake and no rank, whose hotkey is 32 bytes of `byte`, so that
+/// `GET /v1/validators/{hotkey}` serves it.
+pub async fn unranked_validator(store: &Store, byte: u8) {
+    let mut tx = store.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO validator \
+             (hotkey, take, global_weighted_stake, global_nominators, active_subnets, \
+              snapshot_block) \
+         VALUES ($1, 0, 0, 0, 0, 9491300)",
+    )
+    .bind(vec![byte; 32])
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
 /// The settings of a pool that `prepared_plan` can read.
 pub fn one_connection() -> PoolSettings {
     PoolSettings {

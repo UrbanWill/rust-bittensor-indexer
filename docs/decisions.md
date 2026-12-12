@@ -1259,3 +1259,23 @@ A cursor that named its snapshot would have to fail when the snapshot moved, eve
 - *Page the stakes of a hotkey.* Its order is by a value computed from two tables, so it has no index to page on, and it has about 130 rows at most.
 - *`min_stake_alpha_raw` on the stakes of a subnet.* Finding E3 names a stake filter for the validators. The stakes of a subnet are ordered by stake, so a client that wants only the large ones stops following the cursor.
 
+
+## D55. Refuse input a route cannot read, and answer 404 for a list whose parent does not exist
+
+**Decision.**
+
+- **A malformed path value answers 400.** A netuid is the decimal digits of a number from 0 to 65,535. A hotkey is an SS58 address with prefix 42.
+- **A query parameter that the route does not take answers 400,** and so does a parameter given twice. The names a route takes are those its `IntoParams` type documents in `openapi.json`. A route that takes none reads `NoQuery`. The ops routes ignore a query string.
+- **One rule decides between 404 and an empty list.** A route that returns one item answers 404 when the item does not exist. A list under a netuid or a hotkey answers 404 when it has no row and the route of that netuid or hotkey answers 404 too. Root always exists. Every other empty list answers 200 with an empty `data`.
+
+**Reason.** A typo answered like a real empty result. `/validators/notahotkey/subnets` returned 200 `[]`, and a filter with a misspelt name returned the whole list without the filter. A client could not tell "no stake" from "wrong name".
+
+The parent of a list is checked through the route that serves the parent, so a client that gets 404 on a list gets 404 on its parent too. A subnet is served when it has a pool at the newest block. Root has no pool and holds the root stakes, so it is the one exception. The check runs only when the list is empty, so a list with rows costs no extra statement. A subnet that has stake and no pool is still served, so a stopped `prices` job does not hide its stakes.
+
+The names of the parameters come from the same type that documents them, so the document and the check cannot differ.
+
+**Alternatives considered.**
+- *Answer 200 with an empty list for every well-formed netuid and hotkey.* It needs no extra read, and a netuid typo such as 99 for 9 still looks like a subnet with no stake.
+- *Treat a netuid as existing when the `subnet` table holds it.* The `epochs` job writes that table, it keeps a netuid after its subnet is removed, and it is empty when `epochs` is off.
+- *Ignore an unknown parameter, as most HTTP APIs do.* A client that sends `min_stake=1` gets every validator and no sign that the filter did nothing.
+- *Check the query names in one middleware, with a table from route to names.* The table would be a second copy of the documented parameters, and a handler would not show what it accepts.

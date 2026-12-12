@@ -1,6 +1,6 @@
 //! The envelope of every data route, and the `as_of` in it.
 
-use crate::support::caught_up;
+use crate::support::{caught_up, pools, unranked_validator};
 use crate::{db, get};
 use axum::http::StatusCode;
 use bt_store::Store;
@@ -27,6 +27,8 @@ async fn execute(store: &Store, statement: &str) {
 async fn as_of_names_each_job_the_answer_reads_and_takes_the_oldest_of_them() {
     let (store, _) = db::migrated().await;
     caught_up(&store).await;
+    pools(&store, &[7]).await;
+    unranked_validator(&store, 2).await;
     let at_the_head = json!({"block": 9_491_345, "time": "2026-11-12T16:10:12Z"});
     let every_100 = json!({"block": 9_491_300, "time": "2026-11-12T16:01:12Z"});
     let every_500 = json!({"block": 9_491_000, "time": "2026-11-12T15:01:12Z"});
@@ -69,6 +71,8 @@ async fn as_of_names_each_job_the_answer_reads_and_takes_the_oldest_of_them() {
 #[tokio::test]
 async fn every_list_is_an_object_with_its_rows_its_as_of_and_a_null_cursor() {
     let (store, _) = db::migrated().await;
+    pools(&store, &[7]).await;
+    unranked_validator(&store, 2).await;
 
     for path in ["/v1/subnets", "/v1/validators", SUBNET_7, ROOT, HOTKEY] {
         let answer = get(store.clone(), path).await;
@@ -76,7 +80,7 @@ async fn every_list_is_an_object_with_its_rows_its_as_of_and_a_null_cursor() {
         let body: Value = serde_json::from_str(&answer.body).unwrap();
         let keys: Vec<&String> = body.as_object().unwrap().keys().collect();
         assert_eq!(keys, ["as_of", "data", "next_cursor"], "{path}");
-        assert_eq!(body.get("data"), Some(&json!([])), "{path}");
+        assert!(body.get("data").is_some_and(Value::is_array), "{path}");
         assert_eq!(body.get("next_cursor"), Some(&Value::Null), "{path}");
     }
 }

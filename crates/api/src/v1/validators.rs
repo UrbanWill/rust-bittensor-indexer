@@ -4,7 +4,7 @@
 use crate::amount::AmountString;
 use crate::envelope::{Item, List};
 use crate::error::Problem;
-use crate::extract::{ApiQuery, HotkeyPath};
+use crate::extract::{ApiQuery, HotkeyPath, NoQuery};
 use crate::page::{self, Cursor};
 use crate::resource::Resource;
 use crate::respond::{Asked, answer};
@@ -91,7 +91,8 @@ pub(crate) struct ValidatorsQuery {
         (status = 304, description = "The answer that `If-None-Match` names is still the newest. \
             No body. Carries the `ETag` and `Cache-Control` of the 200"),
         (status = 400, description = "`limit` is not from 1 to 1000, `cursor` is not a \
-            `next_cursor` of this route, or `min_stake_rao` is not a whole number of rao",
+            `next_cursor` of this route, `min_stake_rao` is not a whole number of rao, or the query \
+            holds another parameter or one twice",
             body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "The database is unavailable, or the server is overloaded. \
             Carries `Retry-After: 1`", body = Problem, content_type = "application/problem+json"),
@@ -152,8 +153,8 @@ pub(super) async fn list(
             )),
         (status = 304, description = "The answer that `If-None-Match` names is still the newest. \
             No body. Carries the `ETag` and `Cache-Control` of the 200"),
-        (status = 400, description = "The hotkey is not an SS58 address with prefix 42",
-            body = Problem, content_type = "application/problem+json"),
+        (status = 400, description = "The hotkey is not an SS58 address with prefix 42, or the \
+            query holds a parameter", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "The newest snapshot has no validator with this hotkey",
             body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "The database is unavailable, or the server is overloaded. \
@@ -164,6 +165,7 @@ pub(super) async fn list(
 )]
 pub(super) async fn one(
     HotkeyPath(hotkey): HotkeyPath,
+    _: ApiQuery<NoQuery>,
     State(s): State<AppState>,
     asked: Asked,
 ) -> Result<Response, ApiError> {

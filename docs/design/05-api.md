@@ -37,7 +37,8 @@ These hold for every response of a data route.
 - **Every list has one envelope,** `{"data": [...], "as_of": {...}, "next_cursor": string or null}`, and every single item `{"data": {...}, "as_of": {...}}` ([the envelope](#the-envelope-and-as_of)).
 - **A list is paged** by `limit` and `cursor` ([pages](#pages-cursors-and-filters)).
 - **Every error is a problem body.** An error answers `application/problem+json` with the RFC 9457 fields, and has no envelope. `type` is `about:blank` for every error until finding E9 gives each kind its own URI.
-- **An item that does not exist answers 404,** on the two routes that return one item. A list with no row answers 200 with an empty `data`.
+- **Input that the route cannot read answers 400** ([validation](#validate-every-path-and-query-value)). A malformed netuid or hotkey, a malformed `limit`, `cursor`, or `min_stake_rao`, a query parameter the route does not take, and a parameter given twice each answer 400. No malformed request answers 200.
+- **A thing that does not exist answers 404,** by one rule ([validation](#validate-every-path-and-query-value)). A list under a netuid or a hotkey answers 404 when it has no row and the route of that netuid or hotkey answers 404 too. Every other empty list answers 200 with an empty `data`.
 
 ### The envelope and `as_of`
 
@@ -108,7 +109,7 @@ Three lists are paged: `GET /v1/subnets`, `GET /v1/validators`, and `GET /v1/sub
 A client that needs one consistent list reads it again from the first page when that block changed. With `limit=1000` the validators are four pages.
 
 - **`limit`, `cursor`, and the filter select rows,** so they are part of the answer's `Resource`, of its `ETag`, and of its place in the cache. A `limit` of 100 names the same answer as no `limit`. The cache stays within `api.response_cache_bytes` whatever cursors a client sends ([the cache](#answer-304-to-a-client-that-holds-the-newest-answer-and-encode-each-answer-once)).
-- **Any other query parameter is ignored.** Finding E6 answers 400 for it.
+- **Any other query parameter answers 400,** as does a parameter given twice ([validation](#validate-every-path-and-query-value)).
 
 ## The API reads and never writes
 
@@ -168,7 +169,7 @@ Rows and windows:
 
 `data` is one object, the row that `GET /v1/subnets` holds for the netuid.
 
-- **`netuid`** must be an integer from 0 to 65,535. Any other value gets 400.
+- **`netuid`** must be the decimal digits of a number from 0 to 65,535. Any other value gets 400, with the detail `the netuid is not a whole number from 0 to 65535`.
 - **A netuid with no pool at the tip block** answers 404, with the detail `subnet not found`. That holds for root, for a netuid that was never registered, and for a subnet that was removed.
 - The read is the list's statement for the one netuid, so both routes serve the same row.
 
@@ -226,8 +227,8 @@ Every key of `yield` is always present, also when a value is null. For example, 
 
 Input, rows, and order:
 
-- **`netuid`** must be an integer from 0 to 65,535. Any other value gets 400.
-- **An unknown netuid** returns 200 with an empty `data`. Finding E6 answers 404.
+- **`netuid`** must be the decimal digits of a number from 0 to 65,535. Any other value gets 400.
+- **A netuid with no stake** answers 404, with the detail `subnet not found`, when `GET /v1/subnets/{netuid}` answers 404 for it. A subnet with a pool and no stake answers 200 with an empty `data`. Root has no pool and always exists, so `/v1/subnets/0/stakes` never answers 404. A subnet with stake is served also when it has no pool.
 - **Filter.** Only rows with stake above 0 on that subnet.
 - **Order.** `stake_alpha_raw` descending, then `hotkey` ascending. Every row has the subnet's price, so this is also the order by value.
 - A `net` of `0` means the subnet is measurable and the validator earned nothing. `null` means there is not enough data. [Analytics](08-analytics.md#the-covered-span) defines the span, the 7-day minimum, the 10-epoch rule, and the root APR rules.
@@ -248,7 +249,7 @@ Input, rows, and order:
 Input, rows, and order:
 
 - **`hotkey`** must be an SS58 address with prefix 42. Any other value gets 400, with the detail `the hotkey is not an SS58 address with prefix 42`, so a typo does not look like a hotkey with no stake.
-- **An unknown hotkey** returns 200 with an empty `data`.
+- **A hotkey with no stake** answers 404, with the detail `validator not found`, when `GET /v1/validators/{hotkey}` answers 404 for it. A validator of the newest snapshot with no stake answers 200 with an empty `data`.
 - **Filter.** Only rows with stake above 0.
 - **Order.** `stake_value_rao` descending, then `netuid` ascending. A row whose value is `null` comes last. Raw alpha of two subnets has two prices, so the order does not compare `stake_alpha_raw`.
 - If the hotkey has root stake, the netuid 0 row appears, with a yield of kind `apr` and a null `gross`.
@@ -338,13 +339,28 @@ pub struct AppState {
 
 Router tests in `crates/api/tests/v1/` pin each route's body on seeded rows. [Quality](09-quality.md#pin-each-routes-rules-with-a-router-test) describes them.
 
-## Parse input into domain types at the boundary
+## Validate every path and query value
 
-Handlers receive domain types, not strings. Custom extractors parse and validate the path before the handler runs.
+Handlers receive domain types, not strings. Extractors in `extract.rs` parse and validate the path and the query before the handler runs, and answer 400 with a problem body for anything they cannot read ([D55](../decisions.md#d55-refuse-input-a-route-cannot-read-and-answer-404-for-a-list-whose-parent-does-not-exist)).
 
-- `NetUid` accepts 0 to 65,535. Any other value fails with 400. It is stored as `INTEGER`, so no value in that range can overflow a column.
-- `HotkeyPath` accepts an SS58 address with prefix 42. Any other value fails with 400, and the handler writes the detail.
-- `ApiPath<T>` and `ApiQuery<T>` wrap Axum's `Path` and `Query` and turn their rejections into `ApiError`. Axum's own rejections return plain text, so without the wrappers a bad path would not return the same error format as every other error. Both implement `FromRequestParts<S>` with `type Rejection = ApiError`, for `T: DeserializeOwned + Send` and `S: Send + Sync`.
+- `NetuidPath` accepts the decimal digits of a number from 0 to 65,535, so `+7`, `0x7`, `-1`, and `70000` answer 400. The netuid is stored as `INTEGER`, so no value in that range can overflow a column.
+- `HotkeyPath` accepts an SS58 address with prefix 42. Any other value answers 400, so a typo, which the SS58 checksum catches, does not look like a hotkey with no stake.
+- `ApiQuery<T>` takes the names of the query parameters from `T`'s `IntoParams`, which also documents them in `openapi.json`. A name that `T` does not document answers 400, and so does a name given twice. A route that takes no parameter reads `ApiQuery<NoQuery>`, which documents none. Axum's `Query` ignores both cases, so a typo such as `min_stake=1` would answer the whole list without the filter.
+- Each value is then parsed by the handler, which writes the detail: `limit`, `cursor`, and `min_stake_rao` ([pages](#pages-cursors-and-filters)).
+- Axum's own rejections return plain text. The extractors turn every rejection into `ApiError`, so a bad path or query answers in the same format as every other error.
+- The ops routes `/healthz`, `/readyz`, and `/status` take no parameter and ignore a query string, so a probe that adds one still gets its answer.
+
+One rule decides between 404 and an empty list. A route that returns one item answers 404 when the item does not exist. A list under a parent, `GET /v1/subnets/{netuid}/stakes` and `GET /v1/validators/{hotkey}/stakes`, answers 404 when it has no row and the parent's own route answers 404 too. Root is the one exception, because it has no pool and always exists. The parent is checked only for an empty answer, so a list with rows costs no extra statement. A list with no parent, such as `GET /v1/validators?min_stake_rao=...`, answers 200 with an empty `data`.
+
+| Request | Answer |
+|---|---|
+| `/v1/subnets/7/stakes` for a subnet with a pool and no stake | 200, empty `data` |
+| `/v1/subnets/99/stakes` for a netuid with no pool and no stake | 404 `subnet not found` |
+| `/v1/subnets/0/stakes` with no root stake | 200, empty `data` |
+| `/v1/validators/{hotkey}/stakes` for a validator of the snapshot with no stake | 200, empty `data` |
+| `/v1/validators/{hotkey}/stakes` for a hotkey not in the snapshot | 404 `validator not found` |
+| `/v1/subnets/+7/stakes`, `/v1/validators/notahotkey/stakes` | 400 |
+| `/v1/subnets?min_stake=1`, `/v1/subnets/7?limit=5`, `/v1/subnets?limit=1&limit=2` | 400 |
 
 ## GET /status
 
