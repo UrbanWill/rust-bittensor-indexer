@@ -7,7 +7,7 @@ use bt_domain::{
     BlockHash, BlockNumber, BlockRef, BlockState, Coldkey, Hotkey, NetUid, SpecAt, SpecVersion,
     Timestamp, ValidatorRow, ValidatorSnapshot, ValidatorSubnetRow, Validators,
 };
-use bt_store::{Store, StoreError, replace_validators};
+use bt_store::{Page, Store, StoreError, replace_validators};
 use chrono::DateTime;
 use sqlx::{Connection, PgConnection};
 
@@ -102,6 +102,106 @@ async fn stored(store: &Store) -> (Vec<BlockNumber>, ValidatorSnapshot) {
     blocks.extend(subnet_blocks);
     blocks.dedup();
     (blocks, ValidatorSnapshot { rows, subnets })
+}
+
+/// A validator with `stake` and no other value.
+fn staked(hotkey: u8, stake: u128) -> ValidatorRow {
+    ValidatorRow {
+        global_weighted_stake: stake,
+        ..row(hotkey, 0)
+    }
+}
+
+/// The rank of each stored validator, by the first byte of its hotkey.
+async fn ranks(store: &Store) -> Vec<(i32, Option<i32>)> {
+    let mut tx = store.begin().await.unwrap();
+
+    sqlx::query_as("SELECT get_byte(hotkey, 0), rank FROM validator ORDER BY hotkey")
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap()
+}
+
+/// Four stakes tie at 7 and rank by hotkey, whatever order the snapshot holds them in. The
+/// stake of 0 has no rank.
+#[tokio::test]
+async fn a_snapshot_ranks_its_validators_by_stake_and_equal_ones_by_hotkey() {
+    let (store, _) = support::migrated().await;
+    let rows = vec![
+        staked(5, 7),
+        staked(9, 7),
+        staked(1, 0),
+        staked(4, 8),
+        staked(3, 7),
+        staked(2, 7),
+    ];
+
+    replace(&store, &validators(100, rows, Vec::new()))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        ranks(&store).await,
+        [
+            (1, None),
+            (2, Some(2)),
+            (3, Some(3)),
+            (4, Some(1)),
+            (5, Some(4)),
+            (9, Some(5))
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_next_snapshot_ranks_its_own_validators_from_1() {
+    let (store, _) = support::migrated().await;
+    let first = vec![staked(2, 9), staked(3, 5), staked(4, 1)];
+    replace(&store, &validators(100, first, Vec::new()))
+        .await
+        .unwrap();
+
+    let next = vec![staked(3, 50), staked(4, 60), staked(6, 0)];
+    replace(&store, &validators(200, next, Vec::new()))
+        .await
+        .unwrap();
+
+    assert_eq!(ranks(&store).await, [(3, Some(2)), (4, Some(1)), (6, None)]);
+}
+
+#[tokio::test]
+async fn the_list_reads_the_validators_of_a_page_by_rank_and_by_stake() {
+    let (store, _) = support::migrated().await;
+    let rows = vec![staked(5, 7), staked(9, 7), staked(1, 0), staked(4, 8)];
+    replace(&store, &validators(100, rows, Vec::new()))
+        .await
+        .unwrap();
+    let hotkeys = |rows: Vec<bt_store::RankedValidator>| -> Vec<(u8, Option<u32>)> {
+        rows.into_iter()
+            .map(|validator| (validator.row.hotkey.bytes()[0], validator.rank))
+            .collect()
+    };
+
+    let all = store.staked_validators(Page::first(10), 0).await.unwrap();
+    let after_1 = store
+        .staked_validators(
+            Page {
+                after: Some(1),
+                limit: 1,
+            },
+            0,
+        )
+        .await
+        .unwrap();
+    let at_8 = store.staked_validators(Page::first(10), 8).await.unwrap();
+    let one = store.validator(Hotkey::new([1; 32])).await.unwrap();
+    let unknown = store.validator(Hotkey::new([77; 32])).await.unwrap();
+
+    assert_eq!(hotkeys(all), [(4, Some(1)), (5, Some(2)), (9, Some(3))]);
+    assert_eq!(hotkeys(after_1), [(5, Some(2))]);
+    assert_eq!(hotkeys(at_8), [(4, Some(1))]);
+    assert_eq!(hotkeys(one.into_iter().collect()), [(1, None)]);
+    assert_eq!(unknown, None);
 }
 
 #[tokio::test]

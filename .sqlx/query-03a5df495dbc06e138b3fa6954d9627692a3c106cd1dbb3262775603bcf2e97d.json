@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH tip AS (\n                   SELECT ts, block_number FROM subnet_price ORDER BY ts DESC LIMIT 1\n               )\n               SELECT tip.ts AS \"tip_ts!\", tip.block_number AS \"tip_block!\",\n                   c.netuid, c.price, c.tao_reserve, c.alpha_reserve, c.alpha_out,\n                   c.lifetime_volume,\n                   d.block_number AS \"old_block?\",\n                   d.price AS \"old_price?\", d.tao_reserve AS \"old_tao_reserve?\",\n                   d.alpha_reserve AS \"old_alpha_reserve?\", d.alpha_out AS \"old_alpha_out?\",\n                   d.lifetime_volume AS \"old_lifetime_volume?\",\n                   i.name, i.description, i.url, i.github_repo, i.discord, i.contact,\n                   i.logo_url, i.additional, i.updated_block AS \"updated_block?\"\n               FROM tip\n               CROSS JOIN LATERAL (\n                   SELECT s.netuid, s.price, s.tao_reserve, s.alpha_reserve, s.alpha_out,\n                       s.lifetime_volume\n                   FROM subnet_price s\n                   WHERE s.ts >= tip.ts - INTERVAL '1 minute'\n                       AND s.block_number = tip.block_number\n                   ORDER BY s.netuid\n               ) c\n               LEFT JOIN subnet r ON r.netuid = c.netuid\n               LEFT JOIN subnet_identity i ON i.netuid = c.netuid\n               LEFT JOIN LATERAL (\n                   SELECT p.block_number, p.price, p.tao_reserve, p.alpha_reserve, p.alpha_out,\n                       p.lifetime_volume\n                   FROM subnet_price p\n                   WHERE p.netuid = c.netuid\n                       AND p.ts > tip.ts - INTERVAL '26 hours'\n                       AND p.ts <= tip.ts - INTERVAL '24 hours'\n                       AND p.block_number >= r.registered_block\n                   ORDER BY p.ts DESC LIMIT 1\n               ) d ON true\n               ORDER BY c.netuid",
+  "query": "WITH tip AS (\n                   SELECT ts, block_number FROM subnet_price ORDER BY ts DESC LIMIT 1\n               )\n               SELECT tip.ts AS \"tip_ts!\", tip.block_number AS \"tip_block!\",\n                   c.netuid, c.price, c.tao_reserve, c.alpha_reserve, c.alpha_out,\n                   c.lifetime_volume,\n                   d.block_number AS \"old_block?\",\n                   d.price AS \"old_price?\", d.tao_reserve AS \"old_tao_reserve?\",\n                   d.alpha_reserve AS \"old_alpha_reserve?\", d.alpha_out AS \"old_alpha_out?\",\n                   d.lifetime_volume AS \"old_lifetime_volume?\",\n                   i.name, i.description, i.url, i.github_repo, i.discord, i.contact,\n                   i.logo_url, i.additional, i.updated_block AS \"updated_block?\"\n               FROM tip\n               CROSS JOIN LATERAL (\n                   SELECT s.netuid, s.price, s.tao_reserve, s.alpha_reserve, s.alpha_out,\n                       s.lifetime_volume\n                   FROM subnet_price s\n                   WHERE s.ts >= tip.ts - INTERVAL '1 minute'\n                       AND s.block_number = tip.block_number\n                       AND s.netuid > $1\n                   ORDER BY s.netuid\n                   LIMIT $2\n               ) c\n               LEFT JOIN subnet r ON r.netuid = c.netuid\n               LEFT JOIN subnet_identity i ON i.netuid = c.netuid\n               LEFT JOIN LATERAL (\n                   SELECT p.block_number, p.price, p.tao_reserve, p.alpha_reserve, p.alpha_out,\n                       p.lifetime_volume\n                   FROM subnet_price p\n                   WHERE p.netuid = c.netuid\n                       AND p.ts > tip.ts - INTERVAL '26 hours'\n                       AND p.ts <= tip.ts - INTERVAL '24 hours'\n                       AND p.block_number >= r.registered_block\n                   ORDER BY p.ts DESC LIMIT 1\n               ) d ON true\n               ORDER BY c.netuid",
   "describe": {
     "columns": [
       {
@@ -120,7 +120,10 @@
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Int4",
+        "Int8"
+      ]
     },
     "nullable": [
       false,
@@ -148,5 +151,5 @@
       false
     ]
   },
-  "hash": "46660448ea0afa97acd26146cb77b3a8c07b0ab9858817fdb553c91997fc274d"
+  "hash": "03a5df495dbc06e138b3fa6954d9627692a3c106cd1dbb3262775603bcf2e97d"
 }

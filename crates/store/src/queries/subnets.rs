@@ -2,6 +2,7 @@
 //! `subnet_price`, with the subnet's identity, from `subnet_identity`.
 
 use crate::column::{amount_from_column, block_from_column, fit, u128_from_column};
+use crate::queries::Page;
 use crate::{Store, StoreError};
 use bigdecimal::BigDecimal;
 use bt_domain::{BlockNumber, NetUid, SubnetIdentity, Timestamp};
@@ -48,7 +49,7 @@ pub struct SubnetRow {
     pub identity: Option<(BlockNumber, SubnetIdentity)>,
 }
 
-/// Every subnet with a pool at the newest block in `subnet_price`.
+/// The subnets of one page, each with a pool at the newest block in `subnet_price`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SubnetsAtTip {
     /// The block of the newest row.
@@ -60,8 +61,9 @@ pub struct SubnetsAtTip {
 }
 
 impl Store {
-    /// Reads every subnet's pool at the tip block and a day before it, with the subnet's
-    /// identity. `None` when `subnet_price` has no row.
+    /// Reads the pool of each subnet of `page` at the tip block and a day before it, with the
+    /// subnet's identity. The subnets are in the order of their netuid, and `page.after` is the
+    /// netuid the page comes after. `None` when the page has no subnet.
     ///
     /// One statement reads the tip and both sets of rows, so a commit of the `prices` job cannot
     /// fall between them. The day-ago window ends at the tip's time, not at the clock.
@@ -69,7 +71,12 @@ impl Store {
     /// A day-ago row counts only at or after the netuid's `subnet.registered_block`, so a subnet
     /// is never compared with the subnet that held its netuid before. A netuid with no `subnet`
     /// row has no day-ago row.
-    pub async fn subnets_at_tip(&self) -> Result<Option<SubnetsAtTip>, StoreError> {
+    pub async fn subnets_at_tip(
+        &self,
+        page: Page<NetUid>,
+    ) -> Result<Option<SubnetsAtTip>, StoreError> {
+        let after = page.after.map_or(-1, |netuid| i32::from(netuid.get()));
+
         // `DISTINCT ON (netuid)` over the window reads and sorts every row of those two hours.
         // The `d` subquery reads one row per subnet through the primary key.
         //
@@ -98,7 +105,9 @@ impl Store {
                    FROM subnet_price s
                    WHERE s.ts >= tip.ts - INTERVAL '1 minute'
                        AND s.block_number = tip.block_number
+                       AND s.netuid > $1
                    ORDER BY s.netuid
+                   LIMIT $2
                ) c
                LEFT JOIN subnet r ON r.netuid = c.netuid
                LEFT JOIN subnet_identity i ON i.netuid = c.netuid
@@ -113,6 +122,8 @@ impl Store {
                    ORDER BY p.ts DESC LIMIT 1
                ) d ON true
                ORDER BY c.netuid"#,
+            after,
+            i64::from(page.limit),
         )
         .fetch_all(&mut *self.conn().await?)
         .await?;

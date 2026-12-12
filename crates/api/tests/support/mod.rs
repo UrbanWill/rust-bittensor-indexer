@@ -109,6 +109,27 @@ pub fn data(body: &str) -> Vec<serde_json::Value> {
     body.get("data").unwrap().as_array().unwrap().clone()
 }
 
+/// Follows `next_cursor` from `path` to the last page, and returns the rows of each page.
+pub async fn pages(app: Router, path: &str) -> Vec<Vec<serde_json::Value>> {
+    let mut pages = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let path = match &cursor {
+            Some(cursor) if path.contains('?') => format!("{path}&cursor={cursor}"),
+            Some(cursor) => format!("{path}?cursor={cursor}"),
+            None => path.to_owned(),
+        };
+        let answer = get(app.clone(), &path).await;
+        assert_eq!(answer.status, StatusCode::OK, "{path}: {}", answer.body);
+        let body: serde_json::Value = serde_json::from_str(&answer.body).unwrap();
+        pages.push(data(&answer.body));
+        match body.get("next_cursor").and_then(|next| next.as_str()) {
+            Some(next) => cursor = Some(next.to_owned()),
+            None => return pages,
+        }
+    }
+}
+
 pub async fn get(app: Router, path: &str) -> Answer {
     get_with(app, path, &[]).await
 }

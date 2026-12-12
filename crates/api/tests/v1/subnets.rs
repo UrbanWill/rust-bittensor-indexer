@@ -3,7 +3,7 @@
 use crate::support::{Events, no_database, one_connection, prepared_plan};
 use crate::{db, get};
 use axum::http::StatusCode;
-use bt_store::Store;
+use bt_store::{Page, Store};
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use serde_json::json;
 use sqlx::PgTransaction;
@@ -150,7 +150,11 @@ async fn subnets_compares_each_subnet_at_the_tip_with_its_row_a_day_before() {
           null netuid=2 lifetime_volume=5 day_ago_lifetime_volume=10 "
         ]
     );
-    let subnets = store.subnets_at_tip().await.unwrap().unwrap();
+    let subnets = store
+        .subnets_at_tip(Page::first(1_000))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(subnets.tip_block.get(), 1_000);
     assert_eq!(subnets.tip_ts.0, tip());
 }
@@ -216,6 +220,62 @@ async fn subnets_serve_each_amount_as_an_integer_string_under_a_name_that_ends_i
             "volume_1d_rao"
         ]
     );
+}
+
+#[tokio::test]
+async fn subnets_pages_follow_the_cursor_in_the_order_of_the_netuid() {
+    let store = seeded(ROWS, &[]).await;
+    let app = bt_api::router(crate::support::state(store, bt_api::ApiConfig::default()));
+
+    let pages = crate::support::pages(app, "/v1/subnets?limit=2").await;
+
+    let netuids: Vec<Vec<serde_json::Value>> = pages
+        .iter()
+        .map(|page| {
+            let netuids = page
+                .iter()
+                .map(|subnet| subnet.get("netuid").unwrap().clone());
+            netuids.collect()
+        })
+        .collect();
+    assert_eq!(
+        netuids,
+        [
+            vec![json!(1), json!(2)],
+            vec![json!(3), json!(5)],
+            vec![json!(10)]
+        ]
+    );
+}
+
+/// Netuid 4 has rows and none at the tip block, and root never has a pool.
+#[tokio::test]
+async fn subnet_answers_one_row_of_the_list_and_404_for_a_netuid_with_no_pool() {
+    let store = seeded(ROWS, &[]).await;
+    identities(&store).await;
+    let list = get(store.clone(), "/v1/subnets").await;
+
+    let one = get(store.clone(), "/v1/subnets/10").await;
+
+    assert_eq!(one.status, StatusCode::OK);
+    let body: serde_json::Value = serde_json::from_str(&one.body).unwrap();
+    let keys: Vec<&String> = body.as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["as_of", "data"]);
+    assert_eq!(body.get("data"), listed(&list.body).last());
+    assert_eq!(body.pointer("/data/identity/name"), Some(&json!("Chutes")));
+    for netuid in [0, 4, 6, 65_535] {
+        let answer = get(store.clone(), &format!("/v1/subnets/{netuid}")).await;
+
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{netuid}");
+        assert_eq!(
+            answer.body,
+            r#"{"detail":"subnet not found","status":404,"title":"Not Found","type":"about:blank"}"#,
+            "{netuid}"
+        );
+        assert_eq!(answer.header("etag"), None, "{netuid}");
+    }
+    let malformed = get(store, "/v1/subnets/70000").await;
+    assert_eq!(malformed.status, StatusCode::BAD_REQUEST);
 }
 
 /// A subnet is listed when it has a pool at the tip block. Its identity is an object when its
@@ -352,12 +412,16 @@ async fn subnets_reads_each_day_ago_row_through_the_primary_key() {
         .unwrap();
     tx.commit().await.unwrap();
 
-    let subnets = store.subnets_at_tip().await.unwrap().unwrap();
+    let subnets = store
+        .subnets_at_tip(Page::first(1_000))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(subnets.rows.len(), 128);
     let day_ago = subnets.rows.first().unwrap().day_ago;
     assert_eq!(day_ago.unwrap().price, 1000 + 7200);
 
-    let plan = prepared_plan(&store, "%LEFT JOIN LATERAL%", "").await;
+    let plan = prepared_plan(&store, "%LEFT JOIN LATERAL%", "(-1, 1000)").await;
 
     let lateral_start = plan
         .lines()
@@ -410,7 +474,11 @@ async fn subnets_reads_no_chunk_the_policy_compressed() {
         .unwrap();
     tx.commit().await.unwrap();
 
-    let subnets = store.subnets_at_tip().await.unwrap().unwrap();
+    let subnets = store
+        .subnets_at_tip(Page::first(1_000))
+        .await
+        .unwrap()
+        .unwrap();
     let prices: Vec<(u64, Option<u64>)> = subnets
         .rows
         .iter()
@@ -418,7 +486,7 @@ async fn subnets_reads_no_chunk_the_policy_compressed() {
         .collect();
     assert_eq!(prices, [(5, Some(4)), (6, None)]);
 
-    let plan = prepared_plan(&store, "%LEFT JOIN LATERAL%", "").await;
+    let plan = prepared_plan(&store, "%LEFT JOIN LATERAL%", "(-1, 1000)").await;
     let compressed_scans: Vec<&str> = plan
         .lines()
         .filter(|line| line.contains("ColumnarScan"))

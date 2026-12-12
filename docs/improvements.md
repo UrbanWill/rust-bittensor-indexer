@@ -544,6 +544,8 @@ Do E2 after A1 and A2. Today the 503 is the only signal that the served values c
 
 ### E3. The list routes have no limit, and no route returns one item
 
+**Status.** Done. `GET /v1/subnets`, `GET /v1/validators`, and `GET /v1/subnets/{netuid}/stakes` take `limit`, 100 by default and 1,000 at most, and an opaque `cursor` that holds the sort key of the last row. A `limit` outside 1 to 1,000 answers 400. `GET /v1/validators` takes `min_stake_rao`. `GET /v1/subnets/{netuid}` and `GET /v1/validators/{hotkey}` return one item, and 404 for one that does not exist. The `validators` job stores `validator.rank` with each snapshot, and migration `0013` adds the column and its unique index, ranks the stored rows, and drops the index the list read before. The page and the filter are part of the cache key and of the `ETag`. A cursor stays valid when a snapshot moves between two pages: the next page is read from the newer rows after the same key, and `as_of` shows the change. `GET /v1/validators/{hotkey}/stakes` is not paged, and the stakes of a subnet have no stake filter. The load test was not repeated. [D54](decisions.md#d54-page-the-lists-by-a-cursor-on-the-sort-key-and-store-the-rank-with-the-snapshot) records the choices.
+
 **P2, performance, measured.** `GET /validators` returned 3,481 rows and 576,372 bytes, or 172,128 bytes with gzip. 2,526 of the rows hold less than 1 TAO. The README's load test found that 57% of the server's busy samples on this route were gzip of the body and 21% were base58 encoding. Without gzip, one run held a p99 of 71 ms. The snapshot behind it changes once every 100 blocks. A client that wants one validator must download all of them.
 
 **Fix.**

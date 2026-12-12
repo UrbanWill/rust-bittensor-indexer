@@ -4,6 +4,7 @@
 use crate::column::{
     account_from_column, amount_from_column, block_from_column, block_to_column, fit,
 };
+use crate::queries::Page;
 use crate::{Store, StoreError};
 use bt_domain::{
     Checkpoint, EPOCHS, EpochSums, EpochWindow, Hotkey, JobStart, NetUid, Registered, RootWindow,
@@ -128,14 +129,29 @@ fn last_block(anchor: &Checkpoint) -> Result<i32, StoreError> {
 }
 
 impl Store {
-    /// Reads the stakes above 0 on `netuid`, the largest first, and equal ones by hotkey.
+    /// Reads the stakes above 0 on `netuid` of `page`, the largest first, and equal ones by
+    /// hotkey. `page.after` is the stake and the hotkey of the row the page comes after.
     ///
     /// One statement reads the stake, the take, the subnet's price, and what the stake's epoch
     /// APY is computed from, each through a primary key or the `(netuid, alpha_stake DESC,
     /// hotkey)` index. The parts therefore cannot straddle a commit of the `validators` job or
     /// of the `epochs` job. Every row has the same price, so this order is also the order by
     /// value.
-    pub async fn subnet_stakes(&self, netuid: NetUid) -> Result<Vec<Stake>, StoreError> {
+    ///
+    /// The first page comes after a stake no row can exceed and a hotkey below every hotkey, so
+    /// one statement with one plan reads every page from its place in the index.
+    pub async fn subnet_stakes(
+        &self,
+        netuid: NetUid,
+        page: Page<(u64, Hotkey)>,
+    ) -> Result<Vec<Stake>, StoreError> {
+        let (after_stake, after_hotkey) = match page.after {
+            Some((stake, hotkey)) => (
+                i64::try_from(stake).unwrap_or(i64::MAX),
+                hotkey.bytes().to_vec(),
+            ),
+            None => (i64::MAX, Vec::new()),
+        };
         let rows = sqlx::query_as!(
             StakeRow,
             r#"WITH tip AS (
@@ -164,9 +180,14 @@ impl Store {
                LEFT JOIN yield_span span ON span.netuid = s.netuid
                LEFT JOIN stake_yield y ON y.netuid = s.netuid AND y.hotkey = s.hotkey
                WHERE s.netuid = $1 AND s.alpha_stake > 0
-               ORDER BY s.alpha_stake DESC, s.hotkey"#,
+                   AND s.alpha_stake <= $3 AND (s.alpha_stake < $3 OR s.hotkey > $4)
+               ORDER BY s.alpha_stake DESC, s.hotkey
+               LIMIT $5"#,
             i32::from(netuid.get()),
             EPOCHS.0,
+            after_stake,
+            after_hotkey,
+            i64::from(page.limit),
         )
         .fetch_all(&mut *self.conn().await?)
         .await?;

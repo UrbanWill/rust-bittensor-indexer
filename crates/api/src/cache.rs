@@ -148,6 +148,7 @@ impl Held {
 mod tests {
     use super::*;
     use bt_domain::{BlockNumber, Checkpoint, Hotkey, Mode, NetUid, Timestamp};
+    use bt_store::Page;
     use chrono::DateTime;
 
     fn version(block: u32) -> Version {
@@ -166,7 +167,7 @@ mod tests {
         };
         let rows = [row("validators"), row("epochs"), row("baskets")];
 
-        Resource::SubnetStakes(NetUid::ROOT)
+        Resource::SubnetStakes(NetUid::ROOT, Page::first(100))
             .freshness(&rows, committed)
             .0
     }

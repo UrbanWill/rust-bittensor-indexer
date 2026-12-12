@@ -104,7 +104,7 @@ Compute the sum in `u128` with `checked_mul` and `checked_add`. An overflow is a
 
 **`active_subnets`.** The number of netuids in `NetworksAdded`, root included, where `AlphaDividendsPerSubnet(netuid, hotkey)` is nonzero at the snapshot block. That storage holds the dividends of each subnet's last epoch.
 
-**`rank`.** The 1-based position after the filter, ordered by `global_weighted_stake` descending, then by hotkey ascending. The hotkey order compares the 32-byte account IDs. The response rows use the same order. The tiebreaker makes `rank` the same on every request ([D28](../decisions.md#d28-anchor-apy-on-the-indexed-head-and-break-rank-ties-by-hotkey)).
+**`rank`.** The 1-based position among the validators with a `global_weighted_stake` above 0, ordered by `global_weighted_stake` descending, then by hotkey ascending. The hotkey order compares the 32-byte account IDs. The `validators` job stores it with the snapshot ([storage](04-storage.md#validators)), and the response rows are in its order. The tiebreaker makes `rank` the same on every request ([D28](../decisions.md#d28-anchor-apy-on-the-indexed-head-and-break-rank-ties-by-hotkey)).
 
 ### `/v1/subnets/{netuid}/stakes` and `/v1/validators/{hotkey}/stakes`
 

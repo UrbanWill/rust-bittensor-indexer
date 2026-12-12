@@ -5,14 +5,15 @@ use super::yields::{YieldDto, Yields, stake_value};
 use crate::amount::AmountString;
 use crate::envelope::List;
 use crate::error::Problem;
-use crate::extract::ApiPath;
+use crate::extract::{ApiPath, ApiQuery};
+use crate::page::{self, Cursor, PageQuery};
 use crate::resource::Resource;
 use crate::respond::{Asked, Reading, answer};
 use crate::{ApiError, AppState};
 use axum::extract::State;
 use axum::response::Response;
 use bt_domain::{Hotkey, NetUid};
-use bt_store::Store;
+use bt_store::{Page, Store};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -42,10 +43,10 @@ pub struct SubnetStakeDto {
     path = "/v1/subnets/{netuid}/stakes",
     tag = "v1",
     operation_id = "subnet_stakes",
-    params(("netuid" = u16, Path, description = "The subnet")),
+    params(("netuid" = u16, Path, description = "The subnet"), PageQuery),
     responses(
         (status = 200, description = "One row per hotkey with stake on the subnet, the \
-            largest stake first. Empty for a subnet with none", body = List<SubnetStakeDto>,
+            largest stake first, `limit` rows at most. Empty for a subnet with none", body = List<SubnetStakeDto>,
             headers(
                 ("ETag" = String, description = "A weak validator of the answer. Send it back in \
                     `If-None-Match`"),
@@ -54,7 +55,8 @@ pub struct SubnetStakeDto {
             )),
         (status = 304, description = "The answer that `If-None-Match` names is still the newest. \
             No body. Carries the `ETag` and `Cache-Control` of the 200"),
-        (status = 400, description = "The netuid is not a `u16`", body = Problem,
+        (status = 400, description = "The netuid is not a `u16`, `limit` is not from 1 to 1000, \
+            or `cursor` is not a `next_cursor` of this route", body = Problem,
             content_type = "application/problem+json"),
         (status = 503, description = "The database is unavailable, or the server is overloaded. \
             Carries `Retry-After: 1`", body = Problem, content_type = "application/problem+json"),
@@ -64,21 +66,40 @@ pub struct SubnetStakeDto {
 )]
 pub(super) async fn list(
     ApiPath(netuid): ApiPath<NetUid>,
+    ApiQuery(query): ApiQuery<PageQuery>,
     State(s): State<AppState>,
     asked: Asked,
 ) -> Result<Response, ApiError> {
-    let resource = Resource::SubnetStakes(netuid);
+    let limit = page::limit(query.limit.as_deref())?;
+    let after = page::after(query.cursor.as_deref(), |cursor| match cursor {
+        Cursor::SubnetStake(stake, hotkey) => Some((stake, hotkey)),
+        _ => None,
+    })?;
+    let page = Page { after, limit };
+    let resource = Resource::SubnetStakes(netuid, page);
 
-    answer(&s, resource, &asked, |reading| rows(&s.db, reading, netuid)).await
+    answer(&s, resource, &asked, |reading| {
+        rows(&s.db, reading, netuid, page)
+    })
+    .await
 }
 
-/// The body: the stakes on `netuid`, each with its yield as of the checkpoints of `reading`.
+/// The body: the stakes on `netuid` of `page`, each with its yield as of the checkpoints of
+/// `reading`.
 async fn rows(
     db: &Store,
     reading: Reading,
     netuid: NetUid,
+    page: Page<(u64, Hotkey)>,
 ) -> Result<List<SubnetStakeDto>, ApiError> {
-    let stakes = db.subnet_stakes(netuid).await?;
+    let one_more = Page {
+        after: page.after,
+        limit: page.limit.saturating_add(1),
+    };
+    let stakes = db.subnet_stakes(netuid, one_more).await?;
+    let (stakes, next_cursor) = page::split(stakes, page.limit, |stake| {
+        Cursor::SubnetStake(stake.alpha_stake, stake.hotkey)
+    });
     let yields = Yields::read(db, &reading.checkpoints, &stakes).await?;
 
     let rows = stakes.iter().map(|stake| SubnetStakeDto {
@@ -88,5 +109,5 @@ async fn rows(
         stake_yield: yields.of(stake).into(),
     });
 
-    Ok(List::whole(rows.collect(), reading.as_of))
+    Ok(List::page(rows.collect(), next_cursor, reading.as_of))
 }

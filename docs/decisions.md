@@ -1228,3 +1228,34 @@ The value uses the pool price because it is the price a client sees next to it i
 - *Keep the fraction of the market cap.* An amount with a fraction cannot be an integer string, and a fraction of a rao has no use.
 - *Order the stakes of a hotkey in SQL.* The value needs the product of two columns of two tables. A hotkey has at most one row per subnet, so the sort runs over about 130 rows in the handler.
 
+## D54. Page the lists by a cursor on the sort key, and store the rank with the snapshot
+
+**Decision.**
+
+- **Three lists are paged.** `GET /v1/subnets`, `GET /v1/validators`, and `GET /v1/subnets/{netuid}/stakes` take `limit` and `cursor`. `limit` is 100 by default and 1,000 at most. A value outside 1 to 1,000 answers 400.
+- **The cursor is the sort key of the last row,** as an opaque hex string that starts with one byte for the list. The keys are the netuid, the rank, and the stake with the hotkey. The next page is read after that key through the index that orders the list.
+- **A cursor holds no snapshot and does not expire.** When a job commits between two pages, the second page comes from the newer rows, after the same key. The client sees the change in `as_of`, and reads again from the first page if it needs one consistent list.
+- **`rank` is a column.** The `validators` job writes `validator.rank` in the statement that inserts the snapshot: the position from 1 by `global_weighted_stake`, the largest first, and equal ones by hotkey, and NULL for a stake of 0. Migration `0013` adds the column and a unique index on it, ranks the stored rows, and drops the `(global_weighted_stake DESC, hotkey)` index.
+- **`min_stake_rao`** on `GET /v1/validators` keeps the validators whose `weighted_stake_rao` is that much or more. It does not change a rank.
+- **Two routes return one item.** `GET /v1/subnets/{netuid}` and `GET /v1/validators/{hotkey}` answer `{"data": {...}, "as_of": {...}}`, and 404 with a problem body for an item that does not exist. A validator with a stake of 0 is served there with a `rank` of `null`.
+- **`GET /v1/validators/{hotkey}/stakes` is not paged.** A hotkey has at most one row per subnet.
+- **The page and the filter are part of `Resource`,** so of the `ETag` and of the cache key. The cache is bounded in bytes, with 256 bytes counted for each key.
+
+**Reason.** `GET /validators` returned 3,481 rows and 576,372 bytes on every request, and 2,526 of those rows held less than 1 TAO. A client that wanted one validator downloaded all of them. gzip of that body took 57% of the server's busy samples in the load test.
+
+A cursor on the sort key reads a page from its place in the index, so a late page costs what the first one costs, where `OFFSET` reads and drops every row before it. The rank of a row cannot be computed from one page, so it is stored. With the rank stored, the list is one range of a unique index, and the rank is also the cursor.
+
+A limit above the maximum answers 400 and is not cut down. A client that asks for 5,000 rows and gets 1,000 with no error has to notice the cursor to know that rows are missing. With 400 it learns the maximum on its first request.
+
+A cursor that named its snapshot would have to fail when the snapshot moved, every 100 blocks on the validators, and a client in the middle of a list would have to start over each time. Most clients show a list and do not need it consistent across pages. Those that do can tell from `as_of`.
+
+**Alternatives considered.**
+- *`OFFSET` and `LIMIT`.* It is simple and gives random access. Its cost grows with the page number, and a row inserted before the offset shifts every later page.
+- *A cursor on `(global_weighted_stake, hotkey)` for the validators,* with the rank computed by a window function. The window has to read every row above the page. A stored rank reads only the page.
+- *Clamp a `limit` above the maximum.* It never fails a request, and it hides that rows are missing.
+- *A cursor that carries the block of its snapshot and answers 409 or 410 when the snapshot moved.* It makes every paged read consistent, and it fails honest clients every 20 minutes. It can be added later as an opt-in parameter without changing the cursor's meaning.
+- *base64 for the cursor.* It is shorter by a quarter. Hex needs no dependency and no padding rules, and the longest cursor is 82 characters.
+- *Keep the `(global_weighted_stake DESC, hotkey)` index.* No read uses it after this change, and the table is rewritten every 100 blocks.
+- *Page the stakes of a hotkey.* Its order is by a value computed from two tables, so it has no index to page on, and it has about 130 rows at most.
+- *`min_stake_alpha_raw` on the stakes of a subnet.* Finding E3 names a stake filter for the validators. The stakes of a subnet are ordered by stake, so a client that wants only the large ones stops following the cursor.
+

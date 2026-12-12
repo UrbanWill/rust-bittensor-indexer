@@ -18,7 +18,9 @@ use utoipa_axum::routes;
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(subnets::list))
+        .routes(routes!(subnets::one))
         .routes(routes!(subnet_stakes::list))
         .routes(routes!(validators::list))
+        .routes(routes!(validators::one))
         .routes(routes!(validator_stakes::list))
 }

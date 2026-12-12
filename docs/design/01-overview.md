@@ -21,7 +21,7 @@ The indexer reads the Bittensor chain (subtensor) and stores chain state in Post
 
 ## Scope of release 1
 
-Release 1 serves four data routes under `/v1`, plus the operational endpoints. It decodes no events. Five jobs read chain state and write it.
+Release 1 serves six data routes under `/v1`, plus the operational endpoints. It decodes no events. Five jobs read chain state and write it.
 
 | Job | Schedule | History it keeps | Writes | Feeds |
 |---|---|---|---|---|

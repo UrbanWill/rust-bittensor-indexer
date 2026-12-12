@@ -1,16 +1,18 @@
-//! `GET /v1/subnets`: every subnet with a pool at the newest block in `subnet_price`, with its
-//! change over the day before and the identity its owner set.
+//! `GET /v1/subnets` and `GET /v1/subnets/{netuid}`: the subnets with a pool at the newest block
+//! in `subnet_price`, each with its change over the day before and the identity its owner set.
 
 use crate::amount::AmountString;
-use crate::envelope::List;
+use crate::envelope::{Item, List};
 use crate::error::Problem;
+use crate::extract::{ApiPath, ApiQuery};
+use crate::page::{self, Cursor, PageQuery};
 use crate::resource::Resource;
 use crate::respond::{Asked, answer};
 use crate::{ApiError, AppState};
 use axum::extract::State;
 use axum::response::Response;
 use bt_domain::{BlockNumber, NetUid, SubnetIdentity, alpha_value, price_change_1d, volume_1d};
-use bt_store::{PoolRow, SubnetRow};
+use bt_store::{Page, PoolRow, SubnetRow};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -141,9 +143,10 @@ fn subnet_dto(row: &SubnetRow) -> SubnetDto {
     path = "/v1/subnets",
     tag = "v1",
     operation_id = "subnets",
+    params(PageQuery),
     responses(
-        (status = 200, description = "One row per subnet, by netuid. Empty before the first \
-            block", body = List<SubnetDto>,
+        (status = 200, description = "One row per subnet, by netuid, `limit` rows at most. Empty \
+            before the first block", body = List<SubnetDto>,
             headers(
                 ("ETag" = String, description = "A weak validator of the answer. Send it back in \
                     `If-None-Match`"),
@@ -152,18 +155,91 @@ fn subnet_dto(row: &SubnetRow) -> SubnetDto {
             )),
         (status = 304, description = "The answer that `If-None-Match` names is still the newest. \
             No body. Carries the `ETag` and `Cache-Control` of the 200"),
+        (status = 400, description = "`limit` is not from 1 to 1000, or `cursor` is not a \
+            `next_cursor` of this route", body = Problem,
+            content_type = "application/problem+json"),
         (status = 503, description = "The database is unavailable, or the server is overloaded. \
             Carries `Retry-After: 1`", body = Problem, content_type = "application/problem+json"),
         (status = 504, description = "The request ran past 10 seconds", body = Problem,
             content_type = "application/problem+json"),
     ),
 )]
-pub(super) async fn list(State(s): State<AppState>, asked: Asked) -> Result<Response, ApiError> {
-    answer(&s, Resource::Subnets, &asked, |reading| async {
-        let subnets = s.db.subnets_at_tip().await?;
-        let rows = subnets.map_or_else(Vec::new, |subnets| subnet_dtos(&subnets.rows));
+pub(super) async fn list(
+    ApiQuery(query): ApiQuery<PageQuery>,
+    State(s): State<AppState>,
+    asked: Asked,
+) -> Result<Response, ApiError> {
+    let limit = page::limit(query.limit.as_deref())?;
+    let after = page::after(query.cursor.as_deref(), |cursor| match cursor {
+        Cursor::Subnet(netuid) => Some(netuid),
+        _ => None,
+    })?;
+    let page = Page { after, limit };
 
-        Ok(List::whole(rows, reading.as_of))
+    answer(&s, Resource::Subnets(page), &asked, |reading| async {
+        let one_more = Page {
+            after,
+            limit: limit.saturating_add(1),
+        };
+        let subnets = s.db.subnets_at_tip(one_more).await?;
+        let rows = subnets.map_or_else(Vec::new, |subnets| subnets.rows);
+        let (rows, next_cursor) = page::split(rows, limit, |row| Cursor::Subnet(row.pool.netuid));
+
+        Ok(List::page(subnet_dtos(&rows), next_cursor, reading.as_of))
+    })
+    .await
+}
+
+/// One subnet with a pool at the newest block.
+#[utoipa::path(
+    get,
+    path = "/v1/subnets/{netuid}",
+    tag = "v1",
+    operation_id = "subnet",
+    params(("netuid" = u16, Path, description = "The subnet")),
+    responses(
+        (status = 200, description = "The subnet, as a row of `GET /v1/subnets`",
+            body = Item<SubnetDto>,
+            headers(
+                ("ETag" = String, description = "A weak validator of the answer. Send it back in \
+                    `If-None-Match`"),
+                ("Cache-Control" = String, description = "`public, max-age=N`. N is the seconds \
+                    until the rows are due to change, and at least 12"),
+            )),
+        (status = 304, description = "The answer that `If-None-Match` names is still the newest. \
+            No body. Carries the `ETag` and `Cache-Control` of the 200"),
+        (status = 400, description = "The netuid is not a `u16`", body = Problem,
+            content_type = "application/problem+json"),
+        (status = 404, description = "The netuid has no pool at the newest block. Root has \
+            none", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "The database is unavailable, or the server is overloaded. \
+            Carries `Retry-After: 1`", body = Problem, content_type = "application/problem+json"),
+        (status = 504, description = "The request ran past 10 seconds", body = Problem,
+            content_type = "application/problem+json"),
+    ),
+)]
+pub(super) async fn one(
+    ApiPath(netuid): ApiPath<NetUid>,
+    State(s): State<AppState>,
+    asked: Asked,
+) -> Result<Response, ApiError> {
+    answer(&s, Resource::Subnet(netuid), &asked, |reading| async {
+        // The list's read, for the one netuid that comes after the one below this.
+        let from_here = Page {
+            after: netuid.get().checked_sub(1).map(NetUid::new),
+            limit: 1,
+        };
+        let subnets = s.db.subnets_at_tip(from_here).await?;
+        let row = subnets
+            .as_ref()
+            .and_then(|subnets| subnets.rows.first())
+            .filter(|row| row.pool.netuid == netuid)
+            .ok_or(ApiError::NotFound { resource: "subnet" })?;
+
+        Ok(Item {
+            data: subnet_dto(row),
+            as_of: reading.as_of,
+        })
     })
     .await
 }

@@ -89,9 +89,33 @@
         ],
         "summary": "Every subnet with a pool at the newest block, with its change over the day before and its\nidentity.",
         "operationId": "subnets",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "The most rows to return, from 1 to 1000. Any other value answers 400.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 100,
+              "maximum": 1000,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before. The answer starts after the last row of that\npage. Without it the answer starts at the first row.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "One row per subnet, by netuid. Empty before the first block",
+            "description": "One row per subnet, by netuid, `limit` rows at most. Empty before the first block",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -116,6 +140,107 @@
           },
           "304": {
             "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
+          },
+          "400": {
+            "description": "`limit` is not from 1 to 1000, or `cursor` is not a `next_cursor` of this route",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is unavailable, or the server is overloaded. Carries `Retry-After: 1`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The request ran past 10 seconds",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/subnets/{netuid}": {
+      "get": {
+        "tags": [
+          "v1"
+        ],
+        "summary": "One subnet with a pool at the newest block.",
+        "operationId": "subnet",
+        "parameters": [
+          {
+            "name": "netuid",
+            "in": "path",
+            "description": "The subnet",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The subnet, as a row of `GET /v1/subnets`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=N`. N is the seconds until the rows are due to change, and at least 12"
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "A weak validator of the answer. Send it back in `If-None-Match`"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Item_SubnetDto"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
+          },
+          "400": {
+            "description": "The netuid is not a `u16`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The netuid has no pool at the newest block. Root has none",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "503": {
             "description": "The database is unavailable, or the server is overloaded. Carries `Retry-After: 1`",
@@ -158,11 +283,33 @@
               "format": "int32",
               "minimum": 0
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "The most rows to return, from 1 to 1000. Any other value answers 400.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 100,
+              "maximum": 1000,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before. The answer starts after the last row of that\npage. Without it the answer starts at the first row.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "One row per hotkey with stake on the subnet, the largest stake first. Empty for a subnet with none",
+            "description": "One row per hotkey with stake on the subnet, the largest stake first, `limit` rows at most. Empty for a subnet with none",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -189,7 +336,7 @@
             "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
           },
           "400": {
-            "description": "The netuid is not a `u16`",
+            "description": "The netuid is not a `u16`, `limit` is not from 1 to 1000, or `cursor` is not a `next_cursor` of this route",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -226,11 +373,45 @@
         "tags": [
           "v1"
         ],
-        "summary": "Every validator with stake, ranked by its `weighted_stake_rao`.",
+        "summary": "The validators with stake, by rank.",
         "operationId": "validators",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "The most rows to return, from 1 to 1000. Any other value answers 400.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 100,
+              "maximum": 1000,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before. The answer starts after the last row of that\npage. Without it the answer starts at the first row.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "min_stake_rao",
+            "in": "query",
+            "description": "Only validators whose `weighted_stake_rao` is this many rao or more. A string of decimal\ndigits.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "One row per validator with stake, by rank",
+            "description": "One row per validator with stake, by rank, `limit` rows at most",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -255,6 +436,105 @@
           },
           "304": {
             "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
+          },
+          "400": {
+            "description": "`limit` is not from 1 to 1000, `cursor` is not a `next_cursor` of this route, or `min_stake_rao` is not a whole number of rao",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is unavailable, or the server is overloaded. Carries `Retry-After: 1`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The request ran past 10 seconds",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/validators/{hotkey}": {
+      "get": {
+        "tags": [
+          "v1"
+        ],
+        "summary": "One validator of the newest snapshot, also with a stake of 0.",
+        "operationId": "validator",
+        "parameters": [
+          {
+            "name": "hotkey",
+            "in": "path",
+            "description": "The hotkey, as an SS58 address with prefix 42",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The validator, as a row of `GET /v1/validators`",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`public, max-age=N`. N is the seconds until the rows are due to change, and at least 12"
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "A weak validator of the answer. Send it back in `If-None-Match`"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Item_ValidatorDto"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The answer that `If-None-Match` names is still the newest. No body. Carries the `ETag` and `Cache-Control` of the 200"
+          },
+          "400": {
+            "description": "The hotkey is not an SS58 address with prefix 42",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The newest snapshot has no validator with this hotkey",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "503": {
             "description": "The database is unavailable, or the server is overloaded. Carries `Retry-After: 1`",
@@ -419,6 +699,167 @@
           }
         }
       },
+      "Item_SubnetDto": {
+        "type": "object",
+        "description": "The body of a route that returns one item.",
+        "required": [
+          "data",
+          "as_of"
+        ],
+        "properties": {
+          "as_of": {
+            "$ref": "#/components/schemas/AsOf",
+            "description": "The blocks the item is from."
+          },
+          "data": {
+            "type": "object",
+            "description": "One subnet: its pool, and its identity. Every amount is a string of decimal digits whose\nfield name ends in its unit. Every key is always present.",
+            "required": [
+              "netuid",
+              "price_rao",
+              "price_change_1d",
+              "tao_reserve_rao",
+              "alpha_reserve_alpha_raw",
+              "alpha_out_alpha_raw",
+              "market_cap_rao",
+              "volume_1d_rao",
+              "day_ago_block",
+              "identity"
+            ],
+            "properties": {
+              "alpha_out_alpha_raw": {
+                "$ref": "#/components/schemas/AmountString",
+                "description": "The alpha outside the pool, which stakers hold, in raw alpha."
+              },
+              "alpha_reserve_alpha_raw": {
+                "$ref": "#/components/schemas/AmountString",
+                "description": "The alpha in the pool, in raw alpha, of which 10^9 make one alpha."
+              },
+              "day_ago_block": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "The block of the day-ago row, which is the subnet's newest row from 26 to 24 hours before\nthe newest block. `null` when the subnet has no row there.",
+                "minimum": 0
+              },
+              "identity": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SubnetIdentityDto",
+                    "description": "The identity the subnet's owner set. `null` when the owner set none."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "market_cap_rao": {
+                "$ref": "#/components/schemas/AmountString",
+                "description": "The value in rao of all the subnet's alpha at `price_rao`, floored:\n`price_rao × (alpha_reserve_alpha_raw + alpha_out_alpha_raw) / 10^9`."
+              },
+              "netuid": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The subnet.",
+                "minimum": 0
+              },
+              "price_change_1d": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double",
+                "description": "The change of the price since the day-ago row, as the ratio `(price − old) / old`, so a\nrise of 5% is 0.05. `null` with no day-ago row, and when the day-ago price is 0. 0 means\nthe price is the same."
+              },
+              "price_rao": {
+                "$ref": "#/components/schemas/AmountString",
+                "description": "The price of one whole alpha, in rao. `\"23400000\"` is 0.0234 TAO per alpha."
+              },
+              "tao_reserve_rao": {
+                "$ref": "#/components/schemas/AmountString",
+                "description": "The TAO in the pool, in rao."
+              },
+              "volume_1d_rao": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AmountString",
+                    "description": "The rao traded since the day-ago row. `null` with no day-ago row, and when the chain's\nlifetime counter went down. `\"0\"` means nothing traded."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "Item_ValidatorDto": {
+        "type": "object",
+        "description": "The body of a route that returns one item.",
+        "required": [
+          "data",
+          "as_of"
+        ],
+        "properties": {
+          "as_of": {
+            "$ref": "#/components/schemas/AsOf",
+            "description": "The blocks the item is from."
+          },
+          "data": {
+            "type": "object",
+            "description": "One validator. Every key is always present.",
+            "required": [
+              "hotkey",
+              "name",
+              "weighted_stake_rao",
+              "nominators",
+              "active_subnets",
+              "rank"
+            ],
+            "properties": {
+              "active_subnets": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The number of subnets where the hotkey earned dividends in the last epoch.",
+                "minimum": 0
+              },
+              "hotkey": {
+                "type": "string",
+                "description": "The hotkey, as an SS58 address with prefix 42."
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The identity name of the hotkey's owner. `null` with no owner, no identity, or an empty\nname."
+              },
+              "nominators": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The number of coldkeys that stake to the hotkey.",
+                "minimum": 0
+              },
+              "rank": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "The position from 1 by `weighted_stake_rao`, largest first, and equal ones by hotkey, as\nthe snapshot stored it. `null` for a `weighted_stake_rao` of 0, which only\n`GET /v1/validators/{hotkey}` serves.",
+                "minimum": 0
+              },
+              "weighted_stake_rao": {
+                "$ref": "#/components/schemas/AmountString",
+                "description": "The hotkey's stake over every subnet as one figure in rao: each subnet's stake at the\nsubnet's moving price, and the root stake times the chain's TAO weight. It is not the\nsum of the `stake_value_rao` of its stakes, which use the pool price."
+              }
+            }
+          }
+        }
+      },
       "List_SubnetDto": {
         "type": "object",
         "description": "The body of a route that lists rows.",
@@ -524,7 +965,7 @@
               "string",
               "null"
             ],
-            "description": "Always `null`: a list holds every row."
+            "description": "The `cursor` of the next page. `null` when no row follows the last one of `data`."
           }
         }
       },
@@ -585,7 +1026,7 @@
               "string",
               "null"
             ],
-            "description": "Always `null`: a list holds every row."
+            "description": "The `cursor` of the next page. `null` when no row follows the last one of `data`."
           }
         }
       },
@@ -640,9 +1081,12 @@
                   "minimum": 0
                 },
                 "rank": {
-                  "type": "integer",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
                   "format": "int32",
-                  "description": "The position from 1 by `weighted_stake_rao`, largest first, and equal ones by hotkey.",
+                  "description": "The position from 1 by `weighted_stake_rao`, largest first, and equal ones by hotkey, as\nthe snapshot stored it. `null` for a `weighted_stake_rao` of 0, which only\n`GET /v1/validators/{hotkey}` serves.",
                   "minimum": 0
                 },
                 "weighted_stake_rao": {
@@ -658,7 +1102,7 @@
               "string",
               "null"
             ],
-            "description": "Always `null`: a list holds every row."
+            "description": "The `cursor` of the next page. `null` when no row follows the last one of `data`."
           }
         }
       },
@@ -721,7 +1165,7 @@
               "string",
               "null"
             ],
-            "description": "Always `null`: a list holds every row."
+            "description": "The `cursor` of the next page. `null` when no row follows the last one of `data`."
           }
         }
       },
@@ -1075,9 +1519,12 @@
             "minimum": 0
           },
           "rank": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int32",
-            "description": "The position from 1 by `weighted_stake_rao`, largest first, and equal ones by hotkey.",
+            "description": "The position from 1 by `weighted_stake_rao`, largest first, and equal ones by hotkey, as\nthe snapshot stored it. `null` for a `weighted_stake_rao` of 0, which only\n`GET /v1/validators/{hotkey}` serves.",
             "minimum": 0
           },
           "weighted_stake_rao": {

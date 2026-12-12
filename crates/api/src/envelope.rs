@@ -15,9 +15,18 @@ pub struct List<T> {
     pub data: Vec<T>,
     /// The blocks the rows are from.
     pub as_of: AsOf,
-    /// Always `null`: a list holds every row.
+    /// The `cursor` of the next page. `null` when no row follows the last one of `data`.
     #[schema(required = true)]
     pub next_cursor: Option<String>,
+}
+
+/// The body of a route that returns one item.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct Item<T> {
+    /// The item.
+    pub data: T,
+    /// The blocks the item is from.
+    pub as_of: AsOf,
 }
 
 impl<T> List<T> {
@@ -27,6 +36,15 @@ impl<T> List<T> {
             data,
             as_of,
             next_cursor: None,
+        }
+    }
+
+    /// One page of a list, with the cursor of the next one.
+    pub(crate) fn page(data: Vec<T>, next_cursor: Option<String>, as_of: AsOf) -> List<T> {
+        List {
+            data,
+            as_of,
+            next_cursor,
         }
     }
 }

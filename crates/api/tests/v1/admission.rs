@@ -1,7 +1,7 @@
 //! How many requests the data routes let in, against the connections of their pool.
 
 use crate::db;
-use crate::stake::{ROOT_FALLING_PRICE, seeded_at, stakes_of};
+use crate::stake::{FULL_TAKE, ROOT_FALLING_PRICE, seeded_at, stakes_of};
 use crate::support::{self, Answer};
 use axum::Router;
 use axum::http::StatusCode;
@@ -100,6 +100,7 @@ async fn every_data_route_answers_through_a_pool_of_one_connection() {
         "/v1/subnets/7/stakes".to_owned(),
         "/v1/subnets/0/stakes".to_owned(),
         stakes_of(ROOT_FALLING_PRICE),
+        stakes_of(FULL_TAKE).replace("/stakes", ""),
     ] {
         let answer = support::get(app.clone(), &path).await;
 

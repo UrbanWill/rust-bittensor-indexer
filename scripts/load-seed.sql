@@ -99,6 +99,14 @@ SELECT hk.hotkey,
     :snapshot_tip
 FROM hk;
 
+-- The rank of each validator with stake, as the `validators` job stores it.
+UPDATE validator v SET rank = r.rank
+FROM (
+    SELECT hotkey, row_number() OVER (ORDER BY global_weighted_stake DESC, hotkey) AS rank
+    FROM validator WHERE global_weighted_stake > 0
+) r
+WHERE v.hotkey = r.hotkey;
+
 INSERT INTO validator_subnet (hotkey, netuid, alpha_stake, snapshot_block)
 SELECT hotkey, netuid, alpha_stake, :snapshot_tip FROM member;
 

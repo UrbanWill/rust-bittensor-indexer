@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO validator (hotkey, owner_coldkey, name, take, global_weighted_stake, global_nominators, active_subnets, snapshot_block, rank) SELECT u.*, $8, CASE WHEN u.stake > 0 THEN row_number() OVER (ORDER BY (u.stake > 0) DESC, u.stake DESC, u.hotkey) END FROM UNNEST( $1::bytea[], $2::bytea[], $3::text[], $4::integer[], $5::numeric[], $6::integer[], $7::integer[]) AS u(hotkey, owner_coldkey, name, take, stake, nominators, active_subnets)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "ByteaArray",
+        "ByteaArray",
+        "TextArray",
+        "Int4Array",
+        "NumericArray",
+        "Int4Array",
+        "Int4Array",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f2bb64e4fd5bcffd79f56497e0e3605140bdac1dc90dede73cf512c2dfeb6f92"
+}

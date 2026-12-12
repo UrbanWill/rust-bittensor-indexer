@@ -1,7 +1,7 @@
-//! What a handler reads from the request's path.
+//! What a handler reads from the request's path and query.
 
 use crate::ApiError;
-use axum::extract::{FromRequestParts, Path};
+use axum::extract::{FromRequestParts, Path, Query};
 use axum::http::request::Parts;
 use bt_domain::Hotkey;
 use serde::de::DeserializeOwned;
@@ -21,6 +21,21 @@ impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for ApiPath
             }
             // The route's template and `T` disagree, which no client can cause.
             Err(rejection) => Err(ApiError::Internal(Box::new(rejection))),
+        }
+    }
+}
+
+/// The query parameters, parsed into `T`. A query that does not parse answers 400 as a problem
+/// body, where axum's `Query` answers in plain text.
+pub struct ApiQuery<T>(pub T);
+
+impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for ApiQuery<T> {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        match Query::<T>::from_request_parts(parts, state).await {
+            Ok(Query(value)) => Ok(ApiQuery(value)),
+            Err(rejection) => Err(ApiError::BadRequest(rejection.body_text())),
         }
     }
 }

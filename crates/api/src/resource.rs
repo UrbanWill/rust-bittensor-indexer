@@ -5,17 +5,28 @@ use bt_domain::{
     BASKETS, BLOCK_SECS, BlockNumber, Checkpoint, EPOCHS, Hotkey, IDENTITIES, NetUid, PRICES,
     Schedule, Timestamp, VALIDATORS,
 };
+use bt_store::Page;
 
-/// One answer of a data route: the route, with the parameters that select its rows. It is the
-/// key of the answer in the cache, and it does not hold the route's path.
+/// One answer of a data route: the route, with the parameters that select its rows, which are
+/// the path parameters, the page, and the filters. It is the key of the answer in the cache, and
+/// it does not hold the route's path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Resource {
-    /// Every subnet with a pool, with its identity.
-    Subnets,
-    /// Every validator with stake.
-    Validators,
-    /// The stakes on one subnet.
-    SubnetStakes(NetUid),
+    /// A page of the subnets with a pool, each with its identity.
+    Subnets(Page<NetUid>),
+    /// One subnet.
+    Subnet(NetUid),
+    /// A page of the validators whose weighted stake is `min_stake` or more.
+    Validators {
+        /// The page, by rank.
+        page: Page<u32>,
+        /// The `min_stake_rao` of the request, and 0 without one.
+        min_stake: u128,
+    },
+    /// One validator.
+    Validator(Hotkey),
+    /// A page of the stakes on one subnet, by stake and then by hotkey.
+    SubnetStakes(NetUid, Page<(u64, Hotkey)>),
     /// The stakes of one hotkey.
     HotkeyStakes(Hotkey),
 }
@@ -32,10 +43,10 @@ impl Resource {
     ///   stakes of a hotkey can hold both kinds of row.
     pub(crate) fn feeds(self) -> &'static [(&'static str, Schedule)] {
         match self {
-            Self::Subnets => &[PRICES, EPOCHS, IDENTITIES],
-            Self::Validators => &[VALIDATORS],
-            Self::SubnetStakes(netuid) if netuid == NetUid::ROOT => &[VALIDATORS, BASKETS],
-            Self::SubnetStakes(_) => &[VALIDATORS, EPOCHS, PRICES],
+            Self::Subnets(_) | Self::Subnet(_) => &[PRICES, EPOCHS, IDENTITIES],
+            Self::Validators { .. } | Self::Validator(_) => &[VALIDATORS],
+            Self::SubnetStakes(netuid, _) if netuid == NetUid::ROOT => &[VALIDATORS, BASKETS],
+            Self::SubnetStakes(..) => &[VALIDATORS, EPOCHS, PRICES],
             Self::HotkeyStakes(_) => &[VALIDATORS, EPOCHS, BASKETS, PRICES],
         }
     }

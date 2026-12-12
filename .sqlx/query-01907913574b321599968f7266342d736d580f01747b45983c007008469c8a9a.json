@@ -1,0 +1,104 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH tip AS (\n                   SELECT ts FROM subnet_price ORDER BY ts DESC LIMIT 1\n               ), price AS (\n                   SELECT p.price FROM tip\n                   CROSS JOIN LATERAL (\n                       SELECT p.price FROM subnet_price p\n                       WHERE p.netuid = $1 AND p.ts = tip.ts\n                       ORDER BY p.ts DESC LIMIT 1\n                   ) p\n               )\n               SELECT s.hotkey, s.netuid, s.alpha_stake, price.price AS \"price?\",\n                   COALESCE(v.take, 0) AS \"take!\",\n                   cp.start_block AS \"start_block?\", cp.start_block_ts,\n                   cp.last_block_ts AS \"last_block_ts?\",\n                   sn.registered_block AS \"registered_block?\", sn.seen_ts AS \"seen_ts?\",\n                   COALESCE(span.epochs, 0) AS \"subnet_epochs!\",\n                   y.epochs AS \"earning_epochs?\", y.log_growth AS \"log_growth?\",\n                   y.log_growth_gross\n               FROM validator_subnet s\n               LEFT JOIN price ON true\n               LEFT JOIN validator v ON v.hotkey = s.hotkey\n               LEFT JOIN checkpoint cp ON cp.worker = $2\n               LEFT JOIN subnet sn ON sn.netuid = s.netuid\n               LEFT JOIN yield_span span ON span.netuid = s.netuid\n               LEFT JOIN stake_yield y ON y.netuid = s.netuid AND y.hotkey = s.hotkey\n               WHERE s.netuid = $1 AND s.alpha_stake > 0\n                   AND s.alpha_stake <= $3 AND (s.alpha_stake < $3 OR s.hotkey > $4)\n               ORDER BY s.alpha_stake DESC, s.hotkey\n               LIMIT $5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "hotkey",
+        "type_info": "Bytea"
+      },
+      {
+        "ordinal": 1,
+        "name": "netuid",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 2,
+        "name": "alpha_stake",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "price?",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 4,
+        "name": "take!",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 5,
+        "name": "start_block?",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 6,
+        "name": "start_block_ts",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 7,
+        "name": "last_block_ts?",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 8,
+        "name": "registered_block?",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 9,
+        "name": "seen_ts?",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 10,
+        "name": "subnet_epochs!",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 11,
+        "name": "earning_epochs?",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 12,
+        "name": "log_growth?",
+        "type_info": "Float8"
+      },
+      {
+        "ordinal": 13,
+        "name": "log_growth_gross",
+        "type_info": "Float8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Int8",
+        "Bytea",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null,
+      false,
+      true,
+      false,
+      false,
+      false,
+      null,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "01907913574b321599968f7266342d736d580f01747b45983c007008469c8a9a"
+}

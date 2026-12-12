@@ -57,8 +57,8 @@ async fn validator(store: &Store, byte: u8, stake: &str) {
         &format!(
             "INSERT INTO validator \
                  (hotkey, take, global_weighted_stake, global_nominators, active_subnets, \
-                  snapshot_block) \
-             VALUES (decode(repeat('{byte:02x}', 32), 'hex'), 0, {stake}, 0, 0, 9491300) \
+                  snapshot_block, rank) \
+             VALUES (decode(repeat('{byte:02x}', 32), 'hex'), 0, {stake}, 0, 0, 9491300, {byte}) \
              ON CONFLICT (hotkey) DO UPDATE \
              SET global_weighted_stake = EXCLUDED.global_weighted_stake"
         ),
@@ -257,6 +257,40 @@ async fn each_answer_has_a_tag_of_its_own() {
 }
 
 /// No data route takes a query parameter yet, so a query string selects no other rows.
+/// A page and a filter select rows, so each is part of the answer's tag. A `limit` of 100 is the
+/// default, so it names the answer of a request with no `limit`.
+#[tokio::test]
+async fn each_page_and_each_filter_has_a_tag_of_its_own() {
+    let app = serving(&seeded().await).await;
+    let paths = [
+        "/v1/validators",
+        "/v1/validators?limit=1",
+        "/v1/validators?limit=1&cursor=0200000001",
+        "/v1/validators?min_stake_rao=1",
+        "/v1/validators/5C7LYpP2ZH3tpKbvVvwiVe54AapxErdPBbvkYhe6y9ZBkqWt",
+        "/v1/subnets",
+        "/v1/subnets?limit=1",
+        "/v1/subnets?cursor=010007",
+        SUBNET_7,
+        "/v1/subnets/7/stakes?limit=1",
+    ];
+
+    let mut tags = BTreeSet::new();
+    for path in paths {
+        let answer = support::get(app.clone(), path).await;
+        assert_eq!(answer.status, StatusCode::OK, "{path}: {}", answer.body);
+        tags.insert(tag(&answer).to_owned());
+    }
+
+    assert_eq!(tags.len(), paths.len(), "{tags:?}");
+    let default = support::get(app.clone(), "/v1/validators").await;
+    let held = [("if-none-match", tag(&default))];
+    let same_page = support::get_with(app.clone(), "/v1/validators?limit=100", &held).await;
+    let other_page = support::get_with(app, "/v1/validators?limit=99", &held).await;
+    assert_eq!(same_page.status, StatusCode::NOT_MODIFIED);
+    assert_eq!(other_page.status, StatusCode::OK);
+}
+
 #[tokio::test]
 async fn a_query_string_that_selects_nothing_gives_the_same_answer_and_tag() {
     let app = serving(&seeded().await).await;

@@ -8,6 +8,7 @@ mod extract;
 mod middleware;
 mod openapi;
 mod ops;
+mod page;
 mod resource;
 mod respond;
 mod state;

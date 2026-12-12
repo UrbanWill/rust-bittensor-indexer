@@ -82,8 +82,10 @@ mod tests {
                 "/readyz",
                 "/status",
                 "/v1/subnets",
+                "/v1/subnets/{netuid}",
                 "/v1/subnets/{netuid}/stakes",
                 "/v1/validators",
+                "/v1/validators/{hotkey}",
                 "/v1/validators/{hotkey}/stakes",
             ])
         );

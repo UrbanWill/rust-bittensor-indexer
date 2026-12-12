@@ -1,6 +1,6 @@
 # API
 
-`bt-indexer serve` runs an Axum 0.8 HTTP server that reads from the database. It serves four data routes under `/v1`, plus the operational endpoints. This document covers the routes and their response types, readiness, the middleware stack, and shutdown. [Error handling](06-error-handling.md) covers the error types behind the error responses.
+`bt-indexer serve` runs an Axum 0.8 HTTP server that reads from the database. It serves six data routes under `/v1`, plus the operational endpoints. This document covers the routes and their response types, readiness, the middleware stack, and shutdown. [Error handling](06-error-handling.md) covers the error types behind the error responses.
 
 <a id="move-every-route-under-v1-planned"></a>
 <a id="the-five-routes-served-today"></a>
@@ -11,11 +11,11 @@ The data routes sit under one `/v1` prefix. The operations routes have no versio
 
 | Route | Returns | State |
 |---|---|---|
-| `GET /v1/subnets` | Every subnet with a pool, with its pool fields and its identity | Served |
-| `GET /v1/subnets/{netuid}` | One subnet, 404 if unknown | Planned, finding E3 |
-| `GET /v1/subnets/{netuid}/stakes` | The hotkeys with stake on the subnet, with yield | Served |
-| `GET /v1/validators` | The validators with stake, by rank | Served |
-| `GET /v1/validators/{hotkey}` | One validator, 404 if unknown | Planned, finding E3 |
+| `GET /v1/subnets` | Every subnet with a pool, with its pool fields and its identity, paged | Served |
+| `GET /v1/subnets/{netuid}` | One subnet, 404 if unknown | Served |
+| `GET /v1/subnets/{netuid}/stakes` | The hotkeys with stake on the subnet, with yield, paged | Served |
+| `GET /v1/validators` | The validators with stake, by rank, paged, with a filter | Served |
+| `GET /v1/validators/{hotkey}` | One validator, 404 if unknown | Served |
 | `GET /v1/validators/{hotkey}/stakes` | The hotkey's stake per subnet, with yield | Served |
 | `/healthz`, `/readyz`, `/status`, `/openapi.json`, `/docs` | The operations routes | Served, with no version |
 
@@ -34,17 +34,14 @@ These hold for every response of a data route.
 - **A yield is an object,** `{"kind": "apy" or "apr", "net": number or null, "gross": number or null, "window_seconds": n, "points": n}`. `net` and `gross` are `null` when the covered span is under 7 days or the points are under the minimum ([analytics](08-analytics.md#the-yield-object)).
 - **Accounts are SS58 strings with prefix 42.**
 - **Ties break by a second key.** Equal rows are ordered by `hotkey`, or by `netuid` where the hotkey is fixed, so the order and `rank` are the same on every request ([D28](../decisions.md#d28-anchor-apy-on-the-indexed-head-and-break-rank-ties-by-hotkey)).
-- **Every list has one envelope,** `{"data": [...], "as_of": {...}, "next_cursor": null}` ([the envelope](#the-envelope-and-as_of)).
+- **Every list has one envelope,** `{"data": [...], "as_of": {...}, "next_cursor": string or null}`, and every single item `{"data": {...}, "as_of": {...}}` ([the envelope](#the-envelope-and-as_of)).
+- **A list is paged** by `limit` and `cursor` ([pages](#pages-cursors-and-filters)).
 - **Every error is a problem body.** An error answers `application/problem+json` with the RFC 9457 fields, and has no envelope. `type` is `about:blank` for every error until finding E9 gives each kind its own URI.
-- **No query parameters.** The routes declare none and ignore any that arrive. Finding E6 answers 400 for an unknown parameter.
-
-These are planned and not served yet.
-
-- **Pagination and single items.** The lists will take `limit` and a cursor, and two routes will return one item (finding E3). Today a list returns every row.
+- **An item that does not exist answers 404,** on the two routes that return one item. A list with no row answers 200 with an empty `data`.
 
 ### The envelope and `as_of`
 
-Every list is one object with three keys.
+Every list is one object with three keys. A single item is one object with `data` and `as_of`, and has no `next_cursor`.
 
 ```json
 {
@@ -63,7 +60,7 @@ Every list is one object with three keys.
 ```
 
 - **`data`** holds the rows.
-- **`next_cursor`** is always `null`, because a list returns every row. Finding E3 adds pagination.
+- **`next_cursor`** is the cursor of the next page, and `null` when no row follows ([pages](#pages-cursors-and-filters)).
 - **`as_of`** says which blocks the rows are from. One rule holds on every route ([D52](../decisions.md#d52-put-every-list-in-one-envelope-and-say-in-as_of-where-each-job-stood)).
 
 The rule of `as_of`:
@@ -84,7 +81,34 @@ On `GET /v1/subnets`, the pool fields are from the block of `sources.prices`, an
 
 `as_of` and the `ETag` come from the same `checkpoint` rows, which the request reads before the data rows ([the request](#answer-304-to-a-client-that-holds-the-newest-answer-and-encode-each-answer-once)). Two answers with one `ETag` therefore carry one `as_of`. When a job commits between the two reads, its rows in that answer are one commit newer than `as_of` says. They are never older. The next request reads the new checkpoint and answers with the new `as_of`.
 
-A single item will be `{"data": {...}, "as_of": {...}}`, with the same rule. The two routes that return one come with finding E3.
+`GET /v1/subnets/{netuid}` has the sources of `GET /v1/subnets`, and `GET /v1/validators/{hotkey}` those of `GET /v1/validators`.
+
+### Pages, cursors, and filters
+
+Three lists are paged: `GET /v1/subnets`, `GET /v1/validators`, and `GET /v1/subnets/{netuid}/stakes` ([D54](../decisions.md#d54-page-the-lists-by-a-cursor-on-the-sort-key-and-store-the-rank-with-the-snapshot)). `GET /v1/validators/{hotkey}/stakes` returns every row, at most one per subnet, and its `next_cursor` is always `null`.
+
+| Parameter | Value | Without it |
+|---|---|---|
+| `limit` | A whole number from 1 to 1,000, the most rows of the page | 100 |
+| `cursor` | The `next_cursor` of the page before | The first page |
+| `min_stake_rao` | On `GET /v1/validators` only. A string of decimal digits. Only validators whose `weighted_stake_rao` is that many rao or more | Every validator with stake |
+
+- **A `limit` outside 1 to 1,000 answers 400,** with the detail `limit must be a whole number from 1 to 1000`. It is not cut down to 1,000, so a client never gets fewer rows than it asked for without being told.
+- **`next_cursor` is `null` on the last page.** Otherwise it is the cursor of the next page. A client follows it until it is `null`.
+- **A cursor is opaque.** It holds the sort key of the last row of its page: the netuid for the subnets, the rank for the validators, and the stake with the hotkey for the stakes on a subnet. The next page starts after that key, through the index that gives the list its order, so page 30 costs what page 1 costs.
+- **A cursor belongs to its route.** A text that is not a `next_cursor` of the route answers 400, with the detail `cursor is not a next_cursor of this route`. A cursor does not hold `limit` or a filter, so a client sends those again with each page, and may change them.
+- **A cursor has no expiry and no snapshot.** A job can commit between two pages. The second page is then read from the newer rows, after the same key. `as_of` says so: the `sources` entry of the job that orders the list has another block than on the page before.
+
+| List | What a client sees when the snapshot moves between two pages |
+|---|---|
+| `GET /v1/subnets` | The order is the netuid, which no commit changes. No subnet is repeated. A subnet registered meanwhile under a higher netuid than the cursor is on a later page, and one under a lower netuid is not seen |
+| `GET /v1/validators` | The ranks continue without a gap: a page after rank 100 starts at rank 101 of the newer snapshot. A validator that crossed that boundary is seen twice or not at all. Compare `as_of.sources.validators.block` |
+| `GET /v1/subnets/{netuid}/stakes` | The page starts after the stake and hotkey of the last row. A hotkey whose stake rose above that key is not seen, and one whose stake fell below it is seen twice. Compare `as_of.sources.validators.block` |
+
+A client that needs one consistent list reads it again from the first page when that block changed. With `limit=1000` the validators are four pages.
+
+- **`limit`, `cursor`, and the filter select rows,** so they are part of the answer's `Resource`, of its `ETag`, and of its place in the cache. A `limit` of 100 names the same answer as no `limit`. The cache stays within `api.response_cache_bytes` whatever cursors a client sends ([the cache](#answer-304-to-a-client-that-holds-the-newest-answer-and-encode-each-answer-once)).
+- **Any other query parameter is ignored.** Finding E6 answers 400 for it.
 
 ## The API reads and never writes
 
@@ -103,7 +127,9 @@ These forms used the indexes in `EXPLAIN` at synthetic release 1 sizes (4,644,00
 
 - **The day-ago row of `/v1/subnets`.** Take each netuid at the tip, then `CROSS JOIN LATERAL (SELECT ... FROM subnet_price p WHERE p.netuid = c.netuid AND p.ts > tip − 26 h AND p.ts <= tip − 24 h ORDER BY p.ts DESC LIMIT 1)`. It reads one row per netuid through the primary key in 1.3 to 2.1 ms. The statement also joins `subnet` and keeps only rows with `p.block_number >= registered_block`, and joins `subnet_identity` by its primary key. Both were added after the measurement. `DISTINCT ON (netuid)` read 77,400 rows and sorted them, 31 to 44 ms.
 - **The tip.** The newest `subnet_price` row comes from the `ts DESC` index that `create_hypertable` adds, in 0.22 ms.
-- **`/v1/validators`** uses the `(global_weighted_stake DESC, hotkey)` index, 0.72 ms. **`/v1/subnets/{netuid}/stakes`** uses `(netuid, alpha_stake DESC, hotkey)`, 1.2 ms. **`/v1/validators/{hotkey}/stakes`** uses the `validator_subnet` primary key, 0.04 ms.
+- **`/v1/subnets/{netuid}/stakes`** uses `(netuid, alpha_stake DESC, hotkey)`, 1.2 ms for a whole subnet. **`/v1/validators/{hotkey}/stakes`** uses the `validator_subnet` primary key, 0.04 ms.
+- **`/v1/validators`** reads a page through the unique index on `rank`, as `rank > $1 ORDER BY rank LIMIT $2`. This read was not measured. The whole list through the `(global_weighted_stake DESC, hotkey)` index, which migration `0013` drops, took 0.72 ms.
+- **A page starts at its place in the index.** The stakes of a subnet come after a key as `alpha_stake <= $3 AND (alpha_stake < $3 OR hotkey > $4)`. The first comparison bounds the index scan, and the second drops the rows of an equal stake that the page before held. The first page sends a stake no row can exceed and an empty hotkey, so every page runs the same statement with the same plan. A form with `$3 IS NULL OR ...` would let a generic plan scan from the start of the subnet.
 - **The price of a stake's subnet.** Each stake statement reads the newest `ts` of `subnet_price` and then one row per subnet through the primary key `(netuid, ts)`. This read was not measured.
 - **Stake and take in one statement.** The subnet and hotkey routes read `alpha_stake` from `validator_subnet` and `take` from `validator`. Read both in one statement with a join. Two statements can straddle a `validators` commit and pair a new stake with an old take. The same statement reads everything the epoch APY of the row is computed from, so those parts cannot straddle a commit of `epochs` either.
 - **The sums behind an epoch APY** are not computed by a request. The `epochs` job stores them in `stake_yield` and `yield_span` in each of its commits ([storage](04-storage.md#stake-yields)). The stake statement joins `checkpoint`, `subnet`, `yield_span`, and `stake_yield` by their primary keys, so a route off the root subnet sends one statement. On generated rows where one subnet holds 598,000 `epoch_dividend` rows in its span, 1,000 paid hotkeys, and 594 stakes, that statement took 1.4 ms. The four statements it replaces took 372 ms together, of which the sums took 370 ms. For a hotkey with stake on 128 subnets it took 0.5 ms, against 68 ms for the sums it replaces. Each figure is the median of runs 7 to 12 of a prepared statement in `psql`, in three sessions, with the rows in memory ([D48](../decisions.md#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job)).
@@ -111,7 +137,7 @@ These forms used the indexes in `EXPLAIN` at synthetic release 1 sizes (4,644,00
 
 ### `GET /v1/subnets`
 
-`data` holds one object per subnet that has a pool.
+`data` holds one object per subnet that has a pool. It takes `limit` and `cursor`.
 
 | Field | JSON type | Unit and format | Null |
 |---|---|---|---|
@@ -138,9 +164,17 @@ Rows and windows:
 - The chain only adds to a subnet's lifetime volume. When the day-ago row holds a larger value than the tip row, `volume_1d_rao` is `null`, and the handler logs one warning with the netuid and both values.
 - **The identity** comes from `subnet_identity`, which the `identities` job replaces every 100 blocks. A subnet whose identity fields are all empty has an `identity` object with every text field null. A subnet with no entry has `"identity": null`. An identity whose netuid has no pool at the tip block is not served, which holds for root and for a subnet removed since the last `identities` snapshot.
 
+### `GET /v1/subnets/{netuid}`
+
+`data` is one object, the row that `GET /v1/subnets` holds for the netuid.
+
+- **`netuid`** must be an integer from 0 to 65,535. Any other value gets 400.
+- **A netuid with no pool at the tip block** answers 404, with the detail `subnet not found`. That holds for root, for a netuid that was never registered, and for a subnet that was removed.
+- The read is the list's statement for the one netuid, so both routes serve the same row.
+
 ### `GET /v1/validators`
 
-`data` holds one object per validator.
+`data` holds one object per validator. It takes `limit`, `cursor`, and `min_stake_rao`.
 
 | Field | JSON type | Unit and format | Null |
 |---|---|---|---|
@@ -149,17 +183,26 @@ Rows and windows:
 | `weighted_stake_rao` | **string** | Rao, an integer. One figure for the hotkey's stake over every subnet: each subnet's stake at the subnet's moving price, and the root stake times the chain's TAO weight. It is not the chain's stake weight, and not the sum of the `stake_value_rao` of the hotkey's stakes ([analytics](08-analytics.md#validators)) | Never |
 | `nominators` | number | An integer count of coldkeys | Never |
 | `active_subnets` | number | An integer count of subnets | Never |
-| `rank` | number | An integer from 1 to N | Never |
+| `rank` | number or null | An integer from 1 to N, as the `validators` job stored it with the snapshot | On `GET /v1/validators/{hotkey}`, for a validator with a `weighted_stake_rao` of 0. Never in the list |
 
 Rows and order:
 
 - **Filter.** Only validators with a `weighted_stake_rao` above 0.
 - **Order.** `weighted_stake_rao` descending, then `hotkey` ascending.
-- **Rank.** The row's position in that order, after the filter.
+- **Rank.** The row's position in that order among every validator with stake. `min_stake_rao` does not change it: the validators at or above a stake are the first ranks, so a filtered list is the first ranks of the whole list.
+- **Order of the pages.** By `rank`. The read goes through the unique index on `rank`.
+
+### `GET /v1/validators/{hotkey}`
+
+`data` is one object with the fields of a row of `GET /v1/validators`.
+
+- **`hotkey`** must be an SS58 address with prefix 42. Any other value gets 400.
+- **A hotkey with no `validator` row** in the newest snapshot answers 404, with the detail `validator not found`.
+- A validator with a `weighted_stake_rao` of 0 is served here, with a `rank` of `null`, and is not in the list.
 
 ### `GET /v1/subnets/{netuid}/stakes`
 
-`data` holds one object for every hotkey with stake on the subnet.
+`data` holds one object for every hotkey with stake on the subnet. It takes `limit` and `cursor`.
 
 | Field | JSON type | Unit and format | Null |
 |---|---|---|---|
@@ -193,7 +236,7 @@ Input, rows, and order:
 
 ### `GET /v1/validators/{hotkey}/stakes`
 
-`data` holds one object per subnet the hotkey has stake on.
+`data` holds one object per subnet the hotkey has stake on. It is not paged: a hotkey has at most one row per subnet, and the order by value is computed over all of them.
 
 | Field | JSON type | Unit and format | Null |
 |---|---|---|---|
@@ -241,8 +284,10 @@ pub struct YieldDto {
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(subnets::list))
+        .routes(routes!(subnets::one))
         .routes(routes!(subnet_stakes::list))
         .routes(routes!(validators::list))
+        .routes(routes!(validators::one))
         .routes(routes!(validator_stakes::list))
 }
 
@@ -461,14 +506,14 @@ We do not rate-limit per client IP. Behind a reverse proxy every client shares t
 
 An answer changes only when a job commits. `/v1/validators` changes every 100 blocks, and the others change with a job that commits every block. Decision [D50](../decisions.md#d50-tag-each-answer-with-the-commits-it-was-computed-from-and-keep-its-encoded-bodies) records the design below.
 
-**A resource and its version.** `Resource` in `bt-api` names one answer: the route, with the parameters that select its rows. It does not hold the path, so a renamed route keeps its cache key. A query parameter that selects rows, as a later route will take, becomes a field of its `Resource`. A query string on a route that takes none selects nothing, so it changes neither the key nor the tag. `Resource::feeds` lists the jobs whose rows the answer reads. The same list gives the `sources` of `as_of`.
+**A resource and its version.** `Resource` in `bt-api` names one answer: the route, with the parameters that select its rows. It does not hold the path, so a renamed route keeps its cache key. A query parameter that selects rows is a field of its `Resource`: the page, which is `limit` and the key of `cursor`, and `min_stake_rao`. Any other query string selects nothing, so it changes neither the key nor the tag. `Resource::feeds` lists the jobs whose rows the answer reads. The same list gives the `sources` of `as_of`.
 
 | Resource | Jobs | Why |
 |---|---|---|
-| `Subnets` | `prices`, `epochs`, `identities` | The `subnet_price` rows, each registration in `subnet`, which `epochs` writes, and the `subnet_identity` rows |
-| `Validators` | `validators` | The `validator` rows |
-| `SubnetStakes(netuid)` | `validators`, `epochs`, `prices` | The stake and the take, the epoch sums, and the subnet's price |
-| `SubnetStakes(0)` | `validators`, `baskets` | The stake, and the basket snapshots behind the root APR |
+| `Subnets(page)`, `Subnet(netuid)` | `prices`, `epochs`, `identities` | The `subnet_price` rows, each registration in `subnet`, which `epochs` writes, and the `subnet_identity` rows |
+| `Validators { page, min_stake }`, `Validator(hotkey)` | `validators` | The `validator` rows |
+| `SubnetStakes(netuid, page)` | `validators`, `epochs`, `prices` | The stake and the take, the epoch sums, and the subnet's price |
+| `SubnetStakes(0, page)` | `validators`, `baskets` | The stake, and the basket snapshots behind the root APR |
 | `HotkeyStakes(hotkey)` | `validators`, `epochs`, `baskets`, `prices` | Its rows can be on root and on other subnets |
 
 The version of an answer is, for each of those jobs, the last block of its `checkpoint` row and the time of that commit, `updated_at`. A job with no row counts as its own state. A job writes its rows and its checkpoint in one transaction, so no row of the answer changes while the version stays. The time is part of the version because `checkpoint set` moves a job back to a block it has committed before, over rows that differ from the ones it had then.
@@ -502,7 +547,7 @@ The version is read before the rows. A commit that lands between the two puts ne
 **The cache.** `ResponseCache` holds, for each resource, the bodies of one version: the JSON, and its gzip once a client has asked for it.
 
 - **It never serves a body of another version.** A request names the version it read. When the cache holds another one for that resource, the request gets empty bodies, which replace the old ones.
-- **It is bounded in bytes.** `api.response_cache_bytes` is the bound, 64 MiB by default. Each resource counts for its bodies plus 256 bytes. When the total passes the bound, the cache drops the resource that was asked for longest ago, until it fits. A body larger than the bound is served and not kept. With a bound of 0 the cache keeps nothing. A client that asks for many distinct hotkeys therefore fills the cache up to the bound and no further, and each new hotkey pushes out the oldest.
+- **It is bounded in bytes.** `api.response_cache_bytes` is the bound, 64 MiB by default. Each resource counts for its bodies plus 256 bytes. When the total passes the bound, the cache drops the resource that was asked for longest ago, until it fits. A body larger than the bound is served and not kept. With a bound of 0 the cache keeps nothing. A client that asks for many distinct hotkeys, pages, or cursors therefore fills the cache up to the bound and no further, and each new answer pushes out the one asked for longest ago.
 - **Requests for one answer share one read.** Each body is a `tokio::sync::OnceCell`. The first request for a resource at a version reads the rows and encodes them. A request that asks for the same answer meanwhile waits for that body and holds no connection. When the first one fails or is dropped, the next in line reads for itself. Without this, each commit of `validators` would make every request in flight read, encode, and compress the whole list. On that route gzip took 57% of the server's busy samples in the load test.
 - **The gzip** is made by `flate2` at its default level, as `CompressionLayer` made it for each request before. The cache keeps it, so a version is compressed once. The JSON and the gzip are encoded on the task of the request that asks first.
 - **Two metrics** show its work: `bt_api_cache_answers_total{outcome}` and `bt_api_cache_bytes` ([observability](07-observability.md#api)).
@@ -554,7 +599,7 @@ The API serves no balances and no extrinsic rows. The indexer does not store the
 
 A list response has [the envelope](#the-envelope-and-as_of) of every data route, with a cursor when more rows follow.
 
-Lists use keyset pagination. The cursor is an opaque base64 string that encodes the sort key of the last row, such as `(ts, block_number, event_index)` for staking actions. An `OFFSET` query reads and discards every row before the page, so page 1,000 is slow. A cursor query starts at the index position, and new rows arriving between two requests do not shift the next page.
+Lists use keyset pagination, as the lists of release 1 do ([pages](#pages-cursors-and-filters)). The cursor is an opaque string that encodes the sort key of the last row, such as `(ts, block_number, event_index)` for staking actions. An `OFFSET` query reads and discards every row before the page, so page 1,000 is slow. A cursor query starts at the index position, and new rows arriving between two requests do not shift the next page.
 
 Time-series endpoints take `from`, `to`, and `resolution`, and return at most 5,000 points. A request for one-minute candles over a year asks for 525,600 points, so it fails with 400 and a `detail` that names the largest range the resolution allows.
 

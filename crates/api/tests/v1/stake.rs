@@ -16,7 +16,7 @@ use sqlx::PgTransaction;
 
 const EARNER: Hotkey = Hotkey::new([1; 32]);
 const IDLE: Hotkey = Hotkey::new([2; 32]);
-const FULL_TAKE: Hotkey = Hotkey::new([3; 32]);
+pub(crate) const FULL_TAKE: Hotkey = Hotkey::new([3; 32]);
 const SPARSE: Hotkey = Hotkey::new([4; 32]);
 const YOUNG_SUBNET_EARNER: Hotkey = Hotkey::new([5; 32]);
 pub(crate) const ROOT_FALLING_PRICE: Hotkey = Hotkey::new([6; 32]);
@@ -541,6 +541,50 @@ async fn subnet_stakes_orders_by_stake_then_by_hotkey_and_drops_a_stake_of_0() {
             row(ALICE_SS58.to_owned(), "5", "12"),
         ]
     );
+}
+
+/// Three stakes of 5 tie, and the second page starts inside the tie.
+#[tokio::test]
+async fn subnet_stakes_pages_follow_the_cursor_through_equal_stakes() {
+    let (store, _) = db::migrated().await;
+    let mut tx = store.begin().await.unwrap();
+    for (hotkey, alpha_stake) in [
+        (SPARSE, 5),
+        (ALICE, 5),
+        (EARNER, 5),
+        (YOUNG_SUBNET_EARNER, 2),
+        (FULL_TAKE, i64::MAX),
+    ] {
+        stake(&mut tx, hotkey, 3, alpha_stake).await;
+    }
+    stake(&mut tx, IDLE, 4, 5).await;
+    tx.commit().await.unwrap();
+    let app = bt_api::router(support::state(store, bt_api::ApiConfig::default()));
+
+    let pages = support::pages(app.clone(), "/v1/subnets/3/stakes?limit=2").await;
+    let whole = support::pages(app.clone(), "/v1/subnets/3/stakes").await;
+    let of_validators = support::get(app, "/v1/subnets/3/stakes?cursor=0200000001").await;
+
+    let hotkeys: Vec<Vec<String>> = pages
+        .iter()
+        .map(|page| {
+            let hotkeys = page
+                .iter()
+                .map(|row| row.get("hotkey").unwrap().as_str().unwrap());
+            hotkeys.map(str::to_owned).collect()
+        })
+        .collect();
+    assert_eq!(
+        hotkeys,
+        [
+            vec![ss58(FULL_TAKE), ss58(EARNER)],
+            vec![ss58(SPARSE), ALICE_SS58.to_owned()],
+            vec![ss58(YOUNG_SUBNET_EARNER)],
+        ]
+    );
+    assert_eq!(whole.len(), 1);
+    assert_eq!(whole.concat(), pages.concat());
+    assert_eq!(of_validators.status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

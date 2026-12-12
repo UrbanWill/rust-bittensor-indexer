@@ -18,7 +18,7 @@ pub enum ApiError {
     /// Nothing is served under that name.
     #[error("{resource} not found")]
     NotFound {
-        /// What was looked for, such as `"route"`.
+        /// What was looked for, such as `"route"` or `"subnet"`.
         resource: &'static str,
     },
     /// The route exists and has no handler for the request's method.

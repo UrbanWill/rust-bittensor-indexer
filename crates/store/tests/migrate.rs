@@ -4,7 +4,7 @@
 mod support;
 
 use bt_domain::{BlockNumber, Disposition, HasDisposition, NetUid};
-use bt_store::{MigrateReport, PoolSettings, Store, StoreError, refresh_stake_yields};
+use bt_store::{MigrateReport, Page, PoolSettings, Store, StoreError, refresh_stake_yields};
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::{Connection, PgConnection};
 use std::fs;
@@ -35,6 +35,7 @@ async fn migrate_applies_once_then_reports_up_to_date() {
                 "0010_job_start".to_owned(),
                 "0011_subnet_epoch".to_owned(),
                 "0012_stake_yield".to_owned(),
+                "0013_validator_rank".to_owned(),
             ]
         }
     );
@@ -106,6 +107,7 @@ async fn migration_0008_gives_a_job_that_committed_before_it_the_time_of_its_ear
             "0010_job_start",
             "0011_subnet_epoch",
             "0012_stake_yield",
+            "0013_validator_rank",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -430,6 +432,7 @@ async fn migration_0009_keeps_the_stored_metadata_and_lets_a_row_hold_none() {
             "0010_job_start",
             "0011_subnet_epoch",
             "0012_stake_yield",
+            "0013_validator_rank",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -466,7 +469,12 @@ async fn migration_0010_leaves_a_stored_row_without_a_start_setting_and_no_job_d
 
     assert_eq!(
         report.applied,
-        ["0010_job_start", "0011_subnet_epoch", "0012_stake_yield"]
+        [
+            "0010_job_start",
+            "0011_subnet_epoch",
+            "0012_stake_yield",
+            "0013_validator_rank"
+        ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
     let cp = store.checkpoint("prices").await.unwrap();
@@ -539,11 +547,17 @@ async fn the_first_commit_after_migration_0012_sums_the_epochs_a_database_alread
 
     Store::migrate(&url).await.unwrap();
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
-    let before = store.subnet_stakes(NetUid::new(1)).await.unwrap();
+    let before = store
+        .subnet_stakes(NetUid::new(1), Page::first(1_000))
+        .await
+        .unwrap();
     let mut tx = store.begin().await.unwrap();
     refresh_stake_yields(&mut tx).await.unwrap();
     tx.commit().await.unwrap();
-    let after = store.subnet_stakes(NetUid::new(1)).await.unwrap();
+    let after = store
+        .subnet_stakes(NetUid::new(1), Page::first(1_000))
+        .await
+        .unwrap();
 
     // The job covers 10 days: from block 100 at 1,200 s to block 72,100 at 865,200 s.
     let windows = |stakes: &[bt_store::Stake]| -> Vec<(u64, Option<u64>, u64)> {
@@ -577,4 +591,39 @@ async fn the_first_commit_after_migration_0012_sums_the_epochs_a_database_alread
         dividend_indexes,
         ["epoch_dividend_pkey", "epoch_dividend_ts_idx"]
     );
+}
+
+/// A database from before migration 0013 holds validators with no rank. The migration ranks
+/// them as the `validators` job ranks its next snapshot, so the list is whole at once.
+#[tokio::test]
+async fn migration_0013_ranks_the_validators_a_database_already_held() {
+    let url = support::empty().await;
+    migrate_through(&url, 12).await;
+    let rows = "INSERT INTO validator \
+                    (hotkey, take, global_weighted_stake, global_nominators, active_subnets, \
+                     snapshot_block) \
+                SELECT decode(repeat(to_hex(i), 64), 'hex'), 0, stake, 0, 0, 1 \
+                FROM (VALUES (5, 7), (9, 7), (1, 0), (4, 8), (3, 7)) AS v(i, stake)";
+    execute(&url, rows).await.unwrap();
+
+    let report = Store::migrate(&url).await.unwrap();
+
+    assert_eq!(report.applied, ["0013_validator_rank"]);
+    let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
+    let listed = store.staked_validators(Page::first(10), 0).await.unwrap();
+    let ranked: Vec<(u8, Option<u32>)> = listed
+        .iter()
+        .map(|validator| (validator.row.hotkey.bytes()[0], validator.rank))
+        .collect();
+    assert_eq!(
+        ranked,
+        [
+            (0x44, Some(1)),
+            (0x33, Some(2)),
+            (0x55, Some(3)),
+            (0x99, Some(4))
+        ]
+    );
+    let unranked = store.validator(bt_domain::Hotkey::new([0x11; 32])).await;
+    assert_eq!(unranked.unwrap().unwrap().rank, None);
 }

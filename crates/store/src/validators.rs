@@ -25,6 +25,9 @@ const SUBNET_SNAPSHOT_BLOCK: &str = "validator_subnet.snapshot_block";
 
 /// Replaces every `validator` and `validator_subnet` row with the snapshot of `v`, in the
 /// caller's transaction. A reader sees the old set until the caller commits.
+///
+/// Each validator with a stake above 0 gets its `rank` in the same statement that inserts it:
+/// its position from 1 by `global_weighted_stake`, the largest first, and equal ones by hotkey.
 pub async fn replace_validators(
     tx: &mut PgTransaction<'_>,
     v: &Validators,
@@ -42,10 +45,15 @@ pub async fn replace_validators(
     sqlx::query!(
         "INSERT INTO validator \
              (hotkey, owner_coldkey, name, take, global_weighted_stake, global_nominators, \
-              active_subnets, snapshot_block) \
-         SELECT *, $8 FROM UNNEST( \
+              active_subnets, snapshot_block, rank) \
+         SELECT u.*, $8, \
+             CASE WHEN u.stake > 0 THEN \
+                 row_number() OVER (ORDER BY (u.stake > 0) DESC, u.stake DESC, u.hotkey) \
+             END \
+         FROM UNNEST( \
              $1::bytea[], $2::bytea[], $3::text[], $4::integer[], $5::numeric[], \
-             $6::integer[], $7::integer[])",
+             $6::integer[], $7::integer[]) \
+             AS u(hotkey, owner_coldkey, name, take, stake, nominators, active_subnets)",
         &rows.hotkey,
         &rows.owner_coldkey as _,
         &rows.name as _,
