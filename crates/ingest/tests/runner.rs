@@ -239,7 +239,7 @@ async fn the_writer_takes_the_block_from_the_message_and_its_time_from_the_rows(
         rx,
         no_head(),
         support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
-        RetryPolicy::default(),
+        support::commit_retry(),
         CancellationToken::new(),
     )
     .await
@@ -267,7 +267,7 @@ async fn the_checkpoint_target_is_the_head_at_the_commit() {
         rx,
         head,
         support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
-        RetryPolicy::default(),
+        support::commit_retry(),
         CancellationToken::new(),
     )
     .await
@@ -295,7 +295,7 @@ async fn a_channel_that_closes_before_end_is_an_error_after_its_rows_are_committ
         rx,
         no_head(),
         support::in_every_mode(CONCURRENCY, BatchSettings::BACKFILL),
-        RetryPolicy::default(),
+        support::commit_retry(),
         CancellationToken::new(),
     )
     .await

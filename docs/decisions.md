@@ -260,8 +260,8 @@ pub enum Schedule { EveryBlock, Every(NonZeroU32) }
 pub enum ToWriter<R> { Rows(BlockNumber, R), End }
 pub fn spawn_read<J: Job, S: BlockSource>(job: Arc<J>, chain: Arc<Chain<S>>, n: BlockNumber)
     -> AbortOnDropHandle<Result<J::Rows, ChainError>>;
-pub async fn retry_with_backoff<T, E, F, Fut>(policy: &RetryPolicy, token: &CancellationToken, op: F) -> Result<T, E>
-where E: HasDisposition, F: FnMut() -> Fut, Fut: Future<Output = Result<T, E>>;
+pub async fn retry_with_backoff<T, E, F, Fut>(policy: &RetryPolicy, token: &CancellationToken, retried: &Retried<'_>, op: F) -> Result<T, E>
+where E: HasDisposition + Display, F: FnMut() -> Fut, Fut: Future<Output = Result<T, E>>;
 ```
 
 - `Chain<S: BlockSource>` is generic over its source, and so is `Job::read`.
@@ -812,3 +812,39 @@ The check cannot require the update to change one row. A commit whose reply was 
 - *Compare each snapshot table with its stored `snapshot_block`.* It protects `validator` and leaves every later table to repeat the rule. The checkpoint row covers every job with one statement.
 - *Fail when the checkpoint update changes no row.* The retry after a lost reply changes none, and it must succeed.
 - *A transaction-level advisory lock per commit.* It serializes two commits and does not tell the one that is behind to stop.
+
+## D42. Bound a retry by time without a success, and poll the head again after a failed poll
+
+**Decision.**
+
+- `RetryPolicy` holds `first`, `max`, and `give_up_after`. It holds no count of attempts. `retry_with_backoff` makes an operation that fails with a `Retry` error again until the operation has gone `give_up_after` without a success. The time counts from the start of the first attempt. It then returns the last error, and the process stops as before.
+- An attempt that began before the time ran out runs to its end. The last wait is cut, so that the last attempt begins when the time runs out.
+- `chain.rpc_retry_for`, default `10m`, is that time for a node call. `ingest.commit_retry_for`, default `2m`, is that time for a commit. The writer no longer takes the node's policy.
+- `chain.rpc_max_retries` is removed. A config that still sets it fails at load, and the message names `chain.rpc_retry_for`.
+- The wait starts at 200 ms and doubles with full jitter, as before. Its cap is 60 s, up from 30 s.
+- Each wait after the first logs one warning with the worker, the method, the block, the number of the attempt that failed, and the error. The first wait logs nothing.
+- `bt_job_retrying{worker}` is 1 while at least one node call or commit of the worker waits for its next attempt, and 0 otherwise. A job's `Chain` and its writer share one `Retrying` value, which counts the waits and sets the gauge under one lock.
+- The head tracker polls again at the next tick after a poll that failed with a `Retry` error, and logs a warning. It ends the run on an error of another class, or once no poll has succeeded for `chain.rpc_retry_for`.
+
+**Reason.** A count of attempts is not a length of time. With 8 attempts, errors that returned at once used up the policy in under 30 s of backoff, and a call that timed out took up to 8 times 90 s. A short outage of the node stopped every job. A restart of PostgreSQL had to fit in the node's count, because the writer took the same policy. A time says how long an outage the process rides out, and an operator can set it from how long a restart of the node or of the database takes.
+
+The bound stays. D22 retries a server error and an unknown block, and a node can answer either on every attempt. With no bound such a node would hold a job forever while `up` stayed 1. After the time the process stops, the container's supervisor starts it again, and the restart shows.
+
+Both defaults are judgments, not measurements. 10 minutes is meant to cover a restart of the node or of the gateway in front of it. 2 minutes is meant to cover a restart of PostgreSQL. Once the server is back, the pool recovers in 262 ms (`spikes/crates/store`, `outage`), so the time is spent waiting for the server.
+
+A call that waits for minutes asks the node again at most once per cap. With 16 calls in flight, a cap of 60 s asks a node that is coming back half as often as a cap of 30 s did.
+
+A retry used to leave no trace in the log. The 12-hour run of the audit retried more than 150 node calls and logged no warning (finding F2 of [improvements](improvements.md)). A call limited by the node succeeds on its second attempt in under 0.4 s, so the first wait is routine and logs nothing. A second failure is not routine. The gauge gives an alert one yes or no per job, where a count of waiting calls would depend on the job's concurrency.
+
+A poll of the head is idempotent, and the next one comes 3 s later, so a failed poll costs nothing. The node calls of a poll already retry inside `Chain::call`. The write to `chain_head` does not, so one pool timeout in the tracker used to stop every job. The tracker takes the node's time and no setting of its own. While no poll succeeds, the published head stands still, no job reads past it, and `bt_chain_finalized_block` shows it.
+
+`crates/chain/src/retry.rs` tests the bound and the gauge on paused time. `crates/ingest/src/head.rs` tests the tracker's rule the same way, and `crates/ingest/tests/crash.rs` tests the commit's own bound and the warning against PostgreSQL.
+
+**Alternatives considered.**
+- *Keep the count and raise it.* The time it stands for still differs by more than 20 times between an error that returns at once and a timeout.
+- *Retry with no limit.* A node error that repeats on every attempt holds the job forever, and nothing restarts the process.
+- *One policy for node calls and commits.* The node and the database fail and recover in different times.
+- *Keep `chain.rpc_max_retries` as an alias.* No time is an honest translation of a count, and a key that is read and ignored misleads.
+- *A gauge that counts the waiting calls.* Its value depends on the job's concurrency, so one threshold does not fit every job.
+- *Log the first wait too.* A rate limit then writes a warning for every call it delays.
+- *End the run on the first failed poll.* It stops every job for an error that the next poll, 3 s later, does not meet.

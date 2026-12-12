@@ -36,6 +36,19 @@ pub enum RunnerError {
     TaskPanicked(#[source] JoinError),
 }
 
+impl HasDisposition for RunnerError {
+    fn disposition(&self) -> Disposition {
+        match self {
+            Self::Chain(err) => err.disposition(),
+            Self::Store(err) => err.disposition(),
+            Self::Specs(_)
+            | Self::UpstreamClosed
+            | Self::ReadPanicked { .. }
+            | Self::TaskPanicked(_) => Disposition::StopProcess,
+        }
+    }
+}
+
 /// Whether `err` is what a cancel of `token` left behind, and not a failure.
 ///
 /// `retry_with_backoff` returns the last error of its call when a cancel ends the wait before the

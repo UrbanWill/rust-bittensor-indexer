@@ -159,7 +159,8 @@ impl<S: BlockSource> Chain<S> {
     where
         Fut: Future<Output = Result<T, ChainError>>,
     {
-        retry_with_backoff(&self.limits.retry, &self.token, || {
+        let retried = Retried { retrying: &self.retrying, method, block };
+        retry_with_backoff(&self.limits.retry, &self.token, &retried, || {
             let attempt = request();
             async move {
                 let _permit = self.limits.permits.acquire().await;
@@ -282,7 +283,9 @@ The arms follow `spikes/crates/chain-errors/src/chain_error.rs`, which tests the
 - Anything else is `Unknown` and stops the process. That includes 4003 for a failing runtime API, and 4002 for a `state_getKeysPaged` count above 1000, each of which means the code asked for something wrong, so a retry would fail the same way. It also includes the plain client's `RestartNeeded`, after which every call fails the same way. A new subxt variant then shows up as a stop with its message in the log, never as a silent retry loop.
 - Event decoding (release 2) uses `decode_fields_unchecked_as::<T>()` and builds its `DecodeError` with `DecodeKind::Event` at the decoder, not here.
 
-One function, `retry_with_backoff(policy, token, op)`, retries any operation whose error says `Retry`. Only its backoff sleep selects on the token. An attempt never does, so a commit is never dropped halfway. [Ingestion](03-ingestion.md#retry-node-requests) gives the backoff settings. After `chain.rpc_max_retries` attempts, the last error becomes `StopProcess`. No other code in the workspace loops on errors.
+One function, `retry_with_backoff(policy, token, retried, op)`, retries any operation whose error says `Retry`. Only its backoff sleep selects on the token. An attempt never does, so a commit is never dropped halfway. [Ingestion](03-ingestion.md#retry-node-requests) gives the backoff settings. The policy bounds the retries by time, not by a count of attempts. Once the operation has gone `give_up_after` without a success, the function returns the last error, and that error stops the process. The time is `chain.rpc_retry_for` for a node call and `ingest.commit_retry_for` for a commit ([D42](../decisions.md#d42-bound-a-retry-by-time-without-a-success-and-poll-the-head-again-after-a-failed-poll)). `retried` names the worker, the method, and the block in the warning that each wait after the first logs, and it holds the count behind `bt_job_retrying{worker}`.
+
+One other place repeats an operation after an error. The head tracker polls every 3 s, so a poll that fails with a `Retry` error is made again at the next tick. The tracker ends the run on an error of another class, or once no poll has succeeded for `chain.rpc_retry_for`.
 
 `BlockNotFound` retries because a node that lags returns it for a block that the node will soon have. Three requests answer `null` and no error for a block the node does not have: `chain_getBlockHash`, `chain_getHeader`, and `state_getStorageHash` of `:code`. The call that receives the `null` passes the block to `not_found` itself. A `null` header for the hash that the node gave as its finalized head is `HeadNotFound`, which retries.
 
@@ -303,14 +306,15 @@ The client has its own timeout too, 60 s by default, which is below `chain.rpc_t
 
 | Error | Where | Disposition | Action |
 |---|---|---|---|
-| `Disconnected`, `RateLimited`, `Timeout`, `ServerError`, `BlockNotFound`, or `HeadNotFound` | Any job read | `Retry` | Retry with backoff. After `chain.rpc_max_retries` attempts, stop the process |
+| `Disconnected`, `RateLimited`, `Timeout`, `ServerError`, `BlockNotFound`, or `HeadNotFound` | Any job read | `Retry` | Retry with backoff. After `chain.rpc_retry_for` without a success, stop the process |
 | `StatePruned`: the node keeps no state for the block | Any job read | `StopProcess` | Stop the process. The message says that `chain.urls` needs an archive node |
 | `BlockPastHead`: the node has no such block, and has reported no finalized head at or past it | Any node call | `StopProcess` | Stop the process |
 | Runtime API not present at a spec | Any job read | none | Not an error. The job picks its era from the spec before it calls, as [chain data](02-chain-data.md) describes |
 | Decode error on a storage value or runtime API response | Any job read | `StopJob` | In release 1, stop the process. In release 2, stop only the job when no release 1 route reads it |
 | Decode error on an indexed event | `events` job (release 2) | `StopProcess` | Stop the process |
 | `Unknown` node error or `MetadataMissing` | Any job read | `StopProcess` | Stop the process |
-| Lost connection (`Io`, `57P01` to `57P03`), pool timeout, serialization failure, deadlock, or statement timeout | Any writer | `Retry` | Roll back the transaction. Retry the whole batch |
+| Lost connection (`Io`, `57P01` to `57P03`), pool timeout, serialization failure, deadlock, or statement timeout | Any writer | `Retry` | Roll back the transaction. Retry the whole batch. After `ingest.commit_retry_for` without a success, stop the process |
+| A `Retry` error from a node call or from the write to `chain_head` | Head tracker | `Retry` | Log a warning and poll again at the next tick. After `chain.rpc_retry_for` with no poll that succeeded, stop the process |
 | Constraint violation or `Overflow` | Any writer | `StopProcess` | Stop the process |
 | `IngestRunning`: another session holds the ingest lock | `ingest` at start | `StopProcess` | Exit with code 1 before any job starts. The message says that another ingest runs against this database |
 | `StaleCommit`: the job's checkpoint is above the last block of the batch | Any writer | `StopProcess` | Roll back the transaction and stop the process. The newer rows stay |

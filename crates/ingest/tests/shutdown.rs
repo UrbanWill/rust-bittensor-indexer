@@ -130,6 +130,7 @@ async fn shutdown_failed_job_cancels_the_rest() {
         store.clone(),
         Arc::new(RwLock::new(table)),
         heads,
+        HOUR,
     );
     let deps = RunnerDeps {
         chain: Arc::clone(&slow),
@@ -237,7 +238,7 @@ async fn shutdown_during_the_head_retry_wait_is_ok() {
     let table = Arc::new(RwLock::new(VersionTable::seed().unwrap()));
     let (heads, _head) = watch::channel(None);
     let mut supervisor = Supervisor::new(token.clone());
-    supervisor.spawn_head(Arc::clone(&chain), store, table, heads);
+    supervisor.spawn_head(Arc::clone(&chain), store, table, heads, HOUR);
     let running = tokio::spawn(supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT));
     failed_once(&chain).await;
 

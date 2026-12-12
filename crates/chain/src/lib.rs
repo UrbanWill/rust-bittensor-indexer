@@ -35,7 +35,7 @@ pub use items::{EVENTS, Item, READS, declares};
 pub use jobs::prices::price_source;
 pub use jobs::validators::decode_total_hotkey_alpha;
 pub use rate::{DEFAULT_IN_FLIGHT, DEFAULT_PER_SECOND, DEFAULT_TIMEOUT, RpcLimits, TokenBucket};
-pub use retry::{RetryPolicy, retry_with_backoff};
+pub use retry::{DEFAULT_RETRY_FOR, Retried, RetryPolicy, Retrying, retry_with_backoff};
 pub use runtimes::{Decodes, Runtimes, decode_metadata};
 pub use source::{
     BlockSource, ConnectError, RuntimeCall, StoragePage, StorageQuery, SubxtSource, connect,
@@ -52,6 +52,7 @@ pub struct Chain<S: BlockSource> {
     token: CancellationToken,
     page: NonZeroU32,
     worker: &'static str,
+    retrying: Retrying,
     calls: Arc<AtomicU64>,
 }
 
@@ -68,12 +69,14 @@ impl<S: BlockSource> Chain<S> {
             token,
             page: paging::PAGE,
             worker: UNNAMED_WORKER,
+            retrying: Retrying::new(UNNAMED_WORKER),
             calls: Arc::default(),
         }
     }
 
     /// A chain whose calls carry the `worker` label `worker`, a job's name or `head`. It shares
-    /// this chain's source, metadata cache, limits, and token, and counts its own `calls`.
+    /// this chain's source, metadata cache, limits, and token, and counts its own `calls`. It
+    /// sets `bt_job_retrying{worker}` to 0.
     pub fn for_worker(&self, worker: &'static str) -> Chain<S> {
         Chain {
             source: Arc::clone(&self.source),
@@ -82,8 +85,15 @@ impl<S: BlockSource> Chain<S> {
             token: self.token.clone(),
             page: self.page,
             worker,
+            retrying: Retrying::new(worker).exported(),
             calls: Arc::default(),
         }
+    }
+
+    /// The waits of this chain's worker between two attempts of a call. The worker's writer
+    /// counts the waits of its commits in the same value, so `bt_job_retrying{worker}` shows both.
+    pub fn retrying(&self) -> &Retrying {
+        &self.retrying
     }
 
     /// The node requests this chain has sent, retries included, since `new` or `for_worker`
@@ -121,7 +131,12 @@ impl<S: BlockSource> Chain<S> {
         Fut: Future<Output = Result<T, ChainError>>,
     {
         let worker = self.worker;
-        retry_with_backoff(&self.limits.retry, &self.token, || {
+        let retried = Retried {
+            retrying: &self.retrying,
+            method,
+            block,
+        };
+        retry_with_backoff(&self.limits.retry, &self.token, &retried, || {
             let attempt = request();
             async move {
                 let _permit = self
@@ -314,8 +329,16 @@ mod tests {
     async fn retry_hung_call_times_out_and_returns_its_permit() {
         let block = BlockNumber::new(4_920_350);
         let source = FixtureSource::synthetic(block..=block).with_latency(HOUR..=HOUR);
-        let limits = RpcLimits::default();
+        let limits = RpcLimits {
+            retry: RetryPolicy {
+                first: Duration::ZERO,
+                max: Duration::ZERO,
+                give_up_after: Duration::from_secs(600),
+            },
+            ..RpcLimits::default()
+        };
         let chain = chain(source, limits.clone());
+        let started = Instant::now();
 
         let err = chain.block_ref(block).await.unwrap_err();
 
@@ -324,7 +347,8 @@ mod tests {
             err.to_string(),
             "chain_getBlockHash at block 4920350 timed out after 90s"
         );
-        assert_eq!(chain.source().calls(), 8);
+        assert_eq!(chain.source().calls(), 7);
+        assert_eq!(started.elapsed(), Duration::from_secs(630));
         assert_eq!(chain.source().in_flight(), 0);
         assert_eq!(limits.permits.available_permits(), 16);
     }
@@ -463,16 +487,52 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_worker_is_retrying_while_its_call_waits_for_the_next_attempt() {
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        let _local = metrics::set_default_local_recorder(&recorder);
+        let retrying = |worker| {
+            let snapshot = snapshotter.snapshot().into_vec();
+            match recorded(&snapshot, "bt_job_retrying", &[("worker", worker)]) {
+                Some(DebugValue::Gauge(value)) => Some(value.into_inner()),
+                _ => None,
+            }
+        };
+        let lost = FixtureSource::synthetic(blocks(1..=2)).fail_at(BlockNumber::new(1));
+        let chain = Chain::new(lost, RpcLimits::default(), CancellationToken::new());
+        let prices = Arc::new(chain.for_worker("prices"));
+        let _epochs = chain.for_worker("epochs");
+
+        let at_start = retrying("prices");
+        let reader = Arc::clone(&prices);
+        let failing = tokio::spawn(async move { reader.block_ref(BlockNumber::new(1)).await });
+        time::sleep(Duration::from_secs(300)).await;
+        let during_the_retries = retrying("prices");
+        let another_worker = retrying("epochs");
+        let started = Instant::now();
+        failing.await.unwrap().unwrap_err();
+        let after_the_call_gave_up = retrying("prices");
+
+        assert_eq!(at_start, Some(0.0));
+        assert_eq!(during_the_retries, Some(1.0));
+        assert_eq!(another_worker, Some(0.0));
+        assert_eq!(started.elapsed(), Duration::from_secs(300));
+        assert_eq!(after_the_call_gave_up, Some(0.0));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn calls_count_each_attempt_of_one_worker_only() {
         let source = FixtureSource::synthetic(blocks(1..=2)).fail_at(BlockNumber::new(1));
         let chain = Chain::new(source, RpcLimits::default(), CancellationToken::new());
         let prices = chain.for_worker("prices");
 
         prices.block_ref(BlockNumber::new(1)).await.unwrap_err();
+        let failed_attempts = chain.source().calls();
         prices.block_ref(BlockNumber::new(2)).await.unwrap();
         chain.block_ref(BlockNumber::new(2)).await.unwrap();
 
-        assert_eq!(prices.calls(), 9);
+        assert!(failed_attempts > 1, "{failed_attempts} attempts");
+        assert_eq!(prices.calls(), failed_attempts + 1);
         assert_eq!(chain.calls(), 1);
         assert_eq!(chain.for_worker("prices").calls(), 0);
     }
@@ -512,12 +572,21 @@ mod tests {
                 ],
             )
         };
-        assert_eq!(requests("prices", "retry"), Some(&DebugValue::Counter(8)));
+        let lost_attempts = lost.source().calls() - 1;
+        let hung_attempts = hung.source().calls();
+        assert!(lost_attempts > 1 && hung_attempts > 1);
+        assert_eq!(
+            requests("prices", "retry"),
+            Some(&DebugValue::Counter(lost_attempts))
+        );
         assert_eq!(requests("prices", "ok"), Some(&DebugValue::Counter(1)));
-        assert_eq!(requests("head", "timeout"), Some(&DebugValue::Counter(8)));
+        assert_eq!(
+            requests("head", "timeout"),
+            Some(&DebugValue::Counter(hung_attempts))
+        );
         assert_eq!(
             recorded(&snapshot, "bt_rpc_disconnects_total", &[]),
-            Some(&DebugValue::Counter(8))
+            Some(&DebugValue::Counter(lost_attempts))
         );
         let Some(DebugValue::Histogram(took)) = recorded(
             &snapshot,

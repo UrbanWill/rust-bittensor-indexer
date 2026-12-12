@@ -3,7 +3,7 @@
 
 use crate::gap::check_gaps;
 use crate::head::track_head;
-use crate::{Job, JobModes, ReadPlan, RunnerError, read_stage, write_stage};
+use crate::{CommitRetry, Job, JobModes, ReadPlan, RunnerError, read_stage, write_stage};
 use bt_chain::{BlockSource, Chain, RetryPolicy, VersionTable};
 use bt_domain::Head;
 use bt_store::Store;
@@ -46,15 +46,21 @@ impl Supervisor {
     /// Starts the head tracker, which publishes each new finalized head on `tx` and records it
     /// in `chain_head`. It is the only writer of `table`, and it adds a new spec before it
     /// publishes a head past the spec's upgrade block.
+    ///
+    /// A poll that fails with a retryable error logs a warning, and the next tick polls again.
+    /// The tracker fails, which stops the run, on an error that is not retryable, or once no
+    /// poll has succeeded for `give_up_after`.
     pub fn spawn_head<S: BlockSource>(
         &mut self,
         chain: Arc<Chain<S>>,
         store: Store,
         table: Arc<RwLock<VersionTable>>,
         tx: watch::Sender<Option<Head>>,
+        give_up_after: Duration,
     ) {
+        let token = self.token.clone();
         self.tasks
-            .spawn(track_head(chain, store, table, tx, self.token.clone()));
+            .spawn(track_head(chain, store, table, tx, give_up_after, token));
     }
 
     /// Starts the gap check, which counts the blocks missing below the `prices` checkpoint at
@@ -68,7 +74,8 @@ impl Supervisor {
 
     /// Starts `job`'s read stage and its writer, with `channel_capacity` blocks between them.
     /// Each stage takes the settings of the job's mode from `modes`, and a commit that fails
-    /// with a retryable error is made again as `retry` says.
+    /// with a retryable error is made again as `commit_retry` says. The waits of those commits
+    /// and of the job's node calls show in one `bt_job_retrying` gauge, that of `deps.chain`.
     pub fn spawn_job<J: Job, S: BlockSource>(
         &mut self,
         job: J,
@@ -76,9 +83,13 @@ impl Supervisor {
         plan: ReadPlan,
         modes: JobModes,
         channel_capacity: NonZeroUsize,
-        retry: RetryPolicy,
+        commit_retry: RetryPolicy,
     ) {
         let job = Arc::new(job);
+        let retry = CommitRetry {
+            policy: commit_retry,
+            retrying: deps.chain.retrying().clone(),
+        };
         let (tx, rx) = mpsc::channel(channel_capacity.get());
         let reading = read_stage(
             Arc::clone(&job),

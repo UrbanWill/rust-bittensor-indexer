@@ -3,7 +3,6 @@
 
 mod support;
 
-use bt_chain::RetryPolicy;
 use bt_domain::{BlockNumber, Mode, Schedule, progress};
 use bt_ingest::{BatchSettings, ToWriter, write_stage};
 use chrono::{TimeZone, Utc};
@@ -36,7 +35,7 @@ async fn progress_gauges_match_progress_between_scheduled_blocks() {
         rx,
         head,
         support::in_every_mode(NonZeroUsize::MIN, BatchSettings::LIVE),
-        RetryPolicy::default(),
+        support::commit_retry(),
         CancellationToken::new(),
     )
     .await

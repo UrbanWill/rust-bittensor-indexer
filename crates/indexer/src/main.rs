@@ -193,7 +193,7 @@ async fn start_ingest(
     let baskets_floor = basket_floor(&table);
     let table = Arc::new(RwLock::new(table));
     let limits = config.chain.limits();
-    let retry = limits.retry.clone();
+    let node_retry_for = limits.retry.give_up_after;
     let source = node::source(&config.chain, limits.timeout)
         .await?
         .with_specs(Arc::clone(&table));
@@ -208,7 +208,7 @@ async fn start_ingest(
         chain,
         heads,
         channel_capacity: config.ingest.channel_capacity(),
-        retry,
+        commit_retry: config.ingest.commit_retry(),
     };
 
     let modes = config.ingest.modes();
@@ -223,7 +223,7 @@ async fn start_ingest(
     jobs.start(&mut supervisor, IdentitiesJob, modes, None)
         .await?;
     supervisor.spawn_gap_check(store.clone(), GAP_CHECK_INTERVAL);
-    supervisor.spawn_head(tracker, store, table, tx);
+    supervisor.spawn_head(tracker, store, table, tx, node_retry_for);
 
     Ok(supervisor)
 }
@@ -236,7 +236,7 @@ struct JobStarter<S: BlockSource> {
     chain: Chain<S>,
     heads: watch::Receiver<Option<Head>>,
     channel_capacity: NonZeroUsize,
-    retry: RetryPolicy,
+    commit_retry: RetryPolicy,
 }
 
 impl<S: BlockSource> JobStarter<S> {
@@ -263,7 +263,7 @@ impl<S: BlockSource> JobStarter<S> {
             plan,
             modes,
             self.channel_capacity,
-            self.retry.clone(),
+            self.commit_retry.clone(),
         );
 
         Ok(())

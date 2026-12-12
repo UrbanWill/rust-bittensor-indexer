@@ -8,11 +8,14 @@
 //! and the database URL are secrets, which no `Debug` output or load error shows.
 
 use bt_api::ApiConfig;
-use bt_chain::{DEFAULT_IN_FLIGHT, DEFAULT_PER_SECOND, DEFAULT_TIMEOUT, RetryPolicy, RpcLimits};
+use bt_chain::{
+    DEFAULT_IN_FLIGHT, DEFAULT_PER_SECOND, DEFAULT_RETRY_FOR, DEFAULT_TIMEOUT, RetryPolicy,
+    RpcLimits,
+};
 use bt_domain::History;
 use bt_ingest::{
-    BasketsJob, BatchSettings, DEFAULT_CHANNEL_CAPACITY, DEFAULT_SHUTDOWN_TIMEOUT, Job, JobModes,
-    ModeSettings, PricesJob,
+    BasketsJob, BatchSettings, DEFAULT_CHANNEL_CAPACITY, DEFAULT_COMMIT_RETRY_FOR,
+    DEFAULT_SHUTDOWN_TIMEOUT, Job, JobModes, ModeSettings, PricesJob, commit_policy,
 };
 use bt_store::PoolSettings;
 use bt_telemetry::TelemetryConfig;
@@ -42,8 +45,8 @@ pub struct ChainConfig {
     rpc_max_in_flight: NonZeroUsize,
     #[serde(with = "humantime_serde", default = "default_timeout")]
     rpc_timeout: Duration,
-    #[serde(default = "default_retries")]
-    rpc_max_retries: NonZeroU32,
+    #[serde(with = "humantime_serde", default = "default_retry_for")]
+    rpc_retry_for: Duration,
 }
 
 fn default_per_second() -> NonZeroU32 {
@@ -58,8 +61,8 @@ fn default_timeout() -> Duration {
     DEFAULT_TIMEOUT
 }
 
-fn default_retries() -> NonZeroU32 {
-    RetryPolicy::default().attempts
+fn default_retry_for() -> Duration {
+    DEFAULT_RETRY_FOR
 }
 
 impl ChainConfig {
@@ -72,10 +75,11 @@ impl ChainConfig {
             .collect()
     }
 
-    /// The limits every node call passes.
+    /// The limits every node call passes. A call that keeps failing with a retryable error is
+    /// made again until it has gone `chain.rpc_retry_for` without a success.
     pub fn limits(&self) -> RpcLimits {
         let retry = RetryPolicy {
-            attempts: self.rpc_max_retries,
+            give_up_after: self.rpc_retry_for,
             ..RetryPolicy::default()
         };
         RpcLimits::new(
@@ -161,6 +165,8 @@ pub struct IngestConfig {
     acquire_timeout: Duration,
     #[serde(with = "humantime_serde")]
     statement_timeout: Duration,
+    #[serde(with = "humantime_serde")]
+    commit_retry_for: Duration,
     channel_capacity: NonZeroUsize,
     live_threshold: u32,
     backfill: BackfillConfig,
@@ -211,6 +217,7 @@ impl Default for IngestConfig {
             db_max_connections: NonZeroU32::new(pool.max_connections).unwrap_or(NonZeroU32::MIN),
             acquire_timeout: pool.acquire_timeout,
             statement_timeout: pool.statement_timeout,
+            commit_retry_for: DEFAULT_COMMIT_RETRY_FOR,
             channel_capacity: DEFAULT_CHANNEL_CAPACITY,
             live_threshold: JobModes::default().live_threshold,
             backfill: BackfillConfig::default(),
@@ -228,6 +235,12 @@ impl IngestConfig {
             statement_timeout: self.statement_timeout,
             ..PoolSettings::ingest()
         }
+    }
+
+    /// How a writer makes a failed commit again: until the commit has gone
+    /// `ingest.commit_retry_for` without a success.
+    pub fn commit_retry(&self) -> RetryPolicy {
+        commit_policy(self.commit_retry_for)
     }
 
     /// Blocks in the channel from a job's reads to its writer.
@@ -370,6 +383,10 @@ pub struct Serve {
 
 const SECRETS: [&str; 2] = ["chain.urls", "database.url"];
 
+/// Keys that no longer exist, each with the key that took its place. A value for one is an
+/// error, so a setting is never dropped without a message.
+const REMOVED: [(&str, &str); 1] = [("chain.rpc_max_retries", "chain.rpc_retry_for")];
+
 /// Loads the sections `T` reads, and fails with the key's name for a missing or invalid value.
 /// A secret in a file is an error, because secrets come only from the environment.
 pub fn load<T: DeserializeOwned>() -> Result<T, Box<figment::Error>> {
@@ -402,10 +419,15 @@ fn extract<T: DeserializeOwned>(
             format!("{key} is a secret, so no file may hold it. Set it in the environment");
         return Err(Box::new(figment::Error::from(message)));
     }
-    layers
-        .merge(Env::prefixed("BT_").split("__").ignore(&["config"]))
-        .extract()
-        .map_err(Box::new)
+    let layers = layers.merge(Env::prefixed("BT_").split("__").ignore(&["config"]));
+    if let Some((removed, replacement)) = REMOVED.iter().find(|(key, _)| layers.contains(key)) {
+        let message = format!(
+            "{removed} was removed. A call is now retried for a time, not for a count of \
+             attempts. Set {replacement} to that time, such as `10m`"
+        );
+        return Err(Box::new(figment::Error::from(message)));
+    }
+    layers.extract().map_err(Box::new)
 }
 
 #[cfg(test)]
@@ -614,6 +636,52 @@ mod tests {
                 Ok(())
             },
         );
+    }
+
+    #[test]
+    fn config_node_calls_and_commits_each_have_their_own_retry_time() {
+        let vars = [("BT_DATABASE__URL", DATABASE), ("BT_CHAIN__URLS", NODE)];
+        let retry_for = || {
+            let ingest = load::<Ingest>().unwrap();
+            let node = ingest.chain.limits().retry.give_up_after;
+            (node, ingest.ingest.commit_retry().give_up_after)
+        };
+        let minutes = |n: u64| Duration::from_secs(60 * n);
+        with_env(&vars, |jail| {
+            assert_eq!(retry_for(), (minutes(10), minutes(2)));
+
+            jail.set_env("BT_CHAIN__RPC_RETRY_FOR", "30m");
+            assert_eq!(retry_for(), (minutes(30), minutes(2)));
+
+            jail.set_env("BT_INGEST__COMMIT_RETRY_FOR", "5m");
+            assert_eq!(retry_for(), (minutes(30), minutes(5)));
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn config_rejects_the_removed_count_of_retries_and_names_its_replacement() {
+        let vars = [("BT_DATABASE__URL", DATABASE), ("BT_CHAIN__URLS", NODE)];
+        with_env(&vars, |jail| {
+            jail.set_env("BT_CHAIN__RPC_MAX_RETRIES", "8");
+            let from_env = load::<Ingest>().unwrap_err().to_string();
+            assert!(
+                from_env.contains("chain.rpc_max_retries was removed"),
+                "{from_env}"
+            );
+            assert!(from_env.contains("Set chain.rpc_retry_for"), "{from_env}");
+            Ok(())
+        });
+        with_env(&vars, |jail| {
+            jail.create_file("c.toml", "[chain]\nrpc_max_retries = 8")?;
+            jail.set_env("BT_CONFIG", "c.toml");
+            let from_file = load::<Node>().unwrap_err().to_string();
+            assert!(
+                from_file.contains("chain.rpc_max_retries was removed"),
+                "{from_file}"
+            );
+            Ok(())
+        });
     }
 
     #[test]

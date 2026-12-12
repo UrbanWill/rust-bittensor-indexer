@@ -6,11 +6,11 @@
 mod db;
 
 use bt_chain::{
-    BlockSource, Chain, ChainError, FixtureSource, RetryPolicy, RpcLimits, StorageQuery,
+    BlockSource, Chain, ChainError, FixtureSource, RetryPolicy, Retrying, RpcLimits, StorageQuery,
     TokenBucket,
 };
 use bt_domain::{BlockNumber, BlockRef, Checkpoint, Head, History, Mode, Schedule, Timestamp};
-use bt_ingest::{BatchSettings, Job, JobModes, ModeSettings, open_checkpoint};
+use bt_ingest::{BatchSettings, CommitRetry, Job, JobModes, ModeSettings, open_checkpoint};
 use bt_store::{Store, StoreError};
 use chrono::{TimeZone, Utc};
 use metrics_util::CompositeKey;
@@ -110,11 +110,21 @@ pub async fn within<T>(step: impl Future<Output = T>) -> T {
         .expect("the step took longer than a healthy run")
 }
 
-/// A retry policy whose waits a test on real time does not notice: a first wait of 1 ms.
+/// A retry policy that a test on real time does not notice: a first wait of 1 ms, and an
+/// operation that keeps failing gives up after 100 ms.
 pub fn quick_retry() -> RetryPolicy {
     RetryPolicy {
         first: Duration::from_millis(1),
+        give_up_after: Duration::from_millis(100),
         ..RetryPolicy::default()
+    }
+}
+
+/// How a writer that a test runs by itself, with no `Chain`, makes a commit again.
+pub fn commit_retry() -> CommitRetry {
+    CommitRetry {
+        policy: quick_retry(),
+        retrying: Retrying::new(WORKER),
     }
 }
 
@@ -339,14 +349,23 @@ impl Job for Recorder {
 /// The log events of the thread it is the default subscriber of, each as `name=value` fields
 /// with a space after each. An event's text is its `message` field.
 #[derive(Clone, Default)]
-pub struct Events(Arc<Mutex<Vec<String>>>);
+pub struct Events(Arc<Mutex<Vec<(tracing::Level, String)>>>);
 
 impl Events {
     /// Records the events of this thread until the guard is dropped.
-    pub fn record() -> (Events, tracing::subscriber::DefaultGuard) {
+    pub fn record() -> (Events, Recording) {
         let events = Events::default();
-        let guard = tracing::subscriber::set_default(events.clone());
-        (events, guard)
+        // While a process has one dispatcher, tracing decides once whether a callsite is on,
+        // from the default of the thread that reaches it first. That can be the thread of a
+        // test that records nothing, and the callsite is then off for this thread too. With a
+        // second dispatcher alive, tracing asks every dispatcher.
+        let second = tracing::Dispatch::new(events.clone());
+        let default = tracing::subscriber::set_default(events.clone());
+        let recording = Recording {
+            _default: default,
+            _second: second,
+        };
+        (events, recording)
     }
 
     /// The events recorded so far whose fields contain `text`.
@@ -354,10 +373,26 @@ impl Events {
         let events = self.0.lock().unwrap();
         events
             .iter()
-            .filter(|event| event.contains(text))
-            .cloned()
+            .filter(|(_, event)| event.contains(text))
+            .map(|(_, event)| event.clone())
             .collect()
     }
+
+    /// The warnings recorded so far whose fields contain `text`.
+    pub fn warnings_with(&self, text: &str) -> Vec<String> {
+        let events = self.0.lock().unwrap();
+        events
+            .iter()
+            .filter(|(level, event)| *level == tracing::Level::WARN && event.contains(text))
+            .map(|(_, event)| event.clone())
+            .collect()
+    }
+}
+
+/// Keeps an `Events` recording. Dropping it ends the recording.
+pub struct Recording {
+    _default: tracing::subscriber::DefaultGuard,
+    _second: tracing::Dispatch,
 }
 
 impl tracing::Subscriber for Events {
@@ -376,7 +411,8 @@ impl tracing::Subscriber for Events {
     fn event(&self, event: &tracing::Event<'_>) {
         let mut fields = Fields(String::new());
         event.record(&mut fields);
-        self.0.lock().unwrap().push(fields.0);
+        let level = *event.metadata().level();
+        self.0.lock().unwrap().push((level, fields.0));
     }
 
     fn enter(&self, _: &span::Id) {}

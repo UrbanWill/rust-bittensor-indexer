@@ -3,7 +3,7 @@
 
 mod support;
 
-use bt_chain::{BlockSource, Chain, ChainError, RetryPolicy};
+use bt_chain::{BlockSource, Chain, ChainError};
 use bt_domain::{BlockNumber, BlockRef, History, Mode, Schedule, Timestamp};
 use bt_ingest::{BatchSettings, Job, RunnerError, ToWriter, write_stage};
 use bt_store::StoreError;
@@ -100,7 +100,7 @@ async fn batch_commits_rows_and_checkpoint_together() {
         rx,
         watch::channel(None).1,
         support::in_every_mode(NonZeroUsize::MIN, settings),
-        RetryPolicy::default(),
+        support::commit_retry(),
         CancellationToken::new(),
     )
     .await

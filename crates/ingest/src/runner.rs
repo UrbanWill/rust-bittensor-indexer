@@ -1,10 +1,10 @@
 //! Running one job: the checkpoint its reads go on from, and a run over a range with an end.
 
-use crate::writer::report_start;
+use crate::writer::{DEFAULT_COMMIT_RETRY_FOR, commit_policy, report_start};
 use crate::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, Job, ReadPlan, RunnerDeps, RunnerError, Supervisor,
 };
-use bt_chain::{BlockSource, Chain, RetryPolicy};
+use bt_chain::{BlockSource, Chain};
 use bt_domain::{BlockNumber, Checkpoint, Head, Mode, Timestamp, start_block};
 use bt_store::{Store, StoreError};
 use std::num::NonZeroUsize;
@@ -137,7 +137,7 @@ pub async fn run_range<J: Job, S: BlockSource>(
         plan,
         JobModes::default(),
         DEFAULT_CHANNEL_CAPACITY,
-        RetryPolicy::default(),
+        commit_policy(DEFAULT_COMMIT_RETRY_FOR),
     );
     supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT).await
 }

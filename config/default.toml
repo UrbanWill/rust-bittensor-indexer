@@ -14,8 +14,9 @@ rpc_max_per_second = 120
 rpc_max_in_flight = 16
 # Time limit for one node call, not counting the wait for a permit and a token.
 rpc_timeout = "90s"
-# Attempts before a node call fails.
-rpc_max_retries = 8
+# Time a node call that keeps failing with a retryable error is made again before it fails and
+# the process stops. The head tracker stops the process once no poll has succeeded for this time.
+rpc_retry_for = "10m"
 
 [ingest]
 # Connections in the ingest pool.
@@ -24,6 +25,9 @@ db_max_connections = 10
 acquire_timeout = "5s"
 # statement_timeout on each ingest connection.
 statement_timeout = "60s"
+# Time a commit that keeps failing with a retryable error, such as a lost connection, is made
+# again before it fails and the process stops. A restart of PostgreSQL must fit in it.
+commit_retry_for = "2m"
 # Blocks in the channel from a job's reads to its writer.
 channel_capacity = 256
 # Blocks subtracted from the head in the mode test. A job uses the live settings once its last

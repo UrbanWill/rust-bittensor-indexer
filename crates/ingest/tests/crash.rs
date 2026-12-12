@@ -15,9 +15,9 @@ use sqlx::PgTransaction;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
-use support::{WORKER, block_ts, blocks, within};
+use support::{Events, WORKER, block_ts, blocks, within};
 use tokio::sync::watch;
-use tokio::time;
+use tokio::time::{self, Instant};
 use tokio_util::sync::CancellationToken;
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -131,7 +131,7 @@ fn follow_from(
     };
     let (_, head) = watch::channel(support::head(1));
     let deps = RunnerDeps {
-        chain: Arc::new(support::chain(FixtureSource::synthetic(first..=first))),
+        chain: Arc::new(support::chain(FixtureSource::synthetic(first..=first)).for_worker(WORKER)),
         store: store.clone(),
         head,
     };
@@ -254,6 +254,57 @@ async fn commit_of_a_batch_the_checkpoint_already_holds_succeeds_and_writes_noth
         store.checkpoint(WORKER).await.unwrap().last_block,
         BlockNumber::new(1)
     );
+}
+
+#[tokio::test]
+async fn a_commit_that_keeps_failing_gives_up_at_its_own_time_bound() {
+    let (events, _recording) = Events::record();
+    let store = db().await.unwrap();
+    let job = Numbers::new(u32::MAX);
+    let writes = job.writes.subscribe();
+    let node_retry = support::quick_retry();
+    let commit_retry = RetryPolicy {
+        max: Duration::from_millis(2),
+        give_up_after: 5 * node_retry.give_up_after,
+        ..node_retry.clone()
+    };
+    let supervisor = follow(job, &store, commit_retry.clone(), CancellationToken::new())
+        .await
+        .unwrap();
+    let started = Instant::now();
+
+    let ended = within(supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT)).await;
+
+    let took = started.elapsed();
+    assert!(
+        matches!(
+            ended,
+            Err(RunnerError::Store(StoreError::Db(
+                sqlx::Error::PoolTimedOut
+            )))
+        ),
+        "{ended:?}"
+    );
+    assert!(
+        took >= commit_retry.give_up_after,
+        "the commit gave up after {took:?}, and a node call gives up after {:?}",
+        node_retry.give_up_after
+    );
+    let attempts = *writes.borrow() as usize;
+    assert!(attempts > 8, "{attempts} attempts");
+    let warnings = events.warnings_with("the attempt failed");
+    assert_eq!(warnings.len(), attempts - 2, "{warnings:?}");
+    let second_attempt = &warnings[0];
+    for field in [
+        "worker=\"test\"",
+        "method=\"commit\"",
+        "block=1 ",
+        "attempt=2 ",
+        "error=database error ",
+    ] {
+        assert!(second_attempt.contains(field), "{second_attempt}");
+    }
+    assert!(stored(&store).await.unwrap().is_empty());
 }
 
 #[tokio::test]

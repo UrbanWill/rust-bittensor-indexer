@@ -78,6 +78,7 @@ These metrics carry the same numbers as the `checkpoint` and `chain_head` tables
 | `bt_job_concurrency` | gauge | `worker`. The job's current `concurrency`, which changes with the mode |
 | `bt_runtime_spec_version` | gauge | The spec of the finalized head |
 | `bt_gap_blocks` | gauge | `worker`. Missing blocks the hourly gap check found below the checkpoint. It should always be 0 |
+| `bt_job_retrying` | gauge | `worker`, a job's name or `head`. 1 while at least one node call or commit of the worker waits for its next attempt after a retryable error, and 0 otherwise |
 
 `bt_lag_blocks` counts from the newest block the schedule selects, not from the raw head. A `validators` job that has committed block 9,491,300 at head 9,491,345 has a lag of 0, because its next block is 9,491,400. Without that rule, a 100-block job would show a lag between 0 and 99 in steady state, and `IndexerLagging` would fire every cycle.
 

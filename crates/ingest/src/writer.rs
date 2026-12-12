@@ -3,7 +3,7 @@
 
 use crate::error::stopped_by_cancel;
 use crate::{Job, JobModes, RunnerError, ToWriter};
-use bt_chain::{RetryPolicy, retry_with_backoff};
+use bt_chain::{Retried, RetryPolicy, Retrying, retry_with_backoff};
 use bt_domain::{BlockNumber, Checkpoint, Ewma, Head, Mode, Schedule, progress};
 use bt_store::{CheckpointUpdate, Store, StoreError, lock_checkpoint};
 use std::mem;
@@ -38,6 +38,27 @@ impl BatchSettings {
         blocks: NonZeroUsize::MIN,
         max_wait: Duration::ZERO,
     };
+}
+
+/// The default of `ingest.commit_retry_for`.
+pub const DEFAULT_COMMIT_RETRY_FOR: Duration = Duration::from_secs(2 * 60);
+
+/// How a writer makes a failed commit again.
+#[derive(Clone)]
+pub struct CommitRetry {
+    /// The waits between two attempts, and the time a commit may go without a success. The
+    /// database decides how long that is, not the node, so it is not the policy of a node call.
+    pub policy: RetryPolicy,
+    /// The job's count of waits. The job's `Chain` holds the same one.
+    pub retrying: Retrying,
+}
+
+/// The waits of a node call, with `give_up_after` as the time a commit may go without a success.
+pub fn commit_policy(give_up_after: Duration) -> RetryPolicy {
+    RetryPolicy {
+        give_up_after,
+        ..RetryPolicy::default()
+    }
 }
 
 struct Batch<R> {
@@ -122,7 +143,8 @@ const RATE_WINDOW: Duration = Duration::from_secs(60);
 /// batch of a run takes the mode of the stored checkpoint.
 ///
 /// A commit that fails with a retryable error is made again as `retry` says, the whole batch in
-/// a new transaction. After the last attempt the error is returned.
+/// a new transaction. Once the commit has gone `retry.policy.give_up_after` without a success,
+/// the error is returned.
 ///
 /// Each attempt first locks the job's checkpoint row and compares it with the batch's last
 /// block. A row at that block means an earlier attempt committed the batch and its reply was
@@ -147,7 +169,7 @@ pub async fn write_stage<J: Job>(
     mut rx: mpsc::Receiver<ToWriter<J::Rows>>,
     head: watch::Receiver<Option<Head>>,
     modes: JobModes,
-    retry: RetryPolicy,
+    retry: CommitRetry,
     token: CancellationToken,
 ) -> Result<(), RunnerError> {
     let schedule = job.schedule();
@@ -215,7 +237,7 @@ async fn commit_batch<J: Job>(
     store: &Store,
     cp: CheckpointUpdate,
     batch: &[J::Rows],
-    retry: &RetryPolicy,
+    retry: &CommitRetry,
     token: &CancellationToken,
 ) -> Result<Committed, RunnerError> {
     let attempt = || async {
@@ -228,7 +250,12 @@ async fn commit_batch<J: Job>(
         tx.commit().await.map_err(StoreError::from)
     };
     let traced = || attempt().instrument(tracing::info_span!("write_batch", blocks = batch.len()));
-    match retry_with_backoff(retry, token, traced).await {
+    let retried = Retried {
+        retrying: &retry.retrying,
+        method: "commit",
+        block: cp.last_block,
+    };
+    match retry_with_backoff(&retry.policy, token, &retried, traced).await {
         Ok(()) => Ok(Committed::Done),
         Err(err) if stopped_by_cancel(&err, token) => Ok(Committed::Stopped),
         Err(err) => Err(err.into()),

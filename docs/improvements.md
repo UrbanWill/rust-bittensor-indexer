@@ -246,6 +246,8 @@ D22 records the limit as one of the reconnecting client, so the code does what i
 
 ### B4. One failed head poll, or any retry that runs out, ends every job
 
+**Status.** Done. A retry is bounded by time without a success: `chain.rpc_retry_for` (10 minutes) for a node call and the new `ingest.commit_retry_for` (2 minutes) for a commit, with a backoff cap of 60 s. `chain.rpc_max_retries` is removed, and a config that sets it fails at load. Each wait after the first logs a warning, and `bt_job_retrying{worker}` is 1 during a wait. The head tracker polls again after a poll that failed with a retryable error, and stops the run only on another class of error or after `chain.rpc_retry_for` with no poll that succeeded. `StopJob` still stops the process. [D42](decisions.md#d42-bound-a-retry-by-time-without-a-success-and-poll-the-head-again-after-a-failed-poll) records the change.
+
 **P1, bug, read.** `track_head` returns any `poll_head` error (`crates/ingest/src/head.rs:27-33`), and the supervisor then cancels every task. A poll is idempotent, and the next one comes 3 seconds later. The retry policy gives up after 8 attempts. Errors that return at once use them up in under 30 seconds of backoff. A call that times out takes up to 8 times 90 seconds.
 
 The same policy covers database commits. The writer receives the node's retry policy (`crates/indexer/src/main.rs:225`, `crates/ingest/src/writer.rs:221`), so `chain.rpc_max_retries` also decides how long a PostgreSQL restart may take.

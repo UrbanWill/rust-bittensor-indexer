@@ -18,4 +18,6 @@ pub use jobs::{BasketsJob, EpochsJob, IdentitiesJob, PricesJob, ValidatorsJob, b
 pub use read::{ReadPlan, read_stage, spawn_read};
 pub use runner::{DEFAULT_CHANNEL_CAPACITY, JobModes, ModeSettings, open_checkpoint, run_range};
 pub use supervisor::{DEFAULT_SHUTDOWN_TIMEOUT, RunnerDeps, Supervisor};
-pub use writer::{BatchSettings, write_stage};
+pub use writer::{
+    BatchSettings, CommitRetry, DEFAULT_COMMIT_RETRY_FOR, commit_policy, write_stage,
+};
