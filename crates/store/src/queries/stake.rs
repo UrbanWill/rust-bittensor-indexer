@@ -164,25 +164,25 @@ impl Store {
             .collect()
     }
 
-    /// Reads which of the subnets of `bounds` are measurable: those whose epochs within their
-    /// bounds, up to `anchor`, fall on at least 10 distinct times. `anchor` is the `epochs`
-    /// checkpoint.
+    /// Reads which of the subnets of `bounds` are measurable: those that ran at least 10 epochs
+    /// within their bounds, up to `anchor`. `anchor` is the `epochs` checkpoint. An epoch that
+    /// paid no hotkey counts.
     pub async fn measurable_subnets(
         &self,
         bounds: &[EpochBounds],
         anchor: &Checkpoint,
     ) -> Result<Vec<NetUid>, StoreError> {
         let cols = BoundCols::of(bounds)?;
-        // `count(DISTINCT ts)` reads every row of the span. This form stops at the tenth time.
+        // The inner query stops at the tenth epoch.
         let rows = sqlx::query_scalar!(
             r#"SELECT b.netuid AS "netuid!"
                FROM UNNEST($1::integer[], $2::timestamptz[], $3::integer[])
                    AS b(netuid, since, from_block)
                WHERE (SELECT count(*) FROM (
-                        SELECT DISTINCT e.ts FROM epoch_dividend e
+                        SELECT FROM subnet_epoch e
                         WHERE e.netuid = b.netuid AND e.ts > b.since
                             AND e.block_number >= b.from_block AND e.block_number <= $4
-                        ORDER BY e.ts DESC LIMIT 10
+                        LIMIT 10
                     ) recent) >= 10"#,
             &cols.netuid,
             &cols.since,

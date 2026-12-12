@@ -11,7 +11,7 @@ The data falls into four kinds. Each kind gets the storage that fits how the API
 | Data | Example | How the API reads it | Storage |
 |---|---|---|---|
 | Current state | `validator`, `subnet`, `subnet_identity`, `position` | One row by key, or the top N by a column | Plain table with B-tree indexes |
-| Measurements over time | `subnet_price`, `epoch_dividend`, `basket_snapshot` | A time range for one subnet or hotkey | Hypertable on `ts`, with a retention policy for windowed jobs |
+| Measurements over time | `subnet_price`, `subnet_epoch`, `epoch_dividend`, `basket_snapshot` | A time range for one subnet or hotkey | Hypertable on `ts`, with a retention policy for windowed jobs |
 | Facts over time (release 2) | `staking_action`, `transfer`, `basket_flow` | Rows for one account, newest first, a page at a time | Hypertable on `ts`, with indexes on the account columns |
 | Aggregates (release 2) | OHLC candles, daily holder counts | A time range at one resolution | Continuous aggregate, or a table that a job fills |
 
@@ -189,6 +189,26 @@ CREATE INDEX ON validator_subnet (netuid, alpha_stake DESC, hotkey);
 
 `take` is the raw `Delegates` value. `global_weighted_stake` is a display figure in rao, not the chain's stake weight. It is kept from the old goal, and finding S6 of [improvements](../improvements.md) stores the chain values it derives from. [Analytics](08-analytics.md#validators) defines it. The `validators` job replaces both tables in one transaction, so a reader never sees half of a snapshot.
 
+### Subnet epochs
+
+```sql
+CREATE TABLE subnet_epoch (
+    ts            TIMESTAMPTZ NOT NULL,
+    block_number  INTEGER NOT NULL,
+    netuid        INTEGER NOT NULL CHECK (netuid BETWEEN 1 AND 65535),
+    PRIMARY KEY (netuid, ts)
+);
+SELECT create_hypertable('subnet_epoch', 'ts', chunk_time_interval => INTERVAL '7 days',
+    create_default_indexes => false);
+SELECT add_retention_policy('subnet_epoch', INTERVAL '33 days');
+```
+
+The table holds one row per epoch that a subnet ran: the block where `LastMechansimStepBlock(netuid)` equals the block number. The `epochs` job writes the row in the transaction that commits the block, whether the epoch paid a hotkey or not. `epoch_dividend` has no row for an epoch that paid nobody, so it cannot tell such an epoch from no epoch.
+
+The count of a subnet's epochs in the span of a yield reads this table through its primary key ([analytics](08-analytics.md#epoch-apy)). The table keeps the chunks and the retention of `epoch_dividend`, because an epoch is read only together with the dividends of the same span. It has no `ts` index of its own, because no read takes every subnet's epochs by time.
+
+Migration `0011` gave each epoch that `epoch_dividend` already held one row. An epoch from before the migration that paid no hotkey has no row, because the database never stored it ([D47](../decisions.md#d47-record-every-epoch-a-subnet-runs)).
+
 ### Epoch dividends
 
 ```sql
@@ -206,7 +226,7 @@ CREATE INDEX ON epoch_dividend (netuid, ts DESC);
 SELECT add_retention_policy('epoch_dividend', INTERVAL '33 days');
 ```
 
-The job writes only nonzero dividends and skips root. The `(netuid, ts)` index serves the sums of one subnet and the count of its epoch times in the span of a yield.
+The job writes only nonzero dividends and skips root. The `(netuid, ts)` index serves the sums of one subnet in the span of a yield.
 
 ### Baskets
 
@@ -272,7 +292,7 @@ Each policy is created once, in the migration that creates its hypertable, as in
 | Table | Default start of its job | Retention |
 |---|---|---|
 | `subnet_price` | `window:2d` | 4 days. None in release 2, where the job starts at `full` |
-| `epoch_dividend` | `window:31d` | 33 days |
+| `epoch_dividend`, `subnet_epoch` | `window:31d` | 33 days |
 | `basket_snapshot` | `window:31d` | 33 days |
 | `validator`, `validator_subnet`, `subnet_identity` | `head` | none. The job keeps its newest snapshot and replaces the rows |
 | `subnet` | written by `epochs` | none. One row per netuid |
@@ -546,6 +566,7 @@ Row counts below come from chain measurements on 2026-11-12 where they say so. S
 
 - **`subnet_price`** has one row per subnet per block. Two days are about 128 × 14,400 = 1.8 million rows. Retention keeps up to 4 days plus one 1-day chunk, about 4.6 million rows. The synthetic 4,644,000 rows took 306 MB with 3 of 6 chunks compressed. One uncompressed 1-day chunk was 117 MB, and 6.3 MB once compressed.
 - **`epoch_dividend`** has one row per validator with a nonzero dividend per subnet epoch. About 128 subnets at a tempo of 360 run about 2,550 epochs per day. About 50 validators are paid per epoch (measured on 2026-11-12), so that is about 130,000 rows per day. The synthetic 3,072,000 rows took about 660 MB, 297 MB of table and 363 MB of indexes, because the table carries three indexes. That is about 215 bytes per row. Retention keeps 33 days plus up to one 7-day chunk, about 5.2 million rows, so about 1.1 GB at that row size.
+- **`subnet_epoch`** has one row per subnet epoch, about 2,550 per day. Retention keeps up to 40 days, about 100,000 rows of 3 small columns, so under 10 MB with its index. This size is an estimate from the row count and is not measured.
 - **`basket_snapshot`** has one row per validator with a basket every 500 blocks, about 14 per day. A snapshot holds about 190 baskets (191 in one measured snapshot), so 40 days hold about 109,000 rows. The synthetic 28,000 rows took 6.5 MB, so this is about 25 MB.
 - **`validator`**, **`validator_subnet`**, and **`subnet_identity`** hold the current set only. At 9,490,000 the chain had 2,738 validator rows and 121 subnet identities against 128 subnets.
 - **`runtime_version`** holds at most about 0.45 MB of metadata per spec. Release 1 reads only specs 475 to 490, which are 11 specs and about 5 MB ([D3](../decisions.md#d3-set-the-milestone-scope-by-what-release-1-reads)).

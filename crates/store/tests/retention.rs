@@ -14,7 +14,7 @@ struct Windowed {
     insert: &'static str,
 }
 
-const TABLES: [Windowed; 3] = [
+const TABLES: [Windowed; 4] = [
     Windowed {
         table: "subnet_price",
         policy: "4 days",
@@ -26,6 +26,12 @@ const TABLES: [Windowed; 3] = [
         policy: "33 days",
         chunk: "7 days",
         insert: "INSERT INTO epoch_dividend VALUES ($1, $2, 1, decode(repeat('00', 32), 'hex'), 1, 1)",
+    },
+    Windowed {
+        table: "subnet_epoch",
+        policy: "33 days",
+        chunk: "7 days",
+        insert: "INSERT INTO subnet_epoch VALUES ($1, $2, 1)",
     },
     Windowed {
         table: "basket_snapshot",
@@ -180,6 +186,7 @@ async fn retention_reads_the_policy_of_each_table_and_none_without_one() {
 
     assert_eq!(store.retention("subnet_price").await.unwrap(), days(4));
     assert_eq!(store.retention("epoch_dividend").await.unwrap(), days(33));
+    assert_eq!(store.retention("subnet_epoch").await.unwrap(), days(33));
     assert_eq!(store.retention("basket_snapshot").await.unwrap(), days(33));
     assert_eq!(store.retention("validator").await.unwrap(), None);
 

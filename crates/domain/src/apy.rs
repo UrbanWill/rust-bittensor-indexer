@@ -180,8 +180,8 @@ pub struct EpochWindow {
     pub earned: Option<EpochSums>,
     /// The validator's take as a fraction of 1, or 0 when the hotkey has no validator row.
     pub take: f64,
-    /// Whether the subnet's epochs in the covered span, from all hotkeys, fall on at least 10
-    /// distinct times.
+    /// Whether the subnet ran at least 10 epochs in the covered span. An epoch that paid no
+    /// hotkey counts.
     pub measurable: bool,
     /// The seconds of the covered span, from `Span::secs`.
     pub window_secs: u64,

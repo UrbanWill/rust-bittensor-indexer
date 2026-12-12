@@ -22,6 +22,7 @@ Epochs {
             2025-02-13T21:40:36Z,
         ),
     },
+    ran_epoch: [],
     dividends: [],
     registrations: [],
 }

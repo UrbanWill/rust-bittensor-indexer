@@ -1,4 +1,4 @@
-//! The `epoch_dividend` rows.
+//! The `subnet_epoch` and `epoch_dividend` rows.
 
 use crate::StoreError;
 use crate::column::{amount_to_column, block_to_column};
@@ -7,6 +7,7 @@ use bt_domain::Epochs;
 use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;
 
+const EPOCH_BLOCK_NUMBER: &str = "subnet_epoch.block_number";
 const BLOCK_NUMBER: &str = "epoch_dividend.block_number";
 const DIVIDEND: &str = "epoch_dividend.dividend";
 const STAKE_AT_EPOCH: &str = "epoch_dividend.stake_at_epoch";
@@ -38,6 +39,38 @@ pub async fn insert_epoch_dividends(
     .execute(&mut **tx)
     .await
     .map(wrote("epoch_dividend"))?;
+
+    Ok(())
+}
+
+/// Writes one row per epoch that a subnet ran in the batch, in the caller's transaction. A row
+/// that already exists is kept. The caller commits.
+pub async fn insert_subnet_epochs(
+    tx: &mut PgTransaction<'_>,
+    batch: &[Epochs],
+) -> Result<(), StoreError> {
+    let mut ts: Vec<DateTime<Utc>> = Vec::new();
+    let mut block_number = Vec::new();
+    let mut netuid = Vec::new();
+    for block in batch {
+        let number = block_to_column(EPOCH_BLOCK_NUMBER, block.state.at.number)?;
+        for ran in &block.ran_epoch {
+            ts.push(block.state.ts.0);
+            block_number.push(number);
+            netuid.push(i32::from(ran.get()));
+        }
+    }
+    sqlx::query!(
+        "INSERT INTO subnet_epoch (ts, block_number, netuid) \
+         SELECT * FROM UNNEST($1::timestamptz[], $2::integer[], $3::integer[]) \
+         ON CONFLICT (netuid, ts) DO NOTHING",
+        &ts,
+        &block_number,
+        &netuid,
+    )
+    .execute(&mut **tx)
+    .await
+    .map(wrote("subnet_epoch"))?;
 
     Ok(())
 }

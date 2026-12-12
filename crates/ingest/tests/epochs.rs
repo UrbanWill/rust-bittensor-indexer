@@ -28,6 +28,15 @@ async fn stored(store: &Store) -> Vec<Row> {
     .unwrap()
 }
 
+/// The `subnet_epoch` rows: `(ts, block_number, netuid)`.
+async fn stored_epochs(store: &Store) -> Vec<(DateTime<Utc>, i32, i32)> {
+    let mut tx = store.begin().await.unwrap();
+    sqlx::query_as("SELECT ts, block_number, netuid FROM subnet_epoch ORDER BY netuid, ts")
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap()
+}
+
 async fn expected(chain: &Chain<FixtureSource>, block: u32) -> Vec<Row> {
     let at = chain.block_ref(BlockNumber::new(block)).await.unwrap();
     let epochs = chain.epochs(at).await.unwrap();
@@ -65,6 +74,9 @@ async fn the_job_stores_each_nonzero_dividend_of_an_epoch_with_its_stake() {
     assert_eq!(rows, want);
     assert_eq!(rows.len(), 58);
     assert!(rows.iter().all(|row| row.4 > 0));
+    // Netuid 2 is the one subnet that ran an epoch at the block.
+    let (ts, block) = (rows[0].0, i32::try_from(BEFORE_432).unwrap());
+    assert_eq!(stored_epochs(&store).await, [(ts, block, 2)]);
     let cp = store.checkpoint(EpochsJob::NAME).await.unwrap();
     assert_eq!(cp.last_block, BlockNumber::new(BEFORE_432));
 }
@@ -148,8 +160,42 @@ async fn a_block_with_no_epoch_writes_no_rows_and_advances_the_checkpoint() {
     .unwrap();
 
     assert_eq!(stored(&store).await, []);
+    assert_eq!(stored_epochs(&store).await, []);
     let cp = store.checkpoint(EpochsJob::NAME).await.unwrap();
     assert_eq!(cp.last_block, BlockNumber::new(next));
+}
+
+/// Netuid 58 ran an epoch at block 9,260,479. Here its `AlphaDividendsPerSubnet` map is empty,
+/// as on a subnet whose epoch pays no hotkey.
+#[tokio::test]
+async fn an_epoch_that_paid_no_hotkey_is_stored_as_an_epoch_with_no_dividend() {
+    let dir = support::EditedFixtures::new("epochs-unpaid-epoch");
+    dir.edit("epochs_post_261", |state| {
+        let dividends = &mut state["prefixes"][1];
+        assert!(
+            dividends["pages"][0]
+                .as_array()
+                .is_some_and(|page| !page.is_empty())
+        );
+        dividends["pages"] = serde_json::json!([[]]);
+    });
+    let ts = block_time("epochs_post_261", POST_261).await;
+    let store = support::test_db().await;
+
+    support::within(run_range(
+        EpochsJob,
+        dir.chain(&["epochs_post_261"]),
+        &store,
+        support::blocks(POST_261..=POST_261),
+    ))
+    .await
+    .unwrap();
+
+    assert_eq!(stored(&store).await, []);
+    assert_eq!(
+        stored_epochs(&store).await,
+        [(ts, i32::try_from(POST_261).unwrap(), 58)]
+    );
 }
 
 #[tokio::test]

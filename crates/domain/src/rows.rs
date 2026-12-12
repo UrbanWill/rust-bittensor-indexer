@@ -1,7 +1,7 @@
 //! The rows each job reads from the chain.
 
 use crate::{
-    BasketSnapshot, BlockRef, EpochDividend, PricePoint, PriceSource, SubnetIdentity,
+    BasketSnapshot, BlockRef, EpochDividend, NetUid, PricePoint, PriceSource, SubnetIdentity,
     SubnetRegistration, Timestamp, ValidatorSnapshot,
 };
 
@@ -30,6 +30,9 @@ pub struct Prices {
 pub struct Epochs {
     /// The block and its timestamp.
     pub state: BlockState,
+    /// The subnets that ran an epoch at the block, sorted by netuid. A subnet whose epoch paid
+    /// no hotkey is among them.
+    pub ran_epoch: Vec<NetUid>,
     /// The nonzero dividends of every subnet that ran an epoch at the block, sorted by netuid and
     /// then hotkey. Empty when no subnet ran one.
     pub dividends: Vec<EpochDividend>,

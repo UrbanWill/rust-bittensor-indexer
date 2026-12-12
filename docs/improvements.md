@@ -442,6 +442,8 @@ Both stake routes then become one indexed join. Repeat the load test with row co
 
 ### S3. No table records an epoch
 
+**Status.** Done. The `epochs` job writes one `subnet_epoch (ts, block_number, netuid)` row for every epoch a subnet runs, in the transaction that commits the block, and the measurable test counts those rows. A subnet whose 10 epochs paid no hotkey is now measurable, so a stake on it has a yield of 0 and not `null`. Migration `0011` gives each epoch that `epoch_dividend` already held one row. The `(netuid, ts DESC)` index stays until S1, because the epoch sums still read it. [D47](decisions.md#d47-record-every-epoch-a-subnet-runs) records the choices.
+
 **P2, schema, read.** `epoch_dividend` rejects a dividend of 0 (`crates/store/migrations/0004_epoch_dividend.sql:6`), and no row records that an epoch ran. "The subnet has 10 epochs" and "the subnet's first epoch" are rebuilt from every hotkey's dividend rows, through an extra `(netuid, ts DESC)` index and one skip scan per subnet per request. The data cannot tell an epoch where nobody earned from no epoch.
 
 **Fix.** Add `subnet_epoch (netuid, block_number, ts)`, written by the `epochs` job for every epoch block. Drop the extra index only after S1, because the current reads use it.

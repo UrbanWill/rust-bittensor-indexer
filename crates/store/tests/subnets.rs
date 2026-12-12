@@ -32,6 +32,7 @@ fn block(number: u32, registrations: &[(u16, u32)]) -> Epochs {
             },
             ts: Timestamp(secs(number)),
         },
+        ran_epoch: vec![],
         dividends: vec![],
         registrations: registrations
             .iter()

@@ -18,12 +18,12 @@ const STAKE_AT_EPOCH: &str = "TotalHotkeyAlphaLastEpoch";
 const REGISTERED_AT: &str = "NetworkRegisteredAt";
 
 impl<S: BlockSource> Chain<S> {
-    /// Reads the nonzero dividends of every subnet that ran an epoch at `at`.
+    /// Reads the subnets that ran an epoch at `at`, and their nonzero dividends.
     ///
     /// A subnet ran an epoch when its `LastMechansimStepBlock` equals the block number. An
     /// executing spec that does not declare `LastMechansimStepBlock` or `AlphaDividendsPerSubnet`
-    /// gives no dividends, never an error. One that does not declare `TotalHotkeyAlphaLastEpoch`
-    /// gives `None` for `stake_at_epoch`, never 0 (D6).
+    /// gives no epoch and no dividends, never an error. One that does not declare
+    /// `TotalHotkeyAlphaLastEpoch` gives `None` for `stake_at_epoch`, never 0 (D6).
     ///
     /// The same request reads `NetworkRegisteredAt` of every subnet. An executing spec that does
     /// not declare it gives no registrations, never a registration at block 0.
@@ -76,8 +76,9 @@ impl<S: BlockSource> Chain<S> {
             })
             .collect::<Result<Vec<_>, DecodeError>>()?;
 
+        let ran_epoch = epoch_netuids(at.number, &last_step);
         let mut dividends = Vec::new();
-        for netuid in epoch_netuids(at.number, &last_step) {
+        for &netuid in &ran_epoch {
             dividends.extend(self.dividends(at, &md, netuid).await?);
         }
         dividends.sort_by_key(|d| (d.netuid, d.hotkey));
@@ -85,6 +86,7 @@ impl<S: BlockSource> Chain<S> {
 
         Ok(Epochs {
             state: BlockState { at, ts },
+            ran_epoch,
             dividends,
             registrations,
         })

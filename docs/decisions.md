@@ -1006,3 +1006,28 @@ The schema check is new in the probe. `serve` checks the migrations once, at its
 - *Set the gauge in `ingest`, next to `bt_start_block`.* The writer does not keep the two times of its row current in memory. `serve` already reads the table every 10 seconds for `bt_api_ready`.
 - *Alert on a short history.* A start at the head is a setting. The alert would fire for 7 days on a deployment that works as configured.
 - *Leave the schema check to the start of `serve`.* A rolling upgrade then leaves old processes in the pool, answering 500 from statements against changed tables.
+
+## D47. Record every epoch a subnet runs
+
+**Decision.**
+
+- The `epochs` job writes one row to `subnet_epoch (ts, block_number, netuid)` for every epoch that a subnet runs, whether the epoch paid a hotkey or not ([storage](design/04-storage.md#subnet-epochs)). The row goes into the transaction that commits the block, with the epoch's dividends and the checkpoint.
+- `Epochs::ran_epoch` carries the netuids from the chain read. The read already holds them, because it reads `LastMechansimStepBlock` of every netuid to find the epochs. It sends no new request.
+- A subnet is measurable when `subnet_epoch` holds at least 10 of its epochs in the covered span ([analytics](design/08-analytics.md#epoch-apy)). The test no longer reads `epoch_dividend`.
+- `subnet_epoch` is a hypertable with the 7-day chunks and the 33-day retention of `epoch_dividend`. Its primary key is `(netuid, ts)`, and it has no other index.
+- Migration `0011` fills the table from the distinct `(netuid, block_number, ts)` of `epoch_dividend`.
+
+**Reason.** `epoch_dividend` rejects a dividend of 0, so an epoch that paid nobody left no row. The count of a subnet's epochs was rebuilt from every hotkey's dividend rows, as the count of their distinct times. That count could not tell an epoch that paid nobody from no epoch. A subnet that ran 10 such epochs was not measurable, and a stake on it was served `null`, as if the indexer did not know whether the subnet ran. It did run, and the stake earned nothing, which is a 0.
+
+The count also read the dividend rows of 10 epochs per subnet per request, through the `(netuid, ts DESC)` index. An epoch pays about 60 hotkeys, so the new table holds one row where the old read met about 60.
+
+The table follows the retention of `epoch_dividend` because a yield reads an epoch only together with the dividends of the same span. A plain table would keep a row for every epoch for ever, about 930,000 rows a year, for no reader.
+
+The migration can only know the epochs that paid a hotkey. For the history a database already holds, the measurable test therefore gives the answer it gave before. Every epoch the job reads after the migration is stored.
+
+**Alternatives considered.**
+- *A plain table with no retention.* It is simpler to create. It grows without a bound, and its old rows have no reader.
+- *Allow a dividend of 0 in `epoch_dividend`, and store one such row per epoch.* The row needs a hotkey that the epoch does not have, and every sum would have to skip it.
+- *Count the epochs from `Tempo`.* The chain can run an epoch early or defer it ([chain data](design/02-chain-data.md#detect-an-epoch-from-chain-state)), so the count has to come from the epochs the chain ran.
+- *Leave the old epochs out of the migration.* Every subnet would count as having run no epoch, and each yield of 0 would turn to `null` until 10 new epochs were stored.
+

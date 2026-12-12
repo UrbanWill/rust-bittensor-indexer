@@ -44,6 +44,10 @@ const YOUNG_NETUID: i32 = 8;
 /// A netuid whose first subnet was removed. Its second subnet was registered 10 days before
 /// the head.
 const REUSED_NETUID: i32 = 9;
+/// A subnet that ran 10 epochs and paid no hotkey at any of them.
+const UNPAID_NETUID: i32 = 10;
+/// A subnet that ran 9 such epochs.
+const BARELY_RUN_NETUID: i32 = 11;
 const HEAD_BLOCK: i32 = 100_000;
 /// Both jobs started 40 days before the head.
 const JOB_START_BLOCK: i32 = HEAD_BLOCK - 40 * 24;
@@ -809,6 +813,37 @@ async fn stake_yields_read_only_the_epochs_of_the_subnet_that_holds_the_netuid_n
     }
 }
 
+/// A subnet whose epochs paid no hotkey still ran them. Ten of them make it measurable, so a
+/// stake on it earned nothing, which is a 0. Nine do not, and the value is unknown.
+#[tokio::test]
+async fn stake_yields_are_0_on_a_subnet_whose_10_epochs_paid_no_hotkey() {
+    let store = seeded().await;
+    let mut tx = store.begin().await.unwrap();
+    for (netuid, epochs) in [(UNPAID_NETUID, 10), (BARELY_RUN_NETUID, 9)] {
+        subnet(&mut tx, netuid, 1).await;
+        stake(&mut tx, IDLE, netuid, 1_000).await;
+        for h in 1..=epochs {
+            unpaid_epoch(&mut tx, netuid, -h).await;
+        }
+    }
+    tx.commit().await.unwrap();
+
+    let on_unpaid = rows(&get(store.clone(), "/subnets/10/validators").await.body);
+    let on_barely_run = rows(&get(store.clone(), "/subnets/11/validators").await.body);
+    let of_idle = rows(&get(store, &subnets_of(IDLE)).await.body);
+
+    assert_eq!(apy_of(&on_unpaid, IDLE), (Some(0.0), Some(0.0)));
+    assert_eq!(apy_at(&of_idle, &UNPAID_NETUID), (Some(0.0), Some(0.0)));
+    assert_eq!(apy_of(&on_barely_run, IDLE), (None, None));
+    assert_eq!(apy_at(&of_idle, &BARELY_RUN_NETUID), (None, None));
+    for measured in [
+        measured_over(&on_unpaid, &ss58(IDLE)),
+        measured_over(&on_barely_run, &ss58(IDLE)),
+    ] {
+        assert_eq!(measured, apy_over(THIRTY_DAYS_SECS, 0));
+    }
+}
+
 /// The span here is the whole 30 days, which holds the epochs of both subnets, so only the
 /// block bound keeps the first subnet's epochs out.
 #[tokio::test]
@@ -1017,7 +1052,21 @@ async fn seeded_with_uneven_epochs() -> Store {
     store
 }
 
-/// One epoch on `netuid`, `hours_after_head` hours from the head.
+/// One epoch of `netuid`, `hours_after_head` hours from the head, with no dividend.
+async fn unpaid_epoch(tx: &mut PgTransaction<'_>, netuid: i32, hours_after_head: i64) {
+    sqlx::query(
+        "INSERT INTO subnet_epoch (ts, block_number, netuid) VALUES ($1, $2, $3) \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(head() + TimeDelta::hours(hours_after_head))
+    .bind(100_000 + i32::try_from(hours_after_head).unwrap())
+    .bind(netuid)
+    .execute(&mut **tx)
+    .await
+    .unwrap();
+}
+
+/// One epoch on `netuid`, `hours_after_head` hours from the head, and what it paid `hotkey`.
 async fn epoch(
     tx: &mut PgTransaction<'_>,
     hotkey: Hotkey,
@@ -1026,6 +1075,7 @@ async fn epoch(
     dividend: i64,
     stake_at_epoch: i64,
 ) {
+    unpaid_epoch(tx, netuid, hours_after_head).await;
     sqlx::query(
         "INSERT INTO epoch_dividend (ts, block_number, netuid, hotkey, dividend, stake_at_epoch) \
          VALUES ($1, $2, $3, $4, $5, $6)",

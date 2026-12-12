@@ -164,7 +164,7 @@ One bias remains. An epoch pays for the tempo before it. The first epoch after `
 
 Dividends compound. Each epoch's dividend raises the validator's stake, and the next epoch pays on the larger amount. The APY therefore compounds the per-epoch yields and annualizes them.
 
-The inputs come from `epoch_dividend`. The `epochs` job writes one row for each `(netuid, hotkey)` with nonzero `AlphaDividendsPerSubnet` at each block where `LastMechansimStepBlock(netuid)` equals the block number. `stake_at_epoch` is `TotalHotkeyAlphaLastEpoch`. That item does not exist before spec 261, and our decoder returns `None` there ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)), and release 1 never reads that era. What a full-history job stores there is an open question in the [release 2 outline](../plan/release-2-outline.md). Netuid 0 has no rows.
+The inputs come from `subnet_epoch` and `epoch_dividend`. A subnet runs an epoch at each block where `LastMechansimStepBlock(netuid)` equals the block number. The `epochs` job writes one `subnet_epoch` row for the epoch, and one `epoch_dividend` row for each `(netuid, hotkey)` with nonzero `AlphaDividendsPerSubnet` at that block. `stake_at_epoch` is `TotalHotkeyAlphaLastEpoch`. That item does not exist before spec 261, and our decoder returns `None` there ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)), and release 1 never reads that era. What a full-history job stores there is an open question in the [release 2 outline](../plan/release-2-outline.md). Netuid 0 has no rows.
 
 `H`, `S`, and `W` are those of [the covered span](#the-covered-span) for the `epochs` job and the subnet `n`.
 
@@ -173,7 +173,7 @@ For a hotkey `h` on netuid `n ≠ 0`:
 - `take = validator.take / 65535`, or 0 when the hotkey has no `validator` row.
 - `R` is `subnet.registered_block` of `n`, the block at which the subnet that holds the netuid now was registered ([storage](04-storage.md#subnets)). Only rows with `block_number ≥ R` belong to that subnet, and every set below keeps only those. With no `subnet` row for `n`, the span is unknown.
 - `E` is the set of rows for `(h, n)` with `ts > S`, `block_number ≥ R`, and `dividend > 0`. `points` is `|E|`.
-- `n` is **measurable** when its rows from all hotkeys with `ts > S` and `block_number ≥ R` have at least 10 distinct `ts` values.
+- `n` is **measurable** when `subnet_epoch` holds at least 10 of its epochs with `ts > S` and `block_number ≥ R`. An epoch that paid no hotkey counts. An epoch from before migration `0011` counts only when it paid a hotkey, because only those were stored.
 - For each row in `E`, `y_i = dividend / stake_at_epoch` in `f64`, or `y_i = 0` when `stake_at_epoch` is 0.
 - `Y = 31,557,600`, the seconds in 365.25 days.
 
@@ -188,7 +188,7 @@ For a hotkey `h` on netuid `n ≠ 0`:
 A value that is not a finite `f64`, such as a compounded value that overflows, is null, for net and gross alike ([D29](../decisions.md#d29-return-a-null-apy-where-the-squids-sql-errors)).
 
 - The take row wins for gross. A hotkey at 100% take that earned nothing on a measurable subnet has net 0 and gross null.
-- A hotkey with 1 to 9 rows in `E` gets null on every subnet, measurable or not. A hotkey with no row in `E` gets 0 on a measurable subnet, because the subnet ran epochs and the hotkey earned nothing.
+- A hotkey with 1 to 9 rows in `E` gets null on every subnet, measurable or not. A hotkey with no row in `E` gets 0 on a measurable subnet, because the subnet ran epochs and the hotkey earned nothing. That holds on a subnet whose epochs paid no hotkey at all.
 - An epoch where the validator earned nothing has no row, so it counts as a yield of 0 inside `W`.
 - `AlphaDividendsPerSubnet` is after the validator's take, so net is what a nominator receives. Gross applies `1 / (1 − take)` per epoch, because the take is charged at each epoch before the dividend compounds. `gross × (1 − take)` therefore does not equal net.
 - The sum of logs avoids the precision loss of multiplying hundreds of small factors. The order of the sum is unspecified, so two correct implementations can differ in the last bits.

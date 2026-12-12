@@ -22,6 +22,11 @@ Epochs {
             2026-10-11T14:19:12.001Z,
         ),
     },
+    ran_epoch: [
+        NetUid(
+            58,
+        ),
+    ],
     dividends: [
         EpochDividend {
             netuid: NetUid(

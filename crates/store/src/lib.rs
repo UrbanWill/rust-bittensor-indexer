@@ -16,7 +16,7 @@ mod validators;
 
 pub use baskets::insert_basket_snapshots;
 pub use checkpoint::{CheckpointUpdate, LockedCheckpoint, lock_checkpoint};
-pub use epochs::insert_epoch_dividends;
+pub use epochs::{insert_epoch_dividends, insert_subnet_epochs};
 pub use error::StoreError;
 pub use identities::{IdentityChanges, identity_changes, sync_identities};
 pub use lock::IngestLock;

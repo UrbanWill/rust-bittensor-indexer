@@ -34,7 +34,7 @@ Release 1's windows reach back only to block 9,260,462, where the 31-day window 
 |---|---|---|---|---|
 | `prices` | every block | `Window(2 days)` by default | the price (see [the eras](#price-comes-from-a-weighted-balancer-pool)), plus `SubnetTAO`, `SubnetTaoProvided` (specs 290 to 422), `SubnetAlphaIn`, `SubnetAlphaInProvided` (specs 290 to 422), `SubnetAlphaOut`, and `SubnetVolume` (`u128`) for every netuid in `NetworksAdded` except 0 | `subnet_price` |
 | `validators` | blocks where `n % 100 == 0` | `Latest` | `Delegates`, `NetworksAdded`, `SubnetMovingPrice`, `TaoWeight`, `TotalHotkeyAlpha` (paged), `AlphaDividendsPerSubnet`, `StakingHotkeys` (paged), `Owner`, `IdentitiesV2` | `validator`, `validator_subnet` (the whole set is replaced in one transaction) |
-| `epochs` | every block | `Window(31 days)` | `LastMechansimStepBlock` and `NetworkRegisteredAt` for every netuid. For subnets whose step value equals `n`, also `AlphaDividendsPerSubnet` and `TotalHotkeyAlphaLastEpoch` (not declared before spec 261). Netuid 0 is skipped | `epoch_dividend`, `subnet` (the newest registration of each netuid) |
+| `epochs` | every block | `Window(31 days)` | `LastMechansimStepBlock` and `NetworkRegisteredAt` for every netuid. For subnets whose step value equals `n`, also `AlphaDividendsPerSubnet` and `TotalHotkeyAlphaLastEpoch` (not declared before spec 261). Netuid 0 is skipped | `subnet_epoch` (every epoch), `epoch_dividend` (its nonzero dividends), `subnet` (the newest registration of each netuid) |
 | `baskets` | blocks where `n % 500 == 0`, from spec 441 | `Window(31 days)` | `BetaBasketRuntimeApi.get_all_validator_baskets` and `BasketRate` | `basket_snapshot` |
 | `identities` | blocks where `n % 100 == 0` | `Latest` | `SubnetIdentitiesV3` (declared from spec 283, 290 on mainnet, but see the [note on V3](#storage-items-and-runtime-apis)) | `subnet_identity` (changed rows are written and vanished rows deleted) |
 
@@ -110,7 +110,7 @@ In release 2, `prices` keeps full history for candles. Specs 290 to 390 then cos
 
 A block is an epoch block for a subnet when `LastMechansimStepBlock` for that subnet equals the block number. The name has a typo on chain. Use it as written. Recent runtimes can run an epoch early or defer it (`EpochTriggered` and `EpochDeferred` at `pallets/subtensor/src/macros/events.rs:682,692`), so the schedule must come from chain state, not from a formula on `Tempo`.
 
-At an epoch block, the `epochs` job reads `AlphaDividendsPerSubnet` for that netuid by key prefix and keeps the hotkeys with a nonzero dividend. It reads `TotalHotkeyAlphaLastEpoch(hotkey, netuid)` for each of them as `stake_at_epoch`. Before spec 261 (block 5,328,895) that item is not declared, and the decoder returns `None` for it. Release 1 never reads that era, so `stake_at_epoch` is `NOT NULL`, and release 2 chooses what to store for it.
+At an epoch block, the `epochs` job records the epoch itself in `subnet_epoch`, also when it pays no hotkey ([storage](04-storage.md#subnet-epochs)). It reads `AlphaDividendsPerSubnet` for that netuid by key prefix and keeps the hotkeys with a nonzero dividend. It reads `TotalHotkeyAlphaLastEpoch(hotkey, netuid)` for each of them as `stake_at_epoch`. Before spec 261 (block 5,328,895) that item is not declared, and the decoder returns `None` for it. Release 1 never reads that era, so `stake_at_epoch` is `NOT NULL`, and release 2 chooses what to store for it.
 
 Measured on 2026-11-12, an epoch block holds about 50 dividend rows, and the job costs 3.0 calls and 23 KB per block at 9,490,000.
 

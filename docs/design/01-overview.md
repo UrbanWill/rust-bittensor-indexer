@@ -27,7 +27,7 @@ Release 1 serves five data routes at the host root, plus the operational endpoin
 |---|---|---|---|---|
 | `prices` | every block | 2 days | `subnet_price` | `GET /pools` |
 | `validators` | blocks where `n % 100 == 0` | latest only | `validator`, `validator_subnet` | `GET /validators` and both stake routes |
-| `epochs` | every block | 31 days | `epoch_dividend`, `subnet` | the APYs in both stake routes, and the registration that bounds every read of a netuid |
+| `epochs` | every block | 31 days | `subnet_epoch`, `epoch_dividend`, `subnet` | the APYs in both stake routes, and the registration that bounds every read of a netuid |
 | `baskets` | blocks where `n % 500 == 0`, from spec 441 | 31 days | `basket_snapshot` | the root APR in both stake routes |
 | `identities` | blocks where `n % 100 == 0` | latest only | `subnet_identity` | `GET /v1/subnet-identities` |
 

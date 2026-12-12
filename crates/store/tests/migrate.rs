@@ -32,6 +32,7 @@ async fn migrate_applies_once_then_reports_up_to_date() {
                 "0008_checkpoint_start_ts".to_owned(),
                 "0009_runtime_version_metadata_optional".to_owned(),
                 "0010_job_start".to_owned(),
+                "0011_subnet_epoch".to_owned(),
             ]
         }
     );
@@ -98,6 +99,7 @@ async fn migration_0008_gives_a_job_that_committed_before_it_the_time_of_its_ear
             "0008_checkpoint_start_ts",
             "0009_runtime_version_metadata_optional",
             "0010_job_start",
+            "0011_subnet_epoch",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -155,7 +157,12 @@ async fn migrate_makes_the_windowed_tables_hypertables() {
 
     assert_eq!(
         hypertables,
-        ["basket_snapshot", "epoch_dividend", "subnet_price"]
+        [
+            "basket_snapshot",
+            "epoch_dividend",
+            "subnet_epoch",
+            "subnet_price"
+        ]
     );
 }
 
@@ -165,7 +172,7 @@ async fn migrate_gives_the_31_day_tables_7_day_chunks_and_a_33_day_retention() {
     Store::migrate(&url).await.unwrap();
 
     let mut conn = PgConnection::connect(&url).await.unwrap();
-    for table in ["epoch_dividend", "basket_snapshot"] {
+    for table in ["epoch_dividend", "subnet_epoch", "basket_snapshot"] {
         let chunk: String = sqlx::query_scalar(
             "SELECT time_interval::text FROM timescaledb_information.dimensions \
              WHERE hypertable_name = $1",
@@ -412,7 +419,11 @@ async fn migration_0009_keeps_the_stored_metadata_and_lets_a_row_hold_none() {
     assert!(refused_before.is_err(), "{refused_before:?}");
     assert_eq!(
         report.applied,
-        ["0009_runtime_version_metadata_optional", "0010_job_start"]
+        [
+            "0009_runtime_version_metadata_optional",
+            "0010_job_start",
+            "0011_subnet_epoch",
+        ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
     let specs: Vec<(u32, u32)> = store
@@ -446,7 +457,7 @@ async fn migration_0010_leaves_a_stored_row_without_a_start_setting_and_no_job_d
 
     let report = Store::migrate(&url).await.unwrap();
 
-    assert_eq!(report.applied, ["0010_job_start"]);
+    assert_eq!(report.applied, ["0010_job_start", "0011_subnet_epoch"]);
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
     let cp = store.checkpoint("prices").await.unwrap();
     assert_eq!(cp.start, None);
@@ -459,4 +470,34 @@ async fn execute(url: &str, sql: &str) -> Result<(), sqlx::Error> {
     sqlx::query(sql).execute(&mut conn).await?;
 
     Ok(())
+}
+
+/// A database from before `subnet_epoch` holds its epochs only as dividend rows. Each epoch
+/// that paid a hotkey gets one row, however many hotkeys it paid.
+#[tokio::test]
+async fn migration_0011_gives_every_epoch_that_paid_a_hotkey_one_row() {
+    let url = support::empty().await;
+    migrate_through(&url, 10).await;
+    execute(
+        &url,
+        "INSERT INTO epoch_dividend (ts, block_number, netuid, hotkey, dividend, stake_at_epoch) \
+         VALUES (to_timestamp(1200), 100, 1, decode(repeat('01', 32), 'hex'), 1, 1), \
+                (to_timestamp(1200), 100, 1, decode(repeat('02', 32), 'hex'), 1, 1), \
+                (to_timestamp(1200), 100, 2, decode(repeat('01', 32), 'hex'), 1, 1), \
+                (to_timestamp(5532), 461, 1, decode(repeat('02', 32), 'hex'), 1, 1)",
+    )
+    .await
+    .unwrap();
+
+    Store::migrate(&url).await.unwrap();
+
+    let mut conn = PgConnection::connect(&url).await.unwrap();
+    let epochs: Vec<(i32, i32, i64)> = sqlx::query_as(
+        "SELECT netuid, block_number, extract(epoch FROM ts)::bigint FROM subnet_epoch \
+         ORDER BY netuid, block_number",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(epochs, [(1, 100, 1200), (1, 461, 5532), (2, 100, 1200)]);
 }

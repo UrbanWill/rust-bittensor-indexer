@@ -7,7 +7,7 @@ use bt_domain::{
     BlockHash, BlockNumber, BlockRef, BlockState, EpochDividend, Epochs, Hotkey, NetUid, SpecAt,
     SpecVersion, Timestamp,
 };
-use bt_store::{StoreError, insert_epoch_dividends};
+use bt_store::{StoreError, insert_epoch_dividends, insert_subnet_epochs};
 use chrono::{DateTime, TimeZone, Utc};
 use sqlx::{Connection, PgConnection};
 
@@ -30,9 +30,16 @@ fn block(number: u32, ts: DateTime<Utc>, dividends: Vec<EpochDividend>) -> Epoch
             },
             ts: Timestamp(ts),
         },
+        ran_epoch: paid_netuids(&dividends),
         dividends,
         registrations: vec![],
     }
+}
+
+fn paid_netuids(dividends: &[EpochDividend]) -> Vec<NetUid> {
+    let mut netuids: Vec<NetUid> = dividends.iter().map(|d| d.netuid).collect();
+    netuids.dedup();
+    netuids
 }
 
 fn dividend(netuid: u16, hotkey: u8, dividend: u64, stake_at_epoch: u64) -> EpochDividend {
@@ -126,6 +133,56 @@ async fn writing_a_batch_twice_leaves_the_same_rows() {
 
     assert_eq!(once.len(), 4);
     assert_eq!(rows(&url).await.unwrap(), once);
+}
+
+async fn epochs(url: &str) -> Vec<(DateTime<Utc>, i32, i32)> {
+    let mut conn = PgConnection::connect(url).await.unwrap();
+    sqlx::query_as("SELECT ts, block_number, netuid FROM subnet_epoch ORDER BY netuid, ts")
+        .fetch_all(&mut conn)
+        .await
+        .unwrap()
+}
+
+/// Subnet 5 ran an epoch at the first block and paid no hotkey.
+fn batch_with_an_unpaid_epoch() -> Vec<Epochs> {
+    let mut batch = batch();
+    batch[0].ran_epoch = vec![NetUid::new(1), NetUid::new(5), NetUid::new(65_535)];
+    batch
+}
+
+#[tokio::test]
+async fn every_epoch_of_a_batch_is_a_row_also_one_that_paid_no_hotkey() {
+    let (store, url) = support::migrated().await;
+    let mut tx = store.begin().await.unwrap();
+
+    insert_subnet_epochs(&mut tx, &batch_with_an_unpaid_epoch())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(
+        epochs(&url).await,
+        [
+            (secs(1_759_000_000), 9_260_479, 1),
+            (secs(1_759_000_024), 9_260_481, 1),
+            (secs(1_759_000_000), 9_260_479, 5),
+            (secs(1_759_000_000), 9_260_479, 65_535),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn writing_the_epochs_of_a_batch_twice_leaves_the_same_rows() {
+    let (store, url) = support::migrated().await;
+    for _ in 0..2 {
+        let mut tx = store.begin().await.unwrap();
+        insert_subnet_epochs(&mut tx, &batch_with_an_unpaid_epoch())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    assert_eq!(epochs(&url).await.len(), 4);
 }
 
 #[tokio::test]
