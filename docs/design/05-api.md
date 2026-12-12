@@ -29,6 +29,7 @@ These hold for every response of a data route.
 
 - **Keys are snake_case.**
 - **Each field has one JSON type.** An integer amount is a JSON string of decimal digits, so a JavaScript client does not lose digits above 2^53. A count, a ratio, or a rate is a JSON number.
+- **The name of an amount ends in its unit** ([D53](../decisions.md#d53-end-every-amounts-name-in-its-unit-and-give-a-stake-its-value-at-the-pool-price)). `_rao` is rao, of which 10^9 make one TAO. `_alpha_raw` is raw alpha, of which 10^9 make one alpha of the row's subnet. No amount is a decimal string, and no field holds one unit on one row and another unit on the next.
 - **A missing measurement is `null`, never `0`.** Every key is always present, also when its value is `null`.
 - **A yield is an object,** `{"kind": "apy" or "apr", "net": number or null, "gross": number or null, "window_seconds": n, "points": n}`. `net` and `gross` are `null` when the covered span is under 7 days or the points are under the minimum ([analytics](08-analytics.md#the-yield-object)).
 - **Accounts are SS58 strings with prefix 42.**
@@ -39,7 +40,6 @@ These hold for every response of a data route.
 
 These are planned and not served yet.
 
-- **Units in field names.** The name of an amount will end in its unit, such as `_rao` or `_alpha_raw` (finding A5). Today only `volume_1d_rao` does.
 - **Pagination and single items.** The lists will take `limit` and a cursor, and two routes will return one item (finding E3). Today a list returns every row.
 
 ### The envelope and `as_of`
@@ -77,10 +77,10 @@ The rule of `as_of`:
 |---|---|
 | `GET /v1/subnets` | `prices`, `epochs`, `identities` |
 | `GET /v1/validators` | `validators` |
-| `GET /v1/subnets/{netuid}/stakes` | `validators` and `epochs`. At netuid 0, `validators` and `baskets` |
-| `GET /v1/validators/{hotkey}/stakes` | `validators`, `epochs`, `baskets` |
+| `GET /v1/subnets/{netuid}/stakes` | `validators`, `epochs`, and `prices`. At netuid 0, `validators` and `baskets` |
+| `GET /v1/validators/{hotkey}/stakes` | `validators`, `epochs`, `baskets`, `prices` |
 
-On `GET /v1/subnets`, the pool fields are from the block of `sources.prices`, and the identity is from the block of `sources.identities`. `epochs` is a source because it writes each registration, which bounds the day-ago row. `identities` runs every 100 blocks, so `as_of.block` is up to 100 blocks behind the prices. On a stake route, the stake is from `sources.validators`, an `apy` from `sources.epochs`, and an `apr` from `sources.baskets`.
+On `GET /v1/subnets`, the pool fields are from the block of `sources.prices`, and the identity is from the block of `sources.identities`. `epochs` is a source because it writes each registration, which bounds the day-ago row. `identities` runs every 100 blocks, so `as_of.block` is up to 100 blocks behind the prices. On a stake route, the stake is from `sources.validators`, its value off root from the price of `sources.prices`, an `apy` from `sources.epochs`, and an `apr` from `sources.baskets`.
 
 `as_of` and the `ETag` come from the same `checkpoint` rows, which the request reads before the data rows ([the request](#answer-304-to-a-client-that-holds-the-newest-answer-and-encode-each-answer-once)). Two answers with one `ETag` therefore carry one `as_of`. When a job commits between the two reads, its rows in that answer are one commit newer than `as_of` says. They are never older. The next request reads the new checkpoint and answers with the new `as_of`.
 
@@ -104,6 +104,7 @@ These forms used the indexes in `EXPLAIN` at synthetic release 1 sizes (4,644,00
 - **The day-ago row of `/v1/subnets`.** Take each netuid at the tip, then `CROSS JOIN LATERAL (SELECT ... FROM subnet_price p WHERE p.netuid = c.netuid AND p.ts > tip − 26 h AND p.ts <= tip − 24 h ORDER BY p.ts DESC LIMIT 1)`. It reads one row per netuid through the primary key in 1.3 to 2.1 ms. The statement also joins `subnet` and keeps only rows with `p.block_number >= registered_block`, and joins `subnet_identity` by its primary key. Both were added after the measurement. `DISTINCT ON (netuid)` read 77,400 rows and sorted them, 31 to 44 ms.
 - **The tip.** The newest `subnet_price` row comes from the `ts DESC` index that `create_hypertable` adds, in 0.22 ms.
 - **`/v1/validators`** uses the `(global_weighted_stake DESC, hotkey)` index, 0.72 ms. **`/v1/subnets/{netuid}/stakes`** uses `(netuid, alpha_stake DESC, hotkey)`, 1.2 ms. **`/v1/validators/{hotkey}/stakes`** uses the `validator_subnet` primary key, 0.04 ms.
+- **The price of a stake's subnet.** Each stake statement reads the newest `ts` of `subnet_price` and then one row per subnet through the primary key `(netuid, ts)`. This read was not measured.
 - **Stake and take in one statement.** The subnet and hotkey routes read `alpha_stake` from `validator_subnet` and `take` from `validator`. Read both in one statement with a join. Two statements can straddle a `validators` commit and pair a new stake with an old take. The same statement reads everything the epoch APY of the row is computed from, so those parts cannot straddle a commit of `epochs` either.
 - **The sums behind an epoch APY** are not computed by a request. The `epochs` job stores them in `stake_yield` and `yield_span` in each of its commits ([storage](04-storage.md#stake-yields)). The stake statement joins `checkpoint`, `subnet`, `yield_span`, and `stake_yield` by their primary keys, so a route off the root subnet sends one statement. On generated rows where one subnet holds 598,000 `epoch_dividend` rows in its span, 1,000 paid hotkeys, and 594 stakes, that statement took 1.4 ms. The four statements it replaces took 372 ms together, of which the sums took 370 ms. For a hotkey with stake on 128 subnets it took 0.5 ms, against 68 ms for the sums it replaces. Each figure is the median of runs 7 to 12 of a prepared statement in `psql`, in three sessions, with the rows in memory ([D48](../decisions.md#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job)).
 - **Root APR rows** use the `basket_snapshot` primary key `(hotkey, ts)`, 0.31 ms.
@@ -115,11 +116,12 @@ These forms used the indexes in `EXPLAIN` at synthetic release 1 sizes (4,644,00
 | Field | JSON type | Unit and format | Null |
 |---|---|---|---|
 | `netuid` | number | The subnet id | Never |
-| `total_tao` | string | Rao, an integer. It is the pool's TAO reserve | Never |
-| `total_alpha` | string | Raw alpha (10^9 per alpha), an integer. It is the alpha reserve plus `alpha_out` | Never |
-| `price` | string | TAO per alpha as a decimal. At most 9 fraction digits, trailing zeros stripped, no `.` when the value is whole, and `"0"` for zero | Never |
+| `price_rao` | string | Rao per whole alpha, an integer. `"23400000"` is 0.0234 TAO per alpha | Never |
 | `price_change_1d` | number or null | The ratio `(price − day-ago price) / day-ago price`, so a rise of 5 % is `0.05` and a fall to a third is `-0.6666666666666666`. `0` means the price is the same | When the subnet has no day-ago row, and when the day-ago price is 0 |
-| `market_cap` | string | Rao, not TAO, as a decimal with at most 9 fraction digits and trailing zeros stripped | Never |
+| `tao_reserve_rao` | string | Rao, an integer. The TAO in the pool | Never |
+| `alpha_reserve_alpha_raw` | string | Raw alpha, an integer. The alpha in the pool | Never |
+| `alpha_out_alpha_raw` | string | Raw alpha, an integer. The alpha outside the pool, which stakers hold | Never |
+| `market_cap_rao` | string | Rao, an integer. `price_rao × (alpha_reserve_alpha_raw + alpha_out_alpha_raw) / 10^9`, floored | Never |
 | `volume_1d_rao` | string or null | Rao, an integer. The rise of the chain's lifetime volume since the day-ago row. `"0"` means nothing traded | When the subnet has no day-ago row, and when the lifetime volume went down |
 | `day_ago_block` | number or null | The block of the day-ago row | When the subnet has no day-ago row |
 | `identity` | object or null | The identity the subnet's owner set, with the fields below | When the subnet has no `SubnetIdentitiesV3` entry |
@@ -144,15 +146,15 @@ Rows and windows:
 |---|---|---|---|
 | `hotkey` | string | SS58, prefix 42 | Never |
 | `name` | string or null | The identity name of the hotkey's owner, decoded as in [text fields](08-analytics.md#text-fields) | When the hotkey has no owner, the owner has no identity, or the name is empty |
-| `global_weighted_stake` | **string** | Rao of TAO-equivalent stake, an integer. It is a display figure that values each stake at the subnet's moving price, not the chain's stake weight ([analytics](08-analytics.md#validators)) | Never |
-| `global_nominators` | number | An integer count of coldkeys | Never |
+| `weighted_stake_rao` | **string** | Rao, an integer. One figure for the hotkey's stake over every subnet: each subnet's stake at the subnet's moving price, and the root stake times the chain's TAO weight. It is not the chain's stake weight, and not the sum of the `stake_value_rao` of the hotkey's stakes ([analytics](08-analytics.md#validators)) | Never |
+| `nominators` | number | An integer count of coldkeys | Never |
 | `active_subnets` | number | An integer count of subnets | Never |
 | `rank` | number | An integer from 1 to N | Never |
 
 Rows and order:
 
-- **Filter.** Only validators with `global_weighted_stake > 0`.
-- **Order.** `global_weighted_stake` descending, then `hotkey` ascending.
+- **Filter.** Only validators with a `weighted_stake_rao` above 0.
+- **Order.** `weighted_stake_rao` descending, then `hotkey` ascending.
 - **Rank.** The row's position in that order, after the filter.
 
 ### `GET /v1/subnets/{netuid}/stakes`
@@ -162,7 +164,8 @@ Rows and order:
 | Field | JSON type | Unit and format | Null |
 |---|---|---|---|
 | `hotkey` | string | SS58, prefix 42 | Never |
-| `stake` | **string** | Raw alpha, an integer, from `TotalHotkeyAlpha(hotkey, netuid)`. At netuid 0 it is rao of root TAO | Never |
+| `stake_alpha_raw` | **string** | Raw alpha, an integer, from `TotalHotkeyAlpha(hotkey, netuid)`. At netuid 0 the stake is TAO, and this is its rao | Never |
+| `stake_value_rao` | string or null | Rao, an integer. The TAO value of the stake: `stake_alpha_raw × price_rao / 10^9`, floored, at the subnet's `price_rao` of `GET /v1/subnets`. At netuid 0 it equals `stake_alpha_raw` | When the subnet has no price at the newest block of `subnet_price` |
 | `yield` | object | The yield of the stake, with the fields below | Never |
 | `yield.kind` | string | `"apy"`, a rate compounded per epoch, on every subnet but root. `"apr"`, a simple rate, at netuid 0, where it is the APR of the validator's root basket | Never |
 | `yield.net` | number or null | A fraction, so 0.59 means 59 %, net of the validator's take | When `window_seconds` is under 604,800 (7 days), and when the span holds too few points |
@@ -173,7 +176,8 @@ Rows and order:
 Every key of `yield` is always present, also when a value is null. For example, 12 hours after a start at the head:
 
 ```json
-{"hotkey": "5C62Ck4UrFPiBtoCmeSrgF7x9yv9mn38446dhCpsi2mLHiFT", "stake": "1000",
+{"hotkey": "5C62Ck4UrFPiBtoCmeSrgF7x9yv9mn38446dhCpsi2mLHiFT",
+ "stake_alpha_raw": "1000", "stake_value_rao": "23",
  "yield": {"kind": "apy", "net": null, "gross": null, "window_seconds": 43200, "points": 11}}
 ```
 
@@ -182,7 +186,7 @@ Input, rows, and order:
 - **`netuid`** must be an integer from 0 to 65,535. Any other value gets 400.
 - **An unknown netuid** returns 200 with an empty `data`. Finding E6 answers 404.
 - **Filter.** Only rows with stake above 0 on that subnet.
-- **Order.** Stake descending, then `hotkey` ascending.
+- **Order.** `stake_alpha_raw` descending, then `hotkey` ascending. Every row has the subnet's price, so this is also the order by value.
 - A `net` of `0` means the subnet is measurable and the validator earned nothing. `null` means there is not enough data. [Analytics](08-analytics.md#the-covered-span) defines the span, the 7-day minimum, the 10-epoch rule, and the root APR rules.
 
 **How fresh a yield is.** Every part of a yield is as of the last commit of its job, `epochs` for an `apy` and `baskets` for an `apr`. The span ends at the last block of that commit. An epoch counts when it lies inside the span at that block, so an epoch that has left the 30 days no longer counts, also when its subnet ran no new epoch since. The gross sum uses the take that `validator` held at that commit, and gross is `null` when the take that the request reads is 100%. `window_seconds` is computed from the job's checkpoint row when the request is read. The sums behind an `apy` are stored, and the `epochs` job brings them up to date in the transaction of every commit, so a request never reads a sum that is behind the checkpoint it reads ([storage](04-storage.md#stake-yields)). While `epochs` is stopped, its yields stay as of its last commit, as its checkpoint does. The same rule holds for `GET /v1/validators/{hotkey}/stakes`.
@@ -194,7 +198,8 @@ Input, rows, and order:
 | Field | JSON type | Unit and format | Null |
 |---|---|---|---|
 | `netuid` | number | The subnet id | Never |
-| `stake` | **string** | Raw alpha, an integer. At netuid 0 it is rao of root TAO | Never |
+| `stake_alpha_raw` | **string** | Raw alpha of the row's subnet, an integer. At netuid 0 the stake is TAO, and this is its rao | Never |
+| `stake_value_rao` | string or null | As in `GET /v1/subnets/{netuid}/stakes`, at the price of the row's subnet | As there |
 | `yield` | object | As in `GET /v1/subnets/{netuid}/stakes`. Each row has the span of its own subnet | As there |
 
 Input, rows, and order:
@@ -202,7 +207,7 @@ Input, rows, and order:
 - **`hotkey`** must be an SS58 address with prefix 42. Any other value gets 400, with the detail `the hotkey is not an SS58 address with prefix 42`, so a typo does not look like a hotkey with no stake.
 - **An unknown hotkey** returns 200 with an empty `data`.
 - **Filter.** Only rows with stake above 0.
-- **Order.** Stake descending, then `netuid` ascending. The order compares raw alpha across subnets with different prices, so it is not an order by value. Finding A5 orders by value.
+- **Order.** `stake_value_rao` descending, then `netuid` ascending. A row whose value is `null` comes last. Raw alpha of two subnets has two prices, so the order does not compare `stake_alpha_raw`.
 - If the hotkey has root stake, the netuid 0 row appears, with a yield of kind `apr` and a null `gross`.
 
 <a id="freeze-the-compat-dtos"></a>
@@ -215,7 +220,9 @@ The data routes live in `crates/api/src/v1/`, one module per route. Each respons
 #[derive(Serialize, ToSchema)]
 pub struct SubnetStakeDto {
     pub hotkey: Hotkey,                      // serializes as the SS58 prefix-42 string
-    pub stake: AmountString,                 // integer as a JSON string
+    pub stake_alpha_raw: AmountString,       // integer as a JSON string
+    #[schema(required = true)]
+    pub stake_value_rao: Option<AmountString>,
     #[serde(rename = "yield")]
     pub stake_yield: YieldDto,
 }
@@ -280,7 +287,7 @@ pub struct AppState {
 
 `OpenApiRouter`, `routes!` and `split_for_parts` come from `utoipa-axum` 0.3.0. [Middleware stack](#middleware-stack) gives the layers inside `shed` and `common`. The two-part router, with shed data routes and unshed ops routes, compiles and serves with axum 0.8.9 (`spikes/crates/api`, `healthz-shed`).
 
-- `AmountString` wraps a `u128`, with `From<u64>`, and serializes it as a string, so no amount can reach JSON as a number ([D27](../decisions.md#d27-hold-amounts-in-u128-and-write-the-format-helpers-lint-clean)). `global_weighted_stake` is a `u128`, and the `u64` stakes share the same type. A stored `NUMERIC(39,0)` of 18,446,744,073,709,551,620 serves only through it. A plain `u128` field serializes as a JSON number, and a JavaScript client reads a number above 2^53 with its last digits wrong (`spikes/crates/api`, `P27`).
+- `AmountString` wraps a `u128`, with `From<u64>`, and serializes it as a string, so no amount can reach JSON as a number ([D27](../decisions.md#d27-hold-amounts-in-u128-and-write-the-format-helpers-lint-clean)). The `weighted_stake_rao` of a validator is a `u128`, and the `u64` amounts share the same type. A stored `NUMERIC(39,0)` of 18,446,744,073,709,551,620 serves only through it. A plain `u128` field serializes as a JSON number, and a JavaScript client reads a number above 2^53 with its last digits wrong (`spikes/crates/api`, `P27`).
 - `Option<f64>` serializes `None` as `null`. No field carries `skip_serializing_if`, so every key is always present.
 - serde prints a float in the shortest form that reads back to the same value. The APY sums run in an order that SQL does not fix, so a value can differ between two plans in the last digit. Tests compare floats with a tolerance.
 
@@ -460,9 +467,9 @@ An answer changes only when a job commits. `/v1/validators` changes every 100 bl
 |---|---|---|
 | `Subnets` | `prices`, `epochs`, `identities` | The `subnet_price` rows, each registration in `subnet`, which `epochs` writes, and the `subnet_identity` rows |
 | `Validators` | `validators` | The `validator` rows |
-| `SubnetStakes(netuid)` | `validators`, `epochs` | The stake and the take, and the epoch sums |
+| `SubnetStakes(netuid)` | `validators`, `epochs`, `prices` | The stake and the take, the epoch sums, and the subnet's price |
 | `SubnetStakes(0)` | `validators`, `baskets` | The stake, and the basket snapshots behind the root APR |
-| `HotkeyStakes(hotkey)` | `validators`, `epochs`, `baskets` | Its rows can be on root and on other subnets |
+| `HotkeyStakes(hotkey)` | `validators`, `epochs`, `baskets`, `prices` | Its rows can be on root and on other subnets |
 
 The version of an answer is, for each of those jobs, the last block of its `checkpoint` row and the time of that commit, `updated_at`. A job with no row counts as its own state. A job writes its rows and its checkpoint in one transaction, so no row of the answer changes while the version stays. The time is part of the version because `checkpoint set` moves a job back to a block it has committed before, over rows that differ from the ones it had then.
 

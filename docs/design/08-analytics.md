@@ -26,26 +26,21 @@ These numbers feed the routes in [API](05-api.md#the-data-routes). Each one is d
 - A netuid is given to a new subnet after the subnet that held it is removed. The bound on `registered_block` keeps a subnet from being compared with the subnet before it ([storage](04-storage.md#subnets)). A netuid with no `subnet` row has no day-ago row.
 - Rows are ordered by `netuid` ascending.
 
-**The fields.** Every amount is a JSON string, so an integer amount keeps every digit. The price change is a JSON number, and `day_ago_block` is a JSON integer.
+**The fields.** Every amount is a JSON string of decimal digits, so it keeps every digit, and its name ends in its unit. The price change is a JSON number, and `day_ago_block` is a JSON integer.
 
 | Field | Unit | Definition |
 |---|---|---|
 | `netuid` | | JSON integer |
-| `total_tao` | rao, integer | `tao_reserve`, which is `SubnetTAO + SubnetTaoProvided` |
-| `total_alpha` | raw alpha, integer | `alpha_reserve + alpha_out`. Sum the two in Rust as `u64`. Each is below 2^63, so the sum fits |
-| `price` | TAO per alpha, decimal | `fmt_scaled::<9>(price)` |
-| `market_cap` | rao, decimal | `fmt_scaled::<9>(price × total_alpha)`, with the product in `u128` |
+| `price_rao` | rao per whole alpha, integer | The stored `price` |
 | `price_change_1d` | ratio, `f64` | See below |
+| `tao_reserve_rao` | rao, integer | `tao_reserve`, which is `SubnetTAO + SubnetTaoProvided` |
+| `alpha_reserve_alpha_raw` | raw alpha, integer | `alpha_reserve`, the alpha in the pool |
+| `alpha_out_alpha_raw` | raw alpha, integer | `alpha_out`, the alpha outside the pool |
+| `market_cap_rao` | rao, integer | `alpha_value(price, alpha_reserve + alpha_out)`, see below |
 | `volume_1d_rao` | rao, integer | `lifetime_volume(current) − lifetime_volume(day-ago)`. It is `null` when there is no day-ago row, and when the counter went down |
 | `day_ago_block` | | The `block_number` of the day-ago row, a JSON integer. It is `null` when there is no day-ago row |
 
-`price` is the stored integer in rao per whole alpha. `market_cap` is in rao, not TAO, and keeps up to 9 fraction digits. Both inputs come from `BIGINT` columns, so each is below 2^63, and the product fits `u128`.
-
-**Decimal format.** `fmt_scaled::<S>(v)` prints the integer `v` divided by 10^S.
-
-- The integer part is `v / 10^S`.
-- The fraction is `v mod 10^S`, padded to `S` digits, with trailing zeros removed.
-- With no fraction left, there is no decimal point. Zero is `"0"`.
+**The value of alpha.** `alpha_value(price, alpha)` is `price × alpha / 10^9`, floored, in rao. `price` is in rao per whole alpha and `alpha` in raw alpha, of which 10^9 make one alpha. Both are `u64`, so the product fits `u128`. The market cap is the value of all the subnet's alpha, `alpha_reserve + alpha_out`, summed in Rust as `u64`. Each is below 2^63, so the sum fits. The same function gives a stake its `stake_value_rao`.
 
 **Price change.** Let `cur` be the current price and `old` the day-ago price, both integers in rao per alpha.
 
@@ -68,18 +63,14 @@ A subnet registered less than about 24 hours ago, or one with no row in the 24 t
 **Rust helpers.** `bt-domain` denies `clippy::arithmetic_side_effects` with `#![deny(clippy::arithmetic_side_effects)]` at the top of `crates/domain/src/lib.rs` ([error handling](06-error-handling.md)), so the bodies use only operations that lint accepts ([D27](../decisions.md#d27-hold-amounts-in-u128-and-write-the-format-helpers-lint-clean)). The lint covers integer arithmetic, and the one `f64` division of the price change is outside it. The signatures are these.
 
 ```rust
-/// Prints `value / 10^SCALE` with at most `SCALE` fraction digits, trailing zeros removed.
-pub fn fmt_scaled<const SCALE: u32>(value: u128) -> String;
-pub fn rao_to_tao(rao: u64) -> String;
-pub fn market_cap(price: u64, total_alpha: u64) -> String;
+pub fn alpha_value(price: u64, alpha: u64) -> u128;
 pub fn price_change_1d(cur: u64, old: Option<u64>) -> Option<f64>;
 pub fn volume_1d(cur: u128, old: Option<u128>) -> Result<Option<u128>, VolumeWentDown>;
 ```
 
-The lint rejects plain `/` and `%` in `fmt_scaled`, the `u128` product in `market_cap`, and `cur - old` in `volume_1d` (`spikes/crates/api`, `P33`). Each body uses an operation the lint accepts instead.
+The lint rejects a plain `/` by an integer that could be 0, the `u128` product in `alpha_value`, and `cur - old` in `volume_1d` (`spikes/crates/api`, `P33`). Each body uses an operation the lint accepts instead.
 
-- `fmt_scaled` divides by `const { NonZeroU128::new(10u128.pow(SCALE)).unwrap() }`. The divisor is computed at compile time, so a `SCALE` above 38 fails the build.
-- `market_cap` multiplies with `u128::strict_mul`. Two `u64` values always fit a `u128` product.
+- `alpha_value` multiplies with `u128::strict_mul`, and divides by `const { NonZeroU128::new(1_000_000_000).unwrap() }`. Two `u64` values always fit a `u128` product.
 - `price_change_1d` drops an `old` of 0, divides `cur.abs_diff(old) as f64` by `old as f64`, and negates the result when `cur < old`.
 - `volume_1d` is `Ok(None)` with no `old`, `Ok(Some(cur − old))` from `checked_sub`, and `Err(VolumeWentDown { cur, old })` when the subtraction underflows. The caller decides what a counter that went down becomes, and `/v1/subnets` serves `null` and logs.
 
@@ -97,19 +88,19 @@ The unit tests in `crates/domain/src/format.rs` pin each case above.
 |---|---|---|
 | `hotkey` | string | SS58 with prefix 42 |
 | `name` | string or null | See [text fields](#text-fields) |
-| `global_weighted_stake` | string | Integer, rao. See below |
-| `global_nominators` | number | See below |
+| `weighted_stake_rao` | string | Integer, rao. The stored `global_weighted_stake`. See below |
+| `nominators` | number | The stored `global_nominators`. See below |
 | `active_subnets` | number | See below |
 | `rank` | number | See below |
 
-**`global_weighted_stake`.** A display figure, the TAO-equivalent sum of the hotkey's stake. The figure is kept from the old goal, and finding S6 stores the chain values it derives from. It is not the chain's stake weight, which [release 2](#chain-stake-weight) defines. For every netuid `n` where `alpha = TotalHotkeyAlpha(hotkey, n)` is nonzero, add one term, floored on its own.
+**`weighted_stake_rao`.** A display figure, the TAO-equivalent sum of the hotkey's stake, stored as `global_weighted_stake`. The figure is kept from the old goal, and finding S6 stores the chain values it derives from. It is not the sum of the `stake_value_rao` of the hotkey's stakes, which use the pool price and count root stake in full. It is not the chain's stake weight, which [release 2](#chain-stake-weight) defines. For every netuid `n` where `alpha = TotalHotkeyAlpha(hotkey, n)` is nonzero, add one term, floored on its own.
 
 - For `n ≠ 0`, the term is `alpha × SubnetMovingPrice(n).bits / 2^32`. `SubnetMovingPrice` is `I96F32`, an EMA of the price, not the spot price. A netuid missing from `NetworksAdded` has no moving price and adds 0, but its stake still gives the hotkey a row.
 - For `n = 0`, the term is `alpha × TaoWeight / (2^64 − 1)`.
 
 Compute the sum in `u128` with `checked_mul` and `checked_add`. An overflow is a `StopProcess` error, as [error handling](06-error-handling.md#classify-errors-in-one-place) describes.
 
-**`global_nominators`.** The number of coldkeys whose `StakingHotkeys` list contains the hotkey, counting each coldkey once. The owner's coldkey counts when its list contains the hotkey. Stake is not checked.
+**`nominators`.** The number of coldkeys whose `StakingHotkeys` list contains the hotkey, counting each coldkey once. The owner's coldkey counts when its list contains the hotkey. Stake is not checked.
 
 **`active_subnets`.** The number of netuids in `NetworksAdded`, root included, where `AlphaDividendsPerSubnet(netuid, hotkey)` is nonzero at the snapshot block. That storage holds the dividends of each subnet's last epoch.
 
@@ -119,13 +110,14 @@ Compute the sum in `u128` with `checked_mul` and `checked_add`. An overflow is a
 
 Both routes read `validator_subnet`, which the same `validators` job writes. A row exists for every pair of a hotkey with a `validator` row and a netuid with nonzero `TotalHotkeyAlpha`.
 
-- `/v1/subnets/{netuid}/stakes` returns that netuid's rows with `alpha_stake > 0`, ordered by `alpha_stake` descending, then by hotkey.
-- `/v1/validators/{hotkey}/stakes` returns that hotkey's rows with `alpha_stake > 0`, ordered by `alpha_stake` descending, then by netuid. The order compares raw alpha across subnets with different prices, so it is not an order by value. This is current behaviour. Finding A5 orders by value.
+- `/v1/subnets/{netuid}/stakes` returns that netuid's rows with `alpha_stake > 0`, ordered by `alpha_stake` descending, then by hotkey. Every row has the same price, so this is also the order by value.
+- `/v1/validators/{hotkey}/stakes` returns that hotkey's rows with `alpha_stake > 0`, ordered by `stake_value_rao` descending, then by netuid. A row with no value comes last.
 
 | Field | JSON | Definition |
 |---|---|---|
 | `hotkey` or `netuid` | string or number | The other half of the key |
-| `stake` | string | `TotalHotkeyAlpha(hotkey, netuid)`, raw, as an integer string. At netuid 0 it is root TAO in rao |
+| `stake_alpha_raw` | string | `TotalHotkeyAlpha(hotkey, netuid)`, raw, as an integer string. At netuid 0 it is root TAO in rao |
+| `stake_value_rao` | string or null | For `netuid ≠ 0`, `alpha_value(price, alpha_stake)`, where `price` is the subnet's `subnet_price` row at the newest `ts` of that table. It is the pool price, which `/v1/subnets` serves as `price_rao`, and not the moving price. `null` when the subnet has no row there. For netuid 0, `alpha_stake` itself, because root stake is TAO |
 | `yield` | object | [The yield object](#the-yield-object). For `netuid ≠ 0` it holds the [epoch APY](#epoch-apy). For netuid 0 it holds the [root APR](#root-apr) |
 
 ### The yield object

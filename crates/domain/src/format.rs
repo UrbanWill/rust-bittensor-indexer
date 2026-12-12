@@ -1,29 +1,13 @@
-//! The numbers of a pool in `GET /v1/subnets`: the amount strings, and a pool's change over a day.
+//! The numbers of a pool in `GET /v1/subnets`, and the TAO value of an amount of alpha.
 
 use std::num::NonZeroU128;
 
-/// Prints `value / 10^SCALE` with at most `SCALE` fraction digits, trailing zeros removed.
-///
-/// A whole value has no decimal point, and zero is `"0"`. A `SCALE` above 38 fails the build.
-fn fmt_scaled<const SCALE: u32>(value: u128) -> String {
-    let divisor = const { NonZeroU128::new(10u128.pow(SCALE)).unwrap() };
-    let fraction = value % divisor;
-    let whole = value / divisor;
-    if fraction == 0 {
-        return whole.to_string();
-    }
-    let digits = format!("{fraction:0width$}", width = SCALE as usize);
-    format!("{whole}.{}", digits.trim_end_matches('0'))
-}
+/// Returns the TAO value in rao of `alpha` raw alpha at `price` rao per whole alpha, which is
+/// `price × alpha / 10^9`, floored. The product of two `u64` values always fits a `u128`.
+pub fn alpha_value(price: u64, alpha: u64) -> u128 {
+    let raw_per_alpha = const { NonZeroU128::new(1_000_000_000).unwrap() };
 
-/// Prints an amount of rao as TAO, with at most 9 fraction digits.
-pub fn rao_to_tao(rao: u64) -> String {
-    fmt_scaled::<9>(u128::from(rao))
-}
-
-/// Prints `price × total_alpha / 10^9`, a market cap in rao with at most 9 fraction digits.
-pub fn market_cap(price: u64, total_alpha: u64) -> String {
-    fmt_scaled::<9>(u128::from(price).strict_mul(u128::from(total_alpha)))
+    u128::from(price).strict_mul(u128::from(alpha)) / raw_per_alpha
 }
 
 /// Returns the change from the `old` price to the `cur` price as the ratio `(cur − old) / old`,
@@ -69,30 +53,30 @@ mod tests {
     use proptest::prelude::*;
 
     #[test]
-    fn zero_is_0() {
-        assert_eq!(rao_to_tao(0), "0");
-        assert_eq!(market_cap(0, 5), "0");
-        assert_eq!(fmt_scaled::<16>(0), "0");
+    fn alpha_value_is_the_price_times_the_alpha_over_10_pow_9() {
+        assert_eq!(alpha_value(2_000_000_000, 3_000_000_000), 6_000_000_000);
+        assert_eq!(
+            alpha_value(23_400_000, 4_900_000_000_000_000),
+            114_660_000_000_000
+        );
+        assert_eq!(alpha_value(0, 5), 0);
+        assert_eq!(alpha_value(5, 0), 0);
     }
 
     #[test]
-    fn whole_price_has_no_decimal_point() {
-        assert_eq!(rao_to_tao(1_000_000_000), "1");
-        assert_eq!(market_cap(2_000_000_000, 3_000_000_000), "6000000000");
+    fn alpha_value_drops_the_fraction_of_a_rao() {
+        assert_eq!(alpha_value(1_234_567_891, 1_000), 1_234);
+        assert_eq!(alpha_value(3, 7), 0);
+        assert_eq!(alpha_value(1, 999_999_999), 0);
+        assert_eq!(alpha_value(1, 1_000_000_000), 1);
     }
 
     #[test]
-    fn fraction_drops_trailing_zeros() {
-        assert_eq!(rao_to_tao(1_500_000_000), "1.5");
-        assert_eq!(rao_to_tao(100), "0.0000001");
-        assert_eq!(market_cap(1_234_567_891, 1_000), "1234.567891");
-    }
-
-    #[test]
-    fn nine_fraction_digits_keep_leading_zeros() {
-        assert_eq!(rao_to_tao(1), "0.000000001");
-        assert_eq!(rao_to_tao(123_456_789_012), "123.456789012");
-        assert_eq!(market_cap(3, 7), "0.000000021");
+    fn alpha_value_holds_the_largest_product() {
+        assert_eq!(
+            alpha_value(u64::MAX, u64::MAX),
+            340_282_366_920_938_463_426_481_119_284
+        );
     }
 
     #[test]
@@ -162,32 +146,11 @@ mod tests {
         );
     }
 
-    #[test]
-    fn format_matches_the_squid_cases() {
-        assert_eq!(rao_to_tao(u64::MAX), "18446744073.709551615");
-        assert_eq!(
-            market_cap(u64::MAX, u64::MAX),
-            "340282366920938463426481119284.349108225"
-        );
-    }
-
-    #[test]
-    fn fmt_scaled_spans_every_scale() {
-        assert_eq!(fmt_scaled::<0>(42), "42");
-        assert_eq!(
-            fmt_scaled::<38>(u128::MAX),
-            "3.40282366920938463463374607431768211455"
-        );
-    }
-
     proptest! {
         #[test]
-        fn format_never_panics_on_any_u64(a in any::<u64>(), b in any::<u64>()) {
-            let tao = rao_to_tao(a);
-            let (whole, frac) = tao.split_once('.').unwrap_or((&tao, ""));
-            prop_assert_eq!(format!("{whole}{frac:0<9}").parse::<u64>(), Ok(a));
-
-            prop_assert_eq!(market_cap(a, b), market_cap(b, a));
+        fn the_numbers_never_panic_on_any_u64(a in any::<u64>(), b in any::<u64>()) {
+            prop_assert_eq!(alpha_value(a, b), alpha_value(b, a));
+            prop_assert_eq!(alpha_value(a, 1_000_000_000), u128::from(a));
 
             let change = price_change_1d(a, Some(b));
             prop_assert_eq!(change.is_some(), b != 0);

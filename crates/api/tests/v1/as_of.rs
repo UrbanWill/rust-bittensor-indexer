@@ -45,7 +45,7 @@ async fn as_of_names_each_job_the_answer_reads_and_takes_the_oldest_of_them() {
         (
             SUBNET_7,
             json!({"block": 9_491_300, "time": "2026-11-12T16:01:12Z", "sources": {
-                "validators": every_100, "epochs": at_the_head}}),
+                "validators": every_100, "epochs": at_the_head, "prices": at_the_head}}),
         ),
         (
             ROOT,
@@ -55,7 +55,8 @@ async fn as_of_names_each_job_the_answer_reads_and_takes_the_oldest_of_them() {
         (
             HOTKEY,
             json!({"block": 9_491_000, "time": "2026-11-12T15:01:12Z", "sources": {
-                "validators": every_100, "epochs": at_the_head, "baskets": every_500}}),
+                "validators": every_100, "epochs": at_the_head, "baskets": every_500,
+                "prices": at_the_head}}),
         ),
     ] {
         let answer = get(store.clone(), path).await;

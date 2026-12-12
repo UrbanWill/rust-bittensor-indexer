@@ -1,6 +1,7 @@
 //! `GET /v1/subnets`: every subnet with a pool at the newest block in `subnet_price`, with its
 //! change over the day before and the identity its owner set.
 
+use crate::amount::AmountString;
 use crate::envelope::List;
 use crate::error::Problem;
 use crate::resource::Resource;
@@ -8,37 +9,38 @@ use crate::respond::{Asked, answer};
 use crate::{ApiError, AppState};
 use axum::extract::State;
 use axum::response::Response;
-use bt_domain::{
-    BlockNumber, NetUid, SubnetIdentity, market_cap, price_change_1d, rao_to_tao, volume_1d,
-};
+use bt_domain::{BlockNumber, NetUid, SubnetIdentity, alpha_value, price_change_1d, volume_1d};
 use bt_store::{PoolRow, SubnetRow};
 use serde::Serialize;
 use utoipa::ToSchema;
 
-/// One subnet: its pool, and its identity. Every amount is a string. Every key is always
-/// present.
+/// One subnet: its pool, and its identity. Every amount is a string of decimal digits whose
+/// field name ends in its unit. Every key is always present.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SubnetDto {
     /// The subnet.
     #[schema(value_type = u16)]
     pub netuid: NetUid,
-    /// The TAO reserve, in rao.
-    pub total_tao: String,
-    /// The alpha reserve plus the alpha outside the pool, in the smallest alpha unit.
-    pub total_alpha: String,
-    /// TAO per alpha, with at most 9 fraction digits.
-    pub price: String,
+    /// The price of one whole alpha, in rao. `"23400000"` is 0.0234 TAO per alpha.
+    pub price_rao: AmountString,
     /// The change of the price since the day-ago row, as the ratio `(price − old) / old`, so a
     /// rise of 5% is 0.05. `null` with no day-ago row, and when the day-ago price is 0. 0 means
     /// the price is the same.
     #[schema(required = true)]
     pub price_change_1d: Option<f64>,
-    /// `price × total_alpha`, in rao, with at most 9 fraction digits.
-    pub market_cap: String,
+    /// The TAO in the pool, in rao.
+    pub tao_reserve_rao: AmountString,
+    /// The alpha in the pool, in raw alpha, of which 10^9 make one alpha.
+    pub alpha_reserve_alpha_raw: AmountString,
+    /// The alpha outside the pool, which stakers hold, in raw alpha.
+    pub alpha_out_alpha_raw: AmountString,
+    /// The value in rao of all the subnet's alpha at `price_rao`, floored:
+    /// `price_rao × (alpha_reserve_alpha_raw + alpha_out_alpha_raw) / 10^9`.
+    pub market_cap_rao: AmountString,
     /// The rao traded since the day-ago row. `null` with no day-ago row, and when the chain's
     /// lifetime counter went down. `"0"` means nothing traded.
     #[schema(required = true)]
-    pub volume_1d_rao: Option<String>,
+    pub volume_1d_rao: Option<AmountString>,
     /// The block of the day-ago row, which is the subnet's newest row from 26 to 24 hours before
     /// the newest block. `null` when the subnet has no row there.
     #[schema(value_type = Option<u32>, required = true)]
@@ -117,12 +119,13 @@ fn subnet_dto(row: &SubnetRow) -> SubnetDto {
 
     SubnetDto {
         netuid: cur.netuid,
-        total_tao: cur.tao_reserve.to_string(),
-        total_alpha: total_alpha.to_string(),
-        price: rao_to_tao(cur.price),
+        price_rao: cur.price.into(),
         price_change_1d: price_change_1d(cur.price, day_ago.map(|row| row.price)),
-        market_cap: market_cap(cur.price, total_alpha),
-        volume_1d_rao: volume.map(|rao| rao.to_string()),
+        tao_reserve_rao: cur.tao_reserve.into(),
+        alpha_reserve_alpha_raw: cur.alpha_reserve.into(),
+        alpha_out_alpha_raw: cur.alpha_out.into(),
+        market_cap_rao: AmountString(alpha_value(cur.price, total_alpha)),
+        volume_1d_rao: volume.map(AmountString),
         day_ago_block: day_ago.map(|row| row.block),
         identity: row
             .identity

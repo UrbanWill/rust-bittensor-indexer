@@ -1,5 +1,5 @@
-//! The rows of the two stake routes: the stakes with what their epoch APY is computed from, and
-//! the sums over the basket snapshots behind the root APR.
+//! The rows of the two stake routes: the stakes with their subnet's price and what their epoch
+//! APY is computed from, and the sums over the basket snapshots behind the root APR.
 
 use crate::column::{
     account_from_column, amount_from_column, block_from_column, block_to_column, fit,
@@ -15,6 +15,7 @@ use std::num::NonZeroU64;
 const HOTKEY: &str = "validator_subnet.hotkey";
 const NETUID: &str = "validator_subnet.netuid";
 const ALPHA_STAKE: &str = "validator_subnet.alpha_stake";
+const PRICE: &str = "subnet_price.price";
 const TAKE: &str = "validator.take";
 const SUBNET_EPOCHS: &str = "yield_span.epochs";
 const EARNING_EPOCHS: &str = "stake_yield.epochs";
@@ -33,6 +34,9 @@ pub struct Stake {
     pub netuid: NetUid,
     /// The stake in raw alpha. On the root subnet it is rao of TAO.
     pub alpha_stake: u64,
+    /// The subnet's price at the newest block in `subnet_price`, in rao per whole alpha. `None`
+    /// when the subnet has no row at that block, as root never has.
+    pub price: Option<u64>,
     /// What the epoch APY of the stake is computed from, as the last commit of the `epochs` job
     /// left it. `None` while the span is unknown: the job has no checkpoint row or no
     /// `start_block_ts`, or the netuid has no `subnet` row, as root has none.
@@ -46,6 +50,7 @@ struct StakeRow {
     hotkey: Vec<u8>,
     netuid: i32,
     alpha_stake: i64,
+    price: Option<i64>,
     take: i32,
     start_block: Option<i32>,
     start_block_ts: Option<DateTime<Utc>>,
@@ -102,6 +107,10 @@ impl TryFrom<StakeRow> for Stake {
             hotkey: Hotkey::new(account_from_column(HOTKEY, &r.hotkey)?),
             netuid: NetUid::new(fit(NETUID, r.netuid)?),
             alpha_stake: amount_from_column(ALPHA_STAKE, r.alpha_stake)?,
+            price: r
+                .price
+                .map(|price| amount_from_column(PRICE, price))
+                .transpose()?,
             epochs,
         })
     }
@@ -121,13 +130,26 @@ fn last_block(anchor: &Checkpoint) -> Result<i32, StoreError> {
 impl Store {
     /// Reads the stakes above 0 on `netuid`, the largest first, and equal ones by hotkey.
     ///
-    /// One statement reads the stake, the take, and what the stake's epoch APY is computed
-    /// from, each through a primary key or the `(netuid, alpha_stake DESC, hotkey)` index. The
-    /// parts therefore cannot straddle a commit of the `validators` job or of the `epochs` job.
+    /// One statement reads the stake, the take, the subnet's price, and what the stake's epoch
+    /// APY is computed from, each through a primary key or the `(netuid, alpha_stake DESC,
+    /// hotkey)` index. The parts therefore cannot straddle a commit of the `validators` job or
+    /// of the `epochs` job. Every row has the same price, so this order is also the order by
+    /// value.
     pub async fn subnet_stakes(&self, netuid: NetUid) -> Result<Vec<Stake>, StoreError> {
         let rows = sqlx::query_as!(
             StakeRow,
-            r#"SELECT s.hotkey, s.netuid, s.alpha_stake, COALESCE(v.take, 0) AS "take!",
+            r#"WITH tip AS (
+                   SELECT ts FROM subnet_price ORDER BY ts DESC LIMIT 1
+               ), price AS (
+                   SELECT p.price FROM tip
+                   CROSS JOIN LATERAL (
+                       SELECT p.price FROM subnet_price p
+                       WHERE p.netuid = $1 AND p.ts = tip.ts
+                       ORDER BY p.ts DESC LIMIT 1
+                   ) p
+               )
+               SELECT s.hotkey, s.netuid, s.alpha_stake, price.price AS "price?",
+                   COALESCE(v.take, 0) AS "take!",
                    cp.start_block AS "start_block?", cp.start_block_ts,
                    cp.last_block_ts AS "last_block_ts?",
                    sn.registered_block AS "registered_block?", sn.seen_ts AS "seen_ts?",
@@ -135,6 +157,7 @@ impl Store {
                    y.epochs AS "earning_epochs?", y.log_growth AS "log_growth?",
                    y.log_growth_gross
                FROM validator_subnet s
+               LEFT JOIN price ON true
                LEFT JOIN validator v ON v.hotkey = s.hotkey
                LEFT JOIN checkpoint cp ON cp.worker = $2
                LEFT JOIN subnet sn ON sn.netuid = s.netuid
@@ -151,13 +174,19 @@ impl Store {
         rows.into_iter().map(Stake::try_from).collect()
     }
 
-    /// Reads the stakes above 0 of `hotkey`, the largest first, and equal ones by netuid.
+    /// Reads the stakes above 0 of `hotkey`, by netuid. The caller orders them by value, which
+    /// needs each subnet's price.
     ///
-    /// One statement reads every part of a row, as in `subnet_stakes`.
+    /// One statement reads every part of a row, as in `subnet_stakes`. Each price is one row
+    /// through the primary key of `subnet_price`.
     pub async fn hotkey_stakes(&self, hotkey: Hotkey) -> Result<Vec<Stake>, StoreError> {
         let rows = sqlx::query_as!(
             StakeRow,
-            r#"SELECT s.hotkey, s.netuid, s.alpha_stake, COALESCE(v.take, 0) AS "take!",
+            r#"WITH tip AS (
+                   SELECT ts FROM subnet_price ORDER BY ts DESC LIMIT 1
+               )
+               SELECT s.hotkey, s.netuid, s.alpha_stake, price.price AS "price?",
+                   COALESCE(v.take, 0) AS "take!",
                    cp.start_block AS "start_block?", cp.start_block_ts,
                    cp.last_block_ts AS "last_block_ts?",
                    sn.registered_block AS "registered_block?", sn.seen_ts AS "seen_ts?",
@@ -165,13 +194,19 @@ impl Store {
                    y.epochs AS "earning_epochs?", y.log_growth AS "log_growth?",
                    y.log_growth_gross
                FROM validator_subnet s
+               LEFT JOIN tip ON true
+               LEFT JOIN LATERAL (
+                   SELECT p.price FROM subnet_price p
+                   WHERE p.netuid = s.netuid AND p.ts = tip.ts
+                   ORDER BY p.ts DESC LIMIT 1
+               ) price ON true
                LEFT JOIN validator v ON v.hotkey = s.hotkey
                LEFT JOIN checkpoint cp ON cp.worker = $2
                LEFT JOIN subnet sn ON sn.netuid = s.netuid
                LEFT JOIN yield_span span ON span.netuid = s.netuid
                LEFT JOIN stake_yield y ON y.netuid = s.netuid AND y.hotkey = s.hotkey
                WHERE s.hotkey = $1 AND s.alpha_stake > 0
-               ORDER BY s.alpha_stake DESC, s.netuid"#,
+               ORDER BY s.netuid"#,
             hotkey.bytes().as_slice(),
             EPOCHS.0,
         )

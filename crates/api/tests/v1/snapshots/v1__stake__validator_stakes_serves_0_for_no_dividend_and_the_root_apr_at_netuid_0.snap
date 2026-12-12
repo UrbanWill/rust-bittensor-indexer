@@ -2,4 +2,4 @@
 source: crates/api/tests/v1/stake.rs
 expression: to_eight_digits(&idle.body)
 ---
-{"as_of":{"block":100000,"sources":{"baskets":{"block":100000,"time":"2025-11-12T16:00:00Z"},"epochs":{"block":100000,"time":"2025-11-12T16:00:00Z"},"validators":null},"time":"2025-11-12T16:00:00Z"},"data":[{"netuid":7,"stake":"1000","yield":{"gross":0.0,"kind":"apy","net":0.0,"points":0,"window_seconds":2592000}},{"netuid":8,"stake":"1000","yield":{"gross":null,"kind":"apy","net":null,"points":0,"window_seconds":864000}}],"next_cursor":null}
+{"as_of":{"block":100000,"sources":{"baskets":{"block":100000,"time":"2025-11-12T16:00:00Z"},"epochs":{"block":100000,"time":"2025-11-12T16:00:00Z"},"prices":null,"validators":null},"time":"2025-11-12T16:00:00Z"},"data":[{"netuid":7,"stake_alpha_raw":"1000","stake_value_rao":null,"yield":{"gross":0.0,"kind":"apy","net":0.0,"points":0,"window_seconds":2592000}},{"netuid":8,"stake_alpha_raw":"1000","stake_value_rao":null,"yield":{"gross":null,"kind":"apy","net":null,"points":0,"window_seconds":864000}}],"next_cursor":null}

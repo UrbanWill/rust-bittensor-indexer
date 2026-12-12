@@ -1,7 +1,7 @@
 //! `GET /v1/validators/{hotkey}/stakes`: every subnet one hotkey has stake on, from
 //! `validator_subnet`, with its yield.
 
-use super::yields::{YieldDto, Yields};
+use super::yields::{YieldDto, Yields, stake_value};
 use crate::amount::AmountString;
 use crate::envelope::List;
 use crate::error::Problem;
@@ -22,8 +22,14 @@ pub struct ValidatorStakeDto {
     /// The subnet.
     #[schema(value_type = u16)]
     pub netuid: NetUid,
-    /// The stake in raw alpha. At netuid 0 it is rao of TAO.
-    pub stake: AmountString,
+    /// The stake in raw alpha, of which 10^9 make one alpha. At netuid 0 the stake is TAO, and
+    /// this is its rao.
+    pub stake_alpha_raw: AmountString,
+    /// The TAO value of the stake in rao: `stake_alpha_raw` at the subnet's price, floored. At
+    /// netuid 0 it equals `stake_alpha_raw`. `null` when the subnet has no price at the newest
+    /// block.
+    #[schema(required = true)]
+    pub stake_value_rao: Option<AmountString>,
     /// The stake's yield. At netuid 0 it is the APR of the validator's root basket, and on
     /// every other subnet the APY of the stake's dividends.
     #[serde(rename = "yield")]
@@ -38,8 +44,8 @@ pub struct ValidatorStakeDto {
     operation_id = "validator_stakes",
     params(("hotkey" = String, Path, description = "The hotkey, as an SS58 address with prefix 42")),
     responses(
-        (status = 200, description = "One row per subnet the hotkey has stake on. Empty for a \
-            hotkey with none", body = List<ValidatorStakeDto>,
+        (status = 200, description = "One row per subnet the hotkey has stake on, the \
+            largest `stake_value_rao` first. Empty for a hotkey with none", body = List<ValidatorStakeDto>,
             headers(
                 ("ETag" = String, description = "A weak validator of the answer. Send it back in \
                     `If-None-Match`"),
@@ -77,9 +83,18 @@ async fn rows(
 
     let rows = stakes.iter().map(|stake| ValidatorStakeDto {
         netuid: stake.netuid,
-        stake: stake.alpha_stake.into(),
+        stake_alpha_raw: stake.alpha_stake.into(),
+        stake_value_rao: stake_value(stake),
         stake_yield: yields.of(stake).into(),
     });
 
-    Ok(List::whole(rows.collect(), reading.as_of))
+    let mut rows: Vec<ValidatorStakeDto> = rows.collect();
+    // `None` sorts below every value, so a stake with no value comes last.
+    rows.sort_by(|a, b| {
+        b.stake_value_rao
+            .cmp(&a.stake_value_rao)
+            .then_with(|| a.netuid.cmp(&b.netuid))
+    });
+
+    Ok(List::whole(rows, reading.as_of))
 }

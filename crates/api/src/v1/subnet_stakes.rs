@@ -1,7 +1,7 @@
 //! `GET /v1/subnets/{netuid}/stakes`: every hotkey with stake on one subnet, from
 //! `validator_subnet`, with its yield.
 
-use super::yields::{YieldDto, Yields};
+use super::yields::{YieldDto, Yields, stake_value};
 use crate::amount::AmountString;
 use crate::envelope::List;
 use crate::error::Problem;
@@ -22,8 +22,14 @@ pub struct SubnetStakeDto {
     /// The hotkey, as an SS58 address with prefix 42.
     #[schema(value_type = String)]
     pub hotkey: Hotkey,
-    /// The stake in raw alpha. At netuid 0 it is rao of TAO.
-    pub stake: AmountString,
+    /// The stake in raw alpha, of which 10^9 make one alpha. At netuid 0 the stake is TAO, and
+    /// this is its rao.
+    pub stake_alpha_raw: AmountString,
+    /// The TAO value of the stake in rao: `stake_alpha_raw` at the subnet's price, floored. At
+    /// netuid 0 it equals `stake_alpha_raw`. `null` when the subnet has no price at the newest
+    /// block.
+    #[schema(required = true)]
+    pub stake_value_rao: Option<AmountString>,
     /// The stake's yield. At netuid 0 it is the APR of the validator's root basket, and on
     /// every other subnet the APY of the stake's dividends.
     #[serde(rename = "yield")]
@@ -38,8 +44,8 @@ pub struct SubnetStakeDto {
     operation_id = "subnet_stakes",
     params(("netuid" = u16, Path, description = "The subnet")),
     responses(
-        (status = 200, description = "One row per hotkey with stake on the subnet. Empty for a \
-            subnet with none", body = List<SubnetStakeDto>,
+        (status = 200, description = "One row per hotkey with stake on the subnet, the \
+            largest stake first. Empty for a subnet with none", body = List<SubnetStakeDto>,
             headers(
                 ("ETag" = String, description = "A weak validator of the answer. Send it back in \
                     `If-None-Match`"),
@@ -77,7 +83,8 @@ async fn rows(
 
     let rows = stakes.iter().map(|stake| SubnetStakeDto {
         hotkey: stake.hotkey,
-        stake: stake.alpha_stake.into(),
+        stake_alpha_raw: stake.alpha_stake.into(),
+        stake_value_rao: stake_value(stake),
         stake_yield: yields.of(stake).into(),
     });
 

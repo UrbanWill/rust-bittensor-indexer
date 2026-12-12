@@ -1198,3 +1198,33 @@ The stakes of a subnet off root never read `baskets`, which commits every 500 bl
 - *Read the checkpoints and the rows in one `REPEATABLE READ` transaction.* `as_of` would be exact also when a job commits between the two reads. Each read of the store would have to take a connection from its caller, and a request would hold one connection across all its statements. That is a change to every read of `bt-store`, and it is left for a later finding.
 - *Keep `baskets` among the sources of every stake route.* It is one list for two routes, at the cost described above.
 
+## D53. End every amount's name in its unit, and give a stake its value at the pool price
+
+**Decision.** Every integer amount of a data route is a string of decimal digits under a name that ends in its unit: `_rao`, or `_alpha_raw` for raw alpha of the row's subnet.
+
+| Was | Now |
+|---|---|
+| `price`, a decimal string in TAO per alpha | `price_rao`, rao per whole alpha |
+| `total_tao` | `tao_reserve_rao` |
+| `total_alpha`, the reserve plus the alpha outside the pool | `alpha_reserve_alpha_raw` and `alpha_out_alpha_raw` |
+| `market_cap`, a decimal string in rao with 9 fraction digits | `market_cap_rao`, floored |
+| `stake`, raw alpha, or rao at netuid 0 | `stake_alpha_raw` and `stake_value_rao` |
+| `global_weighted_stake`, `global_nominators` | `weighted_stake_rao`, `nominators` |
+
+- **A stake's value.** `stake_value_rao` is `stake_alpha_raw × price / 10^9`, floored, at the subnet's price in `subnet_price` at the newest block of that table, which is the `price_rao` of `/v1/subnets`. At netuid 0 the stake is TAO, and the value is the stake. It is `null` when the subnet has no price there.
+- **The order.** The stakes of a hotkey are ordered by `stake_value_rao`, the largest first, then by netuid, with a `null` value last. The stakes on a subnet keep the order by `stake_alpha_raw`, which is the order by value at one price.
+- **The yield.** A stake's yield stays the object that [D40](#d40-annualize-a-yield-over-the-span-the-indexer-covers) defined, whose `kind` says `apy` or `apr`. No bare field holds either.
+- **The stake routes read `prices`.** It is a source of their `as_of` and part of their `ETag`, except at netuid 0.
+- **`fmt_scaled`, `rao_to_tao`, and `market_cap` are gone from `bt-domain`.** `alpha_value` gives the market cap and a stake's value.
+
+**Reason.** `stake` was raw alpha on a subnet and rao at netuid 0, in one array, sorted by the raw number, so the list of a hotkey compared amounts of different units. `market_cap` was a rao amount with a fraction, and `price` a TAO amount, in a body where every other amount was whole rao. A client had to know each field's unit from the documents. With the unit in the name, a field can be read without them, and a wrong unit shows in the name.
+
+The value uses the pool price because it is the price a client sees next to it in `/v1/subnets`, so `stake_value_rao` can be checked from two served numbers. The moving price is not stored.
+
+**Alternatives considered.**
+- *Value a stake at the moving price, as `weighted_stake_rao` does.* The values of a hotkey's stakes would then add up to its `weighted_stake_rao`, except at root, where that figure multiplies by the TAO weight. The `validators` job would have to store each term, and the value would differ from the served price times the served stake.
+- *Name the validator's figure `stake_value_rao` too.* It is a different number: moving price, and root stake times the TAO weight. Finding S6 replaces it with the chain values it derives from.
+- *Keep `total_alpha` as one field.* The unit suffix alone would do. The two parts are what the chain stores, and a client that counts only the alpha stakers hold needs `alpha_out` on its own.
+- *Keep the fraction of the market cap.* An amount with a fraction cannot be an integer string, and a fraction of a rao has no use.
+- *Order the stakes of a hotkey in SQL.* The value needs the product of two columns of two tables. A hotkey has at most one row per subnet, so the sort runs over about 130 rows in the handler.
+

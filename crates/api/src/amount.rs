@@ -6,7 +6,7 @@ use utoipa::openapi::schema::{ObjectBuilder, Schema, Type};
 
 /// An integer amount that serializes as a JSON string, such as `"1000"`. A JSON number loses
 /// precision above 2^53 in JavaScript.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AmountString(pub u128);
 
 impl From<u64> for AmountString {

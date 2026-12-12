@@ -322,7 +322,8 @@ fn falling_price_root_apr() -> f64 {
 struct Row<K> {
     #[serde(alias = "hotkey", alias = "netuid")]
     key: K,
-    stake: String,
+    stake_alpha_raw: String,
+    stake_value_rao: Option<String>,
     #[serde(rename = "yield")]
     stake_yield: YieldBody,
 }
@@ -475,6 +476,33 @@ async fn subnet_stakes_serves_the_root_apr_with_a_null_gross_at_netuid_0() {
     assert_eq!(rows.len(), 4);
 }
 
+/// The price of `netuid` in rao per whole alpha, at the block `blocks_before_tip` before the
+/// newest block of `subnet_price`.
+async fn price(tx: &mut PgTransaction<'_>, netuid: i32, blocks_before_tip: i32, price: i64) {
+    sqlx::query(
+        "INSERT INTO subnet_price \
+             (ts, block_number, netuid, price, tao_reserve, alpha_reserve, alpha_out, lifetime_volume) \
+         VALUES ($1, $2, $3, $4, 1, 1, 1, 0)",
+    )
+    .bind(head() - TimeDelta::seconds(12 * i64::from(blocks_before_tip)))
+    .bind(HEAD_BLOCK - blocks_before_tip)
+    .bind(netuid)
+    .bind(price)
+    .execute(&mut **tx)
+    .await
+    .unwrap();
+}
+
+/// A row of either route as its key, its `stake_alpha_raw`, and its `stake_value_rao`.
+fn amounts<K: DeserializeOwned>(body: &str) -> Vec<(K, String, Option<String>)> {
+    rows(body)
+        .into_iter()
+        .map(|row| (row.key, row.stake_alpha_raw, row.stake_value_rao))
+        .collect()
+}
+
+/// Subnet 3 is at 2.5 TAO per alpha at the newest block, and was at 9 TAO a block before. A
+/// stake of 5 raw alpha is worth 12.5 rao, which is 12 whole rao.
 #[tokio::test]
 async fn subnet_stakes_orders_by_stake_then_by_hotkey_and_drops_a_stake_of_0() {
     let (store, _) = db::migrated().await;
@@ -490,22 +518,27 @@ async fn subnet_stakes_orders_by_stake_then_by_hotkey_and_drops_a_stake_of_0() {
         stake(&mut tx, hotkey, 3, alpha_stake).await;
     }
     stake(&mut tx, YOUNG_SUBNET_EARNER, 4, 9).await;
+    price(&mut tx, 3, 0, 2_500_000_000).await;
+    price(&mut tx, 3, 1, 9_000_000_000).await;
+    price(&mut tx, 4, 0, 7_000_000_000).await;
     tx.commit().await.unwrap();
 
     let answer = get(store, "/v1/subnets/3/stakes").await;
 
-    let listed: Vec<(String, String)> = rows(&answer.body)
-        .into_iter()
-        .map(|row| (row.key, row.stake))
-        .collect();
-    let row = |hotkey: String, stake: &str| (hotkey, stake.to_owned());
+    let row = |hotkey: String, stake: &str, value: &str| {
+        (hotkey, stake.to_owned(), Some(value.to_owned()))
+    };
     assert_eq!(
-        listed,
+        amounts::<String>(&answer.body),
         [
-            row(ss58(FULL_TAKE), "9223372036854775807"),
-            row(ss58(EARNER), "5"),
-            row(ss58(SPARSE), "5"),
-            row(ALICE_SS58.to_owned(), "5"),
+            row(
+                ss58(FULL_TAKE),
+                "9223372036854775807",
+                "23058430092136939517"
+            ),
+            row(ss58(EARNER), "5", "12"),
+            row(ss58(SPARSE), "5", "12"),
+            row(ALICE_SS58.to_owned(), "5", "12"),
         ]
     );
 }
@@ -590,31 +623,49 @@ async fn validator_stakes_measures_a_young_subnet_from_its_registration() {
     assert_eq!(apy_at(&rows(&sparse.body), &MEASURED_NETUID), (None, None));
 }
 
+/// The order is by value, not by raw alpha. The stake on subnet 1 is the largest in alpha and
+/// in value. The stakes on subnets 2 and 5 hold 7 raw alpha at 3 TAO per alpha, which is 21 rao
+/// and more than the 9 rao on root, where the stake is its own value. Subnet 6 has a price a
+/// block before the newest one and none at it, so its stake has no value and comes last.
 #[tokio::test]
-async fn validator_stakes_orders_by_stake_then_by_netuid_and_drops_a_stake_of_0() {
+async fn validator_stakes_orders_by_value_then_by_netuid_with_an_unpriced_stake_last() {
     let (store, _) = db::migrated().await;
     let mut tx = store.begin().await.unwrap();
     let above_2_pow_53 = i64::MAX;
-    for (netuid, alpha_stake) in [(5, 7), (2, 7), (ROOT, 9), (9, 0), (1, above_2_pow_53)] {
+    for (netuid, alpha_stake) in [
+        (6, 100),
+        (5, 7),
+        (2, 7),
+        (ROOT, 9),
+        (9, 0),
+        (1, above_2_pow_53),
+    ] {
         stake(&mut tx, ALICE, netuid, alpha_stake).await;
     }
     stake(&mut tx, EARNER, 3, 8).await;
+    for (netuid, blocks_before_tip, rao_per_alpha) in [
+        (1, 0, 1),
+        (2, 0, 3_000_000_000),
+        (5, 0, 3_000_000_000),
+        (6, 1, 5_000_000_000),
+    ] {
+        price(&mut tx, netuid, blocks_before_tip, rao_per_alpha).await;
+    }
     tx.commit().await.unwrap();
 
     let answer = get(store, &format!("/v1/validators/{ALICE_SS58}/stakes")).await;
 
-    let listed: Vec<(i32, String)> = rows(&answer.body)
-        .into_iter()
-        .map(|row| (row.key, row.stake))
-        .collect();
-    let row = |netuid: i32, stake: &str| (netuid, stake.to_owned());
+    let row = |netuid: i32, stake: &str, value: Option<&str>| {
+        (netuid, stake.to_owned(), value.map(str::to_owned))
+    };
     assert_eq!(
-        listed,
+        amounts::<i32>(&answer.body),
         [
-            row(1, "9223372036854775807"),
-            row(ROOT, "9"),
-            row(2, "7"),
-            row(5, "7"),
+            row(1, "9223372036854775807", Some("9223372036")),
+            row(2, "7", Some("21")),
+            row(5, "7", Some("21")),
+            row(ROOT, "9", Some("9")),
+            row(6, "100", None),
         ]
     );
 }
@@ -638,8 +689,8 @@ async fn validator_stakes_answers_400_for_a_hotkey_that_is_not_ss58_prefix_42() 
     assert_eq!(
         alice.body,
         concat!(
-            r#"{"data":[{"netuid":7,"stake":"1000","yield":{"kind":"apy","net":null,"gross":null,"window_seconds":0,"points":0}}],"#,
-            r#""as_of":{"block":null,"time":null,"sources":{"baskets":null,"epochs":null,"validators":null}},"#,
+            r#"{"data":[{"netuid":7,"stake_alpha_raw":"1000","stake_value_rao":null,"yield":{"kind":"apy","net":null,"gross":null,"window_seconds":0,"points":0}}],"#,
+            r#""as_of":{"block":null,"time":null,"sources":{"baskets":null,"epochs":null,"prices":null,"validators":null}},"#,
             r#""next_cursor":null}"#
         )
     );

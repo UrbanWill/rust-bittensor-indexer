@@ -85,7 +85,7 @@ fn tag(answer: &Answer) -> &str {
 fn validator_stakes(answer: &Answer) -> Vec<String> {
     support::data(&answer.body)
         .iter()
-        .map(|row| row["global_weighted_stake"].as_str().unwrap().to_owned())
+        .map(|row| row["weighted_stake_rao"].as_str().unwrap().to_owned())
         .collect()
 }
 
@@ -200,8 +200,8 @@ async fn the_tag_changes_with_each_job_the_route_reads_and_with_no_other() {
     let store = seeded().await;
     let app = serving(&store).await;
     let all = ["prices", "validators", "epochs", "baskets", "identities"];
-    let stakes = ["validators", "epochs", "baskets"];
-    let on_a_subnet = ["validators", "epochs"];
+    let stakes = ["validators", "epochs", "baskets", "prices"];
+    let on_a_subnet = ["validators", "epochs", "prices"];
     let on_root = ["validators", "baskets"];
     let routes: [(&str, &[&str]); 5] = [
         ("/v1/subnets", &["prices", "epochs", "identities"]),

@@ -155,6 +155,69 @@ async fn subnets_compares_each_subnet_at_the_tip_with_its_row_a_day_before() {
     assert_eq!(subnets.tip_ts.0, tip());
 }
 
+/// Subnet 1 is at 0.0234 TAO per alpha, with 4,900,000 alpha in all. The market cap of subnet 2
+/// is 0.123456789 rao, which is 0 whole rao.
+#[tokio::test]
+async fn subnets_serve_each_amount_as_an_integer_string_under_a_name_that_ends_in_its_unit() {
+    let store = seeded(ROWS, &[]).await;
+
+    let answer = get(store, "/v1/subnets").await;
+
+    let subnets = listed(&answer.body);
+    let amounts = |subnet: &serde_json::Value| -> Vec<(String, serde_json::Value)> {
+        let fields = subnet.as_object().unwrap().iter();
+        fields
+            .filter(|(name, _)| name.ends_with("_rao") || name.ends_with("_alpha_raw"))
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect()
+    };
+    let amount = |name: &str, digits: &str| (name.to_owned(), json!(digits));
+    assert_eq!(
+        amounts(subnets.first().unwrap()),
+        [
+            amount("alpha_out_alpha_raw", "900000000000000"),
+            amount("alpha_reserve_alpha_raw", "4000000000000000"),
+            amount("market_cap_rao", "114660000000000"),
+            amount("price_rao", "23400000"),
+            amount("tao_reserve_rao", "45000000000000"),
+            ("volume_1d_rao".to_owned(), serde_json::Value::Null),
+        ]
+    );
+    assert_eq!(
+        amounts(subnets.get(1).unwrap()),
+        [
+            amount("alpha_out_alpha_raw", "456789"),
+            amount("alpha_reserve_alpha_raw", "123000000"),
+            amount("market_cap_rao", "0"),
+            amount("price_rao", "1"),
+            amount("tao_reserve_rao", "7"),
+            ("volume_1d_rao".to_owned(), serde_json::Value::Null),
+        ]
+    );
+    let names: Vec<&String> = subnets
+        .first()
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .keys()
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "alpha_out_alpha_raw",
+            "alpha_reserve_alpha_raw",
+            "day_ago_block",
+            "identity",
+            "market_cap_rao",
+            "netuid",
+            "price_change_1d",
+            "price_rao",
+            "tao_reserve_rao",
+            "volume_1d_rao"
+        ]
+    );
+}
+
 /// A subnet is listed when it has a pool at the tip block. Its identity is an object when its
 /// owner set one, and `null` otherwise. An identity with no pool is not listed.
 #[tokio::test]

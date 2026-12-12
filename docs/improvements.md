@@ -131,6 +131,8 @@ Do not require the update to change one row. A commit that is retried after a lo
 
 ### A5. A stake row means different things at netuid 0, and one field holds both an APY and an APR
 
+**Status.** Done. Every amount is a string of digits whose name ends in `_rao` or `_alpha_raw`. A stake row serves `stake_alpha_raw` and `stake_value_rao`, its value at the subnet's pool price, which is the stake itself at netuid 0 and `null` for a subnet with no price. The stakes of a hotkey are ordered by that value. `/v1/subnets` serves `price_rao`, `tao_reserve_rao`, `alpha_reserve_alpha_raw`, `alpha_out_alpha_raw`, and a whole `market_cap_rao`, and `/v1/validators` serves `weighted_stake_rao` and `nominators`. The APY and the APR were already apart, in the yield object of A1, whose `kind` names which one a row holds. The stake routes now also read `prices`. [D53](decisions.md#d53-end-every-amounts-name-in-its-unit-and-give-a-stake-its-value-at-the-pool-price) records the names and the choice of price.
+
 **P2, design, read.** `stake` is raw alpha on a subnet and rao of TAO at netuid 0. `GET /validators/{hotkey}/subnets` returns both in one array, sorted by the raw number (`docs/design/05-api.md:146` records the order as copied). `thirty_day_apy` is a compounded APY on a subnet and a simple APR at netuid 0 (`crates/api/src/compat/yields.rs:66-72`). In `/pools`, `market_cap` is in rao with 9 fraction digits, and no field name carries its unit.
 
 **Fix.** Follow the conventions that `05-api.md:399-401` already sets for the native API. Put the unit in the field name, send a stake as both `stake_alpha_raw` and `stake_value_rao`, order by value, and serve `apy` and `root_apr` as separate fields.

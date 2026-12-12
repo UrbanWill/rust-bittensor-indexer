@@ -26,16 +26,17 @@ impl Resource {
     ///
     /// - A subnet row holds the pool from `prices` and the identity from `identities`. Its
     ///   day-ago row is bound by the registration in `subnet`, which `epochs` writes.
-    /// - A stake row holds the stake and the take from `validators`. Its yield comes from the
-    ///   epoch sums of `epochs`, and at netuid 0 from the snapshots of `baskets`. The stakes of
-    ///   a hotkey can hold both kinds of row.
+    /// - A stake row holds the stake and the take from `validators`. Off root, its value comes
+    ///   from the price of `prices`, and its yield from the epoch sums of `epochs`. At netuid 0
+    ///   the value is the stake, and the yield comes from the snapshots of `baskets`. The
+    ///   stakes of a hotkey can hold both kinds of row.
     pub(crate) fn feeds(self) -> &'static [(&'static str, Schedule)] {
         match self {
             Self::Subnets => &[PRICES, EPOCHS, IDENTITIES],
             Self::Validators => &[VALIDATORS],
             Self::SubnetStakes(netuid) if netuid == NetUid::ROOT => &[VALIDATORS, BASKETS],
-            Self::SubnetStakes(_) => &[VALIDATORS, EPOCHS],
-            Self::HotkeyStakes(_) => &[VALIDATORS, EPOCHS, BASKETS],
+            Self::SubnetStakes(_) => &[VALIDATORS, EPOCHS, PRICES],
+            Self::HotkeyStakes(_) => &[VALIDATORS, EPOCHS, BASKETS, PRICES],
         }
     }
 

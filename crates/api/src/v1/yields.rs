@@ -1,7 +1,9 @@
 //! The yield of a stake row, which both stake routes serve.
 
+use crate::amount::AmountString;
 use bt_domain::{
-    BASKETS, Checkpoint, Hotkey, NetUid, RootWindow, Span, Yield, YieldKind, epoch_apy, root_apr,
+    BASKETS, Checkpoint, Hotkey, NetUid, RootWindow, Span, Yield, YieldKind, alpha_value,
+    epoch_apy, root_apr,
 };
 use bt_store::{Stake, Store, StoreError};
 use serde::Serialize;
@@ -54,6 +56,18 @@ impl From<Yield> for YieldDto {
             points: y.points,
         }
     }
+}
+
+/// The TAO value of a stake in rao: the stake itself at netuid 0, where it is TAO, and the
+/// stake at its subnet's price on every other subnet. `None` when the subnet has no price.
+pub(super) fn stake_value(stake: &Stake) -> Option<AmountString> {
+    if stake.netuid == NetUid::ROOT {
+        return Some(stake.alpha_stake.into());
+    }
+
+    stake
+        .price
+        .map(|price| AmountString(alpha_value(price, stake.alpha_stake)))
 }
 
 /// What the root APRs of one answer's stake rows are computed from. The epoch APY of a subnet

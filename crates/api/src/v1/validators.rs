@@ -1,4 +1,4 @@
-//! `GET /v1/validators`: every validator with stake, ranked by its `global_weighted_stake`.
+//! `GET /v1/validators`: every validator with stake, ranked by its `weighted_stake_rao`.
 
 use crate::amount::AmountString;
 use crate::envelope::List;
@@ -22,13 +22,15 @@ pub struct ValidatorDto {
     /// name.
     #[schema(required = true)]
     pub name: Option<String>,
-    /// The TAO value of the hotkey's stake over every subnet, in rao.
-    pub global_weighted_stake: AmountString,
+    /// The hotkey's stake over every subnet as one figure in rao: each subnet's stake at the
+    /// subnet's moving price, and the root stake times the chain's TAO weight. It is not the
+    /// sum of the `stake_value_rao` of its stakes, which use the pool price.
+    pub weighted_stake_rao: AmountString,
     /// The number of coldkeys that stake to the hotkey.
-    pub global_nominators: u32,
+    pub nominators: u32,
     /// The number of subnets where the hotkey earned dividends in the last epoch.
     pub active_subnets: u32,
-    /// The position from 1 by `global_weighted_stake`, largest first, and equal ones by hotkey.
+    /// The position from 1 by `weighted_stake_rao`, largest first, and equal ones by hotkey.
     pub rank: u32,
 }
 
@@ -44,15 +46,15 @@ fn rank(mut rows: Vec<ValidatorRow>) -> Vec<ValidatorDto> {
         .map(|(rank, row)| ValidatorDto {
             hotkey: row.hotkey,
             name: row.name,
-            global_weighted_stake: AmountString(row.global_weighted_stake),
-            global_nominators: row.global_nominators,
+            weighted_stake_rao: AmountString(row.global_weighted_stake),
+            nominators: row.global_nominators,
             active_subnets: row.active_subnets,
             rank,
         })
         .collect()
 }
 
-/// Every validator with stake, ranked by its `global_weighted_stake`.
+/// Every validator with stake, ranked by its `weighted_stake_rao`.
 #[utoipa::path(
     get,
     path = "/v1/validators",
@@ -105,7 +107,7 @@ mod tests {
 
         let ranks: Vec<(u8, u128, u32)> = ranked
             .iter()
-            .map(|dto| (dto.hotkey.bytes()[0], dto.global_weighted_stake.0, dto.rank))
+            .map(|dto| (dto.hotkey.bytes()[0], dto.weighted_stake_rao.0, dto.rank))
             .collect();
         assert_eq!(
             ranks,
