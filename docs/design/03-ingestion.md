@@ -221,6 +221,7 @@ Every job writes its progress in the same transaction as its rows. "Which block 
 | `checkpoint.worker` | `prices`, `validators`, `epochs`, `baskets`, `identities`, and in release 2 `events`, `subnets`, and `positions` |
 | `checkpoint.mode` | `backfill` or `live` |
 | `checkpoint.start_block` | Where this job's history starts, fixed on its first run |
+| `checkpoint.start_block_ts` | The chain time of the first block the job committed, set by its first commit. `NULL` before it. The span of a yield starts no earlier ([analytics](08-analytics.md#the-covered-span)) |
 | `checkpoint.last_block` | The last block committed |
 | `checkpoint.last_block_ts` | The chain time of `last_block` |
 | `checkpoint.target_block` | The finalized head that the writer reads from the head `watch` when it commits. Only the read stage knows the head a batch was planned against, so the writer records the head it sees |

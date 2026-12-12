@@ -184,6 +184,7 @@ mod tests {
             worker: "job".to_owned(),
             mode: Mode::Backfill,
             start_block: block(start),
+            start_block_ts: None,
             last_block: block(last),
             last_block_ts: Timestamp(Default::default()),
             target_block: block(last),

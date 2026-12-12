@@ -1,7 +1,7 @@
 //! `GET /validators/{hotkey}/subnets`: every subnet one hotkey has stake on, from
-//! `validator_subnet`, with its 30-day APY.
+//! `validator_subnet`, with its yield.
 
-use super::yields::{StakesOf, Yields};
+use super::yields::{StakesOf, YieldDto, Yields};
 use crate::amount::AmountString;
 use crate::error::Problem;
 use crate::extract::{ApiPath, CompatHotkey};
@@ -20,17 +20,13 @@ pub struct ValidatorSubnetDto {
     pub netuid: NetUid,
     /// The stake in raw alpha. At netuid 0 it is rao of TAO.
     pub stake: AmountString,
-    /// The 30-day yield after the validator's take, as a fraction, so 0.59 means 59%. At netuid
-    /// 0 it is the APR of the validator's root basket. `null` when there is not enough data.
-    #[schema(required = true)]
-    pub thirty_day_apy: Option<f64>,
-    /// The 30-day yield before the take. `null` when there is not enough data, at a take of
-    /// 100%, and always at netuid 0.
-    #[schema(required = true)]
-    pub thirty_day_apy_gross: Option<f64>,
+    /// The stake's yield. At netuid 0 it is the APR of the validator's root basket, and on
+    /// every other subnet the APY of the stake's dividends.
+    #[serde(rename = "yield")]
+    pub stake_yield: YieldDto,
 }
 
-/// Every subnet one hotkey has stake on, with its 30-day APY.
+/// Every subnet one hotkey has stake on, with its yield.
 #[utoipa::path(
     get,
     path = "/validators/{hotkey}/subnets",
@@ -56,14 +52,10 @@ pub(super) async fn list(
     let stakes = s.db.hotkey_stakes(hotkey).await?;
     let yields = Yields::read(&s.db, StakesOf::Hotkey(hotkey), &stakes).await?;
 
-    let rows = stakes.iter().map(|stake| {
-        let apy = yields.apy(stake);
-        ValidatorSubnetDto {
-            netuid: stake.netuid,
-            stake: stake.alpha_stake.into(),
-            thirty_day_apy: apy.net,
-            thirty_day_apy_gross: apy.gross,
-        }
+    let rows = stakes.iter().map(|stake| ValidatorSubnetDto {
+        netuid: stake.netuid,
+        stake: stake.alpha_stake.into(),
+        stake_yield: yields.of(stake).into(),
     });
 
     Ok(Json(rows.collect()))

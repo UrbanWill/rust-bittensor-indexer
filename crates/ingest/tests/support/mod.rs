@@ -236,6 +236,7 @@ pub fn checkpoint_before(next: BlockNumber) -> Checkpoint {
         worker: WORKER.to_owned(),
         mode: Mode::Live,
         start_block: next,
+        start_block_ts: None,
         last_block,
         last_block_ts: Timestamp(Default::default()),
         target_block: last_block,

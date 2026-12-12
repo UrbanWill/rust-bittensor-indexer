@@ -1,0 +1,45 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT e.hotkey AS \"hotkey!\", count(*) AS \"epochs!\",\n                   sum(ln(1 + y.net)) AS \"log_growth!\",\n                   sum(CASE WHEN s.take < 1 THEN ln(1 + y.net / (1 - s.take)) END)\n                       AS log_growth_gross\n               FROM epoch_dividend e\n               LEFT JOIN UNNEST($5::bytea[], $6::float8[]) AS s(hotkey, take)\n                   ON s.hotkey = e.hotkey\n               CROSS JOIN LATERAL (\n                   SELECT CASE WHEN e.stake_at_epoch > 0\n                       THEN e.dividend::float8 / e.stake_at_epoch ELSE 0 END AS net\n               ) y\n               WHERE e.netuid = $1 AND e.ts > $2 AND e.block_number >= $3\n                   AND e.block_number <= $4 AND e.dividend > 0\n               GROUP BY e.hotkey",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "hotkey!",
+        "type_info": "Bytea"
+      },
+      {
+        "ordinal": 1,
+        "name": "epochs!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "log_growth!",
+        "type_info": "Float8"
+      },
+      {
+        "ordinal": 3,
+        "name": "log_growth_gross",
+        "type_info": "Float8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Timestamptz",
+        "Int4",
+        "Int4",
+        "ByteaArray",
+        "Float8Array"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "b9e84639a31bf7f3a80bcf5e6511dcb02f1ca0be5fbec2dde0f992fb8d2bcdfc"
+}

@@ -1,11 +1,14 @@
+#![allow(clippy::unwrap_used)]
 //! Migrations, the version check, and error classification against a real database.
 
 mod support;
 
 use bt_domain::{Disposition, HasDisposition};
 use bt_store::{MigrateReport, PoolSettings, Store, StoreError};
-use sqlx::migrate::MigrateError;
+use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::{Connection, PgConnection};
+use std::fs;
+use std::path::Path;
 use std::time::Duration;
 
 #[tokio::test]
@@ -26,10 +29,88 @@ async fn migrate_applies_once_then_reports_up_to_date() {
                 "0005_basket_snapshot".to_owned(),
                 "0006_subnet_identity".to_owned(),
                 "0007_subnet".to_owned(),
+                "0008_checkpoint_start_ts".to_owned(),
             ]
         }
     );
     assert_eq!(second, MigrateReport { applied: vec![] });
+}
+
+/// Applies the migrations up to version `last`, as a binary from before the later ones did.
+async fn migrate_through(url: &str, last: i64) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let dir = std::env::temp_dir().join(format!(
+        "bt-store-migrations-to-{last}-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    for entry in fs::read_dir(source).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+        let version: i64 = name.split('_').next().unwrap().parse().unwrap();
+        if version <= last {
+            fs::copy(&path, dir.join(name)).unwrap();
+        }
+    }
+    let migrator = Migrator::new(dir.as_path()).await.unwrap();
+    let mut conn = PgConnection::connect(url).await.unwrap();
+    migrator.run(&mut conn).await.unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A database the indexer ran on before `start_block_ts` existed holds checkpoint rows with no
+/// start time. Each job that stores rows over time takes the time of its earliest row at or
+/// after its start block.
+#[tokio::test]
+async fn migration_0008_gives_a_job_that_committed_before_it_the_time_of_its_earliest_row() {
+    let url = support::empty().await;
+    migrate_through(&url, 7).await;
+    for sql in [
+        "INSERT INTO checkpoint \
+             (worker, mode, start_block, last_block, last_block_ts, target_block, blocks_per_sec) \
+         VALUES ('prices', 'live', 100, 200, to_timestamp(2400), 200, 1), \
+                ('epochs', 'live', 100, 200, to_timestamp(2400), 200, 1), \
+                ('baskets', 'backfill', 500, 499, to_timestamp(0), 499, 0), \
+                ('validators', 'live', 100, 200, to_timestamp(2400), 200, 1)",
+        "INSERT INTO subnet_price \
+             (ts, block_number, netuid, price, tao_reserve, alpha_reserve, alpha_out, lifetime_volume) \
+         VALUES (to_timestamp(1200), 100, 1, 1, 1, 1, 1, 1), \
+                (to_timestamp(1212), 101, 1, 1, 1, 1, 1, 1)",
+        // The row of block 50 is from before the job's start block and does not count.
+        "INSERT INTO epoch_dividend (ts, block_number, netuid, hotkey, dividend, stake_at_epoch) \
+         VALUES (to_timestamp(600), 50, 1, decode(repeat('01', 32), 'hex'), 1, 1), \
+                (to_timestamp(1236), 103, 1, decode(repeat('01', 32), 'hex'), 1, 1), \
+                (to_timestamp(1800), 150, 1, decode(repeat('01', 32), 'hex'), 1, 1)",
+        "INSERT INTO basket_snapshot (ts, block_number, hotkey, rate_bits, shares, nav_tao) \
+         VALUES (to_timestamp(6000), 500, decode(repeat('01', 32), 'hex'), 0, 1, 1)",
+    ] {
+        execute(&url, sql).await.unwrap();
+    }
+
+    let report = Store::migrate(&url).await.unwrap();
+
+    assert_eq!(report.applied, ["0008_checkpoint_start_ts"]);
+    let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
+    let starts: Vec<(String, Option<i64>)> = store
+        .checkpoints()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|cp| (cp.worker, cp.start_block_ts.map(|ts| ts.0.timestamp())))
+        .collect();
+    let start = |worker: &str, secs: Option<i64>| (worker.to_owned(), secs);
+    assert_eq!(
+        starts,
+        [
+            // It has committed no block, so its first commit sets the time.
+            start("baskets", None),
+            start("epochs", Some(1236)),
+            start("prices", Some(1200)),
+            // It stores no rows over time, and nothing reads its start time.
+            start("validators", None),
+        ]
+    );
 }
 
 #[tokio::test]

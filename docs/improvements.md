@@ -66,6 +66,8 @@ Finding IDs use `S` for storage, so that they do not collide with the decision I
 
 ### A1. `thirty_day_apy` is annualized from whatever history the database holds
 
+**Status.** Done. A yield is annualized over the span the indexer covers, which starts at the latest of the anchor minus 30 days, the new `checkpoint.start_block_ts`, and the subnet's registration when it is after the job's start. A span under 7 days gives `null`, and the root APR follows the same rule. Both stake routes serve one `yield` object with `kind`, `net`, `gross`, `window_seconds`, and `points` in place of `thirty_day_apy` and `thirty_day_apy_gross`. [D40](decisions.md#d40-annualize-a-yield-over-the-span-the-indexer-covers) records the rule and how an old checkpoint row gets its start time.
+
 **P1, bug, measured.** After 12.3 hours of data, `GET /subnets/1/validators` served `"thirty_day_apy": 0.7158577133338817` for its first row. `/readyz` answered 503 at the same moment with `epochs: starts 3691 blocks before the head, needs 223200`. Nothing in the body says the window is short.
 
 The cause is the meaning of `first`. `window_secs` annualizes from "the subnet's earliest epoch" so that a new subnet is not diluted (`crates/domain/src/apy.rs:160-171`). The query supplies `min(e.ts)` over our own `epoch_dividend` rows (`crates/store/src/queries/stake.rs:134-135`). That value is the earliest epoch we stored, so the code cannot tell a subnet that is new from a database that is young. The only guard is `MIN_POINTS = 10` (`apy.rs:13`), and a subnet with a tempo of 360 blocks reaches 10 epochs in 12 hours. The root APR has the same flaw, because its span runs from the first stored snapshot to the last (`stake.rs:285`).

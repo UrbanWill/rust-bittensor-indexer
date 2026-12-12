@@ -472,7 +472,7 @@ See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), wh
 
 ## D28. Anchor APY on the indexed head and break rank ties by hotkey
 
-See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal.
+See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal. [D40](#d40-annualize-a-yield-over-the-span-the-indexer-covers) keeps the anchor and sets where the window starts.
 
 **Decision.** These are deliberate deviations from the squid.
 
@@ -632,7 +632,7 @@ The results differ from D6 to D8 in these places:
 
 ## D36. Sum the APY and APR terms in SQL
 
-See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal.
+See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal. [D40](#d40-annualize-a-yield-over-the-span-the-indexer-covers) changes the sums: the root window no longer holds a span, and the statements take the start of each span as a parameter.
 
 **Decision.** PostgreSQL sums the rows behind `thirty_day_apy` and `thirty_day_apy_gross`, and the API process reads one row of sums for each stake.
 
@@ -725,7 +725,7 @@ D5, D9, D10, and D13 cite the squid as evidence or as history, not as a requirem
 `epochs` writes the table for three reasons.
 
 - It already reads the netuid set at every block, and the new keys go into the `state_queryStorageAt` call it already sends. The read costs no request.
-- Of the two jobs that read every block, it keeps the longer history. A subnet that is registered after the start of `epochs` is therefore read at its registration block, which gives the time of the registration with no read of old state. Finding A1 of [improvements](improvements.md) needs that time.
+- Of the two jobs that read every block, it keeps the longer history. A subnet that is registered after the start of `epochs` is therefore read at its registration block, which gives the time of the registration with no read of old state ([D40](#d40-annualize-a-yield-over-the-span-the-indexer-covers)).
 - One job writes the table, so no two transactions write the same rows.
 
 The read is strict. With no `subnet` row the indexer does not know which subnet the rows belong to, so it serves `null`.
@@ -735,3 +735,31 @@ The read is strict. With no `subnet` row the indexer does not know which subnet 
 - *A separate read with its own fixture.* The recorded fixtures of `epochs` would stay valid, at the cost of one more request per block.
 - *Key the fact tables by `(netuid, registered_block)`.* Every row would name its subnet, and both hypertables would need a new primary key. The bound gives the same answers with one small table.
 - *Use no bound for a netuid with no `subnet` row.* The reads would work before the first commit of `epochs` after the migration, and would serve the rows of an unknown subnet.
+
+## D40. Annualize a yield over the span the indexer covers
+
+**Decision.** A yield is annualized over the covered span, and the response carries that span.
+
+- The span ends at the anchor of D28, the `last_block_ts` of the job's checkpoint. It starts at the latest of three times: the anchor minus 30 days, the `start_block_ts` of the job's checkpoint, and the registration of the subnet when the subnet was registered after the job's `start_block` ([analytics](design/08-analytics.md#the-covered-span)).
+- `checkpoint.start_block_ts` is the chain time of the first block the job committed. The job's first commit sets it.
+- The time of a registration is `subnet.seen_ts`, the time of the first block at which `epochs` read it. A subnet registered at or before the job's `start_block` is covered from the job's start. The indexer reads no old state to date a registration.
+- A span under 7 days gives `null`. The constant is `MIN_SPAN_SECS` in `bt-domain`. The minimum of 10 points stays.
+- The root APR follows the same rule with the `baskets` checkpoint, and is annualized over the covered span, not over the time from its first snapshot to its last.
+- Both stake routes serve one `yield` object, `{"kind", "net", "gross", "window_seconds", "points"}`, in place of `thirty_day_apy` and `thirty_day_apy_gross`.
+
+**Reason.** The window used to start at the earliest row the database held for the netuid. That is the right start for a new subnet and the wrong one for a young database, and the code could not tell them apart. After 12.3 hours of data, the route served an APY of 0.716 for a stake, annualized from those hours, with nothing in the body to say so. The only guard was the minimum of 10 epochs, which a subnet with a tempo of 360 blocks reaches in 12 hours.
+
+The start of a job's history and the registration of a subnet are both facts the indexer holds, so the span no longer depends on which rows happen to exist. The window also no longer starts at the first epoch's own time while counting that epoch's dividend. A row exactly at the start of the span does not count.
+
+Seven days hold about 140 epochs of a subnet with a tempo of 360 blocks. A shorter span turns a few days of dividends into a yearly figure that moves with every epoch.
+
+The statements of D36 change in three ways. Each takes the start of its span as a parameter, because the span differs per subnet. The API reads the registrations of the netuids first and builds the spans in `bt-domain`, which adds one statement to a request. The root window no longer returns the time from its first snapshot to its last.
+
+A checkpoint row from before the column has no start time. Migration `0008` gives the row of `prices`, `epochs`, or `baskets` the time of the earliest row the job stored at or after its `start_block`. That time is never before the true start, so the span is never longer than the history.
+
+**Alternatives considered.**
+- *Keep the first stored row as the start, and add a minimum span.* A young database would still annualize over its own hours once it passed the minimum, and the first epoch's dividend would still count over a window that starts at that epoch.
+- *Read the time of `start_block`, or of a registration block, from the node.* It is exact for an old row, and it reads old state, which a node that prunes state does not have.
+- *Fill `start_block_ts` at the next commit of an old row.* A database with 30 days of history would serve `null` for 7 days after the upgrade.
+- *Annualize the root APR over its own snapshots, and require them to span 7 days.* A fund then has a rate over its own days, and `window_seconds` would differ per fund. The epoch APY treats a hotkey that earned for only a part of the span as earning nothing in the rest, and the root APR now does the same.
+- *Serve `null` for a hotkey with no earning epoch.* A hotkey with stake on a subnet that ran 10 or more epochs in the span earned nothing, which is a measured 0.

@@ -3,7 +3,7 @@
 mod support;
 
 use bt_domain::{
-    BlockHash, BlockNumber, BlockRef, BlockState, Checkpoint, Mode, NetUid, PricePoint,
+    BlockHash, BlockNumber, BlockRef, BlockState, Checkpoint, JobStart, Mode, NetUid, PricePoint,
     PriceSource, Prices, Rao, SpecAt, SpecVersion, Timestamp,
 };
 use bt_store::{CheckpointUpdate, Store, StoreError, commit_checkpoint, insert_prices};
@@ -20,6 +20,7 @@ fn update(last_block: u32, secs: i64, target_block: u32) -> CheckpointUpdate {
         mode: Mode::Live,
         last_block: BlockNumber::new(last_block),
         last_block_ts: ts(secs),
+        first_block_ts: ts(secs),
         target_block: BlockNumber::new(target_block),
         blocks_per_sec: 1.5,
     }
@@ -91,6 +92,42 @@ async fn a_new_row_has_committed_nothing_before_its_start_block() {
         committed(&cp),
         (Mode::Live, 9_640_000, 9_639_999, ts(0), 9_639_999, 0.0)
     );
+    assert_eq!(cp.start_block_ts, None);
+    assert_eq!(cp.start(), None);
+}
+
+#[tokio::test]
+async fn the_first_commit_sets_the_start_time_and_no_later_commit_moves_it() {
+    let (store, _) = support::migrated().await;
+    store
+        .create_checkpoint("prices", Mode::Backfill, BlockNumber::new(100))
+        .await
+        .unwrap();
+    let first_batch = CheckpointUpdate {
+        first_block_ts: ts(1_739_482_836),
+        ..update(103, 1_739_482_872, 200)
+    };
+    let second_batch = CheckpointUpdate {
+        first_block_ts: ts(1_739_482_884),
+        ..update(106, 1_739_482_908, 200)
+    };
+
+    commit(&store, first_batch).await.unwrap();
+    let after_the_first = store.checkpoint("prices").await.unwrap();
+    commit(&store, second_batch).await.unwrap();
+    commit(&store, first_batch).await.unwrap();
+    let after_the_rest = store.checkpoint("prices").await.unwrap();
+
+    assert_eq!(after_the_first.start_block_ts, Some(ts(1_739_482_836)));
+    assert_eq!(
+        after_the_first.start(),
+        Some(JobStart {
+            block: BlockNumber::new(100),
+            ts: ts(1_739_482_836),
+        })
+    );
+    assert_eq!(after_the_rest.start_block_ts, Some(ts(1_739_482_836)));
+    assert_eq!(after_the_rest.last_block, BlockNumber::new(106));
 }
 
 #[tokio::test]

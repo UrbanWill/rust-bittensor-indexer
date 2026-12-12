@@ -94,6 +94,7 @@ CREATE TABLE checkpoint (
     worker          TEXT PRIMARY KEY,
     mode            TEXT NOT NULL CHECK (mode IN ('backfill', 'live')),
     start_block     INTEGER NOT NULL,
+    start_block_ts  TIMESTAMPTZ,
     last_block      INTEGER NOT NULL,
     last_block_ts   TIMESTAMPTZ NOT NULL,
     target_block    INTEGER NOT NULL,
@@ -112,7 +113,11 @@ CREATE TABLE chain_head (
 
 `runtime_version.first_block` is the upgrade block, the first block whose state reports the spec. The spec executes from `first_block + 1` ([D8](../decisions.md#d8-find-the-spec-table-by-bisection-over-code-and-persist-only-the-specs-a-job-window-touches)). [Chain data](02-chain-data.md#give-subxt-the-spec-and-metadata) explains how the decoder uses it. The insert names its conflict column, `ON CONFLICT (spec_version) DO NOTHING`. A bare `ON CONFLICT DO NOTHING` also swallows a second spec at an existing `first_block` without an error (`spikes/crates/store`, `runtime-insert`).
 
-A job creates its `checkpoint` row on its first run. Every column is `NOT NULL`, so the row needs a value for each before any block is read, and an insert without them fails with 23502. The first row holds `last_block = start_block − 1`, `last_block_ts = to_timestamp(0)`, `target_block = start_block − 1`, and `blocks_per_sec = 0`, inserted with `ON CONFLICT (worker) DO NOTHING`. A restart then inserts nothing and leaves `start_block` unchanged ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests), `spikes/crates/store`, `P12`). No route reads those placeholder values before the first commit. [Ingestion](03-ingestion.md#see-where-every-job-is) describes every column.
+A job creates its `checkpoint` row on its first run. Every column but `start_block_ts` is `NOT NULL`, so the row needs a value for each before any block is read, and an insert without them fails with 23502. The first row holds `last_block = start_block − 1`, `last_block_ts = to_timestamp(0)`, `target_block = start_block − 1`, and `blocks_per_sec = 0`, inserted with `ON CONFLICT (worker) DO NOTHING`. A restart then inserts nothing and leaves `start_block` unchanged ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests), `spikes/crates/store`, `P12`). No route reads those placeholder values before the first commit. [Ingestion](03-ingestion.md#see-where-every-job-is) describes every column.
+
+`start_block_ts` is the chain time of the first block the job committed. Migration `0008` adds it, and the DDL above shows the table after that migration. It is `NULL` until the job's first commit, which sets it to the time of the first block of that commit. No later commit changes it. The API starts the span of a yield no earlier than this time ([analytics](08-analytics.md#the-covered-span)), so it must tell a job with a short history from a subnet that is new.
+
+A row that existed before migration `0008` has committed blocks whose times the row never held. The migration gives such a row of `prices`, `epochs`, or `baskets` the time of the earliest row the job stored at or after its `start_block`. That time is never before the time of the start block, so it never claims history the job does not have. It is later than the start block's time by the blocks up to the job's first row, which is a few blocks for `epochs` on a chain with more than 100 subnets. A row of `validators` or `identities` keeps `NULL`, because those jobs store no rows over time and no value reads their start time.
 
 ### Prices
 
@@ -188,7 +193,7 @@ CREATE INDEX ON epoch_dividend (netuid, ts DESC);
 SELECT add_retention_policy('epoch_dividend', INTERVAL '33 days');
 ```
 
-The job writes only nonzero dividends and skips root. The `(netuid, ts)` index serves the per-subnet count of epochs and the earliest epoch in the window.
+The job writes only nonzero dividends and skips root. The `(netuid, ts)` index serves the sums of one subnet and the count of its epoch times in the span of a yield.
 
 ### Baskets
 

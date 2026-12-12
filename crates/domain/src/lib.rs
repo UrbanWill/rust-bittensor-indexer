@@ -28,8 +28,8 @@ mod validators;
 pub use account::{Coldkey, Hotkey};
 pub use amount::Rao;
 pub use apy::{
-    Apy, BasketPoint, EpochSums, EpochWindow, EpochYield, RootWindow, epoch_apy, root_apr,
-    window_secs, window_start,
+    BasketPoint, EpochSums, EpochWindow, EpochYield, JobStart, MIN_SPAN_SECS, Registered,
+    RootWindow, Span, Yield, YieldKind, epoch_apy, root_apr,
 };
 pub use basket::BasketSnapshot;
 pub use block::{BlockHash, BlockNumber, BlockNumberError, BlockRef, SpecAt, SpecVersion};

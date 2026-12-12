@@ -25,7 +25,7 @@ Every response of a `/v1` route follows these conventions.
 - An integer amount is a decimal string, and its field name ends in its unit, such as `_rao` or `_alpha_raw`.
 - A ratio or a rate is a JSON number.
 - A missing measurement is `null`, never `0`.
-- A yield is an object, `{"value": number or null, "kind": "apy" or "apr", "window_seconds": n, "earning_epochs": n}`. `value` is `null` when the covered span is under 7 days or the points are under the minimum.
+- A yield is an object, `{"kind": "apy" or "apr", "net": number or null, "gross": number or null, "window_seconds": n, "points": n}`. `net` and `gross` are `null` when the covered span is under 7 days or the points are under the minimum. The two stake routes already serve it ([analytics](08-analytics.md#the-yield-object)).
 - An error is an RFC 9457 problem document with one `type` URI per kind: `/problems/invalid-parameter`, `/problems/not-found`, `/problems/overloaded`, `/problems/unavailable`, `/problems/timeout`, and `/problems/internal`.
 
 ## The API reads and never writes
@@ -48,8 +48,8 @@ These forms used the indexes in `EXPLAIN` at synthetic release 1 sizes (4,644,00
 - **`/validators`** uses the `(global_weighted_stake DESC, hotkey)` index, 0.72 ms. **`/subnets/{netuid}/validators`** uses `(netuid, alpha_stake DESC, hotkey)`, 1.2 ms. **`/validators/{hotkey}/subnets`** uses the `validator_subnet` primary key, 0.04 ms.
 - **Stake and take in one statement.** The subnet and hotkey routes read `alpha_stake` from `validator_subnet` and `take` from `validator`. Read both in one statement with a join. Two statements can straddle a `validators` commit and pair a new stake with an old take.
 - **Epoch rows for one subnet** are read through `epoch_dividend (netuid, ts DESC)`, about 18,000 rows in 19 to 46 ms. The three statements that read epoch and basket rows for an APY sum them in SQL and return one row for each stake ([D36](../decisions.md#d36-sum-the-apy-and-apr-terms-in-sql)).
-- **Epoch rows for one hotkey.** No index leads with `hotkey`. Write `WHERE netuid = ANY($netuids) AND hotkey = $1`, with the netuids from the hotkey's `validator_subnet` rows. That uses the primary key, 1.4 ms. The statement now starts from the `subnet` rows of those netuids and sums each netuid's epochs in a lateral subquery with `netuid = r.netuid AND hotkey = $1 AND block_number >= r.registered_block`, which reads the same primary key. `WHERE hotkey = $1` alone scans every chunk, 56 to 82 ms, and 166 to 170 ms after PostgreSQL switched the prepared statement to a generic plan on its sixth run.
-- **The measurable test** (at least 10 distinct epoch times in 30 days) runs per netuid as `SELECT count(*) FROM (SELECT DISTINCT ts FROM epoch_dividend WHERE netuid = $n AND ts > H − 30 days ORDER BY ts DESC LIMIT 10)`, about 0.5 to 1 ms. `count(DISTINCT ts)` took 89 to 166 ms.
+- **Epoch rows for one hotkey.** No index leads with `hotkey`. Write `WHERE netuid = ANY($netuids) AND hotkey = $1`, with the netuids from the hotkey's `validator_subnet` rows. That uses the primary key, 1.4 ms. The statement now takes each netuid with the start of its span and its registration block, and sums the netuid's epochs in a lateral subquery with `netuid = b.netuid AND hotkey = $1 AND ts > b.since AND block_number >= b.from_block`, which reads the same primary key. `WHERE hotkey = $1` alone scans every chunk, 56 to 82 ms, and 166 to 170 ms after PostgreSQL switched the prepared statement to a generic plan on its sixth run.
+- **The measurable test** (at least 10 distinct epoch times in the span) runs per netuid as `SELECT count(*) FROM (SELECT DISTINCT ts FROM epoch_dividend WHERE netuid = $n AND ts > S ORDER BY ts DESC LIMIT 10)`, about 0.5 to 1 ms. `count(DISTINCT ts)` took 89 to 166 ms.
 - **Root APR rows** use the `basket_snapshot` primary key `(hotkey, ts)`, 0.31 ms.
 
 ## The five routes served today
@@ -121,10 +121,19 @@ The body is a bare JSON array. It lists every hotkey with stake on the subnet, n
 |---|---|---|---|
 | `hotkey` | string | SS58, prefix 42 | Never |
 | `stake` | **string** | Raw alpha, an integer, from `TotalHotkeyAlpha(hotkey, netuid)`. At netuid 0 it is rao of root TAO | Never |
-| `thirty_day_apy` | number or null | A fraction, so 0.59 means 59 %, net of the validator's take. At netuid 0 it is the root basket APR, a simple rate in a field named APY. Finding A5 serves the two as separate fields | When there is not enough data |
-| `thirty_day_apy_gross` | number or null | A fraction, before the take | When there is not enough data, when the take is 100 %, and always at netuid 0 |
+| `yield` | object | The yield of the stake, with the fields below | Never |
+| `yield.kind` | string | `"apy"`, a rate compounded per epoch, on every subnet but root. `"apr"`, a simple rate, at netuid 0, where it is the APR of the validator's root basket | Never |
+| `yield.net` | number or null | A fraction, so 0.59 means 59 %, net of the validator's take | When `window_seconds` is under 604,800 (7 days), and when the span holds too few points |
+| `yield.gross` | number or null | A fraction, before the take | Where `net` is null, when the take is 100 %, and always for an `apr` |
+| `yield.window_seconds` | number | The seconds of chain time the value is annualized over. The span ends at the newest block the job has indexed. It starts 30 days earlier, or where the job's history starts, or where the subnet was registered, whichever is latest | Never. 0 when the span is unknown |
+| `yield.points` | number | The earning epochs of the stake in the span, for an `apy`. The basket snapshots of the validator in the span, for an `apr` | Never |
 
-Both APY keys are always present, also when the value is null.
+Every key of `yield` is always present, also when a value is null. For example, 12 hours after a start at the head:
+
+```json
+{"hotkey": "5C62Ck4UrFPiBtoCmeSrgF7x9yv9mn38446dhCpsi2mLHiFT", "stake": "1000",
+ "yield": {"kind": "apy", "net": null, "gross": null, "window_seconds": 43200, "points": 11}}
+```
 
 Input, rows, and order:
 
@@ -132,7 +141,7 @@ Input, rows, and order:
 - **An unknown netuid** returns `200 []`. Finding E6 answers 404.
 - **Filter.** Only rows with stake above 0 on that subnet.
 - **Order.** Stake descending, then `hotkey` ascending.
-- An APY of `0` means the subnet is measurable and the validator earned nothing. `null` means there is not enough data. [Analytics](08-analytics.md#epoch-apy) gives the 10-epoch rule and the root APR rules.
+- A `net` of `0` means the subnet is measurable and the validator earned nothing. `null` means there is not enough data. [Analytics](08-analytics.md#the-covered-span) defines the span, the 7-day minimum, the 10-epoch rule, and the root APR rules.
 
 ### `GET /validators/{hotkey}/subnets`
 
@@ -142,8 +151,7 @@ The body is a bare JSON array.
 |---|---|---|---|
 | `netuid` | number | The subnet id | Never |
 | `stake` | **string** | Raw alpha, an integer. At netuid 0 it is rao of root TAO | Never |
-| `thirty_day_apy` | number or null | As in `GET /subnets/{netuid}/validators` | As there |
-| `thirty_day_apy_gross` | number or null | As in `GET /subnets/{netuid}/validators` | As there, so always null at netuid 0 |
+| `yield` | object | As in `GET /subnets/{netuid}/validators`. Each row has the span of its own subnet | As there |
 
 Input, rows, and order:
 
@@ -151,7 +159,7 @@ Input, rows, and order:
 - **An unknown hotkey** returns `200 []`.
 - **Filter.** Only rows with stake above 0.
 - **Order.** Stake descending, then `netuid` ascending. The order compares raw alpha across subnets with different prices, so it is not an order by value. This is kept from the old goal. Finding A5 orders by value.
-- If the hotkey has root stake, the netuid 0 row appears, with the basket APR and a null gross APY.
+- If the hotkey has root stake, the netuid 0 row appears, with a yield of kind `apr` and a null `gross`.
 
 ### `GET /v1/subnet-identities`
 
@@ -180,10 +188,19 @@ The five routes live in `crates/api/src/compat/`, one module per route. Each res
 pub struct SubnetValidatorDto {
     pub hotkey: Hotkey,                      // serializes as the SS58 prefix-42 string
     pub stake: AmountString,                 // integer as a JSON string
+    #[serde(rename = "yield")]
+    pub stake_yield: YieldDto,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct YieldDto {
+    pub kind: YieldKindDto,                  // "apy" or "apr"
     #[schema(required = true)]
-    pub thirty_day_apy: Option<f64>,         // null, never omitted
+    pub net: Option<f64>,                    // null, never omitted
     #[schema(required = true)]
-    pub thirty_day_apy_gross: Option<f64>,
+    pub gross: Option<f64>,
+    pub window_seconds: u64,
+    pub points: u64,
 }
 
 pub fn routes() -> OpenApiRouter<AppState> {
@@ -299,7 +316,7 @@ A job is behind when `last_block < newest_scheduled(schedule, head − api.max_l
 | Job | History its routes read | Ready when |
 |---|---|---|
 | `prices` | 26 hours before the tip, for `/pools` | `start_block` is at least 7,800 blocks before the head (26 hours at 12 seconds per block) |
-| `epochs` | 30 days of epochs, and the earliest epoch inside them, for the APYs | `start_block` is at least 223,200 blocks before the head (31 days) |
+| `epochs` | 30 days of epochs, for the APYs | `start_block` is at least 223,200 blocks before the head (31 days) |
 | `baskets` | 30 days of snapshots, for the root APR | `start_block` is at least 223,200 blocks before the head, or `start_block` is the first scheduled block at or after the spec 441 floor |
 | `validators` | The current snapshot | The job has committed one snapshot |
 | `identities` | The current snapshot | The job has committed one snapshot |

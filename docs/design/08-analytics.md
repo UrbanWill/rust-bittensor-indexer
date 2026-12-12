@@ -113,10 +113,45 @@ Both routes read `validator_subnet`, which the same `validators` job writes. A r
 |---|---|---|
 | `hotkey` or `netuid` | string or number | The other half of the key |
 | `stake` | string | `TotalHotkeyAlpha(hotkey, netuid)`, raw, as an integer string. At netuid 0 it is root TAO in rao |
-| `thirty_day_apy` | number or null | For `netuid ≠ 0`, the [epoch APY](#epoch-apy), net. For netuid 0, the [root APR](#root-apr), a simple rate in a field named APY. This is current behaviour. Finding A5 serves it as its own field |
-| `thirty_day_apy_gross` | number or null | For `netuid ≠ 0`, the epoch APY, gross. For netuid 0, always null |
+| `yield` | object | [The yield object](#the-yield-object). For `netuid ≠ 0` it holds the [epoch APY](#epoch-apy). For netuid 0 it holds the [root APR](#root-apr) |
 
-Both APY values are fractions. 0.59 means 59%.
+### The yield object
+
+A yield is one object, so a value never travels without the span it was measured over.
+
+| Field | JSON | Definition |
+|---|---|---|
+| `kind` | string | `"apy"` for the epoch APY, which compounds. `"apr"` for the root APR, which is a simple rate |
+| `net` | number or null | The yield after the validator's take, as a fraction. 0.59 means 59% |
+| `gross` | number or null | The yield before the take. Always null for an `apr` |
+| `window_seconds` | number | `W`, the whole seconds of the [covered span](#the-covered-span) |
+| `points` | number | For an `apy`, the earning epochs of the stake in the span. For an `apr`, the basket snapshots of the validator in the span |
+
+`net` and `gross` are null when `W` is under 7 days, whatever the points. The other null cases are those of the epoch APY and the root APR below. `window_seconds` and `points` are never null. They are both 0 when the span is unknown.
+
+### The covered span
+
+A yield is annualized over the span of chain time that the indexer covers, never over the time its rows happen to span. Each of the two yields has a job, `epochs` for the APY and `baskets` for the APR.
+
+**The anchor.** `H` is the `last_block_ts` of the job's checkpoint, the chain time of the newest block the job has committed. The span ends at `H`, never at the wall clock. When the indexer lags, its rows and its span still describe the same time ([D28](../decisions.md#d28-anchor-apy-on-the-indexed-head-and-break-rank-ties-by-hotkey)).
+
+**The start.** `S` is the latest of three times.
+
+1. `H − 30 days`.
+2. `T`, the `start_block_ts` of the job's checkpoint. It is the chain time of the first block the job committed. The indexer holds no row from before it.
+3. For a stake on a subnet that was registered after the job started, the time of the registration. The subnet was registered after the job started when `subnet.registered_block > checkpoint.start_block`. The job reads every block, so it read the registration block, and `subnet.seen_ts` is that block's time ([storage](04-storage.md#subnets)). Where the job first read the registration at a later block, the span starts at that block. That is the case for a subnet registered after the job started and before the migration that added `subnet`.
+
+A subnet registered at or before the job's `start_block` is older than the job's history, so rule 3 does not apply and the job covers the subnet from `T`. The indexer never reads old state to date a registration. The root APR belongs to no subnet, so only rules 1 and 2 apply to it.
+
+**The span.** `W = H − S` in whole seconds, or 0 when `S` is not before `H`. A row counts when `S < ts` and its block is not after the checkpoint's `last_block`.
+
+**The minimum.** A value is null when `W < 604,800`, which is 7 days. `bt-domain` names the constant `MIN_SPAN_SECS`. A database that started at the head therefore serves null for its first 7 days and reports how far it is in `window_seconds`. A subnet registered 3 days ago does the same.
+
+**An unknown span.** `W` and `points` are 0, and both values are null, in three cases: the job has committed no block, the checkpoint row has no `start_block_ts`, or the netuid has no `subnet` row. A checkpoint row from before the column existed took its `start_block_ts` from the earliest row its job stored ([storage](04-storage.md#pipeline-state)).
+
+The rule tells a new subnet from a young database, which the time of the first stored row cannot do ([D40](../decisions.md#d40-annualize-a-yield-over-the-span-the-indexer-covers)).
+
+One bias remains. An epoch pays for the tempo before it. The first epoch after `S` counts in full, although a part of its tempo lies before `S`. A row exactly at `S` does not count. On a subnet with a tempo of 360 blocks, a span of 7 days holds about 140 epochs, so the excess is at most one part in 140.
 
 ### Epoch APY
 
@@ -124,20 +159,20 @@ Dividends compound. Each epoch's dividend raises the validator's stake, and the 
 
 The inputs come from `epoch_dividend`. The `epochs` job writes one row for each `(netuid, hotkey)` with nonzero `AlphaDividendsPerSubnet` at each block where `LastMechansimStepBlock(netuid)` equals the block number. `stake_at_epoch` is `TotalHotkeyAlphaLastEpoch`. That item does not exist before spec 261, and our decoder returns `None` there ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)), and release 1 never reads that era. What a full-history job stores there is an open question in the [release 2 outline](../plan/release-2-outline.md). Netuid 0 has no rows.
 
-**The anchor.** Let `H` be the `last_block_ts` of the `epochs` checkpoint, the chain time of the newest block the job has committed. Every window below uses `H`, never the wall clock. When the indexer lags, its rows and its window still describe the same 30 days ([D28](../decisions.md#d28-anchor-apy-on-the-indexed-head-and-break-rank-ties-by-hotkey)).
+`H`, `S`, and `W` are those of [the covered span](#the-covered-span) for the `epochs` job and the subnet `n`.
 
 For a hotkey `h` on netuid `n ≠ 0`:
 
 - `take = validator.take / 65535`, or 0 when the hotkey has no `validator` row.
-- `R` is `subnet.registered_block` of `n`, the block at which the subnet that holds the netuid now was registered ([storage](04-storage.md#subnets)). Only rows with `block_number ≥ R` belong to that subnet, and every set below keeps only those. With no `subnet` row for `n`, every set is empty and both values are null.
-- `E` is the set of rows for `(h, n)` with `ts > H − 30 days`, `block_number ≥ R`, and `dividend > 0`.
-- `n` is **measurable** when its rows from all hotkeys with `ts > H − 30 days` and `block_number ≥ R` have at least 10 distinct `ts` values.
+- `R` is `subnet.registered_block` of `n`, the block at which the subnet that holds the netuid now was registered ([storage](04-storage.md#subnets)). Only rows with `block_number ≥ R` belong to that subnet, and every set below keeps only those. With no `subnet` row for `n`, the span is unknown.
+- `E` is the set of rows for `(h, n)` with `ts > S`, `block_number ≥ R`, and `dividend > 0`. `points` is `|E|`.
+- `n` is **measurable** when its rows from all hotkeys with `ts > S` and `block_number ≥ R` have at least 10 distinct `ts` values.
 - For each row in `E`, `y_i = dividend / stake_at_epoch` in `f64`, or `y_i = 0` when `stake_at_epoch` is 0.
-- `W = H − max(H − 30 days, first)` in seconds, where `first` is the earliest `ts` of any row for netuid `n` with `block_number ≥ R`, in any window. A new subnet is then not diluted by days before it existed. If `W` is 0, both values are null. `first` is the earliest row we stored, so the rule cannot tell a new subnet from a database with a short history. Finding A1 changes this.
 - `Y = 31,557,600`, the seconds in 365.25 days.
 
-| Case | `thirty_day_apy` (net) | `thirty_day_apy_gross` |
+| Case | `net` | `gross` |
 |---|---|---|
+| `W` under 7 days | null | null |
 | `take ≥ 1` | as below | null |
 | `\|E\| ≥ 10` | `exp(Σ ln(1 + y_i))^(Y / W) − 1` | `exp(Σ ln(1 + y_i / (1 − take)))^(Y / W) − 1` |
 | `\|E\| = 0` and `n` is measurable | 0 | 0 |
@@ -146,20 +181,20 @@ For a hotkey `h` on netuid `n ≠ 0`:
 A value that is not a finite `f64`, such as a compounded value that overflows, is null, for net and gross alike ([D29](../decisions.md#d29-return-a-null-apy-where-the-squids-sql-errors)).
 
 - The take row wins for gross. A hotkey at 100% take that earned nothing on a measurable subnet has net 0 and gross null.
-- A hotkey with 1 to 9 rows in `E` gets null on every subnet, measurable or not.
+- A hotkey with 1 to 9 rows in `E` gets null on every subnet, measurable or not. A hotkey with no row in `E` gets 0 on a measurable subnet, because the subnet ran epochs and the hotkey earned nothing.
 - An epoch where the validator earned nothing has no row, so it counts as a yield of 0 inside `W`.
 - `AlphaDividendsPerSubnet` is after the validator's take, so net is what a nominator receives. Gross applies `1 / (1 − take)` per epoch, because the take is charged at each epoch before the dividend compounds. `gross × (1 − take)` therefore does not equal net.
 - The sum of logs avoids the precision loss of multiplying hundreds of small factors. The order of the sum is unspecified, so two correct implementations can differ in the last bits.
 
 The APY measures yield in alpha. It leaves out changes in the alpha price.
 
-`epoch_dividend` keeps 31 days, and its retention drops chunks older than 33 days. That is enough for `first`, because `max(H − 30 days, first)` ignores any `first` older than 30 days.
+`epoch_dividend` keeps 31 days, and its retention drops chunks older than 33 days. That is enough, because the span never starts more than 30 days before `H`.
 
 ### Root APR
 
-A root position is a claim on the validator's basket. `BasketRate` is a running total of basket shares per rao of root stake, stored as raw `I96F32` bits. Netuid 0 serves this simple APR as `thirty_day_apy`, with no compounding, because root rewards stay in the basket and do not earn the root rate. Finding A5 serves it under its own name.
+A root position is a claim on the validator's basket. `BasketRate` is a running total of basket shares per rao of root stake, stored as raw `I96F32` bits. Netuid 0 serves this simple APR as a yield of kind `apr`, with no compounding, because root rewards stay in the basket and do not earn the root rate.
 
-The inputs are the `basket_snapshot` rows for the hotkey with `ts > H_b − 30 days`, ordered by `ts`. `H_b` is the `last_block_ts` of the `baskets` checkpoint, so the window follows the same rule as the epoch APY. The `baskets` job writes a row every 500 blocks for each fund that the runtime API returns, with `rate_bits = BasketRate(hotkey).bits`, or 0 when the storage entry is missing.
+`H`, `S`, and `W` are those of [the covered span](#the-covered-span) for the `baskets` job. The inputs are the `basket_snapshot` rows for the hotkey with `ts > S`, ordered by `ts`. The `baskets` job writes a row every 500 blocks for each fund that the runtime API returns, with `rate_bits = BasketRate(hotkey).bits`, or 0 when the storage entry is missing.
 
 For each row `i`, ordered by `ts`:
 
@@ -169,24 +204,23 @@ For each row `i`, ordered by `ts`:
 
 Over the window:
 
-- `n` is the number of rows.
+- `n` is the number of rows. `points` is `n`.
 - `priced` is the number of rows with `price_i > 0`. A row with zero shares or zero NAV is not priced.
 - `window_yield = Σ over i ≥ 2 of rate_delta_i × price_i`.
 - `step = max step_i`, or 1 when there is only one row.
-- `span` is `max(ts) − min(ts)` in seconds.
 
-`root_apr = window_yield × 31,557,600 / span`. It is null unless all four conditions hold:
+`root_apr = window_yield × 31,557,600 / W`. It is `net`, and `gross` is always null. `net` is null unless all four conditions hold:
 
 1. `n ≥ 10`.
 2. `priced = n`. A fund that held no shares, or had zero NAV, at any snapshot in the window gets null.
 3. `step ≤ 2`. A near-total redemption that leaves dust NAV over a few shares makes the share price jump, and the interval accrued at the old price would be valued at the new one.
-4. `span > 0`.
+4. `W` is at least 7 days.
 
 The rows are keyed by hotkey, not by netuid, and the `epochs` job reads no registration for netuid 0. No registration bounds them.
 
 A hotkey with no fund has no rows, so `n = 0` and the value is null. Each interval's new shares are valued at the share price of that interval. Valuing all of them at the end price would count later share price changes as yield. Slippage and fees are already inside `nav_tao`.
 
-`span` starts at the first snapshot we stored, so a database with a short history annualizes over a short span. Finding A1 changes this.
+The rate is annualized over `W` and not over the time from the first snapshot to the last. A fund that has snapshots for only a part of the span earned nothing in the rest of it, so its rate is lower than the rate of its own days. A hotkey that earned on a subnet for only a part of the span is treated the same way by the epoch APY. The first snapshot after `S` has no snapshot before it to take a rate change from, so up to one interval of 500 blocks at the start of the span adds nothing. That is at most 1% of a span of 7 days.
 
 ### Text fields
 

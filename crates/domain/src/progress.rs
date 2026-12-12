@@ -1,6 +1,6 @@
 //! Where each job is.
 
-use crate::{BlockNumber, Schedule, Timestamp, newest_scheduled, schedule_of};
+use crate::{BlockNumber, JobStart, Schedule, Timestamp, newest_scheduled, schedule_of};
 use std::fmt;
 use std::str::FromStr;
 use std::time::Duration;
@@ -65,6 +65,10 @@ pub struct Checkpoint {
     pub mode: Mode,
     /// Where the job's history starts, fixed on its first run.
     pub start_block: BlockNumber,
+    /// The chain time of the first block the job committed, which is `start_block` or the first
+    /// block after it that the job reads. `None` before that commit, and for a job that
+    /// committed before the column existed and has no stored row to take the time from.
+    pub start_block_ts: Option<Timestamp>,
     /// The last block committed.
     pub last_block: BlockNumber,
     /// The chain time of `last_block`. The Unix epoch before the first commit.
@@ -75,6 +79,16 @@ pub struct Checkpoint {
     pub blocks_per_sec: f32,
     /// When the last commit happened.
     pub updated_at: Timestamp,
+}
+
+impl Checkpoint {
+    /// Where the job's history starts, or `None` while the time of that block is not known.
+    pub fn start(&self) -> Option<JobStart> {
+        self.start_block_ts.map(|ts| JobStart {
+            block: self.start_block,
+            ts,
+        })
+    }
 }
 
 /// How far a job is from the newest block its schedule selects.
@@ -172,6 +186,7 @@ mod tests {
             worker: "job".to_owned(),
             mode,
             start_block: BlockNumber::new(start),
+            start_block_ts: None,
             last_block: BlockNumber::new(last),
             last_block_ts: ts,
             target_block: BlockNumber::new(last),

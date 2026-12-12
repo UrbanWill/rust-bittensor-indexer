@@ -21,6 +21,8 @@ pub struct CheckpointUpdate {
     pub last_block: BlockNumber,
     /// The chain time of `last_block`.
     pub last_block_ts: Timestamp,
+    /// The chain time of the first block of the commit.
+    pub first_block_ts: Timestamp,
     /// The finalized head when the commit happens.
     pub target_block: BlockNumber,
     /// Blocks of chain covered per second.
@@ -29,6 +31,9 @@ pub struct CheckpointUpdate {
 
 /// Moves the job's row to `cp.last_block` in the caller's transaction. A block at or below the
 /// row's `last_block` changes nothing, so a replayed commit cannot move the row back.
+///
+/// The job's first commit also sets `start_block_ts`, to `cp.first_block_ts`. No later commit
+/// changes it.
 pub async fn commit_checkpoint(
     tx: &mut PgTransaction<'_>,
     cp: CheckpointUpdate,
@@ -36,7 +41,8 @@ pub async fn commit_checkpoint(
     sqlx::query!(
         "UPDATE checkpoint SET \
              last_block = $2, last_block_ts = $3, target_block = $4, blocks_per_sec = $5, \
-             mode = $6, updated_at = now() \
+             mode = $6, updated_at = now(), \
+             start_block_ts = CASE WHEN last_block < start_block THEN $7 ELSE start_block_ts END \
          WHERE worker = $1 AND last_block < $2",
         cp.worker,
         block_to_column(LAST_BLOCK, cp.last_block)?,
@@ -44,6 +50,7 @@ pub async fn commit_checkpoint(
         block_to_column(TARGET_BLOCK, cp.target_block)?,
         cp.blocks_per_sec,
         cp.mode.as_str(),
+        cp.first_block_ts.0,
     )
     .execute(&mut **tx)
     .await?;
@@ -52,8 +59,8 @@ pub async fn commit_checkpoint(
 }
 
 impl Store {
-    /// Creates the job's row on its first run, with nothing committed before `start_block`.
-    /// A row that exists is kept, so a restart never moves `start_block`.
+    /// Creates the job's row on its first run, with nothing committed before `start_block` and
+    /// no `start_block_ts`. A row that exists is kept, so a restart never moves `start_block`.
     pub async fn create_checkpoint(
         &self,
         worker: &str,
@@ -79,8 +86,8 @@ impl Store {
     pub async fn checkpoint(&self, worker: &str) -> Result<Checkpoint, StoreError> {
         let row = sqlx::query_as!(
             CheckpointRow,
-            "SELECT worker, mode, start_block, last_block, last_block_ts, target_block, \
-                 blocks_per_sec, updated_at \
+            "SELECT worker, mode, start_block, start_block_ts, last_block, last_block_ts, \
+                 target_block, blocks_per_sec, updated_at \
              FROM checkpoint WHERE worker = $1",
             worker,
         )
@@ -94,8 +101,8 @@ impl Store {
     pub async fn checkpoints(&self) -> Result<Vec<Checkpoint>, StoreError> {
         let rows = sqlx::query_as!(
             CheckpointRow,
-            "SELECT worker, mode, start_block, last_block, last_block_ts, target_block, \
-                 blocks_per_sec, updated_at \
+            "SELECT worker, mode, start_block, start_block_ts, last_block, last_block_ts, \
+                 target_block, blocks_per_sec, updated_at \
              FROM checkpoint ORDER BY worker",
         )
         .fetch_all(&self.pool)
@@ -109,6 +116,7 @@ struct CheckpointRow {
     worker: String,
     mode: String,
     start_block: i32,
+    start_block_ts: Option<DateTime<Utc>>,
     last_block: i32,
     last_block_ts: DateTime<Utc>,
     target_block: i32,
@@ -132,6 +140,7 @@ impl TryFrom<CheckpointRow> for Checkpoint {
             worker: row.worker,
             mode,
             start_block: block_from_column(START_BLOCK, row.start_block)?,
+            start_block_ts: row.start_block_ts.map(Timestamp),
             last_block: block_from_column(LAST_BLOCK, row.last_block)?,
             last_block_ts: Timestamp(row.last_block_ts),
             target_block: block_from_column(TARGET_BLOCK, row.target_block)?,

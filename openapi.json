@@ -130,7 +130,7 @@
         "tags": [
           "compat"
         ],
-        "summary": "Every hotkey with stake on one subnet, with its 30-day APY.",
+        "summary": "Every hotkey with stake on one subnet, with its yield.",
         "operationId": "subnet_validators",
         "parameters": [
           {
@@ -282,7 +282,7 @@
         "tags": [
           "compat"
         ],
-        "summary": "Every subnet one hotkey has stake on, with its 30-day APY.",
+        "summary": "Every subnet one hotkey has stake on, with its yield.",
         "operationId": "validator_subnets",
         "parameters": [
           {
@@ -585,8 +585,7 @@
         "required": [
           "hotkey",
           "stake",
-          "thirty_day_apy",
-          "thirty_day_apy_gross"
+          "yield"
         ],
         "properties": {
           "hotkey": {
@@ -597,21 +596,9 @@
             "$ref": "#/components/schemas/AmountString",
             "description": "The stake in raw alpha. At netuid 0 it is rao of TAO."
           },
-          "thirty_day_apy": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "double",
-            "description": "The 30-day yield after the validator's take, as a fraction, so 0.59 means 59%. At netuid\n0 it is the APR of the validator's root basket. `null` when there is not enough data."
-          },
-          "thirty_day_apy_gross": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "double",
-            "description": "The 30-day yield before the take. `null` when there is not enough data, at a take of\n100%, and always at netuid 0."
+          "yield": {
+            "$ref": "#/components/schemas/YieldDto",
+            "description": "The stake's yield. At netuid 0 it is the APR of the validator's root basket, and on\nevery other subnet the APY of the stake's dividends."
           }
         }
       },
@@ -668,8 +655,7 @@
         "required": [
           "netuid",
           "stake",
-          "thirty_day_apy",
-          "thirty_day_apy_gross"
+          "yield"
         ],
         "properties": {
           "netuid": {
@@ -682,21 +668,9 @@
             "$ref": "#/components/schemas/AmountString",
             "description": "The stake in raw alpha. At netuid 0 it is rao of TAO."
           },
-          "thirty_day_apy": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "double",
-            "description": "The 30-day yield after the validator's take, as a fraction, so 0.59 means 59%. At netuid\n0 it is the APR of the validator's root basket. `null` when there is not enough data."
-          },
-          "thirty_day_apy_gross": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "double",
-            "description": "The 30-day yield before the take. `null` when there is not enough data, at a take of\n100%, and always at netuid 0."
+          "yield": {
+            "$ref": "#/components/schemas/YieldDto",
+            "description": "The stake's yield. At netuid 0 it is the APR of the validator's root basket, and on\nevery other subnet the APY of the stake's dividends."
           }
         }
       },
@@ -795,6 +769,59 @@
             "description": "The job's name, such as `\"prices\"`."
           }
         }
+      },
+      "YieldDto": {
+        "type": "object",
+        "description": "A stake's yield over the span of chain time the indexer covers. Every key is always present.",
+        "required": [
+          "kind",
+          "net",
+          "gross",
+          "window_seconds",
+          "points"
+        ],
+        "properties": {
+          "gross": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The yield before the validator's take. `null` where `net` is, at a take of 100%, and\nalways for an `apr`."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/YieldKindDto",
+            "description": "How `net` and `gross` are annualized."
+          },
+          "net": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The yield after the validator's take, as a fraction, so 0.59 means 59%. `null` when\n`window_seconds` is under 7 days, and when the span holds too few points. 0 means the\nstake earned nothing."
+          },
+          "points": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The earning epochs of the stake in the span, for an `apy`. The basket snapshots of the\nvalidator in the span, for an `apr`.",
+            "minimum": 0
+          },
+          "window_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The seconds the values are annualized over. The span ends at the newest block the job\nhas indexed. It starts 30 days earlier, or where the indexer's history starts, or where\nthe subnet was registered, whichever is latest.",
+            "minimum": 0
+          }
+        }
+      },
+      "YieldKindDto": {
+        "type": "string",
+        "description": "How a yield is annualized.",
+        "enum": [
+          "apy",
+          "apr"
+        ]
       }
     }
   },

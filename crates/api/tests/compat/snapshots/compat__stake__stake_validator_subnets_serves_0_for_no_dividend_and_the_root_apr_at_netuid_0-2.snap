@@ -2,4 +2,4 @@
 source: crates/api/tests/compat/stake.rs
 expression: to_eight_digits(&falling.body)
 ---
-[{"netuid":0,"stake":"1000","thirty_day_apy":1.2751651,"thirty_day_apy_gross":null}]
+[{"netuid":0,"stake":"1000","yield":{"gross":null,"kind":"apr","net":0.42505503,"points":11,"window_seconds":2592000}}]

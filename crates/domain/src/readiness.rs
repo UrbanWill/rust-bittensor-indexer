@@ -141,6 +141,7 @@ mod tests {
             worker: worker.to_owned(),
             mode: Mode::Live,
             start_block: BlockNumber::new(start),
+            start_block_ts: None,
             last_block: BlockNumber::new(last),
             last_block_ts: ts,
             target_block: BlockNumber::new(last),

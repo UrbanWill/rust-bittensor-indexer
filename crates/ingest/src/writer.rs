@@ -162,7 +162,7 @@ pub async fn write_stage<J: Job>(
             Event::Closed => Some(Err(RunnerError::UpstreamClosed)),
         };
         if let Some((first, last, rows)) = held.take()
-            && let Some(newest) = rows.last()
+            && let (Some(oldest), Some(newest)) = (rows.first(), rows.last())
         {
             let target_block = head.borrow().map_or(last, |head| head.number);
             let advanced = last.get().saturating_sub(cp.last_block.get());
@@ -174,6 +174,7 @@ pub async fn write_stage<J: Job>(
                     .next(schedule, last, target_block, modes.live_threshold),
                 last_block: last,
                 last_block_ts: J::block_ts(newest),
+                first_block_ts: J::block_ts(oldest),
                 target_block,
                 blocks_per_sec: rate.record(advanced, now.duration_since(measured_from)),
             };
