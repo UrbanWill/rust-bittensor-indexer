@@ -8,6 +8,9 @@ mod specs;
 mod status;
 mod validators;
 
+#[cfg(test)]
+mod start_test;
+
 use anyhow::Context;
 use bt_api::AppState;
 use bt_chain::{BlockSource, Chain, Decodes, Item, RetryPolicy, VersionTable, declares};
@@ -156,10 +159,23 @@ async fn block_at<S: BlockSource>(
 /// error is `Ok(ExitCode::FAILURE)`, and only an error before the logs start is an `Err`.
 async fn ingest(config: config::Ingest) -> anyhow::Result<ExitCode> {
     let _telemetry = bt_telemetry::init(&config.telemetry)?;
+    log_start("ingest", &config);
     let token = CancellationToken::new();
     let ended = until_signalled(token.clone(), run_ingest(config, token)).await;
 
     Ok(logged("ingest", ended))
+}
+
+/// Logs the one line of a command's start, with the crate version and the settings. The
+/// settings' `Debug` output shows no secret, because the node URL and the database URL are
+/// `SecretString`s.
+fn log_start(command: &str, settings: &impl std::fmt::Debug) {
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        command,
+        settings = ?settings,
+        "{command} starting"
+    );
 }
 
 /// Logs the error that ended `command` at `error`, with its chain, and returns the exit code.
@@ -178,11 +194,12 @@ fn logged(command: &str, ended: anyhow::Result<()>) -> ExitCode {
 }
 
 async fn run_ingest(config: config::Ingest, token: CancellationToken) -> anyhow::Result<()> {
-    let starting = async {
-        let lock = IngestLock::acquire(config.database.exposed_url()).await?;
-        let supervisor = start_ingest(&config, &token).await?;
-        anyhow::Ok((lock, supervisor))
+    let rpc_timeout = config.chain.limits().timeout;
+    let connect_node = async |table| {
+        let source = node::source(&config.chain, rpc_timeout).await?;
+        anyhow::Ok(source.with_specs(table))
     };
+    let starting = start_ingest(&config, &token, connect_node);
     let Some(started) = unless_cancelled(&token, starting).await else {
         return Ok(());
     };
@@ -193,12 +210,20 @@ async fn run_ingest(config: config::Ingest, token: CancellationToken) -> anyhow:
     Ok(())
 }
 
-async fn start_ingest(
+/// Takes the ingest lock, checks the database, connects to the node with `connect_node`, and
+/// starts the head tracker and then every job. Logs one `info` line per step, and one per job.
+/// `connect_node` gets the spec table, which the source reads the specs of a block from.
+async fn start_ingest<S: BlockSource>(
     config: &config::Ingest,
     token: &CancellationToken,
-) -> anyhow::Result<Supervisor> {
-    let store = Store::connect(config.database.exposed_url(), config.ingest.pool()).await?;
+    connect_node: impl AsyncFnOnce(Arc<RwLock<VersionTable>>) -> anyhow::Result<S>,
+) -> anyhow::Result<(IngestLock, Supervisor)> {
+    let url = config.database.exposed_url();
+    let lock = IngestLock::acquire(url).await?;
+    tracing::info!("took the ingest lock");
+    let store = Store::connect(url, config.ingest.pool()).await?;
     store.check_version().await?;
+    tracing::info!("connected to the database, whose schema version matches");
     let prices = config.jobs.prices();
     if let Some(kept) = store.price_retention().await? {
         anyhow::ensure!(
@@ -212,27 +237,44 @@ async fn start_ingest(
     let (runtimes, fetched_metadata) = runtimes.report_fetched();
     let baskets_floor = basket_floor(&table);
     let table = Arc::new(RwLock::new(table));
+    let source = connect_node(Arc::clone(&table)).await?;
+    tracing::info!("connected to the node");
     let limits = config.chain.limits();
     let node_retry_for = limits.retry.give_up_after;
-    let source = node::source(&config.chain, limits.timeout)
-        .await?
-        .with_specs(Arc::clone(&table));
     let chain = Chain::new(source, limits, token.clone()).with_runtimes(runtimes);
     let tracker = Arc::new(chain.for_worker("head"));
+    let head = tracker.finalized_head().await?;
+    tracing::info!(
+        block = head.number.get(),
+        spec = head.spec.state.get(),
+        "read the finalized head"
+    );
+
+    // The tracker starts first, so the head's row and metric appear before any job's setup.
+    let mut supervisor = Supervisor::new(token.clone());
     let (tx, heads) = watch::channel(None);
+    supervisor.spawn_head(
+        tracker,
+        store.clone(),
+        Arc::clone(&table),
+        tx,
+        HEAD_POLL_INTERVAL,
+        node_retry_for,
+    );
+    supervisor.spawn_gap_check(store.clone(), GAP_CHECK_INTERVAL);
+    supervisor.spawn_metadata_store(fetched_metadata, store.clone());
+
     let jobs = JobStarter {
-        head: tracker.finalized_head().await?.number,
-        store: store.clone(),
-        table: Arc::clone(&table),
+        head: head.number,
+        store,
+        table,
         chain,
         heads,
         channel_capacity: config.ingest.channel_capacity(),
         commit_retry: config.ingest.commit_retry(),
     };
-
     let modes = config.ingest.modes();
     let basket_modes = modes.capped(config.jobs.basket_reads());
-    let mut supervisor = Supervisor::new(token.clone());
     jobs.start(&mut supervisor, prices, modes, None).await?;
     jobs.start(&mut supervisor, ValidatorsJob, modes, None)
         .await?;
@@ -241,18 +283,8 @@ async fn start_ingest(
         .await?;
     jobs.start(&mut supervisor, IdentitiesJob, modes, None)
         .await?;
-    supervisor.spawn_gap_check(store.clone(), GAP_CHECK_INTERVAL);
-    supervisor.spawn_metadata_store(fetched_metadata, store.clone());
-    supervisor.spawn_head(
-        tracker,
-        store,
-        table,
-        tx,
-        HEAD_POLL_INTERVAL,
-        node_retry_for,
-    );
 
-    Ok(supervisor)
+    Ok((lock, supervisor))
 }
 
 struct JobStarter<S: BlockSource> {
@@ -290,6 +322,15 @@ impl<S: BlockSource> JobStarter<S> {
             store: self.store.clone(),
             head: self.heads.clone(),
         };
+        tracing::info!(
+            worker = J::NAME,
+            interval_blocks = job.schedule().interval(),
+            history = ?job.history(),
+            start_block = from.start_block.get(),
+            last_block = from.last_block.get(),
+            mode = %from.mode,
+            "started a job"
+        );
         let plan = ReadPlan { from, until: None };
         supervisor.spawn_job(
             job,
@@ -311,6 +352,7 @@ async fn serve(config: config::Serve) -> anyhow::Result<ExitCode> {
         .await
         .with_context(|| format!("cannot listen on {listen_addr}"))?;
     let _telemetry = bt_telemetry::init(&config.telemetry)?;
+    log_start("serve", &config);
     let token = CancellationToken::new();
     let ended = until_signalled(token.clone(), run_serve(config, listener, token)).await;
 

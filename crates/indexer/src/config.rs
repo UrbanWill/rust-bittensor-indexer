@@ -533,7 +533,9 @@ mod tests {
             &[("BT_CHAIN__URLS", node), ("BT_DATABASE__URL", database)],
             |_| {
                 let ingest = load::<Ingest>().unwrap();
-                assert!(!debug(&ingest).contains("s3cr3t"));
+                for part in ["s3cr3t", "example.invalid", "127.0.0.1:5432"] {
+                    assert!(!debug(&ingest).contains(part), "{part}");
+                }
                 assert_eq!(ingest.chain.exposed_urls(), [node]);
                 assert_eq!(ingest.database.exposed_url(), database);
                 let serve = load_serve().unwrap();

@@ -659,6 +659,8 @@ Retries are invisible too. The 12-hour log has 0 WARN and 0 ERROR lines, while t
 
 ### F3. Startup logs nothing and sets up the jobs one after another
 
+**Status.** Done. `ingest` and `serve` log one INFO line at start with the version, the command, and the settings, whose `Debug` output shows no secret. `ingest` logs one line per step and one per job with its interval, history, `start_block`, `last_block` and mode, and starts the head tracker before it sets up the jobs. Since B2 a job's setup makes no node call: it reads and creates its checkpoint row, so no job's setup holds up another's. A test runs the start against recorded blocks and a test database and pins the lines in order. The `serve` line, and the order of the head tracker before the jobs, have no test.
+
 **P2, operability, measured.** The run's `ingest` process wrote its first log line 37 seconds after it started, and that line was DEBUG. Another start was silent for about 100 seconds. `start_ingest` connects, loads specs, and then runs `learn_specs` for each of five jobs in sequence before the head tracker starts (`crates/indexer/src/main.rs:246-255`). No step logs. The log never records the version or the settings.
 
 **Fix.** Log one INFO line at start with the version and the non-secret config, one per step, and one per job with its start block. Start the head tracker first, and run each job's `learn_specs` inside the job's task.

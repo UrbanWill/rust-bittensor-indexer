@@ -44,6 +44,11 @@ pub async fn test_db() -> Store {
     db::migrated().await.0
 }
 
+/// A migrated database of its own, with its URL.
+pub async fn test_db_with_url() -> (Store, String) {
+    db::migrated().await
+}
+
 /// Every table in `public`, each as its rows in primary key order, a row as the JSON text of
 /// its columns without the `VOLATILE` ones. A table the migrations add later is in the dump with
 /// no change here, and a table without a primary key fails the dump.
@@ -400,6 +405,12 @@ impl Events {
             .filter(|(_, event)| event.contains(text))
             .map(|(_, event)| event.clone())
             .collect()
+    }
+
+    /// Every event recorded so far, in order.
+    pub fn all(&self) -> Vec<String> {
+        let events = self.0.lock().unwrap();
+        events.iter().map(|(_, event)| event.clone()).collect()
     }
 
     /// The warnings recorded so far whose fields contain `text`.

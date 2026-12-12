@@ -21,6 +21,15 @@ impl Schedule {
             Self::Every(k) => n.get().is_multiple_of(k.get()),
         }
     }
+
+    /// The blocks from one block the job reads to the next: 1 for every block, and `k` for
+    /// every `k`-th block.
+    pub fn interval(self) -> u32 {
+        match self {
+            Self::EveryBlock => 1,
+            Self::Every(k) => k.get(),
+        }
+    }
 }
 
 /// The `prices` job: every block.
@@ -77,6 +86,25 @@ mod tests {
 
     fn every(k: u32) -> Schedule {
         Schedule::Every(NonZeroU32::new(k).unwrap())
+    }
+
+    #[test]
+    fn the_interval_is_the_distance_between_two_scheduled_blocks() {
+        let intervals: Vec<_> = schedules()
+            .into_iter()
+            .map(|(name, schedule)| (name, schedule.interval()))
+            .collect();
+
+        assert_eq!(
+            intervals,
+            [
+                ("prices", 1),
+                ("validators", 100),
+                ("epochs", 1),
+                ("baskets", 500),
+                ("identities", 100)
+            ]
+        );
     }
 
     #[test]

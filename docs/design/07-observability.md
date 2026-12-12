@@ -22,6 +22,20 @@ worker=epochs mode=backfill from=9449501 to=9450000 head=9491345 lag=41345 rate=
 
 A job logs once when it switches mode, as `worker=prices mode=live block=9491343`. It logs the switch back to backfill the same way.
 
+## Log the start
+
+`ingest` and `serve` each log one `info` line when the logs start, `ingest starting` or `serve starting`, with `version`, `command`, and `settings`, the `Debug` output of the loaded config. The node URL and the database URL are `SecretString`s, whose `Debug` output is `[REDACTED]`, so the line holds no key, host, or password.
+
+`ingest` then logs one `info` line per step, in this order:
+
+1. `took the ingest lock`
+2. `connected to the database, whose schema version matches`
+3. `connected to the node`
+4. `read the finalized head`, with `block` and `spec`
+5. `started a job`, once per job, with `worker`, `interval_blocks`, `history`, `start_block`, `last_block`, and `mode`
+
+The head tracker, the gap check, and the metadata store start after step 4 and before the first job, so the head row and `bt_chain_finalized_block` appear while the jobs are set up. Setting up a job reads and creates its checkpoint row, which takes two queries, and calls the node for nothing.
+
 ## Log every failure
 
 A failure that stops the process leaves `error` lines in the log, so the log alone says what stopped and where.
