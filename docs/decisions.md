@@ -1491,3 +1491,19 @@ The task-local value keeps the `BlockSource` methods as they are. A method takes
 - *Read `NetworksAdded` every 100 blocks.* A subnet that registers or dissolves in between would be read with a stale set, and its reserves would decode as zeros or be missing for up to 100 blocks.
 - *Take the netuid set from the price API.* It lists the subnets that have a price, not the subnets that exist, and `epochs` does not call it.
 - *One block context that the head tracker reads and hands to every job.* A backfill reads blocks the tracker never sees, and a job that reads a block alone would still need the set.
+
+## D67. List the next page while the values of the last come, and read the validator maps at once
+
+**Decision.**
+
+- **`StorageQuery::Prefix` returns one page of keys with no value.** It is one `state_getKeysPaged`. A `StorageQuery::Keys` read of the page's keys fetches the values.
+- **`read_all_pages` lists page `k + 1` while it fetches the values of page `k`.** A read of `n` pages takes about `n + 2` round trips. A key listed with no value is still an error.
+- **`validator_inputs` runs its independent reads at once:** `Delegates` then `Owner` then `IdentitiesV2`, `TotalHotkeyAlpha`, `StakingHotkeys`, `AlphaDividendsPerSubnet`, and `NetworksAdded` with the moving prices. `read_keys` sends its chunks at once.
+- **The requests do not change in number,** and each passes the permits of `chain.rpc_max_in_flight` and the rate cap of D65. Every page is read at the block's one hash.
+
+**Reason.** One snapshot logged 157 calls in 42.9 s, because the job read four whole maps one page after another, and each page waited for its keys and then for its values (finding B7 of [improvements](improvements.md)). On the recorded `validators_head` block in pages of 1 key, with every call taking 100 ms, the snapshot took 61 round trips before and takes 11 now. `FixtureSource` now counts a page as a key listing and a value read, as a node does, so the same read counts 96 calls where it counted 61. At most 5 reads run at once. A paged read has at most 2 requests in flight, and a keyed read sends one request per 1,000 keys, and the permits of `chain.rpc_max_in_flight` bound the total. The test asserts that no more calls than the permits are ever in flight.
+
+**Alternatives considered.**
+- *`DelegateInfoRuntimeApi.get_delegates` in one call.* The metadata of spec 490 declares it. Whether it returns everything the snapshot needs, and what it costs, was not measured, because that needs a node.
+- *`archive_v1_storage`, which returns keys and values in one call.* Not every endpoint serves the new methods, and it was not measured either.
+- *Fetch the values of several pages ahead.* One page ahead already hides the value read behind the next listing, and the listing is the part that cannot overlap.

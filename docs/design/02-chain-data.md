@@ -429,6 +429,8 @@ A read of a whole map, such as `NetworksAdded` or `TotalHotkeyAlpha`, asks for i
 
 A page whose first key is not after the last key of the page before is an error that stops the process. A source that returned its start key again would otherwise be asked for the same page without end.
 
+A page of keys is one request, and the values of its keys are a `state_queryStorageAt` of their own. The read lists the next page while it fetches the values of the page before, so `n` pages take about `n + 2` round trips, where they took `2n + 1`. The validator snapshot also reads its maps at once: `Delegates` with the `Owner` and `IdentitiesV2` reads that follow from it, `TotalHotkeyAlpha`, `StakingHotkeys`, `AlphaDividendsPerSubnet`, and the moving prices. Every page of every map is read at the one hash of the block, and every request passes the permits and the rate cap ([D67](../decisions.md#d67-list-the-next-page-while-the-values-of-the-last-come-and-read-the-validator-maps-at-once)).
+
 ## Watch for these traps in the data
 
 Each trap below has a rule in `domain` and a test.

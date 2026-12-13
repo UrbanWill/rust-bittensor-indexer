@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 bt-domain.workspace = true
+futures.workspace = true
 hex.workspace = true
 metrics.workspace = true
 rand.workspace = true

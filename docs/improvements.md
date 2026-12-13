@@ -302,6 +302,8 @@ The total is about 18 requests per new block plus 12 for idle polls, where about
 
 ### B7. The validator snapshot reads about 140 pages in sequence
 
+**Status.** Partly done. The snapshot reads its maps at once, and each paged read lists the next page of keys while it fetches the values of the page before, all at the block's one hash and under the permits and the rate cap. On the recorded block in pages of 1 key, with every call taking 100 ms, the snapshot takes 11 round trips where it took 61, and the requests do not change in number. The runtime API `get_delegates` and `archive_v1_storage` were not evaluated, because both need a node and this run calls none. [D67](decisions.md#d67-list-the-next-page-while-the-values-of-the-last-come-and-read-the-validator-maps-at-once) records the change.
+
 **P2, performance, measured.** One snapshot logged `"calls":157,"secs":"42.9"`. The job reads four whole maps one after another (`crates/chain/src/jobs/validators.rs:68-108`). The count of nominators comes from the full `StakingHotkeys` map because that reproduces the squid's figure (`crates/domain/src/validators.rs:16`, `45`, `130`).
 
 The metadata in `fixtures/metadata/490.scale` declares `DelegateInfoRuntimeApi.get_delegates`. Whether that call returns everything the snapshot needs is not checked.

@@ -69,7 +69,8 @@ pub trait BlockSource: Send + Sync + 'static {
 pub enum StorageQuery {
     /// These exact keys.
     Keys(Vec<Vec<u8>>),
-    /// One page of the keys under `prefix`, after `start`.
+    /// One page of the keys under `prefix`, after `start`, with no value. A `Keys` read of them
+    /// fetches their values.
     Prefix {
         /// The key prefix.
         prefix: Vec<u8>,
@@ -560,13 +561,16 @@ impl BlockSource for SubxtSource {
                 start,
                 page,
             } => {
-                self.classified(Call::at("state_getKeysPaged", at.number), spec, async {
-                    self.rpc
-                        .state_get_keys_paged(&prefix, page, start.as_deref(), Some(hash))
-                        .await
-                        .map_err(subxt::Error::from)
-                })
-                .await?
+                let keys = self
+                    .classified(Call::at("state_getKeysPaged", at.number), spec, async {
+                        self.rpc
+                            .state_get_keys_paged(&prefix, page, start.as_deref(), Some(hash))
+                            .await
+                            .map_err(subxt::Error::from)
+                    })
+                    .await?;
+                let entries = keys.into_iter().map(|key| (key, None)).collect();
+                return Ok(StoragePage { entries });
             }
         };
         if keys.is_empty() {

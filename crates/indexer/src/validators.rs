@@ -83,18 +83,15 @@ impl<S: BlockSource> BlockSource for Counted<S> {
     }
 
     async fn storage(&self, at: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
-        let asked = match &q {
-            StorageQuery::Keys(keys) => keys.len(),
-            StorageQuery::Prefix { .. } => {
-                self.pages.fetch_add(1, Ordering::Relaxed);
-                0
-            }
+        let counter = match &q {
+            StorageQuery::Keys(keys) if keys.is_empty() => None,
+            StorageQuery::Keys(_) => Some(&self.queries),
+            StorageQuery::Prefix { .. } => Some(&self.pages),
         };
-        let page = self.inner.storage(at, q).await?;
-        if asked > 0 || !page.entries.is_empty() {
-            self.queries.fetch_add(1, Ordering::Relaxed);
+        if let Some(counter) = counter {
+            counter.fetch_add(1, Ordering::Relaxed);
         }
-        Ok(page)
+        self.inner.storage(at, q).await
     }
 
     async fn runtime_api(&self, at: BlockRef, call: RuntimeCall) -> Result<Vec<u8>, ChainError> {

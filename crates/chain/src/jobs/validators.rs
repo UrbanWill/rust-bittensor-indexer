@@ -62,38 +62,59 @@ impl<S: BlockSource> Chain<S> {
     /// `Delegates`, `TotalHotkeyAlpha`, `StakingHotkeys`, `AlphaDividendsPerSubnet`, and
     /// `NetworksAdded` are read whole, page by page. `Owner` is read by key for each delegate,
     /// `IdentitiesV2` for each distinct owner, and `SubnetMovingPrice` for each subnet in
-    /// `NetworksAdded`. Each keyed read goes out in requests of one page of keys. An item the
+    /// `NetworksAdded`. Each keyed read goes out in requests of one page of keys. The reads that
+    /// do not wait for another one run at once, all at `at`. An item the
     /// executing spec does not declare fails the read, because the snapshot needs every one (D6).
     /// Every item is declared from spec 233.
     pub async fn validator_inputs(&self, at: BlockRef) -> Result<ValidatorInputs, ChainError> {
         let (_, md) = self.metadata(at, Decodes::Storage).await?;
 
-        let delegates = self.delegates(at).await?;
-        let owners = self.owners(at, &md, &delegates).await?;
-        let names = self.names(at, &md, &owners).await?;
-
-        let alpha_entries =
-            read_all_pages(self, at, storage_key(&md, at, ALPHA, ())?, self.page).await?;
-        let mut alpha = decode_total_hotkey_alpha(&md, at, &alpha_entries)?;
-        alpha.sort_unstable();
-
-        let mut staking: Vec<_> =
-            read_map::<_, _, (Coldkey,), Vec<Hotkey>>(self, at, &md, STAKING, ())
-                .await?
-                .into_iter()
-                .map(|((coldkey,), hotkeys)| (coldkey, hotkeys))
-                .collect();
-        staking.sort_unstable_by_key(|&(coldkey, _)| coldkey);
-
-        let mut dividends: Vec<_> =
-            read_map::<_, _, (u16, Hotkey), u64>(self, at, &md, DIVIDENDS, ())
-                .await?
-                .into_iter()
-                .map(|((netuid, hotkey), dividend)| (NetUid::new(netuid), hotkey, dividend))
-                .collect();
-        dividends.sort_unstable();
-
-        let (moving_price_bits, tao_weight) = self.moving_prices(at, &md).await?;
+        let delegates_and_names = async {
+            let delegates = self.delegates(at).await?;
+            let owners = self.owners(at, &md, &delegates).await?;
+            let names = self.names(at, &md, &owners).await?;
+            Ok::<_, ChainError>((delegates, owners, names))
+        };
+        let alpha = async {
+            let entries =
+                read_all_pages(self, at, storage_key(&md, at, ALPHA, ())?, self.page).await?;
+            let mut alpha = decode_total_hotkey_alpha(&md, at, &entries)?;
+            alpha.sort_unstable();
+            Ok(alpha)
+        };
+        let staking = async {
+            let mut staking: Vec<_> =
+                read_map::<_, _, (Coldkey,), Vec<Hotkey>>(self, at, &md, STAKING, ())
+                    .await?
+                    .into_iter()
+                    .map(|((coldkey,), hotkeys)| (coldkey, hotkeys))
+                    .collect();
+            staking.sort_unstable_by_key(|&(coldkey, _)| coldkey);
+            Ok(staking)
+        };
+        let dividends = async {
+            let mut dividends: Vec<_> =
+                read_map::<_, _, (u16, Hotkey), u64>(self, at, &md, DIVIDENDS, ())
+                    .await?
+                    .into_iter()
+                    .map(|((netuid, hotkey), dividend)| (NetUid::new(netuid), hotkey, dividend))
+                    .collect();
+            dividends.sort_unstable();
+            Ok(dividends)
+        };
+        let (
+            (delegates, owners, names),
+            alpha,
+            staking,
+            dividends,
+            (moving_price_bits, tao_weight),
+        ) = tokio::try_join!(
+            delegates_and_names,
+            alpha,
+            staking,
+            dividends,
+            self.moving_prices(at, &md)
+        )?;
 
         Ok(ValidatorInputs {
             delegates,

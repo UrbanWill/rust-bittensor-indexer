@@ -894,6 +894,7 @@ dependencies = [
  "bt-domain",
  "chrono",
  "criterion",
+ "futures",
  "hex",
  "insta",
  "metrics",

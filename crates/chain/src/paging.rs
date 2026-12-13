@@ -1,6 +1,7 @@
 //! Reads many storage entries in requests of at most one page each.
 
 use bt_domain::BlockRef;
+use futures::future::try_join_all;
 use std::num::NonZeroU32;
 use subxt::Metadata;
 use subxt::ext::frame_decode::storage::{
@@ -21,6 +22,9 @@ pub(crate) const PAGE: NonZeroU32 = NonZeroU32::new(1000).unwrap();
 /// provider that caps a page below the size asked for returns short ones before that, so a short
 /// page says nothing. Each page must start after the last key of the page before it. A page that
 /// does not would repeat without end.
+///
+/// The keys of the next page are listed while the values of the page before are fetched, so a
+/// read of `n` pages takes about `n + 2` round trips, not `2n + 1`. Every page is read at `at`.
 pub(crate) async fn read_all_pages<S: BlockSource>(
     chain: &Chain<S>,
     at: BlockRef,
@@ -29,37 +33,68 @@ pub(crate) async fn read_all_pages<S: BlockSource>(
 ) -> Result<Vec<(Vec<u8>, Vec<u8>)>, ChainError> {
     let mut entries = Vec::new();
     let mut start: Option<Vec<u8>> = None;
-    loop {
-        let query = StorageQuery::Prefix {
-            prefix: prefix.clone(),
-            start: start.clone(),
-            page: page.get(),
-        };
-        let read = chain.storage(at, query).await?;
-        let Some((last, _)) = read.entries.last() else {
-            return Ok(entries);
-        };
-        let next = last.clone();
-        for (key, value) in read.entries {
-            if start.as_ref().is_some_and(|start| key <= *start) {
-                return Err(ChainError::unexpected(format!(
-                    "block {} lists key 0x{} in the page after key 0x{}",
-                    at.number,
-                    hex::encode(&key),
-                    hex::encode(start.unwrap_or_default())
-                )));
+    let mut listing = true;
+    let mut listed: Vec<Vec<u8>> = Vec::new();
+    while listing || !listed.is_empty() {
+        let list = async {
+            if !listing {
+                return Ok(None);
             }
-            let value = value.ok_or_else(|| {
-                ChainError::unexpected(format!(
-                    "block {} lists key 0x{} with no value",
-                    at.number,
-                    hex::encode(&key)
-                ))
-            })?;
-            entries.push((key, value));
+            let query = StorageQuery::Prefix {
+                prefix: prefix.clone(),
+                start: start.clone(),
+                page: page.get(),
+            };
+            chain.storage(at, query).await.map(Some)
+        };
+        let keys = std::mem::take(&mut listed);
+        let fetch = async {
+            if keys.is_empty() {
+                return Ok(None);
+            }
+            chain
+                .storage(at, StorageQuery::Keys(keys.clone()))
+                .await
+                .map(Some)
+        };
+        let (next, values) = tokio::try_join!(list, fetch)?;
+
+        if let Some(values) = values {
+            let values = values.by_key();
+            for key in keys {
+                let value = values.get(at, "a paged map", &key)?.ok_or_else(|| {
+                    ChainError::unexpected(format!(
+                        "block {} lists key 0x{} with no value",
+                        at.number,
+                        hex::encode(&key)
+                    ))
+                })?;
+                entries.push((key, value.to_vec()));
+            }
         }
-        start = Some(next);
+        let Some(next) = next else {
+            continue;
+        };
+        let keys: Vec<Vec<u8>> = next.entries.into_iter().map(|(key, _)| key).collect();
+        if let Some(start) = &start
+            && let Some(early) = keys.iter().find(|key| *key <= start)
+        {
+            return Err(ChainError::unexpected(format!(
+                "block {} lists key 0x{} in the page after key 0x{}",
+                at.number,
+                hex::encode(early),
+                hex::encode(start)
+            )));
+        }
+        match keys.last() {
+            Some(last) => {
+                start = Some(last.clone());
+                listed = keys;
+            }
+            None => listing = false,
+        }
     }
+    Ok(entries)
 }
 
 /// Reads every entry of the map `SubtensorModule.entry` under the keys `under`, `()` for the
@@ -114,13 +149,14 @@ pub(crate) async fn read_keys<S: BlockSource>(
     page: NonZeroU32,
 ) -> Result<StoragePage, ChainError> {
     let size = usize::try_from(page.get()).unwrap_or(usize::MAX);
-    let mut entries = Vec::with_capacity(keys.len());
-    for chunk in keys.chunks(size) {
-        let read = chain
-            .storage(at, StorageQuery::Keys(chunk.to_vec()))
-            .await?;
-        entries.extend(read.entries);
-    }
+    let reads = keys
+        .chunks(size)
+        .map(|chunk| chain.storage(at, StorageQuery::Keys(chunk.to_vec())));
+    let entries = try_join_all(reads)
+        .await?
+        .into_iter()
+        .flat_map(|read| read.entries)
+        .collect();
     Ok(StoragePage { entries })
 }
 
@@ -167,8 +203,12 @@ mod tests {
         }
 
         async fn storage(&self, _: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
-            let StorageQuery::Prefix { start, page, .. } = q else {
-                unimplemented!()
+            let (start, page) = match q {
+                StorageQuery::Prefix { start, page, .. } => (start, page),
+                StorageQuery::Keys(keys) => {
+                    let entries = keys.into_iter().map(|key| (key, Some(vec![1]))).collect();
+                    return Ok(StoragePage { entries });
+                }
             };
             self.starts.lock().unwrap().push(start.clone());
             if let (Some(fail), Some(start)) = (self.fail_after, &start)
@@ -184,7 +224,7 @@ mod tests {
                         .is_none_or(|start| key > start || (self.from_start && key == start))
                 })
                 .take(page as usize)
-                .map(|key| (key, Some(vec![1])))
+                .map(|key| (key, None))
                 .collect();
             Ok(StoragePage { entries })
         }

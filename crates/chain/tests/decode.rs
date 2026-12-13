@@ -507,7 +507,7 @@ async fn identities_head() -> TestResult {
 }
 
 async fn validator_inputs(case: &str, block: u32) -> Result<ValidatorInputs, Box<dyn Error>> {
-    let page = NonZeroU32::new(3).ok_or("a page of 0")?;
+    let page = NonZeroU32::MIN;
     let chain = chain(&[case])?.with_page_size(page);
     let at = chain.block_ref(BlockNumber::new(block)).await?;
     Ok(chain.validator_inputs(at).await?)
@@ -747,7 +747,34 @@ async fn a_second_job_at_a_block_reads_no_networks_added() -> TestResult {
     let read_second = second.prices(at).await?;
 
     assert_eq!(read_first, read_second);
-    assert_eq!(first.calls(), 6);
+    assert_eq!(first.calls(), 7);
     assert_eq!(second.calls(), 2);
+    Ok(())
+}
+
+/// The validator snapshot reads its maps at once, and lists the next page of a map while it
+/// fetches the values of the page before. On the recorded block in pages of 1 key, every call
+/// taking 100 ms, its 96 calls take 11 round trips, where one after another they took 61, with
+/// no more calls in flight than `chain.rpc_max_in_flight`.
+#[tokio::test(start_paused = true)]
+async fn the_validator_snapshot_overlaps_its_round_trips() -> TestResult {
+    const CASE: &str = "validators_head";
+    let round_trip = std::time::Duration::from_millis(100);
+    let source = FixtureSource::load(&fixtures(), &[CASE])?.with_latency(round_trip..=round_trip);
+    let page = NonZeroU32::MIN;
+    let chain =
+        Chain::new(source, RpcLimits::default(), CancellationToken::new()).with_page_size(page);
+    let at = chain.block_ref(BlockNumber::new(9_490_000)).await?;
+    chain.metadata(at, Decodes::Storage).await?;
+    let calls_before = chain.source().calls();
+    let started = tokio::time::Instant::now();
+
+    let inputs = chain.validator_inputs(at).await?;
+
+    let round_trips = started.elapsed().as_millis() / round_trip.as_millis();
+    let calls = chain.source().calls() - calls_before;
+    assert_eq!(inputs, validator_inputs(CASE, 9_490_000).await?);
+    assert_eq!((calls, round_trips), (96, 11));
+    assert!(chain.source().max_in_flight() <= 16);
     Ok(())
 }

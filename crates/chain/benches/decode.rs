@@ -28,7 +28,9 @@ fn total_hotkey_alpha_page(c: &mut Criterion) {
             start: None,
             page: 1000,
         };
-        let page = chain.storage(at, query).await.unwrap();
+        let keys = chain.storage(at, query).await.unwrap().entries;
+        let keys = keys.into_iter().map(|(key, _)| key).collect();
+        let page = chain.storage(at, StorageQuery::Keys(keys)).await.unwrap();
         (at, md, page)
     });
     let entries: Vec<(Vec<u8>, Vec<u8>)> = page

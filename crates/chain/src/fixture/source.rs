@@ -360,9 +360,14 @@ impl BlockSource for FixtureSource {
             StorageQuery::Keys(keys) => keys
                 .iter()
                 .map(|key| {
+                    let listed = fixture
+                        .prefixes
+                        .iter()
+                        .flat_map(|p| p.pages.iter().flatten());
                     fixture
                         .storage
                         .iter()
+                        .chain(listed.filter(|e| e.value.is_some()))
                         .find(|e| e.key.0 == *key)
                         .map(pair)
                         .ok_or_else(|| {
@@ -397,7 +402,7 @@ impl BlockSource for FixtureSource {
                     .flatten()
                     .filter(|e| start.as_ref().is_none_or(|start| e.key.0 > *start))
                     .take(usize::try_from(served).unwrap_or(usize::MAX))
-                    .map(pair)
+                    .map(|e| (e.key.0.clone(), None))
                     .collect()
             }
         };
@@ -665,8 +670,13 @@ mod tests {
         let middle = read(Some(&[9, 2])).await.unwrap();
         assert_eq!(keys(middle), [[9, 3], [9, 4], [9, 5]]);
         let short = read(Some(&[9, 3])).await.unwrap();
+        assert_eq!(short.entries, [(vec![9, 4], None), (vec![9, 5], None)]);
+        let values = s
+            .storage(at, StorageQuery::Keys(vec![vec![9, 4], vec![9, 5]]))
+            .await
+            .unwrap();
         assert_eq!(
-            short.entries,
+            values.entries,
             [(vec![9, 4], Some(vec![4])), (vec![9, 5], Some(vec![5]))]
         );
         assert!(read(Some(&[9, 5])).await.unwrap().entries.is_empty());

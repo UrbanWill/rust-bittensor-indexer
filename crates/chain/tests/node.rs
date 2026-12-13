@@ -211,24 +211,24 @@ async fn block_ref_with_a_spec_table_sends_one_request() {
     assert_eq!(methods(&node.take_requests()), ["chain_getBlockHash"]);
 }
 
+/// A page of a prefix is its keys alone, in one request. A keyed read of the page's keys gets
+/// their values in another, so the next page can be listed while the values come.
 #[tokio::test]
-async fn a_paged_read_sends_two_requests_for_a_page_and_one_when_no_key_is_left() {
+async fn a_page_of_keys_is_one_request_and_its_values_are_another() {
     let node = Node::start().await;
-    let changes = storage_answer;
     node.script(
         "state_getKeysPaged",
         [
             Reply::Result(json!(["0xaa01", "0xaa02"])),
-            Reply::Result(json!(["0xaa03"])),
             Reply::Result(json!([])),
         ],
     );
     node.script(
         "state_queryStorageAt",
-        [
-            changes(json!([["0xaa01", "0x07"], ["0xaa02", null]])),
-            changes(json!([["0xaa03", "0x09"]])),
-        ],
+        [storage_answer(json!([
+            ["0xaa01", "0x07"],
+            ["0xaa02", null]
+        ]))],
     );
     let source = source(&node).await;
     let page_after = |start: Option<Vec<u8>>| {
@@ -241,15 +241,22 @@ async fn a_paged_read_sends_two_requests_for_a_page_and_one_when_no_key_is_left(
     };
 
     let first = page_after(None).await.unwrap();
-    let second = page_after(Some(vec![0xaa, 2])).await.unwrap();
-    let third = page_after(Some(vec![0xaa, 3])).await.unwrap();
+    let keys: Vec<Vec<u8>> = first.entries.iter().map(|(key, _)| key.clone()).collect();
+    let values = source
+        .storage(head(), StorageQuery::Keys(keys))
+        .await
+        .unwrap();
+    let last = page_after(Some(vec![0xaa, 2])).await.unwrap();
 
     assert_eq!(
         first.entries,
+        [(vec![0xaa, 1], None), (vec![0xaa, 2], None)]
+    );
+    assert_eq!(
+        values.entries,
         [(vec![0xaa, 1], Some(vec![7])), (vec![0xaa, 2], None)]
     );
-    assert_eq!(second.entries, [(vec![0xaa, 3], Some(vec![9]))]);
-    assert!(third.entries.is_empty());
+    assert!(last.entries.is_empty());
     let at = hash(HEAD_HASH);
     assert_eq!(
         node.take_requests(),
@@ -257,8 +264,6 @@ async fn a_paged_read_sends_two_requests_for_a_page_and_one_when_no_key_is_left(
             request("state_getKeysPaged", json!(["0xaa", 2, null, at])),
             request("state_queryStorageAt", json!([["0xaa01", "0xaa02"], at])),
             request("state_getKeysPaged", json!(["0xaa", 2, "0xaa02", at])),
-            request("state_queryStorageAt", json!([["0xaa03"], at])),
-            request("state_getKeysPaged", json!(["0xaa", 2, "0xaa03", at])),
         ]
     );
 }
