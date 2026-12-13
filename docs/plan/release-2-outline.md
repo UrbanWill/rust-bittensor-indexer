@@ -1,5 +1,7 @@
 # Release 2 outline
 
+> **History.** This plan was written before the code, and it is not kept up to date. Its route paths, limits, settings and rules can differ from the code. [The design documents](../design) and [the decisions](../decisions.md) describe the indexer as it is. Release 2 is not started.
+
 Release 2 adds the event pipeline, positions, and the native analytics on top of the release 1 runner. This page orders the work of [the roadmap's release 2](../design/10-roadmap.md#release-2) and says what release 1 already gives each milestone. It has no step breakdown. Plan the steps when release 1 has shipped.
 
 ## Answer three questions before the first full-history job

@@ -177,8 +177,8 @@ the new paths.
 | `/validators` | `/v1/validators` |
 | `/subnets/{netuid}/validators` | `/v1/subnets/{netuid}/stakes` |
 | `/validators/{hotkey}/subnets` | `/v1/validators/{hotkey}/stakes` |
- The numbers below are not
-the run that closes M3. They come from generated rows on an Apple M1 Pro, not from the indexed
+
+The numbers below are not the run that closes M3. They come from generated rows on an Apple M1 Pro, not from the indexed
 database on the machine above. That run is still to be done.
 
 The test ran on 2026-12-09, twice before and twice after the sums behind the stake routes moved

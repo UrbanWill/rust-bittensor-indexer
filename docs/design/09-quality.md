@@ -207,7 +207,7 @@ Secrets come only from environment variables. The database URL holds the passwor
 
 ### Build a small image
 
-The `Dockerfile` has three stages.
+Planned in [plan step 56](../plan/08-ship.md#step-56-builddocker-build-a-small-image-with-cargo-chef). No `Dockerfile` exists yet. It will have three stages.
 
 1. `cargo-chef` computes the dependency recipe.
 2. The builder compiles the dependencies from the recipe, then compiles the workspace. A code change then rebuilds only our crates.
@@ -217,7 +217,7 @@ The image has one entry point, `bt-indexer`. The subcommand selects the role.
 
 ### Run everything with Docker Compose
 
-`deploy/compose.yaml` starts the full stack for a demo or for local development.
+`deploy/compose.yaml` is to start the full stack for a demo or for local development ([plan step 57](../plan/08-ship.md#step-57-featdeploy-run-the-full-stack-with-docker-compose)). The table gives every service of that stack. Only `db`, `prometheus` and `grafana` exist today, and Prometheus scrapes an indexer that runs on the host.
 
 | Service | Image | Port |
 |---|---|---|
@@ -229,7 +229,7 @@ The image has one entry point, `bt-indexer`. The subcommand selects the role.
 | `prometheus` | `prom/prometheus` | 9090 |
 | `grafana` | `grafana/grafana` | 3000 |
 
-`ingest` and `api` start only after `migrate` has finished. Every listener of the binary defaults to loopback, so these two services set `BT_API__LISTEN_ADDR=0.0.0.0:8080` and `BT_TELEMETRY__METRICS_ADDR=0.0.0.0:9100` or `0.0.0.0:9101`, which the other containers reach and the host publishes only on `127.0.0.1` ([D61](../decisions.md#d61-bind-to-loopback-by-default-allow-only-get-and-head-in-cors-and-leave-the-per-client-limit-to-the-proxy)).
+In the planned stack, `ingest` and `api` start only after `migrate` has finished. Every listener of the binary defaults to loopback, so these two services set `BT_API__LISTEN_ADDR=0.0.0.0:8080` and `BT_TELEMETRY__METRICS_ADDR=0.0.0.0:9100` or `0.0.0.0:9101`, which the other containers reach and the host publishes only on `127.0.0.1` ([D61](../decisions.md#d61-bind-to-loopback-by-default-allow-only-get-and-head-in-cors-and-leave-the-per-client-limit-to-the-proxy)).
 
 The `db` service sets `POSTGRES_USER` and `POSTGRES_DB` to `bt`. `bt` is the superuser, and only the setup uses it. It publishes port 55432 by default, because port 5432 on a development machine is often taken.
 
@@ -241,9 +241,11 @@ The database has the two roles of [storage](04-storage.md#connect-as-a-writer-an
 
 The node is not part of the stack. `BT_CHAIN__URLS` points at an archive node. Prometheus scrapes `ingest` as job `bt-ingest` and `api` as job `bt-api`, the names the [alerts](07-observability.md#alert-on-symptoms) use.
 
-`docker compose up` with a node URL brings up a working indexer, the API on `localhost:8080`, and dashboards on `localhost:3000`. `docker compose exec ingest bt-indexer status --watch` then shows each job's block, mode, and ETA. The README opens with those two commands.
+Once the stack is complete, `docker compose up` with a node URL is to bring up a working indexer, the API on `localhost:8080`, and dashboards on `localhost:3000`. `docker compose exec ingest bt-indexer status --watch` then shows each job's block, mode, and ETA, and the README is to open with those two commands.
 
 ## Release
+
+Planned in [plan step 61](../plan/08-ship.md#step-61-chorerelease-tag-v010-with-a-generated-changelog). No release exists yet.
 
 - Versions follow SemVer. A `v*` tag builds the image, pushes it to GitHub Container Registry, and publishes a GitHub release.
 - `git-cliff` writes `CHANGELOG.md` from Conventional Commits.

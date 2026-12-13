@@ -1,5 +1,7 @@
 # Stage 3. Decode every era offline
 
+> **History.** This plan was written before the code, and it is not kept up to date. Its route paths, limits, settings and rules can differ from the code. [The design documents](../design) and [the decisions](../decisions.md) describe the indexer as it is.
+
 This stage goes back to roadmap M0 and finishes it. You find every runtime upgrade, record real blocks as fixtures, and show with no network that each value the five jobs read decodes in every era. It also tests the parent-metadata rule of [D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec) at a real upgrade block. It closes roadmap M0. Before you start, stages 1 and 2 must be done.
 
 Release 1 reads only specs 475 to 490, because its windows reach back only to block 9,260,462 at the head measured on 2026-11-12 ([D3](../decisions.md#d3-set-the-milestone-scope-by-what-release-1-reads)). Those windows still hold upgrade blocks, 10 for `epochs` and 1 for `prices` (9,478,217), so the D6 rule matters to release 1 too. The fixtures split this way.

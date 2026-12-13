@@ -1,5 +1,7 @@
 # Stage 2. Build the walking skeleton
 
+> **History.** This plan was written before the code, and it is not kept up to date. Its route paths, limits, settings and rules can differ from the code. [The design documents](../design) and [the decisions](../decisions.md) describe the indexer as it is.
+
 This stage runs one job end to end. `prices` reads each new finalized block from the real node, writes its rows and its checkpoint in one transaction, and `bt-indexer status` shows the block. It closes no roadmap check yet. It is the first end-to-end demo, built on the `Chain` and `BlockSource` shape from stage 1. Before you start, stage 1 must be done and Docker must run on your machine.
 
 The skeleton reads one block at a time, on purpose. Stage 4 puts the real runner in place of its loop.

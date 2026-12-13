@@ -189,6 +189,8 @@ See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), wh
 
 **Decision.** Store everything in PostgreSQL 17 with TimescaleDB. Time series go in compressed hypertables. Candles go in continuous aggregates, which arrive in release 2.
 
+Later, only `subnet_price` and, since [D73](#d73-compress-epoch_dividend-after-7-days-by-subnet-and-drop-the-two-unused-time-indexes), `epoch_dividend` are compressed. `basket_snapshot` and `subnet_epoch` are hypertables without compression.
+
 **Reason.** One system to run and back up. One transaction can cover a fact and the state it changes. `sqlx` checks every query at compile time. The estimated size fits PostgreSQL. The largest table of release 2, `subnet_price` with full history, is about 60 GB uncompressed at the measured head and about 6 GB compressed, so the deployment provisions 100 GB.
 
 **Alternatives considered.**
@@ -204,7 +206,7 @@ Migrations:
 - The migration that creates each hypertable also creates its retention and compression policies. A later change uses `remove_retention_policy` and then `add_retention_policy`.
 - Every release 1 and release 2 migration runs in a transaction, without `-- no-transaction` (`spikes/crates/store`, `no-tx-r1`, `no-tx-cagg`).
 - `bt-indexer migrate` uses one connection and exits on error.
-- The read-only API role is granted with `ALTER DEFAULT PRIVILEGES FOR ROLE <migrate role>`.
+- The read-only API role is granted with `ALTER DEFAULT PRIVILEGES FOR ROLE <migrate role>`. [D75](#d75-connect-as-a-writer-that-owns-the-database-and-a-reader-that-only-connects-and-name-neither-in-a-migration) replaces this: migration `0021` grants `SELECT` to `PUBLIC`, and `deploy/roles.sql` lets only the reader connect.
 
 Writes:
 - A new checkpoint row is inserted with `last_block = start_block − 1`, `NULL` in `last_block_ts` and `target_block`, and `blocks_per_sec = 0`, using `ON CONFLICT (worker) DO NOTHING`. Before migration `0016` the two columns held `to_timestamp(0)` and `start_block − 1` (finding C7 of [improvements](improvements.md)).
@@ -215,7 +217,7 @@ Writes:
 - Queries are `sqlx::query!` with a committed `.sqlx/` cache (`spikes/crates/store`, `sqlx-offline`).
 
 Tests:
-- Each test gets its own database, cloned from a migrated template database, on one container per test binary.
+- Each test gets its own database, cloned from a migrated template database, on one container per test binary. Since finding H1 of [improvements](improvements.md), one server that `scripts/test-db.sh` starts can serve every test binary of a run.
 
 **Reason.** Each rule answers a behaviour of TimescaleDB 2.31.0 on PostgreSQL 17.
 - A database made from `template0` has no extension (`spikes/crates/store`, `ddl-applies`).

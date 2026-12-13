@@ -1,5 +1,7 @@
 # Stage 5. The other four jobs
 
+> **History.** This plan was written before the code, and it is not kept up to date. Its route paths, limits, settings and rules can differ from the code. [The design documents](../design) and [the decisions](../decisions.md) describe the indexer as it is.
+
 This stage gives every job its history window and its backfill and live settings, then adds `validators`, `epochs`, `baskets`, and `identities` on the runner of stage 4. It closes roadmap M2, which needs a measured backfill from an empty database. Before you start, M1 must pass.
 
 Release 1's backfill at the measured head is about 757,672 node calls and about 6.8 GB: `prices` 64,800, `epochs` 691,200, `baskets` 1,383, `validators` 286, `identities` 3. From each job's rate at 8 in flight, measured alone on the keyed node on 2026-11-12, the time lies between 1 h 30 min and 5 h 35 min. The low end is the cap of 120 calls a second, which alone sets a floor of about 1 h 30 min to 1 h 45 min, for 2.53 to 3.0 `epochs` calls a block ([D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight)). The range assumes the node's fast rate. The node sometimes serves `prices` at about 2 blocks a second for minutes at a time, with no error, against its usual 11.29 to 12.97 blocks a second (`spikes/crates/runner-live`, `node-slow-windows`). Such slow windows lengthen the backfill beyond the range. Step 42 runs the first full backfill and measures the combined time of all five jobs on one runner.

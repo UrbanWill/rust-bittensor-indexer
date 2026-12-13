@@ -1,5 +1,7 @@
 # Stage 4. The real runner
 
+> **History.** This plan was written before the code, and it is not kept up to date. Its route paths, limits, settings and rules can differ from the code. [The design documents](../design) and [the decisions](../decisions.md) describe the indexer as it is.
+
 This stage replaces the sequential loop of step 11 with the runner that [Ingestion](../design/03-ingestion.md#run-every-job-on-one-runner) describes. Reads run concurrently and in order, one writer commits batches, one token stops every task, and every node call shares one rate cap and one set of permits. It closes roadmap M1. Before you start, stage 3 must be done, because the runner tests serve recorded blocks from `FixtureSource` (step 15). The runner shapes below compile and pass their tests against a fake source in `spikes/crates/runner`, so copy these signatures ([D18](../decisions.md#d18-give-every-job-one-trait-and-build-the-runner-from-a-spawned-read-stage-and-a-batching-writer)).
 
 Configuration arrives in step 32. Until then the config types this stage needs, `RpcLimits` (step 29), `TelemetryConfig` (step 30), and `ApiConfig` (step 31), take their values from `Default` impls that hold the defaults of [Ingestion](../design/03-ingestion.md#configuration), and `main` builds each with `Default::default()`. The node and database URLs still come from the flags and variables of steps 1 and 9. Step 32's loader then uses those same `Default` impls as its compiled defaults, so no default is written twice.
@@ -260,7 +262,7 @@ Configuration arrives in step 32. Until then the config types this stage needs, 
 
 ## Step 31. `feat(api): serve GET /status from the checkpoint tables`
 
-- **Goal.** `bt-indexer serve` answers `GET /status` with the JSON of [API](../design/05-api.md#get-status), computed by the same `progress()`, and `GET /healthz` with 200 while the process runs ([readiness](../design/05-api.md#report-readiness-per-job-window)). Both live in the ops router, which steps 43 and 50 build on. M1 includes the `api` crate with this one data route ([D3](../decisions.md#d3-set-the-milestone-scope-by-what-release-1-reads)). The step then closes M1 with an hour of live indexing.
+- **Goal.** `bt-indexer serve` answers `GET /status` with the JSON of [API](../design/05-api.md#get-status), computed by the same `progress()`, and `GET /healthz` with 200 while the process runs ([readiness](../design/05-api.md#report-readiness-apart-from-history)). Both live in the ops router, which steps 43 and 50 build on. M1 includes the `api` crate with this one data route ([D3](../decisions.md#d3-set-the-milestone-scope-by-what-release-1-reads)). The step then closes M1 with an hour of live indexing.
 - **Files.** `crates/api/{Cargo.toml,src/lib.rs,src/state.rs,src/error.rs,src/ops/mod.rs,src/ops/status.rs,src/ops/health.rs}`, `crates/api/tests/status.rs`, subcommand `serve`. Dependencies: see [the table](README.md#dependencies-by-step).
 - **Shape.**
 

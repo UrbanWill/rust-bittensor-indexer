@@ -236,7 +236,7 @@ Change one setting at a time, and compare blocks per second over at least 10 min
 
 ## Alert on symptoms
 
-Prometheus loads the rules from `deploy/prometheus/alerts.yaml`, which `prometheus.yml` names and `deploy/compose.yaml` mounts. The scrape configuration names the ingest process `bt-ingest` and the API process `bt-api`. `deploy/prometheus/alerts.test.yaml` holds one `promtool test rules` case per alert, which shows that it fires on a failing series and stays silent on a healthy one, and CI runs it with the Prometheus image that compose pins. The test `every_alert_reads_documented_metrics` in `crates/indexer` checks that each rule reads only metrics that this document lists. No rule is routed to a receiver yet, and no alert has a runbook section yet ([plan step 59](../plan/08-ship.md#step-59-featdeploy-add-alert-rules-and-a-runbook-section-per-alert)).
+Prometheus loads the rules from `deploy/prometheus/alerts.yaml`, which `prometheus.yml` names and `deploy/compose.yaml` mounts. The scrape configuration names the ingest process `bt-ingest` and the API process `bt-api`. `deploy/prometheus/alerts.test.yaml` holds one `promtool test rules` case per alert, which shows that it fires on a failing series and stays silent on a healthy one, and CI runs it with the Prometheus image that compose pins. The test `every_alert_reads_documented_metrics` in `crates/indexer` checks that each rule reads only metrics that this document lists. No rule is routed to a receiver yet, and no alert has a runbook section yet ([plan step 59](../plan/08-ship.md#step-59-featdeploy-add-a-runbook-section-per-alert)).
 
 | Alert | Expression | For | Severity |
 |---|---|---|---|

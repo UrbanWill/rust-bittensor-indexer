@@ -65,7 +65,7 @@ The [roadmap](10-roadmap.md) orders the work.
 | Command line | `clap` with derive | One binary with subcommands |
 | Configuration | `figment` | Defaults, then a TOML file, then environment variables |
 | Shutdown | `tokio-util` `CancellationToken` and `tokio::task::JoinSet` | One token stops every task |
-| Tests | `cargo-nextest`, `proptest`, `insta`, `testcontainers`, and `criterion` | See [quality](09-quality.md). CI also lints `openapi.json` with the Redocly CLI that `tools/openapi/` pins |
+| Tests | `cargo test`, `proptest`, `insta`, `testcontainers`, and `criterion` | See [quality](09-quality.md). CI also lints `openapi.json` with the Redocly CLI that `tools/openapi/` pins |
 
 Release 1 has no rate limiter. [API](05-api.md#shed-load-instead-of-queueing) explains what the API does instead ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)), and finding E7 of [improvements](../improvements.md) revisits it. The API keeps the encoded bodies of its answers in the process, with no cache server beside it ([D50](../decisions.md#d50-tag-each-answer-with-the-commits-it-was-computed-from-and-keep-its-encoded-bodies)).
 
@@ -94,10 +94,13 @@ crates/
     api/          Axum router. v1/ holds the data routes, and ops/ the operational endpoints.
     telemetry/    Tracing subscriber and metrics exporter setup.
     indexer/      The bt-indexer binary. It wires the other crates together.
+    test-support/ Test helpers that the other crates' tests share. A dev-dependency only.
 tools/
     openapi/      The pinned Redocly CLI that lints openapi.json in CI.
 deploy/
-    compose.yaml  PostgreSQL with TimescaleDB, Prometheus, Grafana, and the indexer.
+    compose.yaml  PostgreSQL with TimescaleDB, Prometheus, and Grafana. The indexer runs outside it.
+    roles.sql     The one-time setup of the writer and reader roles.
+    initdb/       Runs roles.sql on the first start of the compose database.
     grafana/      Provisioned data sources and dashboards.
     prometheus/   Scrape configuration and alert rules.
 fixtures/
@@ -107,7 +110,7 @@ fixtures/
 docs/
 ```
 
-Each directory under `crates/` is one package named `bt-<name>`: `bt-domain`, `bt-chain`, `bt-ingest`, `bt-store`, `bt-api`, `bt-telemetry`, and `bt-indexer`. `bt-indexer` is the only binary, and the others are libraries. Every command names the package, as in `cargo nextest run -p bt-chain` ([D32](../decisions.md#d32-name-the-crates-bt-name)).
+Each directory under `crates/` is one package named `bt-<name>`: `bt-domain`, `bt-chain`, `bt-ingest`, `bt-store`, `bt-api`, `bt-telemetry`, `bt-indexer`, and `bt-test-support`. `bt-indexer` is the only binary, and the others are libraries. `bt-test-support` is only a dev-dependency. Every command names the package, as in `cargo test -p bt-chain` ([D32](../decisions.md#d32-name-the-crates-bt-name)).
 
 The fixture layout is the one in [quality](09-quality.md#test-the-decoders-against-recorded-blocks). Each state fixture is named for its test case, as in `fixtures/state/prices_head.json`, and holds its block number inside. Metadata files are committed only for the specs a test uses, and a validator snapshot is committed as a trimmed subset ([D34](../decisions.md#d34-keep-one-fixture-per-test-case-and-record-it-by-running-the-jobs-own-read)). Release 1 tests exercise the fixtures of specs 475 to 490. The older era fixtures exist for release 2.
 
@@ -124,12 +127,14 @@ A type that two crates name lives in `domain`, so the direction above holds. The
 | `bt-indexer ingest` | Runs the head tracker and every job on the runner |
 | `bt-indexer serve` | Runs the API |
 | `bt-indexer migrate` | Applies the database migrations |
+| `bt-indexer checkpoint` | `show` prints every job's checkpoint. `reset` and `set` change where a job goes on from, and refuse while `ingest` runs |
+| `bt-indexer openapi` | Prints the OpenAPI document of the API |
 | `bt-indexer status` | Prints one line per job from the `checkpoint` and `chain_head` tables. Works while the API is down. `--watch` refreshes every 2 seconds |
 | `bt-indexer chain specs` | Finds each spec's upgrade block by bisection and writes `fixtures/specs.csv` ([D8](../decisions.md#d8-find-the-spec-table-by-bisection-over-code-and-persist-only-the-specs-a-job-window-touches)) |
 | `bt-indexer metadata diff` | Compares the metadata of every spec and lists the storage items, runtime APIs, and events whose shape changed |
 | `bt-indexer fixture record` | Runs one job's read at one block against a node through a recording source, and writes the requests and answers into `fixtures/` for offline tests ([D34](../decisions.md#d34-keep-one-fixture-per-test-case-and-record-it-by-running-the-jobs-own-read)) |
 
-You can run `ingest` and `serve` as one process for a demo, or as two processes in production so each restarts on its own.
+`ingest` and `serve` are two processes, so each restarts on its own. `chain`, `metadata` and `fixture` are for development.
 
 ## Architecture
 

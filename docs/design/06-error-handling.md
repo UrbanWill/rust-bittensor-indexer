@@ -400,7 +400,7 @@ as_conversions = "deny"
 
 The `domain` crate also denies `arithmetic_side_effects`, with `#![deny(clippy::arithmetic_side_effects)]` at the top of `crates/domain/src/lib.rs`. The attribute sits in the source, because a crate with `[lints] workspace = true` cannot add its own lint in its `Cargo.toml`.
 
-Amount arithmetic uses `checked_add`, `checked_sub`, and `checked_mul`, which return an error on overflow instead of wrapping. A wrapped `u64` in a stake total is a wrong number that looks right. The format helpers in `bt-domain`, such as `fmt_scaled<const SCALE: u32>(value: u128)`, pass the lint with bodies that follow `spikes/crates/api/src/format_lint.rs` and use operations such as `u128::strict_mul` ([D27](../decisions.md#d27-hold-amounts-in-u128-and-write-the-format-helpers-lint-clean)).
+Amount arithmetic uses `checked_add`, `checked_sub`, and `checked_mul`, which return an error on overflow instead of wrapping. A wrapped `u64` in a stake total is a wrong number that looks right. `RaoSum::checked_add` returns `None` where the sum does not fit, and `RaoSum::checked_sub` where the result would be below 0, and the weighted stake of a validator returns `MathError::Overflow`. The API serves each amount as a decimal string of its integer, so no format helper scales an amount ([D27](../decisions.md#d27-hold-amounts-in-u128-and-write-the-format-helpers-lint-clean), finding A5 of [improvements](../improvements.md)).
 
 Tests and the binary's `main` may use `expect` where a failure means the environment is broken, such as a missing configuration file.
 

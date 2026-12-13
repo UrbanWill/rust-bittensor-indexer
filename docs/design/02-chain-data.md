@@ -489,28 +489,31 @@ The folder reconciles the subnet's holders at both events. Whatever the chain re
 | `TaoWeight` | `u64` | divide by `u64::MAX` |
 | `Delegates` (take) | `u16` | divide by 65,535 |
 
-Decode each of these as its raw integer and convert it with the `fixed` crate. Never pass them through `f64` in the write path. `f64` loses precision above 2^53, and the `I96F32` values pass that limit.
+Decode each of these as its raw integer, and keep the raw bits. The workspace has no fixed-point crate. A computation scales the bits with integer arithmetic where it writes an amount, as `weighted_stake` takes `alpha × bits / 2^32` in `u128`. Never pass them through `f64` in the write path. `f64` loses precision above 2^53, and the `I96F32` values pass that limit. Only a rate the API serves, such as a basket's APR, divides the bits by 2^32 in `f64`.
 
 ### Basket holdings count toward TotalHotkeyAlpha
 
 `TotalHotkeyAlpha` includes the alpha that baskets hold. Release 1 serves it as the chain stores it and does not subtract the holdings.
 
-## Port a few domain types from subtensor
+## Give each chain value its own type
 
-The `domain` crate copies these types. Each copied file names its source and keeps the Apache-2.0 notice.
+`bt-domain` defines the types below. Each is written for this project from what the chain stores ([D80](../decisions.md#d80-define-each-rule-of-the-domain-from-the-chain-or-from-a-decision-of-this-project), [D81](../decisions.md#d81-give-each-unit-its-own-type-from-the-decode-to-the-json-field)). No file is copied from subtensor.
 
-| Our type | Source in subtensor | Why we copy it |
-|---|---|---|
-| `Rao`, `Alpha` | `TaoBalance`, `AlphaBalance` in `common/src/currency.rs:51-95` | Newtypes, so TAO and alpha cannot be mixed |
-| `NetUid` | `common/src/lib.rs:77` | Newtype for the subnet id |
-| `SafeFloat` | `primitives/share-pool` | Converts shares to alpha |
-| `Balancer` price | `pallets/swap/src/pallet/balancer.rs` | The slippage quote in [analytics](08-analytics.md) |
+| Type | Holds |
+|---|---|
+| `Rao` | An amount of TAO in rao, a `u64` |
+| `RaoSum` | An amount of rao that a `u64` may not hold, a `u128` |
+| `Alpha` | An amount of one subnet's alpha in raw units, a `u64` |
+| `Take` | A delegate's take, the `u16` of `Delegates` |
+| `NetUid` | A subnet id, a `u16` |
+| `BlockNumber`, `SpecVersion`, `BlockHash` | A block, a runtime spec, and a block hash |
+| `Hotkey`, `Coldkey` | An account, 32 bytes |
 
-Our `Alpha` carries its subnet, `Alpha { netuid, amount }`, because alpha from two subnets is two assets. Adding two `Alpha` values checks that the subnets match.
+The amount types have no arithmetic operators, so a sum of rao and alpha does not compile. `Alpha` does not carry its subnet. The code that adds two amounts of alpha takes them from one subnet's rows.
 
 ```rust
 pub struct Rao(u64);
-pub struct Alpha { netuid: NetUid, amount: u64 }
+pub struct Alpha(u64);
 pub struct NetUid(u16);
 pub struct SpecVersion(pub u32);
 pub struct BlockNumber(u32);

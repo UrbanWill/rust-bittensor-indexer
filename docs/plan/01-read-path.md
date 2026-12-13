@@ -1,5 +1,7 @@
 # Stage 1. Prove the read path against the real node
 
+> **History.** This plan was written before the code, and it is not kept up to date. Its route paths, limits, settings and rules can differ from the code. [The design documents](../design) and [the decisions](../decisions.md) describe the indexer as it is.
+
 This stage reads real chain data at old blocks, one value per step, and prints it with a `bt-indexer chain ...` command. By its end you have the true shape of `Chain` and `BlockSource`. It closes no roadmap check yet. It shows the decoding rule of [D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec) at a real upgrade block before any database or runner code depends on it. Storage and events of block n decode with the metadata of the spec that executed n, and a runtime API call at n uses the metadata of n's own state spec. Release 1 reads only specs 475 to 490 ([D3](../decisions.md#d3-set-the-milestone-scope-by-what-release-1-reads)), but the rule shows only at an upgrade block, so the checks use the dTAO upgrade at 4,920,350.
 
 Before you start, put an archive node's `wss://` URL in `.env` at the repository root. `.env` is ignored by git, because the URL can carry a key. `.env.example` lists the variables, and `.envrc` tells [direnv](https://direnv.net) to load `.env` when you enter the repository and unload it when you leave.

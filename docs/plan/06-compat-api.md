@@ -133,7 +133,7 @@ This stage serves the five routes that tao-data-api calls, with the error format
   pub async fn list(ApiPath(netuid): ApiPath<NetUid>, State(s): State<AppState>) -> Result<Json<Vec<SubnetValidatorDto>>, ApiError> { todo!() }
   ```
 
-- **Who writes what.** You write `ApiPath`, `CompatHotkey`, `AmountString`, the SS58 parse and `Serialize`, and the two handlers that join stake rows with step 45. The agent writes the queries, the DTOs (`SubnetValidatorDto` as in [Freeze the compat DTOs](../design/05-api.md#freeze-the-compat-dtos), and one for `/validators/{hotkey}/subnets` from the field table of [its route](../design/05-api.md#get-validatorshotkeysubnets)), the golden ports of `validators.test.ts` with checkpoints seeded as [Port the squid's golden tests](../design/09-quality.md#port-the-squids-golden-tests) says, and the schema checks. Review checks:
+- **Who writes what.** You write `ApiPath`, `CompatHotkey`, `AmountString`, the SS58 parse and `Serialize`, and the two handlers that join stake rows with step 45. The agent writes the queries, the DTOs (`SubnetValidatorDto` as in [Freeze the compat DTOs](../design/05-api.md#freeze-the-compat-dtos), and one for `/validators/{hotkey}/subnets` from the field table of [its route](../design/05-api.md#get-v1validatorshotkeystakes)), the golden ports of `validators.test.ts` with checkpoints seeded as [Port the squid's golden tests](../design/09-quality.md#port-the-squids-golden-tests) says, and the schema checks. Review checks:
   - `netuid=70000` gives 400 with `detail` ``Invalid URL: Cannot parse `70000` to a `u16` ``.
   - An unknown netuid gives `200 []`.
   - A hotkey that fails SS58 gives `200 []`.

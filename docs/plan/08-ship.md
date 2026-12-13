@@ -1,5 +1,7 @@
 # Stage 8. Ship release 1
 
+> **History.** This plan was written before the code, and it is not kept up to date. Its route paths, limits, settings and rules can differ from the code. [The design documents](../design) and [the decisions](../decisions.md) describe the indexer as it is. Steps 56 to 61 are not finished. A "Done already" note under a step says what has landed.
+
 This stage packages the indexer so that someone else can run it: the Docker image, the full compose stack, every CI job, the alerts and the runbook, the README, and the `v0.1.0` tag. It closes roadmap M5, a clean machine that reaches `/readyz` 200 from `docker compose up`. Before you start, stage 6 must be done, and roadmap M4, the `/v1` API, must be closed. [D38](../decisions.md#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal) drops the shadow run of stage 7, so it no longer gates this stage.
 
 ## Step 56. `build(docker): build a small image with cargo-chef`
