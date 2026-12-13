@@ -1,7 +1,7 @@
 //! The `status` subcommand.
 
 use bt_domain::{BlockNumber, Checkpoint, Head, JobName, progress_of};
-use bt_store::{PoolSettings, Store};
+use bt_store::{PoolSettings, SchemaUse, Store};
 use chrono::{DateTime, Utc};
 use std::pin::pin;
 use std::time::Duration;
@@ -36,7 +36,7 @@ pub async fn run(database_url: &str, watch: bool) -> anyhow::Result<()> {
         ..PoolSettings::ingest()
     };
     let store = Store::connect(database_url, settings).await?;
-    store.check_version().await?;
+    store.check_version(SchemaUse::Read).await?;
     let mut interrupted = pin!(tokio::signal::ctrl_c());
     loop {
         let head = store.chain_head().await?;

@@ -468,7 +468,7 @@ One function in `bt-domain`, `progress(checkpoint, schedule, head)`, computes th
 | Check | Failure in `detail` |
 |---|---|
 | The database answers `SELECT 1` within one second | `database: no answer to SELECT 1 within 1 s`, or `database: unavailable` |
-| The database holds exactly the migrations of this binary | `database: migrations do not match this binary` |
+| The database holds the migrations of this binary, and no later one but those named `additive` | `database: migrations do not match this binary` |
 | The head tracker has written a head | `chain: no finalized head yet` |
 | Every job that `ingest` runs has a checkpoint row | `epochs: no checkpoint` |
 | Every such job is not behind | `epochs: 41345 blocks behind` |
@@ -478,7 +478,7 @@ A job is behind when `last_block < newest_scheduled(schedule, head − 50)`, the
 
 A job that started at the head has a lag of 0 before its first commit, and its table is empty. The last check keeps `/readyz` at 503 until that commit, which took 131 s for a `validators` snapshot at 8 in flight.
 
-A job that `jobs.<name>.enabled` turns off is not checked. `serve` checks the migrations at its start too. The probe checks them again because a newer `ingest` can migrate the database while an older `serve` runs.
+A job that `jobs.<name>.enabled` turns off is not checked. `serve` checks the migrations at its start too, by the same rule. The probe checks them again because a newer `migrate` can run while an older `serve` serves. After an additive migration it stays ready, and after any other it answers 503 until the new `serve` replaces it ([storage](04-storage.md#deploy-in-this-order)).
 
 **How far back a job's history reaches is not a readiness check.** A deployment that starts every job at the head answers 200 once each job has committed its first block. What a short history changes is one kind of value, and the response that holds the value says so. A yield whose covered span is under 7 days is `null`, and `window_seconds` gives the span behind every other yield ([D40](../decisions.md#d40-annualize-a-yield-over-the-span-the-indexer-covers)). A 24-hour price change with no row a day back is `null`.
 

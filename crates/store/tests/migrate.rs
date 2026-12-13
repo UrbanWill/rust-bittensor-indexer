@@ -5,7 +5,8 @@ mod support;
 
 use bt_domain::{BlockNumber, Disposition, HasDisposition, NetUid};
 use bt_store::{
-    IngestLock, MigrateReport, Page, PoolSettings, Store, StoreError, refresh_stake_yields,
+    IngestLock, MigrateReport, Page, PoolSettings, SchemaUse, Store, StoreError,
+    refresh_stake_yields,
 };
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::{Connection, PgConnection};
@@ -53,6 +54,16 @@ async fn migrate_applies_once_then_reports_up_to_date() {
 
 /// Applies the migrations up to version `last`, as a binary from before the later ones did.
 async fn migrate_through(url: &str, last: i64) {
+    run_migrations(url, last, None).await;
+}
+
+/// Applies every migration of this binary and then `later`, a file name and its SQL, as a
+/// newer binary's `migrate` does.
+async fn migrate_with_later(url: &str, later: (&str, &str)) {
+    run_migrations(url, i64::MAX, Some(later)).await;
+}
+
+async fn run_migrations(url: &str, last: i64, later: Option<(&str, &str)>) {
     // Two tests can stop at the same version, and each needs a folder of its own.
     static CALLS: AtomicU32 = AtomicU32::new(0);
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
@@ -70,6 +81,9 @@ async fn migrate_through(url: &str, last: i64) {
         if version <= last {
             fs::copy(&path, dir.join(name)).unwrap();
         }
+    }
+    if let Some((name, sql)) = later {
+        fs::write(dir.join(name), sql).unwrap();
     }
     let migrator = Migrator::new(dir.as_path()).await.unwrap();
     let mut conn = PgConnection::connect(url).await.unwrap();
@@ -369,7 +383,7 @@ async fn migrate_names_its_session_in_pg_stat_activity() {
 async fn check_version_passes_on_a_migrated_database() {
     let (store, _) = support::migrated().await;
 
-    store.check_version().await.unwrap();
+    store.check_version(SchemaUse::Write).await.unwrap();
 }
 
 #[tokio::test]
@@ -377,7 +391,7 @@ async fn check_version_reports_an_empty_database_as_behind_without_writing() {
     let url = support::empty().await;
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
 
-    let err = store.check_version().await.unwrap_err();
+    let err = store.check_version(SchemaUse::Write).await.unwrap_err();
 
     assert!(matches!(
         err,
@@ -402,12 +416,125 @@ async fn check_version_reports_a_database_ahead_of_the_binary() {
     .await
     .unwrap();
 
-    let err = store.check_version().await.unwrap_err();
+    let err = store.check_version(SchemaUse::Write).await.unwrap_err();
 
     assert!(matches!(
         err,
         StoreError::Version(MigrateError::VersionMissing(999))
     ));
+}
+
+/// A newer binary has applied a migration that only adds a column. A reader of this binary
+/// runs on it, and a writer does not.
+#[tokio::test]
+async fn a_reader_runs_on_a_later_additive_migration_and_a_writer_does_not() {
+    let url = support::empty().await;
+    migrate_with_later(
+        &url,
+        (
+            "9001_additive_subnet_note.sql",
+            "ALTER TABLE subnet ADD COLUMN note TEXT",
+        ),
+    )
+    .await;
+    let store = Store::connect(&url, PoolSettings::api(1)).await.unwrap();
+
+    let read = store.check_version(SchemaUse::Read).await;
+    let write = store.check_version(SchemaUse::Write).await.unwrap_err();
+
+    assert!(read.is_ok(), "{read:?}");
+    assert!(matches!(
+        write,
+        StoreError::Version(MigrateError::VersionMissing(9001))
+    ));
+}
+
+/// A later migration that is not named additive can change what this binary reads.
+#[tokio::test]
+async fn neither_a_reader_nor_a_writer_runs_on_a_later_migration_not_named_additive() {
+    let url = support::empty().await;
+    migrate_with_later(
+        &url,
+        (
+            "9001_subnet_note.sql",
+            "ALTER TABLE subnet ADD COLUMN note TEXT",
+        ),
+    )
+    .await;
+    let store = Store::connect(&url, PoolSettings::api(1)).await.unwrap();
+
+    for schema in [SchemaUse::Read, SchemaUse::Write] {
+        let err = store.check_version(schema).await.unwrap_err();
+
+        assert!(
+            matches!(err, StoreError::Version(MigrateError::VersionMissing(9001))),
+            "{schema:?}: {err:?}"
+        );
+    }
+}
+
+/// A reader of an older binary still refuses a database that lacks one of its own migrations.
+#[tokio::test]
+async fn a_reader_does_not_run_on_a_database_behind_the_binary() {
+    let url = support::empty().await;
+    migrate_through(&url, 19).await;
+    let store = Store::connect(&url, PoolSettings::api(1)).await.unwrap();
+
+    let err = store.check_version(SchemaUse::Read).await.unwrap_err();
+
+    assert!(matches!(
+        err,
+        StoreError::Version(MigrateError::VersionNotPresent(20))
+    ));
+}
+
+/// A long reader holds a lock that migration 0020 needs. `migrate` gives up after its lock
+/// timeout instead of waiting, names the reader, and applies the migration once it has ended.
+#[tokio::test]
+async fn migrate_stops_behind_a_long_reader_and_names_it() {
+    let url = support::empty().await;
+    migrate_through(&url, 19).await;
+    let mut reader = PgConnection::connect(&format!("{url}?application_name=long%20reader"))
+        .await
+        .unwrap();
+    for sql in ["BEGIN", "SELECT count(*) FROM epoch_dividend"] {
+        sqlx::raw_sql(sql).execute(&mut reader).await.unwrap();
+    }
+
+    let started = std::time::Instant::now();
+    let blocked = Store::migrate(&url).await.unwrap_err();
+    let waited = started.elapsed();
+    let mut other = PgConnection::connect(&url).await.unwrap();
+    let read_meanwhile: i64 = sqlx::query_scalar("SELECT count(*) FROM epoch_dividend")
+        .fetch_one(&mut other)
+        .await
+        .unwrap();
+    sqlx::raw_sql("COMMIT").execute(&mut reader).await.unwrap();
+    let report = Store::migrate(&url).await.unwrap();
+
+    let message = blocked.to_string();
+    assert!(
+        message.starts_with(
+            "a migration waited 5s for a lock and stopped, so that no query of its table queues \
+             behind it. Held by pid "
+        ),
+        "{message}"
+    );
+    assert!(
+        message.contains("`long reader` (role postgres, idle in transaction since ")
+            && message.contains(
+                ": SELECT count(*) FROM epoch_dividend). Run `bt-indexer migrate` \
+             again once that session has ended"
+            ),
+        "{message}"
+    );
+    assert_eq!(blocked.disposition(), Disposition::StopProcess);
+    assert!(waited < Duration::from_secs(15), "{waited:?}");
+    assert_eq!(read_meanwhile, 0);
+    assert_eq!(
+        report.applied.first().unwrap(),
+        "0020_epoch_dividend_compression"
+    );
 }
 
 #[tokio::test]
@@ -417,7 +544,7 @@ async fn check_version_reports_an_edited_migration() {
         .await
         .unwrap();
 
-    let err = store.check_version().await.unwrap_err();
+    let err = store.check_version(SchemaUse::Write).await.unwrap_err();
 
     assert!(matches!(
         err,
@@ -432,7 +559,7 @@ async fn check_version_reports_an_unsuccessful_migration() {
         .await
         .unwrap();
 
-    let err = store.check_version().await.unwrap_err();
+    let err = store.check_version(SchemaUse::Write).await.unwrap_err();
 
     assert!(matches!(err, StoreError::Version(MigrateError::Dirty(1))));
 }

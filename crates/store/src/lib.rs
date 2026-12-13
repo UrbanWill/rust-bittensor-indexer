@@ -182,16 +182,24 @@ impl Store {
 
     /// Applies the embedded migrations on one connection, not a pool.
     /// A failed run keeps its advisory lock until its connection closes, so the connection closes here.
+    ///
+    /// A statement that waits `MIGRATE_LOCK_TIMEOUT` for a lock fails with
+    /// `StoreError::MigrationBlocked`, which names the sessions that held the lock. A second
+    /// connection reads them while the migrations run.
     pub async fn migrate(url: &str) -> Result<MigrateReport, StoreError> {
-        let mut conn = PgConnection::connect_with(&connect_options(url, MIGRATE)?).await?;
-        let report = apply(&mut conn).await;
+        let options = connect_options(url, MIGRATE)?;
+        let mut conn = PgConnection::connect_with(&options).await?;
+        let mut watcher = PgConnection::connect_with(&options).await?;
+        let report = apply_watched(&mut conn, &mut watcher).await;
         let _ = conn.close().await;
+        let _ = watcher.close().await;
 
         report
     }
 
-    /// Checks that the database has exactly the migrations this binary embeds. Changes nothing.
-    pub async fn check_version(&self) -> Result<(), StoreError> {
+    /// Checks that the database holds the migrations this binary embeds, and no later one that
+    /// `schema` refuses. Changes nothing.
+    pub async fn check_version(&self, schema: SchemaUse) -> Result<(), StoreError> {
         let mut conn = self.pool.acquire().await?;
         let applied = applied(&mut conn).await?;
         if !applied.is_empty()
@@ -200,9 +208,43 @@ impl Store {
             return Err(StoreError::Version(MigrateError::Dirty(version)));
         }
 
-        verify(&applied).map_err(StoreError::Version)
+        let additive: Vec<i64> = if applied.is_empty() {
+            Vec::new()
+        } else {
+            sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE description LIKE $1")
+                .bind(format!("{ADDITIVE}%"))
+                .fetch_all(&mut *conn)
+                .await?
+        };
+
+        verify(&applied, &additive, schema).map_err(StoreError::Version)
     }
 }
+
+/// What a process does with the schema, which decides the migrations it runs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SchemaUse {
+    /// It writes, as `ingest` and the `checkpoint` commands do. It runs only on exactly the
+    /// migrations of its binary.
+    Write,
+    /// It only reads, as `serve` and `status` do. It also runs on later migrations whose name
+    /// starts with `additive`, which add and change nothing that it reads.
+    Read,
+}
+
+/// The first word of the name of a migration that an older reader runs on, as in
+/// `0023_additive_subnet_note.sql`. sqlx stores the name with spaces.
+const ADDITIVE: &str = "additive ";
+
+/// How long a statement of `migrate` waits for a lock. A DDL statement that waits keeps its
+/// place in the lock queue, and every later query of its table waits behind it.
+const MIGRATE_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long one statement of `migrate` runs.
+const MIGRATE_STATEMENT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// How often `migrate` reads the sessions that hold a lock its connection waits for.
+const BLOCKER_POLL: Duration = Duration::from_millis(100);
+/// `lock_not_available`, which a statement that reached `lock_timeout` fails with.
+const LOCK_NOT_AVAILABLE: &str = "55P03";
 
 /// Records the rows one write of a batch changed in `table`, in `bt_batch_rows{table}`.
 fn wrote(table: &'static str) -> impl Fn(PgQueryResult) {
@@ -246,6 +288,67 @@ fn pool_options(settings: PoolSettings) -> PgPoolOptions {
         })
 }
 
+/// Runs `apply` on `conn` with the timeouts of `migrate`, and reads on `watcher` which sessions
+/// hold the lock that `conn` waits for.
+async fn apply_watched(
+    conn: &mut PgConnection,
+    watcher: &mut PgConnection,
+) -> Result<MigrateReport, StoreError> {
+    sqlx::raw_sql(&format!(
+        "SET lock_timeout = {}; SET statement_timeout = {}",
+        MIGRATE_LOCK_TIMEOUT.as_millis(),
+        MIGRATE_STATEMENT_TIMEOUT.as_millis(),
+    ))
+    .execute(&mut *conn)
+    .await?;
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *conn)
+        .await?;
+    let mut held_by = Vec::new();
+    let applying = apply(conn);
+    tokio::pin!(applying);
+    let applied = loop {
+        tokio::select! {
+            applied = &mut applying => break applied,
+            () = tokio::time::sleep(BLOCKER_POLL) => {
+                let blockers = blockers(watcher, pid).await.unwrap_or_default();
+                if !blockers.is_empty() {
+                    held_by = blockers;
+                }
+            }
+        }
+    };
+
+    match applied {
+        Err(StoreError::Db(sqlx::Error::Database(err)))
+            if err.code().as_deref() == Some(LOCK_NOT_AVAILABLE) =>
+        {
+            Err(StoreError::MigrationBlocked {
+                waited: MIGRATE_LOCK_TIMEOUT,
+                held_by: if held_by.is_empty() {
+                    "a session that ended before it was read".to_owned()
+                } else {
+                    held_by.join("; ")
+                },
+            })
+        }
+        applied => applied,
+    }
+}
+
+/// Each session that holds a lock the session `pid` waits for, as its pid, its
+/// `application_name`, its role, its state and the start of its query.
+async fn blockers(watcher: &mut PgConnection, pid: i32) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT format('pid %s `%s` (role %s, %s since %s: %s)', a.pid, a.application_name, \
+             a.usename, a.state, COALESCE(a.xact_start, a.query_start), left(a.query, 200)) \
+         FROM pg_stat_activity a WHERE a.pid = ANY(pg_blocking_pids($1)) ORDER BY a.pid",
+    )
+    .bind(pid)
+    .fetch_all(watcher)
+    .await
+}
+
 async fn apply(conn: &mut PgConnection) -> Result<MigrateReport, StoreError> {
     let before = applied_versions(conn).await?;
     MIGRATOR.run(&mut *conn).await?;
@@ -276,9 +379,18 @@ async fn applied(conn: &mut PgConnection) -> Result<Vec<AppliedMigration>, Store
     Ok(conn.list_applied_migrations().await?)
 }
 
-fn verify(applied: &[AppliedMigration]) -> Result<(), MigrateError> {
+/// `additive` holds the versions whose name marks them additive.
+fn verify(
+    applied: &[AppliedMigration],
+    additive: &[i64],
+    schema: SchemaUse,
+) -> Result<(), MigrateError> {
+    let newest = MIGRATOR.iter().map(|m| m.version).max().unwrap_or(0);
     for row in applied {
         match MIGRATOR.iter().find(|m| m.version == row.version) {
+            None if schema == SchemaUse::Read
+                && row.version > newest
+                && additive.contains(&row.version) => {}
             None => return Err(MigrateError::VersionMissing(row.version)),
             Some(m) if m.checksum != row.checksum => {
                 return Err(MigrateError::VersionMismatch(row.version));

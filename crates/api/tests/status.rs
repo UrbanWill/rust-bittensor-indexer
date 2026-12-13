@@ -341,6 +341,24 @@ async fn readyz_answers_503_when_the_database_holds_a_migration_this_binary_lack
     );
 }
 
+/// A newer binary has applied a migration named additive, which changes nothing this binary
+/// reads, so `serve` stays ready through a deploy that migrates first.
+#[tokio::test]
+async fn readyz_answers_200_when_the_database_holds_a_later_additive_migration() {
+    let (store, _) = db::migrated().await;
+    caught_up(&store).await;
+    execute(
+        &store,
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \
+         VALUES (9001, 'additive subnet note', TRUE, '\\x00', 0)",
+    )
+    .await;
+
+    let (ready, body) = get(store, "/readyz").await;
+
+    assert_eq!(ready, StatusCode::OK, "{body}");
+}
+
 /// `epochs` is far behind and `baskets` has no row, and `ingest` runs neither.
 #[tokio::test]
 async fn readyz_does_not_count_a_job_that_is_turned_off() {

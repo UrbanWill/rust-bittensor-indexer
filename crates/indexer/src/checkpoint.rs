@@ -6,7 +6,7 @@
 use crate::status::{table, thousands};
 use anyhow::{Context, bail};
 use bt_domain::{BlockNumber, Checkpoint};
-use bt_store::{IngestLock, PoolSettings, Store, StoreError};
+use bt_store::{IngestLock, PoolSettings, SchemaUse, Store, StoreError};
 
 const NONE: &str = "-";
 const HEADER: [&str; 6] = [
@@ -28,7 +28,7 @@ async fn connect(database_url: &str) -> anyhow::Result<Store> {
         ..PoolSettings::ingest()
     };
     let store = Store::connect(database_url, settings).await?;
-    store.check_version().await?;
+    store.check_version(SchemaUse::Write).await?;
 
     Ok(store)
 }

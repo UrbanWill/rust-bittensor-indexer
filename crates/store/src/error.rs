@@ -60,6 +60,20 @@ pub enum StoreError {
     /// The applied migrations differ from the ones this binary embeds.
     #[error("database migrations do not match this binary")]
     Version(#[source] MigrateError),
+    /// A statement of `migrate` waited `waited` for a lock that other sessions held, and
+    /// stopped so that no query queues behind it.
+    #[error(
+        "a migration waited {waited:?} for a lock and stopped, so that no query of its table \
+         queues behind it. Held by {held_by}. Run `bt-indexer migrate` again once that session \
+         has ended"
+    )]
+    MigrationBlocked {
+        /// How long the statement waited.
+        waited: std::time::Duration,
+        /// The sessions that held the lock, each with its pid, `application_name`, role, and
+        /// query.
+        held_by: String,
+    },
     /// Any other database error.
     #[error("database error")]
     Db(#[source] sqlx::Error),
@@ -91,6 +105,7 @@ impl HasDisposition for StoreError {
             | Self::Missing { .. }
             | Self::StaleCommit { .. }
             | Self::IngestRunning
+            | Self::MigrationBlocked { .. }
             | Self::Version(_) => Disposition::StopProcess,
             Self::PoolBusy => Disposition::Retry,
             Self::Db(err) => db_disposition(err),

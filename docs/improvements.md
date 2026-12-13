@@ -520,6 +520,8 @@ Both stake routes then become one indexed join. Repeat the load test with row co
 
 ### S7. The schema version check demands an exact match, and migrations set no lock timeout
 
+**Status.** Done. `check_version` takes a `SchemaUse`. `ingest` and `checkpoint` still need exactly the migrations of their binary, and `serve`, `/readyz` and `status` also run on later migrations whose name starts with `additive`. `migrate` sets `lock_timeout = 5s` and `statement_timeout = 10min`, and a migration that waits behind a lock fails with an error that names each session holding it. `docs/design/04-storage.md` gives the deploy order for an additive and for a contract migration. `migrate` does not retry. [D74](decisions.md#d74-let-a-reader-run-on-a-later-additive-migration-and-stop-a-migration-that-waits-for-a-lock) records the rule.
+
 **P2, operability, read.** `check_version` refuses to start when the database has a migration the binary lacks (`crates/store/src/lib.rs:131-141`, `196-214`). After `migrate` applies a new version, an older binary that restarts cannot start, even when the migration only adds a column. A binary rollback is impossible. `Store::migrate` sets no `lock_timeout` (`lib.rs:122-128`), so a DDL statement can wait behind ingest's writes while every reader queues behind it.
 
 **Fix.** Accept a database that is ahead when the extra migrations are marked additive. Run migrations with `SET lock_timeout` and a retry. Document the sequence expand, migrate, contract.

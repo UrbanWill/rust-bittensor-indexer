@@ -655,13 +655,44 @@ SELECT pg_reload_conf();
 
 ## Run migrations as a separate step
 
-`bt-indexer migrate` applies the migrations in `crates/store/migrations/` with `sqlx::migrate!`. Neither `ingest` nor `serve` applies migrations at start. Each checks that the database is at the version it was built for and exits with an error if it is not. Two processes that both migrate at start can race. A deploy that migrates as its own step can also stop before the new code runs.
+`bt-indexer migrate` applies the migrations in `crates/store/migrations/` with `sqlx::migrate!`. Neither `ingest` nor `serve` applies migrations at start. Each checks the version of the database and exits with an error when it may not run on it. Two processes that both migrate at start can race. A deploy that migrates as its own step can also stop before the new code runs.
 
 - `migrate` runs on a single connection, not a pool, and exits on the first error ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)). A failed `Migrator::run` keeps its advisory lock on the connection it used, and a second run on another connection then waits forever (`spikes/crates/store`, `migrate-lock`). Tests never reuse a pool that ran migrations.
 - `migrate` prints each version it applied as `{:04}_{description}`, with the spaces in sqlx's description replaced by `_`, such as `0001_pipeline_state`. It finds them by comparing `list_applied_migrations()` before and after the run.
-- The version check of `ingest` and `serve` tells three cases apart without running anything: the database is behind, it is ahead of the binary, or an applied file was edited. sqlx's own `run` reports the last two as `VersionMissing` and `VersionMismatch` (`spikes/crates/store`, `check-version`).
+- The version check tells three cases apart without running anything: the database is behind, it is ahead of the binary, or an applied file was edited. sqlx's own `run` reports the last two as `VersionMissing` and `VersionMismatch` (`spikes/crates/store`, `check-version`).
 
 A second run of `migrate` applies nothing. Migrations move forward only. To undo one, write a new one.
+
+### Which schema a binary runs on
+
+A process that writes, `ingest` and the `checkpoint` commands, runs only on exactly the migrations of its binary. A process that only reads, `serve` and `status`, also runs on a database that holds later migrations, when the name of each starts with `additive`, as in `0023_additive_subnet_note.sql`. `/readyz` applies the reader's rule ([API](05-api.md#report-readiness-apart-from-history)). A database that lacks a migration of the binary stops both.
+
+A migration may take the name `additive` only when a reader of the binary before it reads the same values after it: it adds a table, a nullable column, an index, or a grant, and it changes no column, row, or name that a query reads. The review of the migration checks that. Every other migration is a contract.
+
+### Deploy in this order
+
+An additive migration needs no stop of `serve`:
+
+1. Run the new `migrate`. The old `ingest` and `serve` keep running, and the old `serve` starts again on the new schema.
+2. Stop the old `ingest` and start the new one.
+3. Replace `serve`. To roll `serve` back, start the old one again. `ingest` cannot go back across the migration, because it runs only on its own schema.
+
+A contract migration needs both processes stopped:
+
+1. Stop `serve` and `ingest`. `/readyz` of an old `serve` that still runs answers 503 after the migration.
+2. Run the new `migrate`, then start the new `ingest` and `serve`.
+
+A change that would be a contract can be split. Release N adds the new shape in an additive migration and writes both. Release N+1 reads the new shape. Release N+2 removes the old shape in a contract migration, once no binary that runs reads it.
+
+### Fail fast behind a lock
+
+`migrate` sets `lock_timeout = 5s` and `statement_timeout = 10min` on its connection. A DDL statement that waits for a lock keeps its place in the queue, and every later query of the table waits behind it, so a migration behind a long reader would stall `serve` until the reader ends. With the timeout the statement fails after 5 s, sqlx rolls back the migration, and the readers go on. A second connection of `migrate` reads `pg_blocking_pids` while it waits, and the error names each session that held the lock:
+
+```text
+a migration waited 5s for a lock and stopped, so that no query of its table queues behind it. Held by pid 171 `bt-indexer serve` (role bt_reader, idle in transaction since 2026-12-13 06:50:05+00: SELECT ...). Run `bt-indexer migrate` again once that session has ended
+```
+
+`migrate` does not try again by itself. It applied nothing of the failed migration, so the next run starts it over.
 
 ## Size the database
 

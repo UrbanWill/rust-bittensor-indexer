@@ -6,7 +6,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use bt_domain::{Checkpoint, Head, readiness};
-use bt_store::{Store, StoreError};
+use bt_store::{SchemaUse, Store, StoreError};
 use std::time::Duration;
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
@@ -105,13 +105,14 @@ impl Jobs {
     }
 }
 
-/// The failure that `/readyz` and `/status` report when the database does not hold exactly the
-/// migrations of this binary. `None` when it does.
+/// The failure that `/readyz` and `/status` report when the database is not one a reader of this
+/// binary runs on: it lacks a migration of the binary, or holds a later one not named
+/// `additive`. `None` when it is.
 ///
-/// `serve` checks the migrations at its start. A migration that runs later leaves this process
-/// reading a schema it does not know.
+/// `serve` checks the migrations at its start. A migration that runs later can leave this
+/// process reading a schema it does not know.
 pub(super) async fn other_migrations(db: &Store) -> Result<Option<String>, StoreError> {
-    match db.check_version().await {
+    match db.check_version(SchemaUse::Read).await {
         Ok(()) => Ok(None),
         Err(err @ StoreError::Version(_)) => {
             tracing::warn!(error = ?err, "the readiness check found other migrations");

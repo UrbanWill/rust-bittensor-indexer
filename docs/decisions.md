@@ -1621,3 +1621,22 @@ Dropping the `ts` index alone took the table from 991 MB to 929 MB. A backfill p
 - *Keep `epoch_dividend` uncompressed.* The sums would be slower, and the table about 2.7 times its compressed size.
 - *Compress after 2 days, as `subnet_price` is.* The chunks are 7 days long, so a chunk could only be compressed 9 days after it started either way, and a backfill of a week would write into compressed chunks more often.
 - *Compress `basket_snapshot` too.* It holds about 20 MB, and its reader reads only the index of its primary key, which [D62](#d62-keep-every-column-of-a-basket-snapshot-in-the-index-of-its-primary-key) built for that read.
+
+## D74. Let a reader run on a later additive migration, and stop a migration that waits for a lock
+
+**Decision.**
+
+- **A process that writes runs only on the migrations of its binary.** That is `ingest` and the `checkpoint` commands, which call `check_version(SchemaUse::Write)`.
+- **A process that only reads also runs on later migrations named `additive`.** That is `serve`, `/readyz`, and `status`, which call `check_version(SchemaUse::Read)`. A migration is additive when its file name starts with the version and then `additive_`, so that sqlx stores a description that starts with `additive `. A database that lacks a migration of the binary, holds a later one with another name, or holds an edited one stops both.
+- **[Storage](design/04-storage.md#deploy-in-this-order) gives the deploy order.** An additive migration runs while the old `ingest` and `serve` run. A contract migration runs with both stopped. A breaking change is split into expand, migrate, and contract over releases.
+- **`migrate` sets `lock_timeout = 5s` and `statement_timeout = 10min`.** A statement that reaches the lock timeout fails with `StoreError::MigrationBlocked`. A second connection reads `pg_blocking_pids` of the migrating session every 100 ms, and the error names each session that held the lock by pid, `application_name`, role, state, and query. `migrate` does not try again.
+
+**Reason.** The check refused any database ahead of the binary (finding S7 of [improvements](improvements.md)). After a new `migrate`, an old `serve` that restarted could not start, and no binary could be rolled back. A reader only needs the tables and columns it reads to stay as they were, which an additive migration keeps. A writer that runs on a newer schema would write rows without what the newer binary expects in them, so the writer keeps the exact rule. The mark sits in the name, because the older binary cannot know the later file and reads only `_sqlx_migrations`, which holds the version, the description, and the checksum.
+
+A migration had no lock timeout. Its `ALTER TABLE` waits behind a reader's open transaction, and while it waits every later query of that table waits behind it, so one slow reader stalled every request. The test holds `epoch_dividend` in an open transaction, as a long reader would. `migrate` stopped after 5 s, another session read the table meanwhile, and the error named the reader. The next `migrate` after the reader ended applied the migration.
+
+**Alternatives considered.**
+- *One rule for every process: a binary runs only on its own schema, and a deploy stops `serve` first.* Simple and honest, but every migration then costs a stop of the API, and `serve` cannot be rolled back.
+- *Let every process run on a later additive migration.* An old `ingest` would fill a new column or table with nothing.
+- *Mark compatibility in a table that each migration writes.* It holds the same fact as the name, and needs a table and a write in every migration.
+- *Try a blocked migration again inside `migrate`.* The reader that held the lock is often a long query or a session left open, and a retry would hold the queue again. The operator reads the name of the session and decides.

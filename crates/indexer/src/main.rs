@@ -24,7 +24,7 @@ use bt_ingest::{
     PricesJob, ReadPlan, RunnerDeps, Supervisor, ValidatorsJob, basket_floor, load_specs,
     open_checkpoint,
 };
-use bt_store::{IngestLock, PoolSettings, Store};
+use bt_store::{IngestLock, PoolSettings, SchemaUse, Store};
 use clap::builder::PossibleValuesParser;
 use clap::{Parser, Subcommand};
 use std::num::NonZeroUsize;
@@ -272,7 +272,7 @@ async fn start_ingest<S: BlockSource>(
         .await
         .context("cannot connect to the database")?;
     store
-        .check_version()
+        .check_version(SchemaUse::Write)
         .await
         .context("cannot check the schema version")?;
     tracing::info!("connected to the database, whose schema version matches");
@@ -464,7 +464,7 @@ async fn run_serve(
     let connecting = async {
         let url = config.database.exposed_url();
         let db = Store::connect(url, config.api.pool(config.api.db_max_connections)).await?;
-        db.check_version().await?;
+        db.check_version(SchemaUse::Read).await?;
         let ops = PoolSettings {
             application_name: "bt-indexer serve ops",
             ..config.api.pool(OPS_DB_CONNECTIONS)
