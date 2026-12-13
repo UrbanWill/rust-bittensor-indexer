@@ -792,6 +792,32 @@ async fn a_dropped_socket_is_disconnected_and_the_next_call_reconnects() {
     assert_eq!(node.count("chain_getBlockHash"), 2);
 }
 
+/// A lost connection can come back to another node behind the URL, one whose finalized head is
+/// lower. The head the source read before no longer vouches for a block, so it asks again.
+#[tokio::test]
+async fn after_a_lost_connection_a_block_waits_for_a_head_the_new_node_reports() {
+    let node = node_at_head().await;
+    node.script("chain_getBlockHash", [Reply::Drop]);
+    let source = with_seed_specs(source_at_head(&node).await);
+    let lost = source.block_ref(HEAD).await.unwrap_err();
+    lag_five_blocks(&node);
+    serve_lagging_specs(&node);
+    node.take_requests();
+    let below_the_first_head = BlockNumber::new(HEAD.get() - 2);
+
+    let err = source.block_ref(below_the_first_head).await.unwrap_err();
+
+    assert!(matches!(lost, ChainError::Disconnected { .. }), "{lost:?}");
+    assert!(
+        matches!(err, ChainError::BlockNotFinalized { block, .. } if block == below_the_first_head),
+        "{err:?}"
+    );
+    assert_eq!(
+        methods(&node.take_requests()),
+        ["chain_getFinalizedHead", "chain_getHeader"]
+    );
+}
+
 const OLD_CODE: u8 = 0xc1;
 const NEW_CODE: u8 = 0xc2;
 

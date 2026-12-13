@@ -331,6 +331,16 @@ impl SubxtSource {
         seen.latest = Some(head);
     }
 
+    /// Forgets the head of the latest answer. The client reconnects, possibly to another node
+    /// behind the URL whose finalized head is lower, so the next block asks for the head again.
+    /// `highest` stays, because a block at or below it exists.
+    fn lost_connection(&self) {
+        self.finalized
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .latest = None;
+    }
+
     /// The error for a `null` answer of `method` where every block has a value: its hash, its
     /// header, or its runtime code.
     fn not_found(&self, method: &'static str, n: BlockNumber) -> ChainError {
@@ -350,6 +360,9 @@ impl SubxtSource {
             request.await.map_err(|err| {
                 let head = self.seen_head();
                 let class = classify(err, call, spec, head, started.elapsed());
+                if let ChainError::Disconnected { .. } = class {
+                    self.lost_connection();
+                }
                 redacted(class, &self.url)
             })
         })
