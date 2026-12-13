@@ -1664,3 +1664,23 @@ The tests run the migrations as a writer that is no superuser, run the policy jo
 - *Grant `pg_read_all_data` to the reader.* It reads every table, also those it has no need for.
 - *Default privileges only, with no grant list.* The reader would read `runtime_version` and `epoch_dividend`, which it has no need for.
 - *Warn and go on when `serve` can write.* See the reason above.
+
+## D76. Keep the fact tables partitioned by `ts`, and bound a window by block number where the job's history is in blocks
+
+**Decision.** `subnet_price`, `epoch_dividend`, `subnet_epoch`, and `basket_snapshot` stay hypertables on `ts`, with `ts` in each primary key. A window keeps its two kinds of bound. Its lower end is a chain time, `ts > anchor − 30 days`, which TimescaleDB uses to skip whole chunks. Its upper end, and the registration of a netuid, are block numbers, `block_number <= last_block` and `block_number >= registered_block`, which filter the rows of the chunks that remain. Nothing in the schema changes for release 1.
+
+**Reason.** The finding (S9 of [improvements](improvements.md)) is that one window is bounded on two clocks, and that `block_number` has no index. The two clocks agree: the chain time of a block grows with its number, so each bound selects the same rows it would on the other clock. The cost of the block bounds is small today. The lower bound in `ts` already cuts the read to the chunks of the window, and inside them the primary key leads with `netuid` or `hotkey`, so a read takes one subnet's or one hotkey's rows. The block bounds then drop only the rows above the checkpoint, which exist only after `checkpoint set` moved a job back, and the rows below a registration. The sums of the largest subnet read 599,000 rows in 211 to 287 ms ([D73](#d73-compress-epoch_dividend-after-7-days-by-subnet-and-drop-the-two-unused-time-indexes)), and the `epochs` job runs them once per commit, not per request ([D48](#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job)).
+
+Partitioning by block number would make both bounds block numbers and the keys `(netuid, block_number)`. TimescaleDB then needs an `integer_now` function for its retention and compression policies, and the 30-day bound needs a block found from a time, which `Chain::first_block_of_window` does against a node and the store cannot do alone.
+
+**What would make it worth changing.**
+- A read that is bounded by blocks at both ends, such as a page of release 2 facts after a reorg, a repair of one block range, or a per-block history route, and that a `ts` bound cannot narrow to its chunks.
+- A measured read of a window in which the block filter, not the `ts` bound, takes the time, such as a plan that reads a chunk's rows above the checkpoint in bulk.
+- A chain whose block time changes so much that a fixed `ts` chunk holds very unequal numbers of blocks.
+
+**What the change would be.** For each fact table, a new hypertable on `block_number` with chunks of 50,400 blocks, about 7 days at 12 s, an `integer_now` function that returns the highest committed block of the table's job, and a primary key that puts `block_number` where `ts` is. `ts` stays a column. Both window bounds become blocks: the job stores the first block of its window with each commit, as it stores `start_block_ts` today. A migration fills each new table from the old one, swaps the names, and moves the compression and retention settings. A hypertable cannot change its partition column in place. For `epoch_dividend`, 5.2 million rows, the copy would run while `ingest` and `serve` are stopped, as a contract migration ([D74](#d74-let-a-reader-run-on-a-later-additive-migration-and-stop-a-migration-that-waits-for-a-lock)).
+
+**Alternatives considered.**
+- *Partition by `block_number` now.* It costs a copy of every fact table and a function per table, for reads that are not slow.
+- *Index `block_number` on each fact table.* No read narrows by block number alone, so the index would cost writes and space for no plan that uses it. [D73](#d73-compress-epoch_dividend-after-7-days-by-subnet-and-drop-the-two-unused-time-indexes) dropped the `ts` indexes for the same reason.
+- *Bound both ends by `ts`.* The checkpoint is a block. After `checkpoint set` moves a job back, its table holds rows above the checkpoint, and a time bound would need the time of the checkpoint's block, which a row moved back does not hold. The block bound is exact.

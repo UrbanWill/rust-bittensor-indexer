@@ -542,6 +542,8 @@ Both stake routes then become one indexed join. Repeat the load test with row co
 
 ### S9. Windows filter on time below and on block number above
 
+**Status.** Done. [D76](decisions.md#d76-keep-the-fact-tables-partitioned-by-ts-and-bound-a-window-by-block-number-where-the-jobs-history-is-in-blocks) records the decision to keep the fact tables partitioned by `ts`: why the two bounds select the same rows and cost little today, what would make a change to `block_number` worth it, and what that change would be. The schema did not change.
+
 **P3, design, read.** The fact tables are partitioned by `ts`, and their keys contain `ts` because TimescaleDB requires the partition column in a unique key. The API bounds a window by `ts` on one side and by `block_number` on the other, and `block_number` has no index. The comments in `stake.rs:59-66` explain the planner behaviour this works around.
 
 **Fix.** Before release 2 fixes the fact tables, decide in a decision record whether to partition by `block_number`. Keys become `(netuid, block_number)`, and both window bounds become block numbers.

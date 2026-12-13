@@ -15,7 +15,7 @@ The data falls into four kinds. Each kind gets the storage that fits how the API
 | Facts over time (release 2) | `staking_action`, `transfer`, `basket_flow` | Rows for one account, newest first, a page at a time | Hypertable on `ts`, with indexes on the account columns |
 | Aggregates (release 2) | OHLC candles, daily holder counts | A time range at one resolution | Continuous aggregate, or a table that a job fills |
 
-A hypertable is a TimescaleDB table split into chunks by time. A query for one week reads only the chunks for that week. A compressed chunk stores each column separately and takes about a tenth of the space, according to TimescaleDB's documentation. Segmenting by `netuid` keeps each subnet's rows together, so a query for one subnet decompresses only that subnet's rows.
+A hypertable is a TimescaleDB table split into chunks by time. A query for one week reads only the chunks for that week. A window of the API is bounded by `ts` below, which picks its chunks, and by block number above, at the job's checkpoint. [D76](../decisions.md#d76-keep-the-fact-tables-partitioned-by-ts-and-bound-a-window-by-block-number-where-the-jobs-history-is-in-blocks) says why the tables stay partitioned by `ts`, and what would change that. A compressed chunk stores each column separately and takes about a tenth of the space, according to TimescaleDB's documentation. Segmenting by `netuid` keeps each subnet's rows together, so a query for one subnet decompresses only that subnet's rows.
 
 A continuous aggregate is a materialized view that TimescaleDB refreshes on a schedule, and only for the chunks that changed. Candles for one subnet over a year then read 365 daily rows, not 2.6 million price points.
 
