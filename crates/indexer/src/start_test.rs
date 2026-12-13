@@ -123,13 +123,13 @@ async fn a_start_logs_each_step_and_then_each_job_in_order() {
             "message=started a job worker=\"prices\" interval_blocks=1 start=window:2d \
              start_block=9475603 last_block=9475602 mode=backfill ",
             "message=started a job worker=\"validators\" interval_blocks=100 start=head \
-             start_block=9490000 last_block=9489999 mode=backfill ",
+             start_block=9490000 last_block=9489999 mode=live ",
             "message=started a job worker=\"epochs\" interval_blocks=1 start=window:31d \
              start_block=9266803 last_block=9266802 mode=backfill ",
             "message=started a job worker=\"baskets\" interval_blocks=500 start=window:31d \
              start_block=9267000 last_block=9266999 mode=backfill ",
             "message=started a job worker=\"identities\" interval_blocks=100 start=head \
-             start_block=9490000 last_block=9489999 mode=backfill ",
+             start_block=9490000 last_block=9489999 mode=live ",
         ]
     );
 }

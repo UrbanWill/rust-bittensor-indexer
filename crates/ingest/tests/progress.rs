@@ -3,7 +3,7 @@
 
 mod support;
 
-use bt_domain::{BlockNumber, Mode, Schedule, Start, progress};
+use bt_domain::{BlockNumber, Schedule, Start, progress};
 use bt_ingest::{BatchSettings, ToWriter, write_stage};
 use chrono::{TimeZone, Utc};
 use metrics_util::debugging::{DebugValue, DebuggingRecorder};
@@ -86,7 +86,6 @@ async fn progress_commit_age_starts_from_the_stored_updated_at() {
     store
         .create_checkpoint(
             WORKER,
-            Mode::Live,
             BlockNumber::new(100),
             Start::Block(BlockNumber::new(100)),
         )

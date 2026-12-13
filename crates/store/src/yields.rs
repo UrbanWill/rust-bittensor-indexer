@@ -4,7 +4,7 @@
 use crate::StoreError;
 use crate::column::block_from_column;
 use crate::wrote;
-use bt_domain::{EPOCHS, JobStart, Registered, Span, Timestamp};
+use bt_domain::{JobName, JobStart, Registered, Span, Timestamp};
 use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;
 
@@ -60,7 +60,7 @@ async fn history(tx: &mut PgTransaction<'_>) -> Result<Option<History>, StoreErr
     let row = sqlx::query!(
         "SELECT start_block, start_block_ts, last_block, last_block_ts \
          FROM checkpoint WHERE worker = $1",
-        EPOCHS.0,
+        JobName::Epochs.as_str(),
     )
     .fetch_optional(&mut **tx)
     .await?;

@@ -258,9 +258,9 @@ async fn checkpoints(tx: &mut PgTransaction<'_>) {
     for worker in ["epochs", "baskets"] {
         sqlx::query(
             "INSERT INTO checkpoint \
-                 (worker, mode, start_block, start_block_ts, last_block, last_block_ts, \
+                 (worker, start_block, start_block_ts, last_block, last_block_ts, \
                   target_block, blocks_per_sec) \
-             VALUES ($1, 'live', $2, $3, 100000, $4, 100000, 0)",
+             VALUES ($1, $2, $3, 100000, $4, 100000, 0)",
         )
         .bind(worker)
         .bind(JOB_START_BLOCK)

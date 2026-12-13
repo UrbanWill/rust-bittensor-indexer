@@ -2,7 +2,7 @@
 
 use crate::Job;
 use bt_chain::{BlockSource, Chain, ChainError};
-use bt_domain::{BlockRef, Keeps, PRICES, Prices, Schedule, Start, Timestamp};
+use bt_domain::{BlockRef, JobName, Keeps, Prices, Schedule, Start, Timestamp};
 use bt_store::{StoreError, insert_prices};
 use sqlx::PgTransaction;
 use std::time::Duration;
@@ -19,12 +19,12 @@ impl PricesJob {
 }
 
 impl Job for PricesJob {
-    const NAME: &'static str = PRICES.0;
+    const NAME: &'static str = JobName::Prices.as_str();
     type Rows = Prices;
     const HISTORY_TABLE: Option<&'static str> = Some("subnet_price");
 
     fn schedule(&self) -> Schedule {
-        PRICES.1
+        JobName::Prices.schedule()
     }
 
     fn keeps(&self) -> Keeps {
@@ -51,10 +51,9 @@ impl Job for PricesJob {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bt_domain::schedules;
 
     #[test]
-    fn the_schedule_table_lists_the_job() {
-        assert!(schedules().contains(&(PricesJob::NAME, PricesJob.schedule())));
+    fn the_job_is_named_after_its_job_name() {
+        assert_eq!(JobName::of(PricesJob::NAME), Some(JobName::Prices));
     }
 }

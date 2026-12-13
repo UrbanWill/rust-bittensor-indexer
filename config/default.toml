@@ -34,9 +34,6 @@ statement_timeout = "60s"
 commit_retry_for = "2m"
 # Blocks in the channel from a job's reads to its writer.
 channel_capacity = 256
-# Blocks subtracted from the head in the mode test. A job uses the live settings once its last
-# block is not below the newest block its schedule selects at or below the head minus this.
-live_threshold = 20
 
 [ingest.backfill]
 # Blocks a job reads at once in backfill.
@@ -114,8 +111,6 @@ db_max_connections = 20
 # Data requests running at once before the next one is shed with 503. One request holds one
 # connection at a time, so `serve` refuses to start with a value above db_max_connections.
 max_concurrent_requests = 20
-# Lag in blocks, against the schedule, above which /readyz reports a job behind.
-max_lag_blocks = 50
 # The most bytes of encoded response bodies the data routes keep in memory, here 64 MiB. Past
 # it, the answer asked for longest ago is dropped. 0 keeps none.
 response_cache_bytes = 67108864

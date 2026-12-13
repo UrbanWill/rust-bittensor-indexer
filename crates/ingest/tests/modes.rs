@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
-//! A job's mode: the settings each stage takes from it, the checkpoint row and the gauges that
-//! show it, the line that logs a switch, and the rate a backfill's ETA comes from.
+//! A job's mode: the settings each stage takes from it, the gauges that show it, the line that
+//! logs a switch, and the rate a backfill's ETA comes from. The mode is derived from the last
+//! block and the head, and no row stores it.
 
 mod support;
 
@@ -33,7 +34,6 @@ const MODES: JobModes = JobModes {
         },
     },
     live: ModeSettings::LIVE,
-    live_threshold: 20,
 };
 
 fn chain(numbers: RangeInclusive<u32>) -> Arc<Chain<FixtureSource>> {
@@ -69,16 +69,21 @@ fn mode_gauges(snapshotter: &Snapshotter) -> [Option<f64>; 2] {
     })
 }
 
+/// A job that follows the head at block 105, until the head jumps to 250. It reads through 250.
 async fn run_a_live_job_that_fell_behind(store: &Store) -> Vec<usize> {
     let job = Recorder::new(Schedule::EveryBlock);
-    let batches = job.batches.subscribe();
+    let mut batches = job.batches.subscribe();
     let plan = ReadPlan {
         from: support::checkpoint_at(store, BlockNumber::new(101)).await,
-        until: Some(BlockNumber::new(150)),
+        until: Some(BlockNumber::new(250)),
     };
-    let (_heads, head) = watch::channel(support::head(200));
+    let (heads, head) = watch::channel(support::head(105));
 
-    let supervisor = follow(job, chain(101..=150), store, head, plan, MODES);
+    let supervisor = follow(job, chain(101..=250), store, head, plan, MODES);
+    within(batches.wait_for(|batches| batches.len() == 5))
+        .await
+        .unwrap();
+    heads.send_replace(support::head(250));
     within(supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT))
         .await
         .unwrap();
@@ -95,7 +100,7 @@ async fn a_job_that_starts_behind_backfills_in_batches_then_switches_to_live_onc
     let store = support::test_db().await;
     let job = Recorder::new(Schedule::EveryBlock);
     let batches = job.batches.subscribe();
-    let head = BlockNumber::new(4_920_409);
+    let head = BlockNumber::new(4_920_449);
     let from = support::open(&store, &job, Start::Full, head.get()).await;
     let created = from.clone();
     let plan = ReadPlan {
@@ -106,7 +111,7 @@ async fn a_job_that_starts_behind_backfills_in_batches_then_switches_to_live_onc
 
     let supervisor = follow(
         job,
-        chain(4_920_350..=4_920_409),
+        chain(4_920_350..=4_920_449),
         &store,
         heads,
         plan,
@@ -116,21 +121,19 @@ async fn a_job_that_starts_behind_backfills_in_batches_then_switches_to_live_onc
         .await
         .unwrap();
 
-    assert_eq!(
-        (created.mode, created.start_block),
-        (Mode::Backfill, BlockNumber::new(4_920_350))
-    );
-    let four_backfill_batches_then_each_block_alone = [vec![10; 4], vec![1; 20]].concat();
+    assert_eq!(created.start_block, BlockNumber::new(4_920_350));
+    let five_backfill_batches_then_each_block_alone = [vec![10; 5], vec![1; 50]].concat();
     assert_eq!(
         *batches.borrow(),
-        four_backfill_batches_then_each_block_alone
+        five_backfill_batches_then_each_block_alone
     );
     let cp = store.checkpoint(WORKER).await.unwrap();
-    assert_eq!((cp.mode, cp.last_block), (Mode::Live, head));
+    let p = progress(&cp, Schedule::EveryBlock, head);
+    assert_eq!((p.mode, cp.last_block), (Mode::Live, head));
     assert_eq!(mode_gauges(&snapshotter), [Some(0.0), Some(1.0)]);
     assert_eq!(
         events.with("message=switched mode"),
-        ["message=switched mode worker=test was=backfill mode=live block=4920389 "]
+        ["message=switched mode worker=test was=backfill mode=live block=4920399 "]
     );
 }
 
@@ -144,17 +147,16 @@ async fn a_live_job_that_fell_behind_switches_back_to_backfill() {
 
     let batches = run_a_live_job_that_fell_behind(&store).await;
 
-    let one_live_block_then_backfill_batches = [1, 10, 10, 10, 10, 9];
-    assert_eq!(batches, one_live_block_then_backfill_batches);
-    let cp = store.checkpoint(WORKER).await.unwrap();
-    assert_eq!(
-        (cp.mode, cp.last_block),
-        (Mode::Backfill, BlockNumber::new(150))
-    );
-    assert_eq!(mode_gauges(&snapshotter), [Some(1.0), Some(0.0)]);
+    let live_then_one_more_then_backfill_then_live =
+        [vec![1; 6], vec![10; 10], vec![1; 44]].concat();
+    assert_eq!(batches, live_then_one_more_then_backfill_then_live);
+    assert_eq!(mode_gauges(&snapshotter), [Some(0.0), Some(1.0)]);
     assert_eq!(
         events.with("message=switched mode"),
-        ["message=switched mode worker=test was=live mode=backfill block=101 "]
+        [
+            "message=switched mode worker=test was=live mode=backfill block=106 ",
+            "message=switched mode worker=test was=backfill mode=live block=206 ",
+        ]
     );
 }
 
@@ -166,9 +168,9 @@ async fn a_backfill_commit_stores_a_rate_that_gives_an_eta() {
 
     let cp = store.checkpoint(WORKER).await.unwrap();
     assert!(cp.blocks_per_sec > 0.0, "{}", cp.blocks_per_sec);
-    let p = progress(&cp, Schedule::EveryBlock, BlockNumber::new(200));
-    let lag_over_rate = 50.0 / f64::from(cp.blocks_per_sec);
-    assert_eq!(p.lag, 50);
+    let p = progress(&cp, Schedule::EveryBlock, BlockNumber::new(350));
+    let lag_over_rate = 100.0 / f64::from(cp.blocks_per_sec);
+    assert_eq!((p.mode, p.lag), (Mode::Backfill, 100));
     let eta = p.eta.unwrap().as_secs_f64();
     assert!((eta - lag_over_rate).abs() < 1e-6, "{eta} {lag_over_rate}");
 }
@@ -201,10 +203,8 @@ async fn a_job_every_100_blocks_stays_live_across_a_new_scheduled_block() {
     assert_eq!(*reads.borrow(), [300, 400]);
     assert_eq!(*batches.borrow(), [1, 1]);
     let cp = store.checkpoint(WORKER).await.unwrap();
-    assert_eq!(
-        (cp.mode, cp.last_block),
-        (Mode::Live, BlockNumber::new(400))
-    );
+    let p = progress(&cp, EVERY_100, BlockNumber::new(430));
+    assert_eq!((p.mode, cp.last_block), (Mode::Live, BlockNumber::new(400)));
     assert_eq!(events.with("message=switched mode"), [""; 0]);
 }
 
@@ -219,7 +219,6 @@ async fn each_range_is_read_with_the_concurrency_of_its_mode() {
             concurrency: NonZeroUsize::new(5).unwrap(),
             ..MODES.live
         },
-        ..MODES
     };
     let store = support::test_db().await;
     let job = Recorder::new(Schedule::EveryBlock);

@@ -42,27 +42,23 @@ pub fn next_range(
     (first <= head).then_some(first..=head)
 }
 
-impl Mode {
-    /// The mode of a job whose last block is `last_block` when the finalized head is `head`.
-    ///
-    /// The job is behind, and in `Backfill`, while `last_block` is below the newest block
-    /// `schedule` selects at or below `head - live_threshold`. Otherwise it is `Live`. So a job
-    /// every 100 blocks is not behind when the head reaches its next block, only when that block
-    /// is `live_threshold` blocks old and still not its last. The same test switches a job both
-    /// ways, so the mode it is in does not change the answer.
-    pub fn next(
-        self,
-        schedule: Schedule,
-        last_block: BlockNumber,
-        head: BlockNumber,
-        live_threshold: u32,
-    ) -> Mode {
-        let due = BlockNumber::new(head.get().saturating_sub(live_threshold));
-        if last_block < newest_scheduled(schedule, due) {
-            Mode::Backfill
-        } else {
-            Mode::Live
-        }
+/// How many blocks below the head a job may be and still follow it. One number answers both
+/// questions about a job that is behind: which settings it reads and commits with, and whether
+/// `/readyz` counts it as ready.
+pub const BEHIND_BLOCKS: u32 = 50;
+
+/// The mode of a job whose last block is `last_block` when the finalized head is `head`.
+///
+/// The job is behind, and in `Backfill`, while `last_block` is below the newest block `schedule`
+/// selects at or below `head - BEHIND_BLOCKS`. Otherwise it is `Live`. So a job every 100 blocks
+/// is not behind when the head reaches its next block, only when that block is `BEHIND_BLOCKS`
+/// blocks old and still not its last. Nothing else counts, so the mode is never stored.
+pub fn mode(schedule: Schedule, last_block: BlockNumber, head: BlockNumber) -> Mode {
+    let due = BlockNumber::new(head.get().saturating_sub(BEHIND_BLOCKS));
+    if last_block < newest_scheduled(schedule, due) {
+        Mode::Backfill
+    } else {
+        Mode::Live
     }
 }
 
@@ -120,7 +116,6 @@ mod tests {
     fn cp(start: u32, last: u32) -> Checkpoint {
         Checkpoint {
             worker: "job".to_owned(),
-            mode: Mode::Backfill,
             start_block: block(start),
             start: Some(Start::Head),
             start_block_ts: None,
@@ -202,7 +197,7 @@ mod tests {
     }
 
     fn mode_at(schedule: Schedule, last: u32, head: u32) -> Mode {
-        Mode::Live.next(schedule, block(last), block(head), 20)
+        mode(schedule, block(last), block(head))
     }
 
     #[test]
@@ -220,37 +215,28 @@ mod tests {
 
         assert_eq!((prices, validators), (Mode::Live, Mode::Live));
         assert_eq!(
-            mode_at(Schedule::EveryBlock, 9_491_325, 9_491_345),
+            mode_at(Schedule::EveryBlock, 9_491_295, 9_491_345),
             Mode::Live
         );
         assert_eq!(
-            mode_at(Schedule::EveryBlock, 9_491_324, 9_491_345),
+            mode_at(Schedule::EveryBlock, 9_491_294, 9_491_345),
             Mode::Backfill
         );
     }
 
     #[test]
     fn a_job_every_100_blocks_stays_live_when_the_head_reaches_its_next_block() {
-        for head in [9_491_399, 9_491_400, 9_491_419] {
+        for head in [9_491_399, 9_491_400, 9_491_449] {
             assert_eq!(mode_at(every(100), 9_491_300, head), Mode::Live, "{head}");
         }
-        assert_eq!(mode_at(every(100), 9_491_300, 9_491_420), Mode::Backfill);
-        assert_eq!(mode_at(every(100), 9_491_400, 9_491_420), Mode::Live);
-    }
-
-    #[test]
-    fn the_mode_does_not_depend_on_the_mode_before() {
-        for from in [Mode::Backfill, Mode::Live] {
-            let behind = from.next(Schedule::EveryBlock, block(100), block(200), 20);
-            let caught_up = from.next(Schedule::EveryBlock, block(180), block(200), 20);
-            assert_eq!((behind, caught_up), (Mode::Backfill, Mode::Live), "{from}");
-        }
+        assert_eq!(mode_at(every(100), 9_491_300, 9_491_450), Mode::Backfill);
+        assert_eq!(mode_at(every(100), 9_491_400, 9_491_450), Mode::Live);
     }
 
     #[test]
     fn a_threshold_above_the_head_subtracts_to_block_0() {
         assert_eq!(mode_at(Schedule::EveryBlock, 0, 5), Mode::Live);
-        assert_eq!(mode_at(every(100), 0, 119), Mode::Live);
+        assert_eq!(mode_at(every(100), 0, 149), Mode::Live);
     }
 
     const MINUTE: Duration = Duration::from_secs(60);

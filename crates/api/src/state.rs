@@ -27,9 +27,6 @@ pub struct ApiConfig {
     /// Data requests running at once before the next one is shed, `api.max_concurrent_requests`.
     /// `validate` holds it to what the pool can serve.
     pub max_concurrent_requests: usize,
-    /// Lag in blocks, against the schedule, above which a job counts as behind,
-    /// `api.max_lag_blocks`.
-    pub max_lag_blocks: u32,
     /// The most bytes of encoded bodies the data routes keep in memory,
     /// `api.response_cache_bytes`. With 0 they keep none.
     pub response_cache_bytes: usize,
@@ -56,7 +53,7 @@ pub struct ApiConfig {
 }
 
 impl Default for ApiConfig {
-    /// Binds `127.0.0.1:8080`, so that a first run is not reachable from other hosts, with 20 connections, 20 requests at once, a lag limit of 50,
+    /// Binds `127.0.0.1:8080`, so that a first run is not reachable from other hosts, with 20 connections, 20 requests at once,
     /// 64 MiB of bodies, a header-read timeout of 10 s, 512 connections open at once, and the
     /// timeouts of `PoolSettings::api` under a request timeout of 10 s.
     fn default() -> Self {
@@ -64,7 +61,6 @@ impl Default for ApiConfig {
             listen_addr: SocketAddr::from((Ipv4Addr::LOCALHOST, 8080)),
             db_max_connections: 20,
             max_concurrent_requests: 20,
-            max_lag_blocks: 50,
             response_cache_bytes: 64 * 1024 * 1024,
             header_read_timeout: Duration::from_secs(10),
             max_connections: 512,

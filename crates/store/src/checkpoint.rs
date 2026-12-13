@@ -2,7 +2,7 @@
 
 use crate::column::{block_from_column, block_to_column};
 use crate::{Store, StoreError};
-use bt_domain::{BlockNumber, Checkpoint, Mode, Start, Timestamp};
+use bt_domain::{BlockNumber, Checkpoint, Start, Timestamp};
 use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;
 use std::cmp::Ordering;
@@ -16,8 +16,6 @@ const TARGET_BLOCK: &str = "checkpoint.target_block";
 pub struct CheckpointUpdate {
     /// The job's name.
     pub worker: &'static str,
-    /// The job's mode once the commit is made.
-    pub mode: Mode,
     /// The last block of the commit.
     pub last_block: BlockNumber,
     /// The chain time of `last_block`.
@@ -83,15 +81,14 @@ impl LockedCheckpoint {
         sqlx::query!(
             "UPDATE checkpoint SET \
                  last_block = $2, last_block_ts = $3, target_block = $4, blocks_per_sec = $5, \
-                 mode = $6, updated_at = now(), \
-                 start_block_ts = CASE WHEN last_block < start_block THEN $7 ELSE start_block_ts END \
+                 updated_at = now(), \
+                 start_block_ts = CASE WHEN last_block < start_block THEN $6 ELSE start_block_ts END \
              WHERE worker = $1 AND last_block < $2",
             cp.worker,
             block_to_column(LAST_BLOCK, cp.last_block)?,
             cp.last_block_ts.0,
             block_to_column(TARGET_BLOCK, cp.target_block)?,
             cp.blocks_per_sec,
-            cp.mode.as_str(),
             cp.first_block_ts.0,
         )
         .execute(&mut **tx)
@@ -108,18 +105,16 @@ impl Store {
     pub async fn create_checkpoint(
         &self,
         worker: &str,
-        mode: Mode,
         start_block: BlockNumber,
         start: Start,
     ) -> Result<(), StoreError> {
         sqlx::query!(
             "INSERT INTO checkpoint \
-                 (worker, mode, start_block, last_block, last_block_ts, target_block, \
+                 (worker, start_block, last_block, last_block_ts, target_block, \
                   blocks_per_sec, start_setting) \
-             VALUES ($1, $2, $3, $3 - 1, to_timestamp(0), $3 - 1, 0, $4) \
+             VALUES ($1, $2, $2 - 1, to_timestamp(0), $2 - 1, 0, $3) \
              ON CONFLICT (worker) DO NOTHING",
             worker,
-            mode.as_str(),
             block_to_column(START_BLOCK, start_block)?,
             start.to_string(),
         )
@@ -167,11 +162,10 @@ impl Store {
     ) -> Result<bool, StoreError> {
         let moved = sqlx::query!(
             "UPDATE checkpoint \
-             SET last_block = $2, last_block_ts = to_timestamp(0), mode = $3 \
+             SET last_block = $2, last_block_ts = to_timestamp(0) \
              WHERE worker = $1 AND $2 < last_block AND $2 >= start_block - 1",
             worker,
             block_to_column(LAST_BLOCK, to)?,
-            Mode::Backfill.as_str(),
         )
         .execute(&self.pool)
         .await?;
@@ -190,11 +184,10 @@ impl Store {
         let moved = sqlx::query!(
             "UPDATE checkpoint \
              SET start_block = $2, last_block = $2 - 1, last_block_ts = to_timestamp(0), \
-                 start_block_ts = NULL, mode = $3 \
+                 start_block_ts = NULL \
              WHERE worker = $1 AND last_block < $2 - 1",
             worker,
             block_to_column(START_BLOCK, start_block)?,
-            Mode::Backfill.as_str(),
         )
         .execute(&self.pool)
         .await?;
@@ -237,7 +230,7 @@ impl Store {
     pub async fn checkpoint(&self, worker: &str) -> Result<Checkpoint, StoreError> {
         let row = sqlx::query_as!(
             CheckpointRow,
-            "SELECT worker, mode, start_setting, start_block, start_block_ts, last_block, \
+            "SELECT worker, start_setting, start_block, start_block_ts, last_block, \
                  last_block_ts, target_block, blocks_per_sec, updated_at \
              FROM checkpoint WHERE worker = $1",
             worker,
@@ -252,7 +245,7 @@ impl Store {
     pub async fn checkpoints(&self) -> Result<Vec<Checkpoint>, StoreError> {
         let rows = sqlx::query_as!(
             CheckpointRow,
-            "SELECT worker, mode, start_setting, start_block, start_block_ts, last_block, \
+            "SELECT worker, start_setting, start_block, start_block_ts, last_block, \
                  last_block_ts, target_block, blocks_per_sec, updated_at \
              FROM checkpoint ORDER BY worker",
         )
@@ -265,7 +258,6 @@ impl Store {
 
 struct CheckpointRow {
     worker: String,
-    mode: String,
     start_setting: Option<String>,
     start_block: i32,
     start_block_ts: Option<DateTime<Utc>>,
@@ -280,13 +272,6 @@ impl TryFrom<CheckpointRow> for Checkpoint {
     type Error = StoreError;
 
     fn try_from(row: CheckpointRow) -> Result<Self, StoreError> {
-        let mode = row
-            .mode
-            .parse::<Mode>()
-            .map_err(|err| sqlx::Error::ColumnDecode {
-                index: "mode".to_owned(),
-                source: Box::new(err),
-            })?;
         let start = row
             .start_setting
             .map(|text| text.parse::<Start>())
@@ -298,7 +283,6 @@ impl TryFrom<CheckpointRow> for Checkpoint {
 
         Ok(Checkpoint {
             worker: row.worker,
-            mode,
             start,
             start_block: block_from_column(START_BLOCK, row.start_block)?,
             start_block_ts: row.start_block_ts.map(Timestamp),

@@ -7,7 +7,7 @@ use crate::column::{
 use crate::queries::Page;
 use crate::{Store, StoreError};
 use bt_domain::{
-    Checkpoint, EPOCHS, EpochSums, EpochWindow, Hotkey, JobStart, NetUid, Registered, RootWindow,
+    Checkpoint, EpochSums, EpochWindow, Hotkey, JobName, JobStart, NetUid, Registered, RootWindow,
     Span, Timestamp,
 };
 use chrono::{DateTime, Utc};
@@ -194,7 +194,7 @@ impl Store {
                ORDER BY s.alpha_stake DESC, s.hotkey
                LIMIT $5"#,
             i32::from(netuid.get()),
-            EPOCHS.0,
+            JobName::Epochs.as_str(),
             after_stake,
             after_hotkey,
             i64::from(page.limit),
@@ -239,7 +239,7 @@ impl Store {
                WHERE s.hotkey = $1 AND s.alpha_stake > 0
                ORDER BY s.netuid"#,
             hotkey.bytes().as_slice(),
-            EPOCHS.0,
+            JobName::Epochs.as_str(),
         )
         .fetch_all(&mut *self.conn().await?)
         .await?;

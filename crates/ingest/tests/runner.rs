@@ -3,7 +3,7 @@
 mod support;
 
 use bt_chain::{Chain, ChainError, FixtureSource, RetryPolicy};
-use bt_domain::{BlockNumber, BlockState, Mode, Schedule, Start};
+use bt_domain::{BlockNumber, BlockState, Schedule, Start};
 use bt_ingest::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, ReadPlan, RunnerDeps, RunnerError, Supervisor, Task,
     TaskFailed, ToWriter, run_range, write_stage,
@@ -76,7 +76,6 @@ async fn the_first_run_starts_at_the_head_and_follows_it() {
     assert_eq!(at_the_first_head, [100]);
     assert_eq!(*reads.borrow(), [100, 101, 102, 103]);
     let cp = store.checkpoint(WORKER).await.unwrap();
-    assert_eq!(cp.mode, Mode::Live);
     assert_eq!(cp.start_block, BlockNumber::new(100));
     assert_eq!(cp.last_block, BlockNumber::new(103));
     assert_eq!(cp.last_block_ts, block_ts(BlockNumber::new(103)));
@@ -108,7 +107,6 @@ async fn a_job_every_two_blocks_reads_only_even_blocks() {
     store
         .create_checkpoint(
             WORKER,
-            Mode::Live,
             BlockNumber::new(101),
             Start::Block(BlockNumber::new(101)),
         )
@@ -128,6 +126,8 @@ async fn a_job_every_two_blocks_reads_only_even_blocks() {
     );
 }
 
+/// Four blocks below the head are not behind, so each commits alone, and the run stops at the
+/// write that fails, with the checkpoint on the block before it.
 #[tokio::test]
 async fn a_failed_write_stops_the_run_and_leaves_the_checkpoint() {
     let store = support::test_db().await;
@@ -149,7 +149,7 @@ async fn a_failed_write_stops_the_run_and_leaves_the_checkpoint() {
     );
     assert_eq!(
         store.checkpoint(WORKER).await.unwrap().last_block,
-        BlockNumber::new(99)
+        BlockNumber::new(101)
     );
 }
 

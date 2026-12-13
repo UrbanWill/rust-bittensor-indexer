@@ -2,7 +2,7 @@
 
 use crate::Job;
 use bt_chain::{BlockSource, Chain, ChainError};
-use bt_domain::{BlockRef, EPOCHS, Epochs, Keeps, Schedule, Start, Timestamp};
+use bt_domain::{BlockRef, Epochs, JobName, Keeps, Schedule, Start, Timestamp};
 use bt_store::{
     StoreError, insert_epoch_dividends, insert_subnet_epochs, refresh_stake_yields, upsert_subnets,
 };
@@ -22,12 +22,12 @@ impl EpochsJob {
 }
 
 impl Job for EpochsJob {
-    const NAME: &'static str = EPOCHS.0;
+    const NAME: &'static str = JobName::Epochs.as_str();
     type Rows = Epochs;
     const HISTORY_TABLE: Option<&'static str> = Some("epoch_dividend");
 
     fn schedule(&self) -> Schedule {
-        EPOCHS.1
+        JobName::Epochs.schedule()
     }
 
     fn keeps(&self) -> Keeps {
@@ -57,10 +57,9 @@ impl Job for EpochsJob {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bt_domain::schedules;
 
     #[test]
-    fn the_schedule_table_lists_the_job() {
-        assert!(schedules().contains(&(EpochsJob::NAME, EpochsJob.schedule())));
+    fn the_job_is_named_after_its_job_name() {
+        assert_eq!(JobName::of(EpochsJob::NAME), Some(JobName::Epochs));
     }
 }

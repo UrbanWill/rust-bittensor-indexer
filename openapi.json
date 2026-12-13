@@ -41,7 +41,7 @@
         "operationId": "readyz",
         "responses": {
           "200": {
-            "description": "The database answers, its migrations are those of this binary, and every job that `ingest` runs has committed a block and is at most `api.max_lag_blocks` behind the head",
+            "description": "The database answers, its migrations are those of this binary, and every job that `ingest` runs has committed a block and is at most 50 blocks behind the head",
             "headers": {
               "x-request-id": {
                 "$ref": "#/components/headers/x-request-id"
@@ -2000,10 +2000,17 @@
             "description": "When the last commit happened."
           },
           "mode": {
-            "type": "string",
-            "enum": [
-              "backfill",
-              "live"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "backfill",
+                  "live"
+                ]
+              }
             ]
           },
           "percent_done": {

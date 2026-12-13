@@ -18,7 +18,7 @@ mod support;
 use anyhow::Context;
 use bt_api::AppState;
 use bt_chain::{BlockSource, Chain, Decodes, Item, RetryPolicy, VersionTable, declares};
-use bt_domain::{BlockNumber, BlockRef, BlockState, next_range, schedules};
+use bt_domain::{BlockNumber, BlockRef, BlockState, JobName, mode, next_range};
 use bt_ingest::{
     BasketsJob, EpochsJob, GAP_CHECK_INTERVAL, HEAD_POLL_INTERVAL, IdentitiesJob, Job, JobModes,
     PricesJob, ReadPlan, RunnerDeps, Supervisor, ValidatorsJob, basket_floor, load_specs,
@@ -111,7 +111,7 @@ enum CheckpointCmd {
 
 /// The names a `<job>` argument takes.
 fn job_names() -> PossibleValuesParser {
-    PossibleValuesParser::new(schedules().into_iter().map(|(name, _)| name))
+    PossibleValuesParser::new(JobName::ALL.map(JobName::as_str))
 }
 
 #[derive(Subcommand)]
@@ -420,7 +420,7 @@ impl<S: BlockSource> JobStarter<S> {
             start = %start,
             start_block = from.start_block.get(),
             last_block = from.last_block.get(),
-            mode = %from.mode,
+            mode = %mode(job.schedule(), from.last_block, self.head.number),
             "started a job"
         );
         let plan = ReadPlan { from, until: None };

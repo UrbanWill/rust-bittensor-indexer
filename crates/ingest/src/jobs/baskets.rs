@@ -3,7 +3,7 @@
 use crate::Job;
 use bt_chain::{BlockSource, Chain, ChainError, VersionTable};
 use bt_domain::{
-    BASKETS, Baskets, BlockNumber, BlockRef, Keeps, Schedule, SpecVersion, Start, Timestamp,
+    Baskets, BlockNumber, BlockRef, JobName, Keeps, Schedule, SpecVersion, Start, Timestamp,
 };
 use bt_store::{StoreError, insert_basket_snapshots};
 use sqlx::PgTransaction;
@@ -30,12 +30,12 @@ impl BasketsJob {
 }
 
 impl Job for BasketsJob {
-    const NAME: &'static str = BASKETS.0;
+    const NAME: &'static str = JobName::Baskets.as_str();
     type Rows = Baskets;
     const HISTORY_TABLE: Option<&'static str> = Some("basket_snapshot");
 
     fn schedule(&self) -> Schedule {
-        BASKETS.1
+        JobName::Baskets.schedule()
     }
 
     fn keeps(&self) -> Keeps {
@@ -72,11 +72,10 @@ pub fn basket_floor(table: &VersionTable) -> Option<BlockNumber> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bt_domain::schedules;
 
     #[test]
-    fn the_schedule_table_lists_the_job() {
-        assert!(schedules().contains(&(BasketsJob::NAME, BasketsJob.schedule())));
+    fn the_job_is_named_after_its_job_name() {
+        assert_eq!(JobName::of(BasketsJob::NAME), Some(JobName::Baskets));
     }
 
     #[test]

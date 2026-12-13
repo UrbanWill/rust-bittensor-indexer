@@ -1,10 +1,7 @@
 //! What each data route answers with, and which jobs' rows it is computed from.
 
 use crate::envelope::AsOf;
-use bt_domain::{
-    BASKETS, BLOCK_SECS, BlockNumber, Checkpoint, EPOCHS, Hotkey, IDENTITIES, NetUid, PRICES,
-    Schedule, Timestamp, VALIDATORS,
-};
+use bt_domain::{BLOCK_SECS, BlockNumber, Checkpoint, Hotkey, JobName, NetUid, Timestamp};
 use bt_store::Page;
 
 /// One answer of a data route: the route, with the parameters that select its rows, which are
@@ -41,13 +38,14 @@ impl Resource {
     ///   from the price of `prices`, and its yield from the epoch sums of `epochs`. At netuid 0
     ///   the value is the stake, and the yield comes from the snapshots of `baskets`. The
     ///   stakes of a hotkey can hold both kinds of row.
-    pub(crate) fn feeds(self) -> &'static [(&'static str, Schedule)] {
+    pub(crate) fn feeds(self) -> &'static [JobName] {
+        use JobName::{Baskets, Epochs, Identities, Prices, Validators};
         match self {
-            Self::Subnets(_) | Self::Subnet(_) => &[PRICES, EPOCHS, IDENTITIES],
-            Self::Validators { .. } | Self::Validator(_) => &[VALIDATORS],
-            Self::SubnetStakes(netuid, _) if netuid == NetUid::ROOT => &[VALIDATORS, BASKETS],
-            Self::SubnetStakes(..) => &[VALIDATORS, EPOCHS, PRICES],
-            Self::HotkeyStakes(_) => &[VALIDATORS, EPOCHS, BASKETS, PRICES],
+            Self::Subnets(_) | Self::Subnet(_) => &[Prices, Epochs, Identities],
+            Self::Validators { .. } | Self::Validator(_) => &[Validators],
+            Self::SubnetStakes(netuid, _) if netuid == NetUid::ROOT => &[Validators, Baskets],
+            Self::SubnetStakes(..) => &[Validators, Epochs, Prices],
+            Self::HotkeyStakes(_) => &[Validators, Epochs, Baskets, Prices],
         }
     }
 
@@ -60,9 +58,9 @@ impl Resource {
     /// that answer stays the newest: until the first of the feeding jobs is due to commit again,
     /// and one block time for a job with no row.
     pub(crate) fn freshness(self, checkpoints: &[Checkpoint], now: Timestamp) -> (Version, u64) {
-        let rows = self.feeds().iter().map(|(worker, schedule)| {
-            let row = checkpoints.iter().find(|cp| cp.worker == *worker);
-            (row, *schedule)
+        let rows = self.feeds().iter().map(|&job| {
+            let row = checkpoints.iter().find(|cp| cp.job() == Some(job));
+            (row, job.schedule())
         });
         let version = rows
             .clone()

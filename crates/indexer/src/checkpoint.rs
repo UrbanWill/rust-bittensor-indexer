@@ -9,14 +9,13 @@ use bt_domain::{BlockNumber, Checkpoint};
 use bt_store::{IngestLock, PoolSettings, Store, StoreError};
 
 const NONE: &str = "-";
-const HEADER: [&str; 7] = [
+const HEADER: [&str; 6] = [
     "WORKER",
     "START",
     "START BLOCK",
     "START TIME",
     "LAST BLOCK",
     "LAST TIME",
-    "MODE",
 ];
 
 async fn connect(database_url: &str) -> anyhow::Result<Store> {
@@ -57,7 +56,7 @@ pub async fn show(database_url: &str) -> anyhow::Result<String> {
     Ok(table(HEADER, &rows))
 }
 
-fn row(cp: &Checkpoint) -> [String; 7] {
+fn row(cp: &Checkpoint) -> [String; 6] {
     // A row with nothing committed, or one that `set` moved back, holds the Unix epoch.
     let has_time = cp.last_block_ts.0.timestamp() != 0;
     let or_none = |text: Option<String>| text.unwrap_or_else(|| NONE.to_owned());
@@ -68,7 +67,6 @@ fn row(cp: &Checkpoint) -> [String; 7] {
         or_none(cp.start_block_ts.map(|ts| ts.to_string())),
         thousands(cp.last_block.get()),
         or_none(has_time.then(|| cp.last_block_ts.to_string())),
-        cp.mode.to_string(),
     ]
 }
 
@@ -163,7 +161,7 @@ pub async fn set(
 mod tests {
     use super::*;
     use crate::support;
-    use bt_domain::{Mode, Start};
+    use bt_domain::Start;
     use bt_store::{CheckpointUpdate, lock_checkpoint};
     use chrono::{TimeZone, Utc};
 
@@ -177,18 +175,17 @@ mod tests {
         let window: Start = "window:31d".parse().unwrap();
         let start = BlockNumber::new(START);
         store
-            .create_checkpoint("epochs", Mode::Backfill, start, window)
+            .create_checkpoint("epochs", start, window)
             .await
             .unwrap();
         let head = BlockNumber::new(LAST);
         store
-            .create_checkpoint("prices", Mode::Backfill, head, Start::Head)
+            .create_checkpoint("prices", head, Start::Head)
             .await
             .unwrap();
         let ts = |secs| bt_domain::Timestamp(Utc.timestamp_opt(secs, 0).unwrap());
         let committed = CheckpointUpdate {
             worker: "epochs",
-            mode: Mode::Live,
             last_block: head,
             last_block_ts: ts(1_762_953_504),
             first_block_ts: ts(1_760_275_104),
@@ -221,9 +218,9 @@ mod tests {
         assert_eq!(
             shown,
             [
-                "WORKER  START       START BLOCK  START TIME            LAST BLOCK  LAST TIME             MODE",
-                "epochs  window:31d  9,267,662    2025-10-12T13:18:24Z  9,490,003   2025-11-12T13:18:24Z  live",
-                "prices  head        9,490,003    -                     9,490,002   -                     backfill",
+                "WORKER  START       START BLOCK  START TIME            LAST BLOCK  LAST TIME",
+                "epochs  window:31d  9,267,662    2025-10-12T13:18:24Z  9,490,003   2025-11-12T13:18:24Z",
+                "prices  head        9,490,003    -                     9,490,002   -",
             ]
             .join("\n")
         );
@@ -321,9 +318,7 @@ mod tests {
         let shown = show(&url).await.unwrap();
         assert_eq!(
             shown.lines().nth(1),
-            Some(
-                "epochs  window:31d  9,267,662    2025-10-12T13:18:24Z  9,400,000   -          backfill"
-            )
+            Some("epochs  window:31d  9,267,662    2025-10-12T13:18:24Z  9,400,000   -")
         );
     }
 

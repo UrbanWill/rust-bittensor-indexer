@@ -3,7 +3,7 @@
 use crate::error::stopped_by_cancel;
 use crate::{Job, JobModes, RunnerError, ToWriter};
 use bt_chain::{BlockSource, Chain, ChainError};
-use bt_domain::{BlockNumber, BlockRef, BlockState, Checkpoint, next_range};
+use bt_domain::{BlockNumber, BlockRef, BlockState, Checkpoint, mode, next_range};
 use futures::{StreamExt, future, stream};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -97,10 +97,9 @@ pub async fn read_stage<J: Job, S: BlockSource>(
             return Ok(());
         };
         let (first, target) = range.into_inner();
-        cp.mode = cp
-            .mode
-            .next(schedule, cp.last_block, newest.number, modes.live_threshold);
-        let concurrency = modes.settings(cp.mode).concurrency;
+        let concurrency = modes
+            .settings(mode(schedule, cp.last_block, newest.number))
+            .concurrency;
         report_concurrency(J::NAME, concurrency);
         let busy = metrics::histogram!(
             "bt_pipeline_stage_busy_seconds", "worker" => J::NAME, "stage" => "read"

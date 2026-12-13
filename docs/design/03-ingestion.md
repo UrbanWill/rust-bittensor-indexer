@@ -189,7 +189,9 @@ Three subcommands read and change checkpoint rows, so that no operator writes SQ
 
 ### Switch each job between backfill and live settings
 
-Each job has its own mode. A job is in `backfill` while `last_block < newest_scheduled(schedule, head − ingest.live_threshold)` (default 20 blocks). Once it catches up, it switches to `live` and logs the switch once. A job that falls behind by that test switches back to `backfill`. The test uses the schedule for the same reason readiness does ([D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule)). A 100-block job whose lag jumps to 100 at each new scheduled block is not behind. It stays live only if each snapshot commits within 20 blocks, about 240 s. A `validators` snapshot took 131 s at 8 in flight and 451 s at 1.
+Each job has its own mode, which `mode(schedule, last_block, head)` in `bt-domain` derives and nothing stores. A job is in `backfill` while `last_block < newest_scheduled(schedule, head − 50)`, and in `live` otherwise. The 50 blocks are `BEHIND_BLOCKS`, the one rule for a job that is behind: it picks the settings below, and `/readyz` fails a job in `backfill` ([D70](../decisions.md#d70-derive-a-jobs-mode-and-use-one-rule-for-a-job-that-is-behind)). Once a job catches up, its writer logs the switch to `live` once. A job that falls behind switches back to `backfill`. The test uses the schedule for the same reason readiness does ([D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule)). A 100-block job whose lag jumps to 100 at each new scheduled block is not behind. It stays live only if each snapshot commits within 50 blocks, about 600 s. A `validators` snapshot took 131 s at 8 in flight and 451 s at 1.
+
+The read stage derives the mode from the last block it read and the newest head when it builds a range, and the writer from the last block it committed and the head at that commit. The first batch of a run takes the mode of the checkpoint's last block against the head when the first block arrives.
 
 | Setting | Backfill | Live |
 |---|---|---|
@@ -300,7 +302,6 @@ Every job writes its progress in the same transaction as its rows. "Which block 
 | Column | Meaning |
 |---|---|
 | `checkpoint.worker` | `prices`, `validators`, `epochs`, `baskets`, `identities`, and in release 2 `events`, `subnets`, and `positions` |
-| `checkpoint.mode` | `backfill` or `live` |
 | `checkpoint.start_setting` | The `jobs.<name>.start` value that gave `start_block`, such as `window:31d`. `NULL` in a row from before the column, until the next start of `ingest` |
 | `checkpoint.start_block` | Where this job's history starts, fixed on its first run |
 | `checkpoint.start_block_ts` | The chain time of the first block the job committed, set by its first commit. `NULL` before it. The span of a yield starts no earlier ([analytics](08-analytics.md#the-covered-span)) |
@@ -312,9 +313,9 @@ Every job writes its progress in the same transaction as its rows. "Which block 
 | `chain_head.finalized_block`, `finalized_ts` | The newest finalized block and its time |
 | `job.worker`, `job.enabled` | Whether the last start of `ingest` ran the job, from `jobs.<name>.enabled` |
 
-A job's **lag** is the distance from its `last_block` to the newest block its schedule selects at or below the finalized head. For an every-block job that block is the head. For `validators`, which runs at multiples of 100, a job that has committed block 9,491,300 has a lag of 0 until the head reaches 9,491,400. Without this rule a healthy 100-block job would always look up to 99 blocks behind. The lag in `status`, `GET /status`, `bt_lag_blocks`, and the log line all use this definition. The mode switch and `/readyz` ask a different question, whether the job is behind, and answer it with `last_block < newest_scheduled(schedule, head − threshold)`. Lag alone would call a 100-block job behind from the moment the head reaches its next scheduled block until that snapshot commits.
+A job's **lag** is the distance from its `last_block` to the newest block its schedule selects at or below the finalized head. For an every-block job that block is the head. For `validators`, which runs at multiples of 100, a job that has committed block 9,491,300 has a lag of 0 until the head reaches 9,491,400. Without this rule a healthy 100-block job would always look up to 99 blocks behind. The lag in `status`, `GET /status`, `bt_lag_blocks`, and the log line all use this definition. The mode and `/readyz` ask a different question, whether the job is behind, and answer it with `last_block < newest_scheduled(schedule, head − 50)`. Lag alone would call a 100-block job behind from the moment the head reaches its next scheduled block until that snapshot commits.
 
-**Percent done** is `(last_block − start_block) / (newest_scheduled(schedule, head) − start_block) × 100`, and 100 when the divisor is not positive. Against the raw head, a caught-up `validators` or `identities` job would print 0.0%, and a caught-up `baskets` job 99.85%. **ETA** is `lag / blocks_per_sec` in backfill mode, and empty in live mode. One function, `progress(checkpoint, schedule, head)`, computes lag, percent done, and ETA, and prints percent done with one decimal. The checkpoint row does not hold the schedule, so `bt-domain` holds one table from worker name to `Schedule` ([D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule)). Every place below calls `progress` with that table, so they agree. The Grafana panel computes the percentage in PromQL and differs in one case, which [observability](07-observability.md#provision-the-dashboards-from-files) states.
+**Percent done** is `(last_block − start_block) / (newest_scheduled(schedule, head) − start_block) × 100`, and 100 when the divisor is not positive. Against the raw head, a caught-up `validators` or `identities` job would print 0.0%, and a caught-up `baskets` job 99.85%. **ETA** is `lag / blocks_per_sec` in backfill mode, and empty in live mode. One function, `progress(checkpoint, schedule, head)`, computes the mode, lag, percent done, and ETA, and prints percent done with one decimal. The checkpoint row does not hold the schedule, so `bt-domain` holds the enum `JobName`, whose `schedule()` gives each job's `Schedule` ([D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule)). Every place below calls `progress` with that table, so they agree. The Grafana panel computes the percentage in PromQL and differs in one case, which [observability](07-observability.md#provision-the-dashboards-from-files) states.
 
 ### The command line
 
@@ -563,7 +564,6 @@ These settings control ingestion. [Quality](09-quality.md#configuration) describ
 | `ingest.acquire_timeout` | 5s | Time to wait for an ingest connection |
 | `ingest.statement_timeout` | 60s | `statement_timeout` on each ingest connection |
 | `ingest.commit_retry_for` | 2m | Time a commit that keeps failing with a retryable error is made again before it fails |
-| `ingest.live_threshold` | 20 | Blocks subtracted from the head in the mode test. A job uses live settings once `last_block >= newest_scheduled(schedule, head − ingest.live_threshold)` |
 | `ingest.backfill.concurrency` | 8 | Blocks a job reads at once in backfill ([D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight)) |
 | `ingest.backfill.batch_blocks` | 500 | Blocks per transaction in backfill |
 | `ingest.backfill.batch_max_wait` | 5s | Longest time a backfill batch waits before it commits |
@@ -581,7 +581,6 @@ These settings control ingestion. [Quality](09-quality.md#configuration) describ
 | `api.db_max_connections` | 20 | Connections in the API pool ([API](05-api.md)) |
 | `api.max_concurrent_requests` | 20 | Requests to the data routes running at once before the next one is shed with 503. `serve` refuses a value above `api.db_max_connections` ([API](05-api.md#shed-load-instead-of-queueing)) |
 | `api.response_cache_bytes` | 67108864 | The most bytes of encoded bodies the data routes keep in memory, 64 MiB. 0 keeps none ([API](05-api.md#answer-304-to-a-client-that-holds-the-newest-answer-and-encode-each-answer-once)) |
-| `api.max_lag_blocks` | 50 | Lag in blocks, against the schedule, above which `/readyz` reports a job behind ([D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule)) |
 | `telemetry.log_format` | `json` | `json` in production, `pretty` in development ([Observability](07-observability.md)) |
 | `telemetry.otlp_endpoint` | none | OpenTelemetry collector for spans. Unset, spans appear only in the logs |
 | `telemetry.metrics_addr` | `127.0.0.1:9100` | Address of the `/metrics` listener. `ingest` uses the default, and `serve` overrides the default to `127.0.0.1:9101` ([D31](../decisions.md#d31-export-ingest-metrics-on-9100-and-serve-metrics-on-9101)). A deployment sets an address its Prometheus reaches |

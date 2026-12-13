@@ -1,6 +1,6 @@
 //! Whether each job that `ingest` runs follows the head.
 
-use crate::{BlockNumber, Checkpoint, Schedule, newest_scheduled, progress, schedules};
+use crate::{BlockNumber, Checkpoint, JobName, Mode, progress};
 use std::fmt;
 
 /// A job that is not ready, and why.
@@ -19,32 +19,31 @@ impl fmt::Display for NotReady {
 }
 
 /// Whether every job in `jobs` follows the finalized head `head`, or the jobs that do not, in
-/// the order of the schedule table.
+/// the order of `JobName::ALL`.
 ///
-/// A job is ready when it has committed a block and is not behind. It is behind when its
-/// `last_block` is below the newest block its schedule selects at or below `head - max_lag`, so
-/// a job every 100 blocks is not behind the moment the head reaches its next block. A job with
-/// no row is not ready.
+/// A job is ready when it has committed a block and is not behind. It is behind when `mode`
+/// puts it in `Backfill`, that is when its `last_block` is below the newest block its schedule
+/// selects at or below `head - BEHIND_BLOCKS`, so a job every 100 blocks is not behind the
+/// moment the head reaches its next block. A job with no row is not ready.
 ///
 /// A job that `disabled` names does not count, because `ingest` does not run it. Neither does a
-/// row of a job the schedule table lacks. How far back a job's history reaches does not count
-/// either. `Checkpoint::history` reports that.
+/// row of a worker no job has. How far back a job's history reaches does not count either.
+/// `Checkpoint::history` reports that.
 pub fn readiness(
     jobs: &[Checkpoint],
     disabled: &[String],
     head: BlockNumber,
-    max_lag: u32,
 ) -> Result<(), Vec<NotReady>> {
-    let failing: Vec<NotReady> = schedules()
+    let failing: Vec<NotReady> = JobName::ALL
         .into_iter()
-        .filter(|(worker, _)| !disabled.iter().any(|off| off == worker))
-        .filter_map(|(worker, schedule)| {
-            let reason = match jobs.iter().find(|cp| cp.worker == worker) {
-                Some(cp) => why_not_ready(cp, schedule, head, max_lag)?,
+        .filter(|&job| !disabled.iter().any(|off| JobName::of(off) == Some(job)))
+        .filter_map(|job| {
+            let reason = match jobs.iter().find(|cp| cp.job() == Some(job)) {
+                Some(cp) => why_not_ready(cp, job, head)?,
                 None => "no checkpoint".to_owned(),
             };
             Some(NotReady {
-                worker: worker.to_owned(),
+                worker: job.as_str().to_owned(),
                 reason,
             })
         })
@@ -57,19 +56,10 @@ pub fn readiness(
     }
 }
 
-fn why_not_ready(
-    cp: &Checkpoint,
-    schedule: Schedule,
-    head: BlockNumber,
-    max_lag: u32,
-) -> Option<String> {
-    let due = newest_scheduled(
-        schedule,
-        BlockNumber::new(head.get().saturating_sub(max_lag)),
-    );
-    if cp.last_block < due {
-        let lag = progress(cp, schedule, head).lag;
-        return Some(format!("{}, {lag} blocks behind", cp.mode));
+fn why_not_ready(cp: &Checkpoint, job: JobName, head: BlockNumber) -> Option<String> {
+    let p = progress(cp, job.schedule(), head);
+    if p.mode == Mode::Backfill {
+        return Some(format!("{} blocks behind", p.lag));
     }
 
     (cp.last_block < cp.start_block).then(|| "no block committed".to_owned())
@@ -78,14 +68,13 @@ fn why_not_ready(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Mode, Timestamp};
+    use crate::{Timestamp, newest_scheduled};
     use chrono::{TimeZone, Utc};
 
     fn cp(worker: &str, start: u32, last: u32) -> Checkpoint {
         let ts = Timestamp(Utc.timestamp_opt(1_739_482_836, 0).unwrap());
         Checkpoint {
             worker: worker.to_owned(),
-            mode: Mode::Live,
             start: None,
             start_block: BlockNumber::new(start),
             start_block_ts: None,
@@ -100,11 +89,11 @@ mod tests {
     /// Every job started at the newest block its schedule selects at or below `head`, and has
     /// committed that block and no other.
     fn started_at_the_head(head: u32) -> Vec<Checkpoint> {
-        schedules()
+        JobName::ALL
             .into_iter()
-            .map(|(worker, schedule)| {
-                let newest = newest_scheduled(schedule, BlockNumber::new(head)).get();
-                cp(worker, newest, newest)
+            .map(|job| {
+                let newest = newest_scheduled(job.schedule(), BlockNumber::new(head)).get();
+                cp(job.as_str(), newest, newest)
             })
             .collect()
     }
@@ -119,7 +108,7 @@ mod tests {
     }
 
     fn failing(jobs: &[Checkpoint], head: u32) -> Vec<String> {
-        match readiness(jobs, &[], BlockNumber::new(head), 50) {
+        match readiness(jobs, &[], BlockNumber::new(head)) {
             Ok(()) => Vec::new(),
             Err(jobs) => jobs.iter().map(ToString::to_string).collect(),
         }
@@ -134,10 +123,7 @@ mod tests {
         assert_eq!(failing(&jobs, head + 37), Vec::<String>::new());
         assert_eq!(
             failing(&jobs, head + 51),
-            [
-                "prices: live, 51 blocks behind",
-                "epochs: live, 51 blocks behind"
-            ]
+            ["prices: 51 blocks behind", "epochs: 51 blocks behind"]
         );
     }
 
@@ -160,8 +146,8 @@ mod tests {
         assert_eq!(
             failing(&jobs, 9_490_951),
             [
-                "validators: live, 100 blocks behind",
-                "identities: live, 100 blocks behind",
+                "validators: 100 blocks behind",
+                "identities: 100 blocks behind",
             ]
         );
     }
@@ -177,15 +163,11 @@ mod tests {
     }
 
     #[test]
-    fn a_backfill_names_its_mode_and_its_lag() {
-        let mut epochs = cp("epochs", 9_260_462, 9_450_000);
-        epochs.mode = Mode::Backfill;
+    fn a_job_behind_names_its_lag() {
+        let epochs = cp("epochs", 9_260_462, 9_450_000);
         let jobs = replace(started_at_the_head(9_491_345), epochs);
 
-        assert_eq!(
-            failing(&jobs, 9_491_345),
-            ["epochs: backfill, 41345 blocks behind"]
-        );
+        assert_eq!(failing(&jobs, 9_491_345), ["epochs: 41345 blocks behind"]);
     }
 
     #[test]
@@ -235,15 +217,12 @@ mod tests {
         jobs.retain(|cp| cp.worker != "baskets");
         let disabled = ["epochs".to_owned(), "baskets".to_owned()];
 
-        let with_both_off = readiness(&jobs, &disabled, BlockNumber::new(head), 50);
+        let with_both_off = readiness(&jobs, &disabled, BlockNumber::new(head));
 
         assert_eq!(with_both_off, Ok(()));
         assert_eq!(
             failing(&jobs, head),
-            [
-                "epochs: live, 40900 blocks behind",
-                "baskets: no checkpoint"
-            ]
+            ["epochs: 40900 blocks behind", "baskets: no checkpoint"]
         );
     }
 }

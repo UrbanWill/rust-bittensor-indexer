@@ -4,7 +4,7 @@
 use crate::error::stopped_by_cancel;
 use crate::{Job, JobModes, RunnerError, ToWriter};
 use bt_chain::{Retried, RetryPolicy, Retrying, retry_with_backoff};
-use bt_domain::{BlockNumber, BlockState, Checkpoint, Ewma, Keeps, Mode, Schedule, progress};
+use bt_domain::{BlockNumber, BlockState, Checkpoint, Ewma, Keeps, Mode, Schedule, mode, progress};
 use bt_store::{CheckpointUpdate, Store, StoreError, lock_checkpoint};
 use std::mem;
 use std::num::NonZeroUsize;
@@ -139,11 +139,11 @@ const RATE_WINDOW: Duration = Duration::from_secs(60);
 /// checkpoint in one transaction, and the checkpoint's target is the newest head on `head` at
 /// that time.
 ///
-/// Each commit sets the job's mode with `Mode::next`, from the batch's last block and that
-/// head, and stores it in the checkpoint with the job's rate. The settings that `modes` gives
-/// the mode bound the next batch, so a switch takes effect there. A commit that changes the
-/// mode logs one `info` line, `switched mode`, with the mode before and after it. The first
-/// batch of a run takes the mode of the stored checkpoint.
+/// Each commit derives the job's mode with `mode`, from the batch's last block and that head,
+/// and stores the job's rate. The settings that `modes` gives the mode bound the next batch, so
+/// a switch takes effect there. A commit that changes the mode logs one `info` line,
+/// `switched mode`, with the mode before and after it. The first batch of a run takes the mode
+/// of the checkpoint's last block against the head when the first block arrives.
 ///
 /// A commit that fails with a retryable error is made again as `retry` says, the whole batch in
 /// a new transaction. Once the commit has gone `retry.policy.give_up_after` without a success,
@@ -187,6 +187,7 @@ pub async fn write_stage<J: Job>(
     let (schedule, keeps) = (job.schedule(), job.keeps());
     let mut cp = store.checkpoint(J::NAME).await?;
     let mut taken = cp.last_block;
+    let mut current: Option<Mode> = None;
     let mut rate = Ewma::new(RATE_WINDOW);
     let mut measured_from = Instant::now();
     let mut held = Batch::default();
@@ -197,7 +198,10 @@ pub async fn write_stage<J: Job>(
                 Some(err) => Some(Err(err)),
                 None => {
                     taken = taken.max(n);
-                    if !held.push(n, rows, &modes.settings(cp.mode).batch) {
+                    let now_head = head.borrow().map_or(cp.target_block, |head| head.at.number);
+                    let mode_now =
+                        *current.get_or_insert_with(|| mode(schedule, cp.last_block, now_head));
+                    if !held.push(n, rows, &modes.settings(mode_now).batch) {
                         continue;
                     }
                     None
@@ -221,11 +225,9 @@ pub async fn write_stage<J: Job>(
             let target_block = head.borrow().map_or(last, |head| head.at.number);
             let advanced = last.get().saturating_sub(cp.last_block.get());
             let now = Instant::now();
+            let committed_mode = mode(schedule, last, target_block);
             let update = CheckpointUpdate {
                 worker: J::NAME,
-                mode: cp
-                    .mode
-                    .next(schedule, last, target_block, modes.live_threshold),
                 last_block: last,
                 last_block_ts: J::block_ts(newest),
                 first_block_ts: J::block_ts(oldest),
@@ -250,7 +252,10 @@ pub async fn write_stage<J: Job>(
             )
             .record(busy_from.elapsed());
             match committed {
-                Committed::Done => report_commit(&mut cp, schedule, first, advanced, &update),
+                Committed::Done => {
+                    let was = current.replace(committed_mode);
+                    report_commit(&mut cp, schedule, first, advanced, &update, was);
+                }
                 Committed::Stopped => return Ok(()),
             }
         }
@@ -309,10 +314,11 @@ async fn commit_batch<J: Job>(
     }
 }
 
-pub(crate) fn report_start(worker: &'static str, cp: &Checkpoint) {
+/// Sets the job's progress metrics from its row `cp`, with `mode` as the mode it is in.
+pub(crate) fn report_start(worker: &'static str, cp: &Checkpoint, mode: Mode) {
     metrics::gauge!("bt_start_block", "worker" => worker).set(cp.start_block.get());
     metrics::gauge!("bt_checkpoint_block", "worker" => worker).set(cp.last_block.get());
-    report_mode(worker, cp.mode);
+    report_mode(worker, mode);
     let updated_at = cp.updated_at.0.timestamp_micros() as f64 / 1e6;
     metrics::gauge!("bt_last_commit_timestamp_seconds", "worker" => worker).set(updated_at);
 }
@@ -331,30 +337,30 @@ fn report_commit(
     first: BlockNumber,
     advanced: u32,
     committed: &CheckpointUpdate,
+    was: Option<Mode>,
 ) {
     let worker = committed.worker;
-    if committed.mode != cp.mode {
-        tracing::info!(
-            worker = %worker,
-            was = %cp.mode,
-            mode = %committed.mode,
-            block = committed.last_block.get(),
-            "switched mode"
-        );
-        report_mode(worker, committed.mode);
-    }
-    cp.mode = committed.mode;
     cp.last_block = cp.last_block.max(committed.last_block);
     cp.target_block = committed.target_block;
     cp.blocks_per_sec = committed.blocks_per_sec;
     let p = progress(cp, schedule, cp.target_block);
+    if let Some(was) = was.filter(|&was| was != p.mode) {
+        tracing::info!(
+            worker = %worker,
+            was = %was,
+            mode = %p.mode,
+            block = committed.last_block.get(),
+            "switched mode"
+        );
+    }
+    report_mode(worker, p.mode);
     let eta = p
         .eta_secs()
         .map(|secs| format!("{secs}s"))
         .unwrap_or_default();
     tracing::info!(
         worker = %worker,
-        mode = %cp.mode,
+        mode = %p.mode,
         from = first.get(),
         to = committed.last_block.get(),
         head = cp.target_block.get(),

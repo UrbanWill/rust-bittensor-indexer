@@ -3,7 +3,7 @@
 use crate::Job;
 use bt_chain::{BlockSource, Chain, ChainError};
 use bt_domain::{
-    BlockRef, Keeps, Schedule, Start, Timestamp, VALIDATORS, Validators, validator_snapshot,
+    BlockRef, JobName, Keeps, Schedule, Start, Timestamp, Validators, validator_snapshot,
 };
 use bt_store::{StoreError, replace_validators};
 use sqlx::PgTransaction;
@@ -19,11 +19,11 @@ impl ValidatorsJob {
 }
 
 impl Job for ValidatorsJob {
-    const NAME: &'static str = VALIDATORS.0;
+    const NAME: &'static str = JobName::Validators.as_str();
     type Rows = Validators;
 
     fn schedule(&self) -> Schedule {
-        VALIDATORS.1
+        JobName::Validators.schedule()
     }
 
     fn keeps(&self) -> Keeps {
@@ -69,10 +69,9 @@ impl Job for ValidatorsJob {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bt_domain::schedules;
 
     #[test]
-    fn the_schedule_table_lists_the_job() {
-        assert!(schedules().contains(&(ValidatorsJob::NAME, ValidatorsJob.schedule())));
+    fn the_job_is_named_after_its_job_name() {
+        assert_eq!(JobName::of(ValidatorsJob::NAME), Some(JobName::Validators));
     }
 }

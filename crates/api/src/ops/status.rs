@@ -8,7 +8,7 @@ use bt_domain::{BlockNumber, Checkpoint, Head, Mode, Timestamp, progress_of};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use utoipa::ToSchema;
-use utoipa::openapi::schema::{Object, ObjectBuilder, Type};
+use utoipa::openapi::schema::{ObjectBuilder, OneOfBuilder, Schema, Type};
 
 /// The body of `GET /status`. Every key is always present. A value that cannot be measured is
 /// `null`.
@@ -50,9 +50,10 @@ pub struct WorkerDto {
     /// Whether `ingest` runs the job. `false` when `jobs.<name>.enabled` turns it off, and
     /// the row then stays where the job stopped.
     pub enabled: bool,
-    /// `"backfill"` or `"live"`.
-    #[schema(schema_with = mode_schema)]
-    pub mode: Mode,
+    /// `"backfill"` while the job is behind the head by the rule of `/readyz`, and `"live"`
+    /// otherwise. Derived from `last_block` and the head, so `null` when `lag_blocks` is.
+    #[schema(schema_with = mode_schema, required = true)]
+    pub mode: Option<Mode>,
     /// The `jobs.<name>.start` setting that gave `start_block`, such as `"window:31d"` or
     /// `"head"`. `null` for a row from before the setting was stored.
     #[schema(required = true)]
@@ -110,17 +111,22 @@ pub(super) async fn status(State(s): State<AppState>) -> Result<Json<StatusDto>,
     let jobs = Jobs::read(&s.ops_db).await?;
     let not_ready = match other_migrations {
         Some(failure) => vec![failure],
-        None => jobs.not_ready(s.config.max_lag_blocks),
+        None => jobs.not_ready(),
     };
 
     Ok(Json(StatusDto::new(jobs, not_ready, Utc::now())))
 }
 
-fn mode_schema() -> Object {
-    ObjectBuilder::new()
+fn mode_schema() -> Schema {
+    let named = ObjectBuilder::new()
         .schema_type(Type::String)
-        .enum_values(Some(Mode::ALL.map(Mode::as_str)))
-        .build()
+        .enum_values(Some(Mode::ALL.map(Mode::as_str)));
+    Schema::OneOf(
+        OneOfBuilder::new()
+            .item(ObjectBuilder::new().schema_type(Type::Null))
+            .item(named)
+            .build(),
+    )
 }
 
 impl StatusDto {
@@ -159,7 +165,7 @@ impl WorkerDto {
         WorkerDto {
             worker: cp.worker.clone(),
             enabled,
-            mode: cp.mode,
+            mode: progress.map(|p| p.mode),
             start: cp.start.map(|start| start.to_string()),
             start_block: cp.start_block,
             history_seconds: cp.history().map(|history| history.as_secs()),

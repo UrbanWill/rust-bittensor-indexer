@@ -119,9 +119,9 @@ async fn each_commit_sums_the_new_epochs_and_drops_the_epochs_that_left_the_30_d
     let mut tx = store.begin().await.unwrap();
     sqlx::query(
         "INSERT INTO checkpoint \
-             (worker, mode, start_block, start_block_ts, last_block, last_block_ts, \
+             (worker, start_block, start_block_ts, last_block, last_block_ts, \
               target_block, blocks_per_sec) \
-         VALUES ('epochs', 'backfill', $1 - 100, $2 - INTERVAL '20 minutes', $1 - 1, \
+         VALUES ('epochs', $1 - 100, $2 - INTERVAL '20 minutes', $1 - 1, \
              $2 - INTERVAL '12 seconds', $1 - 1, 0)",
     )
     .bind(i32::try_from(BEFORE_432).unwrap())

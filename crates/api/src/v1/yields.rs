@@ -2,7 +2,7 @@
 
 use crate::amount::AmountString;
 use bt_domain::{
-    BASKETS, Checkpoint, Hotkey, NetUid, RootWindow, Span, Yield, YieldKind, alpha_value,
+    Checkpoint, Hotkey, JobName, NetUid, RootWindow, Span, Yield, YieldKind, alpha_value,
     epoch_apy, root_apr,
 };
 use bt_store::{Stake, Store, StoreError};
@@ -109,7 +109,7 @@ impl Yields {
         }
         let anchor = checkpoints
             .iter()
-            .find(|checkpoint| checkpoint.worker == BASKETS.0);
+            .find(|checkpoint| checkpoint.job() == Some(JobName::Baskets));
 
         Ok(Yields {
             baskets: Baskets::read(db, anchor, &on_root).await?,

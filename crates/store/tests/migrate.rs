@@ -37,6 +37,7 @@ async fn migrate_applies_once_then_reports_up_to_date() {
                 "0012_stake_yield".to_owned(),
                 "0013_validator_rank".to_owned(),
                 "0014_basket_snapshot_covering_key".to_owned(),
+                "0015_checkpoint_mode".to_owned(),
             ]
         }
     );
@@ -110,6 +111,7 @@ async fn migration_0008_gives_a_job_that_committed_before_it_the_time_of_its_ear
             "0012_stake_yield",
             "0013_validator_rank",
             "0014_basket_snapshot_covering_key",
+            "0015_checkpoint_mode",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -436,6 +438,7 @@ async fn migration_0009_keeps_the_stored_metadata_and_lets_a_row_hold_none() {
             "0012_stake_yield",
             "0013_validator_rank",
             "0014_basket_snapshot_covering_key",
+            "0015_checkpoint_mode",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -478,6 +481,7 @@ async fn migration_0010_leaves_a_stored_row_without_a_start_setting_and_no_job_d
             "0012_stake_yield",
             "0013_validator_rank",
             "0014_basket_snapshot_covering_key",
+            "0015_checkpoint_mode",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -614,7 +618,11 @@ async fn migration_0013_ranks_the_validators_a_database_already_held() {
 
     assert_eq!(
         report.applied,
-        ["0013_validator_rank", "0014_basket_snapshot_covering_key"]
+        [
+            "0013_validator_rank",
+            "0014_basket_snapshot_covering_key",
+            "0015_checkpoint_mode"
+        ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
     let listed = store.staked_validators(Page::first(10), 0).await.unwrap();
@@ -648,7 +656,10 @@ async fn migration_0014_keeps_the_snapshots_and_one_row_for_a_hotkey_at_a_time()
 
     let report = Store::migrate(&url).await.unwrap();
 
-    assert_eq!(report.applied, ["0014_basket_snapshot_covering_key"]);
+    assert_eq!(
+        report.applied,
+        ["0014_basket_snapshot_covering_key", "0015_checkpoint_mode"]
+    );
     let again = "INSERT INTO basket_snapshot (ts, block_number, hotkey, rate_bits, shares, nav_tao) \
                  VALUES (to_timestamp(6000), 500, decode(repeat('01', 32), 'hex'), 9, 1, 1)";
     let refused = execute(&url, again).await;

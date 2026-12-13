@@ -1,6 +1,6 @@
 //! The envelope of every data response: the rows, and the blocks they are from.
 
-use bt_domain::{BlockNumber, Checkpoint, Schedule, Timestamp};
+use bt_domain::{BlockNumber, Checkpoint, JobName, Timestamp};
 use chrono::DateTime;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -114,12 +114,12 @@ pub struct Source {
 
 impl AsOf {
     /// The `as_of` of an answer that reads the rows of `feeds`, as `checkpoints` stand.
-    pub(crate) fn of(feeds: &[(&'static str, Schedule)], checkpoints: &[Checkpoint]) -> AsOf {
+    pub(crate) fn of(feeds: &[JobName], checkpoints: &[Checkpoint]) -> AsOf {
         let sources: BTreeMap<&'static str, Option<Source>> = feeds
             .iter()
-            .map(|(worker, _)| {
-                let row = checkpoints.iter().find(|cp| cp.worker == *worker);
-                (*worker, row.and_then(Source::of))
+            .map(|&job| {
+                let row = checkpoints.iter().find(|cp| cp.job() == Some(job));
+                (job.as_str(), row.and_then(Source::of))
             })
             .collect();
         let oldest = sources.values().flatten().min_by_key(|source| source.block);

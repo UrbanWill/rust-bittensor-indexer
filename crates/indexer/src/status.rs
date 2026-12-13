@@ -1,6 +1,6 @@
 //! The `status` subcommand.
 
-use bt_domain::{BlockNumber, Checkpoint, Head, progress_of, schedules};
+use bt_domain::{BlockNumber, Checkpoint, Head, JobName, progress_of};
 use bt_store::{PoolSettings, Store};
 use chrono::{DateTime, Utc};
 use std::pin::pin;
@@ -72,9 +72,9 @@ fn render(
         }
         row
     });
-    let never_ran = schedules()
+    let never_ran = JobName::ALL
         .into_iter()
-        .map(|(worker, _)| worker)
+        .map(JobName::as_str)
         .filter(|worker| is_disabled(worker))
         .filter(|worker| !checkpoints.iter().any(|cp| cp.worker == *worker))
         .map(|worker| {
@@ -93,20 +93,21 @@ fn render(
     )
 }
 
-/// A job whose worker the schedule table lacks has no lag, percent done, or ETA.
+/// A worker that no job has has no mode, lag, percent done, or ETA.
 fn row(cp: &Checkpoint, head: BlockNumber, now: DateTime<Utc>) -> Row {
-    let [lag, done, eta] = match progress_of(cp, head) {
+    let [mode, lag, done, eta] = match progress_of(cp, head) {
         Some(p) => [
+            p.mode.to_string(),
             thousands(p.lag),
             format!("{:.1}%", p.percent_done),
             p.eta_secs().map_or_else(|| NONE.to_owned(), compact),
         ],
-        None => [NONE; 3].map(str::to_owned),
+        None => [NONE; 4].map(str::to_owned),
     };
 
     [
         cp.worker.clone(),
-        cp.mode.to_string(),
+        mode,
         thousands(cp.last_block.get()),
         thousands(head.get()),
         lag,
@@ -182,7 +183,7 @@ fn age(now: DateTime<Utc>, then: DateTime<Utc>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bt_domain::{Mode, Timestamp};
+    use bt_domain::Timestamp;
     use chrono::{Duration, TimeZone};
 
     const NOW_SECS: i64 = 1_739_482_836;
@@ -200,7 +201,6 @@ mod tests {
 
     fn checkpoint(
         worker: &str,
-        mode: Mode,
         (start, last): (u32, u32),
         blocks_per_sec: f32,
         committed_secs_ago: i64,
@@ -208,7 +208,6 @@ mod tests {
         let ts = Timestamp(now());
         Checkpoint {
             worker: worker.to_owned(),
-            mode,
             start: None,
             start_block: BlockNumber::new(start),
             start_block_ts: None,
@@ -223,14 +222,8 @@ mod tests {
     #[test]
     fn renders_a_live_row_and_a_row_of_a_worker_without_a_schedule() {
         let checkpoints = [
-            checkpoint("prices", Mode::Live, (9_469_262, 9_491_343), 0.1, 4),
-            checkpoint(
-                "newer-job",
-                Mode::Backfill,
-                (9_260_462, 9_450_000),
-                21.9,
-                540,
-            ),
+            checkpoint("prices", (9_469_262, 9_491_343), 0.1, 4),
+            checkpoint("newer-job", (9_260_462, 9_450_000), 21.9, 540),
         ];
 
         let table = render(&checkpoints, &[], Some(head(9_491_345)), now());
@@ -239,9 +232,9 @@ mod tests {
             table,
             [
                 "HEAD 9,491,345 finalized 34s ago",
-                "WORKER     MODE      BLOCK      HEAD       LAG  DONE    RATE    ETA  COMMITTED",
-                "prices     live      9,491,343  9,491,345  2    100.0%  0.1/s   -    4s ago",
-                "newer-job  backfill  9,450,000  9,491,345  -    -       21.9/s  -    9m ago",
+                "WORKER     MODE  BLOCK      HEAD       LAG  DONE    RATE    ETA  COMMITTED",
+                "prices     live  9,491,343  9,491,345  2    100.0%  0.1/s   -    4s ago",
+                "newer-job  -     9,450,000  9,491,345  -    -       21.9/s  -    9m ago",
             ]
             .join("\n")
         );
@@ -249,13 +242,7 @@ mod tests {
 
     #[test]
     fn renders_the_lag_percent_and_eta_of_a_backfill_row() {
-        let checkpoints = [checkpoint(
-            "prices",
-            Mode::Backfill,
-            (9_260_462, 9_450_000),
-            21.9,
-            1,
-        )];
+        let checkpoints = [checkpoint("prices", (9_260_462, 9_450_000), 21.9, 1)];
 
         let table = render(&checkpoints, &[], Some(head(9_491_345)), now());
 
@@ -273,8 +260,8 @@ mod tests {
     #[test]
     fn a_disabled_job_shows_as_disabled_with_or_without_a_checkpoint() {
         let checkpoints = [
-            checkpoint("epochs", Mode::Live, (9_260_462, 9_450_000), 0.0, 540),
-            checkpoint("prices", Mode::Live, (9_469_262, 9_491_343), 0.1, 4),
+            checkpoint("epochs", (9_260_462, 9_450_000), 0.0, 540),
+            checkpoint("prices", (9_469_262, 9_491_343), 0.1, 4),
         ];
         let disabled = ["baskets".to_owned(), "epochs".to_owned()];
 
@@ -307,7 +294,7 @@ mod tests {
 
     #[test]
     fn says_so_instead_of_a_table_when_no_head_was_written() {
-        let checkpoints = [checkpoint("prices", Mode::Live, (1, 2), 0.0, 0)];
+        let checkpoints = [checkpoint("prices", (1, 2), 0.0, 0)];
 
         assert_eq!(
             render(&checkpoints, &[], None, now()),

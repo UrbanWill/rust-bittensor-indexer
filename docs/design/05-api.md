@@ -405,7 +405,7 @@ Every error body is an RFC 9457 problem document. A client branches on `type`, n
         "finalized_time": "2026-11-12T16:10:12Z"
     },
     "ready": false,
-    "not_ready": ["epochs: backfill, 41345 blocks behind"],
+    "not_ready": ["epochs: 41345 blocks behind"],
     "disabled": ["baskets"],
     "workers": [
         {
@@ -448,13 +448,14 @@ Every error body is an RFC 9457 problem document. A client branches on `type`, n
 
 - **`lag_blocks`** is the distance from `last_block` to the newest block the job's schedule selects at or below the finalized head. For an every-block job that is the head itself. For `validators`, which runs at multiples of 100, a job that has committed block 9,491,300 has a lag of 0 until the head reaches 9,491,400. Without this rule a healthy 100-block job would always look up to 99 blocks behind.
 - **`percent_done`** is `(last_block − start_block) / (newest_scheduled(schedule, head) − start_block) × 100`, and 100 when that divisor is not positive. Against the raw head, a caught-up `validators` job would print 0 % and a caught-up `baskets` job 99.85 % ([D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule)).
+- **`mode`** is derived from `last_block` and the head by the rule of `/readyz`: `backfill` while the job is behind, and `live` otherwise. It is `null` when `lag_blocks` is.
 - **`eta_seconds`** is `lag_blocks / blocks_per_sec` in backfill mode, and `null` in live mode.
 - **`ready`** and **`not_ready`** give the result of the readiness check below, with one line per failure. A short history is not a failure.
 - **`history_seconds`** is the chain time from the first block the job committed to `last_block`. [Report readiness apart from history](#report-readiness-apart-from-history) says what it tells an operator.
 - **`disabled`** names the jobs that `jobs.<name>.enabled` turns off. `ingest` does not run them, and the readiness check does not count them. Such a job has an entry in `workers` only when it ran before, and that entry has `"enabled": false`.
 - **`start`** is the `jobs.<name>.start` setting that gave `start_block`. It is `null` for a row from before the setting was stored, until the next start of `ingest` ([ingestion](03-ingestion.md#start-each-job-where-its-setting-says)).
 
-One function in `bt-domain`, `progress(checkpoint, schedule, head)`, computes these fields from a checkpoint row, the job's `Schedule`, and the head row. The checkpoint row does not hold the schedule, so `bt-domain` also holds one table from worker name to `Schedule`, and every caller reads it. `bt-indexer status`, `GET /status`, `/readyz`, and the progress log line all call the same function, so they agree.
+One function in `bt-domain`, `progress(checkpoint, schedule, head)`, computes these fields from a checkpoint row, the job's `Schedule`, and the head row. The checkpoint row does not hold the schedule, so `bt-domain` also holds the enum `JobName`, whose `schedule()` gives each job's `Schedule`, and every caller reads it. `bt-indexer status`, `GET /status`, `/readyz`, and the progress log line all call the same function, so they agree.
 
 ## Report readiness apart from history
 
@@ -469,10 +470,10 @@ One function in `bt-domain`, `progress(checkpoint, schedule, head)`, computes th
 | The database holds exactly the migrations of this binary | `database: migrations do not match this binary` |
 | The head tracker has written a head | `chain: no finalized head yet` |
 | Every job that `ingest` runs has a checkpoint row | `epochs: no checkpoint` |
-| Every such job is not behind | `epochs: backfill, 41345 blocks behind` |
+| Every such job is not behind | `epochs: 41345 blocks behind` |
 | Every such job has committed a block | `prices: no block committed` |
 
-A job is behind when `last_block < newest_scheduled(schedule, head − api.max_lag_blocks)`, with `max_lag_blocks` at default 50 ([D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule)). The test reads the lag against the schedule, not the raw head. For `validators` and `identities` (every 100 blocks) and `baskets` (every 500), the lag at the raw head jumps to 100 or 500 when the head reaches the next scheduled block. A limit on that lag would fail `/readyz` from that block until the snapshot commits, every cycle. On synthetic heads, a healthy job stays ready at 9,612,400 and 9,612,500, and a real lag at 9,612,451 still fails (`spikes/crates/api`, `ready-schedule`).
+A job is behind when `last_block < newest_scheduled(schedule, head − 50)`, the rule that also puts it in `backfill` ([D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule), [D70](../decisions.md#d70-derive-a-jobs-mode-and-use-one-rule-for-a-job-that-is-behind)). No setting changes the 50. The test reads the lag against the schedule, not the raw head. For `validators` and `identities` (every 100 blocks) and `baskets` (every 500), the lag at the raw head jumps to 100 or 500 when the head reaches the next scheduled block. A limit on that lag would fail `/readyz` from that block until the snapshot commits, every cycle. On synthetic heads, a healthy job stays ready at 9,612,400 and 9,612,500, and a real lag at 9,612,451 still fails (`spikes/crates/api`, `ready-schedule`).
 
 A job that started at the head has a lag of 0 before its first commit, and its table is empty. The last check keeps `/readyz` at 503 until that commit, which took 131 s for a `validators` snapshot at 8 in flight.
 

@@ -27,8 +27,8 @@ const GAUGE_PERIOD: Duration = Duration::from_secs(10);
     tag = "ops",
     responses(
         (status = 200, description = "The database answers, its migrations are those of this \
-            binary, and every job that `ingest` runs has committed a block and is at most \
-            `api.max_lag_blocks` behind the head"),
+            binary, and every job that `ingest` runs has committed a block and is at most 50 \
+            blocks behind the head"),
         (status = 503, description = "The database does not answer, its migrations differ, or \
             a job lags or has committed nothing. `detail` lists each failure, separated by \
             `; `", body = Problem, content_type = "application/problem+json"),
@@ -36,7 +36,7 @@ const GAUGE_PERIOD: Duration = Duration::from_secs(10);
 )]
 pub(super) async fn readyz(State(s): State<AppState>) -> Response {
     let failures = match check(&s).await {
-        Ok(jobs) => jobs.not_ready(s.config.max_lag_blocks),
+        Ok(jobs) => jobs.not_ready(),
         Err(failure) => vec![failure],
     };
     if failures.is_empty() {
@@ -67,7 +67,7 @@ pub async fn refresh_gauges(state: AppState, token: CancellationToken) {
                 metrics::gauge!("bt_history_seconds", "worker" => cp.worker.clone()).set(history);
             }
         }
-        let ready = jobs.is_some_and(|jobs| jobs.not_ready(state.config.max_lag_blocks).is_empty());
+        let ready = jobs.is_some_and(|jobs| jobs.not_ready().is_empty());
         metrics::gauge!("bt_api_ready").set(u8::from(ready));
     }
 }
@@ -90,13 +90,13 @@ impl Jobs {
     }
 
     /// One line per job that does not follow the head, such as
-    /// `epochs: backfill, 41345 blocks behind`. Empty when every job that `ingest` runs does.
-    pub(super) fn not_ready(&self, max_lag: u32) -> Vec<String> {
+    /// `epochs: 41345 blocks behind`. Empty when every job that `ingest` runs does.
+    pub(super) fn not_ready(&self) -> Vec<String> {
         let Some(head) = self.head else {
             return vec!["chain: no finalized head yet".to_owned()];
         };
 
-        readiness(&self.checkpoints, &self.disabled, head.number, max_lag)
+        readiness(&self.checkpoints, &self.disabled, head.number)
             .err()
             .unwrap_or_default()
             .iter()

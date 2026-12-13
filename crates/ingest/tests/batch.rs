@@ -4,7 +4,7 @@
 mod support;
 
 use bt_chain::{BlockSource, Chain, ChainError};
-use bt_domain::{BlockNumber, BlockRef, Keeps, Mode, Schedule, Start, Timestamp};
+use bt_domain::{BlockNumber, BlockRef, Keeps, Schedule, Start, Timestamp};
 use bt_ingest::{BatchSettings, Job, RunnerError, ToWriter, write_stage};
 use bt_store::StoreError;
 use sqlx::PgTransaction;
@@ -79,7 +79,6 @@ async fn batch_commits_rows_and_checkpoint_together() {
     store
         .create_checkpoint(
             WORKER,
-            Mode::Backfill,
             BlockNumber::new(1),
             Start::Block(BlockNumber::new(1)),
         )

@@ -175,7 +175,6 @@ pub struct IngestConfig {
     #[serde(with = "humantime_serde")]
     commit_retry_for: Duration,
     channel_capacity: NonZeroUsize,
-    live_threshold: u32,
     backfill: BackfillConfig,
     live: LiveConfig,
 }
@@ -226,7 +225,6 @@ impl Default for IngestConfig {
             statement_timeout: pool.statement_timeout,
             commit_retry_for: DEFAULT_COMMIT_RETRY_FOR,
             channel_capacity: DEFAULT_CHANNEL_CAPACITY,
-            live_threshold: JobModes::default().live_threshold,
             backfill: BackfillConfig::default(),
             live: LiveConfig::default(),
         }
@@ -272,7 +270,6 @@ impl IngestConfig {
                     ..BatchSettings::LIVE
                 },
             },
-            live_threshold: self.live_threshold,
         }
     }
 }
@@ -463,11 +460,21 @@ const SECRETS: [&str; 2] = ["chain.urls", "database.url"];
 
 /// Keys that no longer exist, each with what to set in its place. A value for one is an error,
 /// so a setting is never dropped without a message.
-const REMOVED: [(&str, &str); 2] = [
+const REMOVED: [(&str, &str); 4] = [
     (
         "chain.rpc_max_retries",
         "A call is now retried for a time, not for a count of attempts. Set \
          chain.rpc_retry_for to that time, such as `10m`",
+    ),
+    (
+        "ingest.live_threshold",
+        "A job is behind when it is more than 50 blocks below the head, one rule for its \
+         settings and for /readyz, and no key sets it",
+    ),
+    (
+        "api.max_lag_blocks",
+        "A job is behind when it is more than 50 blocks below the head, one rule for its \
+         settings and for /readyz, and no key sets it",
     ),
     (
         "jobs.prices.history",
@@ -980,7 +987,6 @@ mod tests {
         with_env(&vars, |jail| {
             assert_eq!(modes(), JobModes::default());
 
-            jail.set_env("BT_INGEST__LIVE_THRESHOLD", "7");
             jail.set_env("BT_INGEST__BACKFILL__CONCURRENCY", "6");
             jail.set_env("BT_INGEST__BACKFILL__BATCH_BLOCKS", "50");
             jail.set_env("BT_INGEST__BACKFILL__BATCH_MAX_WAIT", "2s");
@@ -1002,7 +1008,6 @@ mod tests {
                         max_wait: Duration::ZERO,
                     },
                 },
-                live_threshold: 7,
             };
             assert_eq!(modes(), set);
             Ok(())
@@ -1169,6 +1174,24 @@ mod tests {
             assert_eq!(jobs.basket_reads().get(), 2);
             Ok(())
         });
+    }
+
+    #[test]
+    fn config_rejects_the_two_removed_thresholds_of_a_job_behind() {
+        for var in ["BT_INGEST__LIVE_THRESHOLD", "BT_API__MAX_LAG_BLOCKS"] {
+            with_env(&INGEST_VARS, |jail| {
+                jail.set_env(var, "20");
+                let err = jobs().unwrap_err();
+                assert!(
+                    err.ends_with(
+                        "was removed. A job is behind when it is more than 50 blocks below the \
+                         head, one rule for its settings and for /readyz, and no key sets it"
+                    ),
+                    "{err}"
+                );
+                Ok(())
+            });
+        }
     }
 
     #[test]

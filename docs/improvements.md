@@ -421,6 +421,8 @@ This explains a test that failed once and then passed 15 times, `a_failed_read_s
 
 ### C6. `Mode` is derived and stored, and a job's identity is a string
 
+**Status.** Done. Migration `0015` drops `checkpoint.mode`. The free function `mode(schedule, last_block, head)` derives it with one rule, `BEHIND_BLOCKS` = 50, which picks a job's settings and makes `/readyz` fail it, and `Progress` carries it to `status`, `GET /status`, and the log line. `ingest.live_threshold` and `api.max_lag_blocks` are removed, and a config that sets one fails at load. In `GET /status`, `mode` is `null` where `lag_blocks` is, and a test row 6,300 blocks behind that the stored mode called `live` is now `backfill`. The enum `JobName` with `as_str()` and `schedule()` replaces the name and schedule pairs, `schedules()`, and `schedule_of`. A row keeps its worker as text and `Checkpoint::job` parses it, because test jobs have names no `JobName` has. `checkpoint show` no longer prints a mode. [D70](decisions.md#d70-derive-a-jobs-mode-and-use-one-rule-for-a-job-that-is-behind) records the choices.
+
 **P3, design, read.** `Mode::next` takes `self` and never reads it (`crates/domain/src/plan.rs:94-107`). The mode is stored in `checkpoint.mode` although it follows from the checkpoint and the head. Two thresholds define "behind": `ingest.live_threshold` is 20 and `api.max_lag_blocks` is 50. Job names are `&str`, matched by string comparison (`crates/domain/src/readiness.rs:36-47`).
 
 **Fix.** Make the mode a free function, use one threshold, and add an `enum JobName` with `schedule()` and `as_str()`.

@@ -301,7 +301,7 @@ where E: HasDisposition + Display, F: FnMut() -> Fut, Fut: Future<Output = Resul
 
 ## D20. Measure lag and readiness against the schedule
 
-[D46](#d46-make-readiness-mean-that-the-jobs-follow-the-head-and-report-each-jobs-history-apart-from-it) keeps the lag rule below and drops the history that readiness asked for next to it.
+[D46](#d46-make-readiness-mean-that-the-jobs-follow-the-head-and-report-each-jobs-history-apart-from-it) keeps the lag rule below and drops the history that readiness asked for next to it. [D70](#d70-derive-a-jobs-mode-and-use-one-rule-for-a-job-that-is-behind) replaces `max_lag_blocks` with `BEHIND_BLOCKS` and the table with `JobName`.
 
 **Decision.** `newest_scheduled(schedule, head)` is the reference point. Percent done is `(last_block − start_block) / (newest_scheduled(schedule, head) − start_block)`, and 100 when the divisor is not positive. A job is behind when `last_block < newest_scheduled(schedule, head − max_lag_blocks)`. `bt-domain` holds one table from worker name to `Schedule`.
 
@@ -981,7 +981,7 @@ This decision replaces the history part of the readiness rule that [D20](#d20-me
 
 **Decision.**
 
-- `/readyz` answers 200 when three things hold. The database answers `SELECT 1` within one second. The database holds exactly the migrations of the binary. Every job that `ingest` runs has committed a block and is not behind, by the rule of D20 and `api.max_lag_blocks`.
+- `/readyz` answers 200 when three things hold. The database answers `SELECT 1` within one second. The database holds exactly the migrations of the binary. Every job that `ingest` runs has committed a block and is not behind, by the rule of D20 and, since [D70](#d70-derive-a-jobs-mode-and-use-one-rule-for-a-job-that-is-behind), `BEHIND_BLOCKS`.
 - A job with no checkpoint row is not ready, and neither is a job whose row has committed nothing. A job that `jobs.<name>.enabled` turns off does not count ([D45](#d45-configure-each-jobs-start-store-the-setting-with-the-checkpoint-and-find-a-window-by-chain-time)).
 - How far back a job's history reaches is not part of readiness. `GET /status` reports it for every job as `history_seconds`, the chain time from the first block the job committed to the last. The gauge `bt_history_seconds{worker}` carries the same value. Both sit next to the job's `start` setting, which is the history the operator asked for.
 - `history_seconds` is `null`, and the gauge has no series, while one of the two times is not known.
@@ -1533,3 +1533,19 @@ The task-local value keeps the `BlockSource` methods as they are. A method takes
 - *Keep the checkpoint and only log.* The job then spends hours on rows that retention drops, and its history has a hole at the start.
 - *Fail the start and ask for `checkpoint reset`.* That is the same move done by hand, after the operator reads a message. A restart after an outage should not need a person.
 - *Bound by the policy for every start.* Simpler, and a `window:31d` job would read 2 days of blocks whose rows live 2 days at most.
+
+## D70. Derive a job's mode, and use one rule for a job that is behind
+
+**Decision.**
+
+- **A job's mode is derived, never stored.** `mode(schedule, last_block, head)` in `bt-domain` gives `Backfill` while `last_block < newest_scheduled(schedule, head − BEHIND_BLOCKS)` and `Live` otherwise. Migration `0015` drops `checkpoint.mode`. `Progress` carries the mode, so `status`, `GET /status`, `/readyz`, and the log line take it from `progress`.
+- **One rule for "behind", with `BEHIND_BLOCKS` = 50.** It picks a job's settings, and `/readyz` fails a job that it puts in `Backfill`. The keys `ingest.live_threshold` and `api.max_lag_blocks` are removed, and a config that sets either fails at load with a message.
+- **A job is named by the enum `JobName`,** with `as_str()` and `schedule()`. It replaces the five name and schedule pairs, `schedules()`, and `schedule_of`. A checkpoint row keeps its worker as text, because a test's job has a name no `JobName` has, and `Checkpoint::job` parses it.
+
+**Reason.** The stored mode followed from the row and the head, and went stale as the head moved: `GET /status` showed a job 6,300 blocks behind as `live` (finding C6 of [improvements](improvements.md)). `Mode::next` took `self` and never read it. Two thresholds defined "behind", 20 blocks for the settings and 50 for `/readyz`, so a job could be in `live` and not ready. `serve` does not load the settings of `ingest`, so a setting that both must agree on cannot live in one of them. 50 keeps the `/readyz` rule. A job between 20 and 50 blocks behind now reads with the live settings, 4 at once and one block per commit, and catches up in seconds.
+
+**Alternatives considered.**
+- *Keep one key, read by both commands.* Each command would need the other's section, and two processes started with different files would still disagree.
+- *Keep the stored mode and refresh it from the head tracker.* A second writer of the checkpoint row, for a value any reader can compute.
+- *Give `Checkpoint` a `JobName`.* Every test job would need a variant, and a row of an unknown worker could not be read.
+

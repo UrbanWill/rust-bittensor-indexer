@@ -36,7 +36,7 @@ fn time(rfc3339: &str) -> DateTime<Utc> {
 
 async fn insert_checkpoint(
     store: &Store,
-    (worker, mode): (&str, &str),
+    worker: &str,
     (start, last, target): (i32, i32, i32),
     last_block_ts: &str,
     blocks_per_sec: f32,
@@ -45,12 +45,11 @@ async fn insert_checkpoint(
     let mut tx = store.begin().await.unwrap();
     sqlx::query(
         "INSERT INTO checkpoint \
-             (worker, mode, start_block, last_block, last_block_ts, target_block, blocks_per_sec, \
+             (worker, start_block, last_block, last_block_ts, target_block, blocks_per_sec, \
               updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
     )
     .bind(worker)
-    .bind(mode)
     .bind(start)
     .bind(last)
     .bind(time(last_block_ts))
@@ -84,7 +83,7 @@ async fn status_lists_every_worker() {
         .unwrap();
     insert_checkpoint(
         &store,
-        ("prices", "live"),
+        "prices",
         (9_469_262, 9_491_343, 9_491_345),
         "2026-11-12T16:09:48Z",
         0.1,
@@ -93,7 +92,7 @@ async fn status_lists_every_worker() {
     .await;
     insert_checkpoint(
         &store,
-        ("newer-job", "backfill"),
+        "newer-job",
         (9_260_462, 9_450_000, 9_491_345),
         "2026-11-06T22:21:36Z",
         21.9,
@@ -102,7 +101,7 @@ async fn status_lists_every_worker() {
     .await;
     insert_checkpoint(
         &store,
-        ("identities", "live"),
+        "identities",
         (9_480_000, 9_485_000, 9_485_010),
         "2026-11-11T19:02:36Z",
         0.0,
@@ -151,7 +150,6 @@ async fn status_before_the_first_head_has_no_chain_and_no_lag() {
     store
         .create_checkpoint(
             "prices",
-            bt_domain::Mode::Live,
             BlockNumber::new(9_491_345),
             bt_domain::Start::Head,
         )
@@ -192,7 +190,7 @@ async fn backfilling_epochs(store: &Store) {
     caught_up(store).await;
     execute(
         store,
-        "UPDATE checkpoint SET mode = 'backfill', start_block = 9260462, last_block = 9450000 \
+        "UPDATE checkpoint SET start_block = 9260462, last_block = 9450000 \
          WHERE worker = 'epochs'",
     )
     .await;
@@ -231,13 +229,13 @@ async fn readyz_answers_503_during_a_backfill_and_lists_the_job_in_the_body_and_
     assert_eq!(ready, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         body,
-        r#"{"detail":"epochs: backfill, 41345 blocks behind","status":503,"title":"Service Unavailable","type":"/problems/not-ready"}"#
+        r#"{"detail":"epochs: 41345 blocks behind","status":503,"title":"Service Unavailable","type":"/problems/not-ready"}"#
     );
     assert_eq!(
         readiness_of(&status),
         (
             Value::Bool(false),
-            serde_json::json!(["epochs: backfill, 41345 blocks behind"])
+            serde_json::json!(["epochs: 41345 blocks behind"])
         )
     );
 }
@@ -356,7 +354,7 @@ async fn readyz_does_not_count_a_job_that_is_turned_off() {
     assert_eq!(with_both_on, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         body,
-        r#"{"detail":"epochs: backfill, 41345 blocks behind; baskets: no checkpoint","status":503,"title":"Service Unavailable","type":"/problems/not-ready"}"#
+        r#"{"detail":"epochs: 41345 blocks behind; baskets: no checkpoint","status":503,"title":"Service Unavailable","type":"/problems/not-ready"}"#
     );
     assert_eq!(with_both_off, StatusCode::OK);
     let json: Value = serde_json::from_str(&status).unwrap();

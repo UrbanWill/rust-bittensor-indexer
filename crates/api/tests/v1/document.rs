@@ -169,13 +169,13 @@ async fn every_route_seeded() -> Store {
          VALUES (decode(repeat('01', 32), 'hex'), 'One', 11796, 5000, 12, 2, 100000, 1), \
                 (decode(repeat('06', 32), 'hex'), NULL, 0, 4000, 3, 1, 100000, 2)",
         "INSERT INTO checkpoint \
-             (worker, mode, start_block, start_block_ts, last_block, last_block_ts, \
+             (worker, start_block, start_block_ts, last_block, last_block_ts, \
               target_block, blocks_per_sec) \
-         VALUES ('prices', 'live', 99000, '2025-10-31T00:00:00Z', 100000, \
+         VALUES ('prices', 99000, '2025-10-31T00:00:00Z', 100000, \
                  '2025-11-12T16:00:00Z', 100000, 1), \
-                ('validators', 'live', 99000, '2025-10-31T00:00:00Z', 100000, \
+                ('validators', 99000, '2025-10-31T00:00:00Z', 100000, \
                  '2025-11-12T16:00:00Z', 100000, 1), \
-                ('identities', 'live', 99000, '2025-10-31T00:00:00Z', 100000, \
+                ('identities', 99000, '2025-10-31T00:00:00Z', 100000, \
                  '2025-11-12T16:00:00Z', 100000, 1)",
     ] {
         sqlx::query(statement).execute(&mut *tx).await.unwrap();

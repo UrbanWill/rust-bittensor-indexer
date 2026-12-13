@@ -35,9 +35,9 @@ async fn seeded() -> Store {
     let (store, _) = support::migrated().await;
     for sql in [
         "INSERT INTO checkpoint \
-             (worker, mode, start_block, start_block_ts, last_block, last_block_ts, \
+             (worker, start_block, start_block_ts, last_block, last_block_ts, \
               target_block, blocks_per_sec) \
-         VALUES ('epochs', 'live', 100, to_timestamp(1200), 400, to_timestamp(4800), 400, 0)",
+         VALUES ('epochs', 100, to_timestamp(1200), 400, to_timestamp(4800), 400, 0)",
         "INSERT INTO subnet (netuid, registered_block, seen_block, seen_ts) \
          VALUES (1, 50, 100, to_timestamp(1200)), (2, 60, 100, to_timestamp(1200))",
         "INSERT INTO validator \

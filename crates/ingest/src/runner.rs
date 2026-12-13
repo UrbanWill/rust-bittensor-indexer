@@ -6,7 +6,7 @@ use crate::{
 };
 use bt_chain::{BlockSource, Chain, ChainError};
 use bt_domain::{
-    BlockNumber, BlockRef, BlockState, Checkpoint, Mode, Start, Timestamp, first_readable,
+    BlockNumber, BlockRef, BlockState, Checkpoint, Mode, Start, Timestamp, first_readable, mode,
     newest_scheduled, retention_covers, start_block,
 };
 use bt_store::{Store, StoreError};
@@ -45,15 +45,13 @@ impl ModeSettings {
     };
 }
 
-/// A job's settings in each mode, and how far below the head it still counts as live.
+/// A job's settings in each mode. `mode` says which mode a job is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct JobModes {
     /// The settings of a job that is behind, `ingest.backfill.*`.
     pub backfill: ModeSettings,
     /// The settings of a job that follows the head, `ingest.live.*`.
     pub live: ModeSettings,
-    /// The blocks `Mode::next` subtracts from the head, `ingest.live_threshold`.
-    pub live_threshold: u32,
 }
 
 impl JobModes {
@@ -78,7 +76,6 @@ impl Default for JobModes {
         JobModes {
             backfill: ModeSettings::BACKFILL,
             live: ModeSettings::LIVE,
-            live_threshold: 20,
         }
     }
 }
@@ -219,14 +216,16 @@ pub async fn open_checkpoint<J: Job, S: BlockSource>(
             {
                 return Err(past_retention(policy));
             }
-            store
-                .create_checkpoint(J::NAME, Mode::Backfill, block, start)
-                .await?;
+            store.create_checkpoint(J::NAME, block, start).await?;
             store.checkpoint(J::NAME).await?
         }
         Err(err) => return Err(err.into()),
     };
-    report_start(J::NAME, &cp);
+    report_start(
+        J::NAME,
+        &cp,
+        mode(job.schedule(), cp.last_block, head.number),
+    );
 
     Ok(cp)
 }
@@ -372,12 +371,17 @@ async fn age<S: BlockSource>(
 }
 
 /// The job's row, created on its first run with `first` as its `start_block`.
-async fn open_at<J: Job>(store: &Store, first: BlockNumber) -> Result<Checkpoint, StoreError> {
+async fn open_at<J: Job>(
+    store: &Store,
+    job: &J,
+    first: BlockNumber,
+    last: BlockNumber,
+) -> Result<Checkpoint, StoreError> {
     store
-        .create_checkpoint(J::NAME, Mode::Backfill, first, Start::Block(first))
+        .create_checkpoint(J::NAME, first, Start::Block(first))
         .await?;
     let cp = store.checkpoint(J::NAME).await?;
-    report_start(J::NAME, &cp);
+    report_start(J::NAME, &cp, mode(job.schedule(), cp.last_block, last));
 
     Ok(cp)
 }
@@ -396,7 +400,7 @@ pub async fn run_range<J: Job, S: BlockSource>(
 ) -> Result<(), RunnerError> {
     let (first, last) = range.into_inner();
     let plan = ReadPlan {
-        from: open_at::<J>(store, first).await?,
+        from: open_at(store, &job, first, last).await?,
         until: Some(last),
     };
     let head = BlockState {
@@ -460,6 +464,5 @@ mod tests {
 
         assert_eq!(capped.backfill.batch, modes.backfill.batch);
         assert_eq!(capped.live.batch, modes.live.batch);
-        assert_eq!(capped.live_threshold, modes.live_threshold);
     }
 }

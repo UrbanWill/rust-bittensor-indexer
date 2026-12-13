@@ -4,7 +4,7 @@
 
 mod support;
 
-use bt_domain::{BlockNumber, Mode, Start};
+use bt_domain::{BlockNumber, Start};
 use bt_ingest::{GAP_CHECK_INTERVAL, Supervisor};
 use bt_store::Store;
 use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
@@ -22,7 +22,6 @@ async fn prices_through_last() -> Store {
     store
         .create_checkpoint(
             "prices",
-            Mode::Live,
             BlockNumber::new(FIRST),
             Start::Block(BlockNumber::new(FIRST)),
         )

@@ -92,7 +92,6 @@ CREATE TABLE runtime_version (
 
 CREATE TABLE checkpoint (
     worker          TEXT PRIMARY KEY,
-    mode            TEXT NOT NULL CHECK (mode IN ('backfill', 'live')),
     start_setting   TEXT,
     start_block     INTEGER NOT NULL,
     start_block_ts  TIMESTAMPTZ,
@@ -120,7 +119,7 @@ CREATE TABLE job (
 
 `runtime_version.first_block` is the upgrade block, the first block whose state reports the spec. The spec executes from `first_block + 1` ([D8](../decisions.md#d8-find-the-spec-table-by-bisection-over-code-and-persist-only-the-specs-a-job-window-touches)). [Chain data](02-chain-data.md#give-subxt-the-spec-and-metadata) explains how the decoder uses it. The insert names its conflict column, `ON CONFLICT (spec_version) DO NOTHING`. A bare `ON CONFLICT DO NOTHING` also swallows a second spec at an existing `first_block` without an error (`spikes/crates/store`, `runtime-insert`).
 
-`runtime_version` is the spec table of a run. A row is stored when its upgrade is found, with no metadata. `metadata` is set once, when a read first decodes with the spec, and `fetched_at` is then set to that time. Migration `0009` drops the `NOT NULL` of `metadata`, and the DDL above shows the table after it ([chain data](02-chain-data.md#keep-the-spec-table-in-the-database-and-learn-an-upgrade-from-the-head)).
+`runtime_version` is the spec table of a run. A row is stored when its upgrade is found, with no metadata. `metadata` is set once, when a read first decodes with the spec, and `fetched_at` is then set to that time. Migration `0009` drops the `NOT NULL` of `metadata`, and migration `0015` drops `checkpoint.mode`, which follows from `last_block` and the head ([D70](../decisions.md#d70-derive-a-jobs-mode-and-use-one-rule-for-a-job-that-is-behind)). The DDL above shows the tables after both ([chain data](02-chain-data.md#keep-the-spec-table-in-the-database-and-learn-an-upgrade-from-the-head)).
 
 A job creates its `checkpoint` row on its first run. Every column but `start_setting` and `start_block_ts` is `NOT NULL`, so the row needs a value for each before any block is read, and an insert without them fails with 23502. The first row holds `last_block = start_block − 1`, `last_block_ts = to_timestamp(0)`, `target_block = start_block − 1`, and `blocks_per_sec = 0`, inserted with `ON CONFLICT (worker) DO NOTHING`. A restart then inserts nothing and leaves `start_block` unchanged ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests), `spikes/crates/store`, `P12`). No route reads those placeholder values before the first commit. [Ingestion](03-ingestion.md#see-where-every-job-is) describes every column.
 

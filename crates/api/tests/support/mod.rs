@@ -178,17 +178,17 @@ pub async fn caught_up(store: &Store) {
         "INSERT INTO chain_head (id, finalized_block, finalized_ts) \
          VALUES (1, 9491345, '2026-11-12T16:10:12Z')",
         "INSERT INTO checkpoint \
-             (worker, mode, start_setting, start_block, start_block_ts, last_block, \
+             (worker, start_setting, start_block, start_block_ts, last_block, \
               last_block_ts, target_block, blocks_per_sec) \
-         VALUES ('prices', 'live', 'head', 9487654, '2026-11-12T03:52:00Z', 9491345, \
+         VALUES ('prices', 'head', 9487654, '2026-11-12T03:52:00Z', 9491345, \
                  '2026-11-12T16:10:12Z', 9491345, 1), \
-                ('validators', 'live', 'head', 9487600, '2026-11-12T03:41:12Z', 9491300, \
+                ('validators', 'head', 9487600, '2026-11-12T03:41:12Z', 9491300, \
                  '2026-11-12T16:01:12Z', 9491345, 1), \
-                ('epochs', 'live', 'head', 9487654, '2026-11-12T03:52:00Z', 9491345, \
+                ('epochs', 'head', 9487654, '2026-11-12T03:52:00Z', 9491345, \
                  '2026-11-12T16:10:12Z', 9491345, 1), \
-                ('baskets', 'live', 'head', 9487500, '2026-11-12T03:21:12Z', 9491000, \
+                ('baskets', 'head', 9487500, '2026-11-12T03:21:12Z', 9491000, \
                  '2026-11-12T15:01:12Z', 9491345, 1), \
-                ('identities', 'live', 'head', 9487600, '2026-11-12T03:41:12Z', 9491300, \
+                ('identities', 'head', 9487600, '2026-11-12T03:41:12Z', 9491300, \
                  '2026-11-12T16:01:12Z', 9491345, 1)",
     ] {
         sqlx::query(statement).execute(&mut *tx).await.unwrap();

@@ -9,7 +9,7 @@ use crate::{
     CommitRetry, Job, JobModes, ReadPlan, RunnerError, Task, TaskFailed, read_stage, write_stage,
 };
 use bt_chain::{BlockSource, Chain, FetchedMetadata, RetryPolicy, VersionTable};
-use bt_domain::BlockState;
+use bt_domain::{BlockState, mode};
 use bt_store::Store;
 use std::future::Future;
 use std::num::NonZeroUsize;
@@ -123,7 +123,9 @@ impl Supervisor {
     ) {
         let interval = job.schedule().interval();
         metrics::gauge!("bt_job_interval_blocks", "worker" => J::NAME).set(interval);
-        report_concurrency(J::NAME, modes.settings(plan.from.mode).concurrency);
+        let from = &plan.from;
+        let at_start = mode(job.schedule(), from.last_block, from.target_block);
+        report_concurrency(J::NAME, modes.settings(at_start).concurrency);
         let job = Arc::new(job);
         let retry = CommitRetry {
             policy: commit_retry,

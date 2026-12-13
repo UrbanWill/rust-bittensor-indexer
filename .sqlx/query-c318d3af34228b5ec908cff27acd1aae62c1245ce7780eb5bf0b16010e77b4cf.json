@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE checkpoint SET last_block = $2, last_block_ts = $3, target_block = $4, blocks_per_sec = $5, updated_at = now(), start_block_ts = CASE WHEN last_block < start_block THEN $6 ELSE start_block_ts END WHERE worker = $1 AND last_block < $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4",
+        "Timestamptz",
+        "Int4",
+        "Float4",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c318d3af34228b5ec908cff27acd1aae62c1245ce7780eb5bf0b16010e77b4cf"
+}

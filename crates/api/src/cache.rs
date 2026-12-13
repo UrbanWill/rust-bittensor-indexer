@@ -147,7 +147,7 @@ impl Held {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bt_domain::{BlockNumber, Checkpoint, Hotkey, Mode, NetUid, Timestamp};
+    use bt_domain::{BlockNumber, Checkpoint, Hotkey, NetUid, Timestamp};
     use bt_store::Page;
     use chrono::DateTime;
 
@@ -155,7 +155,6 @@ mod tests {
         let committed = Timestamp(DateTime::UNIX_EPOCH);
         let row = |worker: &str| Checkpoint {
             worker: worker.to_owned(),
-            mode: Mode::Live,
             start: None,
             start_block: BlockNumber::new(1),
             start_block_ts: None,

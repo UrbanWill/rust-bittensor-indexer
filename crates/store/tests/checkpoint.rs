@@ -4,8 +4,7 @@ mod support;
 
 use bt_domain::{
     BlockHash, BlockNumber, BlockRef, BlockState, Checkpoint, Disposition, HasDisposition,
-    JobStart, Mode, NetUid, PricePoint, PriceSource, Prices, Rao, SpecAt, SpecVersion, Start,
-    Timestamp,
+    JobStart, NetUid, PricePoint, PriceSource, Prices, Rao, SpecAt, SpecVersion, Start, Timestamp,
 };
 use bt_store::{CheckpointUpdate, Store, StoreError, insert_prices, lock_checkpoint};
 use chrono::{DateTime, TimeZone, Utc};
@@ -19,7 +18,6 @@ fn ts(secs: i64) -> Timestamp {
 fn update(last_block: u32, secs: i64, target_block: u32) -> CheckpointUpdate {
     CheckpointUpdate {
         worker: "prices",
-        mode: Mode::Live,
         last_block: BlockNumber::new(last_block),
         last_block_ts: ts(secs),
         first_block_ts: ts(secs),
@@ -53,9 +51,8 @@ fn prices(number: u32, secs: i64) -> Prices {
     }
 }
 
-fn committed(cp: &Checkpoint) -> (Mode, u32, u32, Timestamp, u32, f32) {
+fn committed(cp: &Checkpoint) -> (u32, u32, Timestamp, u32, f32) {
     (
-        cp.mode,
         cp.start_block.get(),
         cp.last_block.get(),
         cp.last_block_ts,
@@ -91,7 +88,6 @@ async fn a_new_row_has_committed_nothing_before_its_start_block() {
     store
         .create_checkpoint(
             "prices",
-            Mode::Live,
             BlockNumber::new(9_640_000),
             Start::Block(BlockNumber::new(9_640_000)),
         )
@@ -102,7 +98,7 @@ async fn a_new_row_has_committed_nothing_before_its_start_block() {
     assert_eq!(cp.worker, "prices");
     assert_eq!(
         committed(&cp),
-        (Mode::Live, 9_640_000, 9_639_999, ts(0), 9_639_999, 0.0)
+        (9_640_000, 9_639_999, ts(0), 9_639_999, 0.0)
     );
     assert_eq!(cp.start_block_ts, None);
     assert_eq!(cp.start(), None);
@@ -114,7 +110,6 @@ async fn the_first_commit_sets_the_start_time_and_no_later_commit_moves_it() {
     store
         .create_checkpoint(
             "prices",
-            Mode::Backfill,
             BlockNumber::new(100),
             Start::Block(BlockNumber::new(100)),
         )
@@ -152,7 +147,6 @@ async fn creating_a_row_again_keeps_the_first_one() {
     store
         .create_checkpoint(
             "prices",
-            Mode::Live,
             BlockNumber::new(9_640_000),
             Start::Block(BlockNumber::new(9_640_000)),
         )
@@ -163,7 +157,6 @@ async fn creating_a_row_again_keeps_the_first_one() {
     store
         .create_checkpoint(
             "prices",
-            Mode::Backfill,
             BlockNumber::new(9_640_100),
             Start::Block(BlockNumber::new(9_640_100)),
         )
@@ -179,7 +172,6 @@ async fn a_commit_advances_the_row_and_a_retry_of_it_changes_nothing() {
     store
         .create_checkpoint(
             "prices",
-            Mode::Live,
             BlockNumber::new(100),
             Start::Block(BlockNumber::new(100)),
         )
@@ -194,7 +186,7 @@ async fn a_commit_advances_the_row_and_a_retry_of_it_changes_nothing() {
     assert!(matches!(retried, Ok(false)), "{retried:?}");
     assert_eq!(
         committed(&advanced),
-        (Mode::Live, 100, 103, ts(1_739_482_872), 105, 1.5)
+        (100, 103, ts(1_739_482_872), 105, 1.5)
     );
     assert_eq!(store.checkpoint("prices").await.unwrap(), advanced);
 }
@@ -205,7 +197,6 @@ async fn a_commit_that_ends_below_the_row_fails_and_stops_the_process() {
     store
         .create_checkpoint(
             "prices",
-            Mode::Live,
             BlockNumber::new(100),
             Start::Block(BlockNumber::new(100)),
         )
@@ -256,7 +247,6 @@ async fn a_second_commit_waits_for_the_first_and_then_compares_with_its_row() {
     store
         .create_checkpoint(
             "prices",
-            Mode::Live,
             BlockNumber::new(100),
             Start::Block(BlockNumber::new(100)),
         )
@@ -294,39 +284,11 @@ async fn a_second_commit_waits_for_the_first_and_then_compares_with_its_row() {
 }
 
 #[tokio::test]
-async fn a_commit_writes_the_mode_of_the_job() {
-    let (store, _) = support::migrated().await;
-    store
-        .create_checkpoint(
-            "prices",
-            Mode::Backfill,
-            BlockNumber::new(100),
-            Start::Block(BlockNumber::new(100)),
-        )
-        .await
-        .unwrap();
-
-    let behind = CheckpointUpdate {
-        mode: Mode::Backfill,
-        ..update(100, 1_739_482_836, 200)
-    };
-    commit(&store, behind).await.unwrap();
-    let after_the_first = store.checkpoint("prices").await.unwrap().mode;
-    commit(&store, update(200, 1_739_484_036, 200))
-        .await
-        .unwrap();
-
-    assert_eq!(after_the_first, Mode::Backfill);
-    assert_eq!(store.checkpoint("prices").await.unwrap().mode, Mode::Live);
-}
-
-#[tokio::test]
 async fn rows_and_checkpoint_commit_together_or_not_at_all() {
     let (store, url) = support::migrated().await;
     store
         .create_checkpoint(
             "prices",
-            Mode::Live,
             BlockNumber::new(100),
             Start::Block(BlockNumber::new(100)),
         )
@@ -382,7 +344,6 @@ async fn every_row_reads_back_in_worker_order() {
         store
             .create_checkpoint(
                 worker,
-                Mode::Backfill,
                 BlockNumber::new(start),
                 Start::Block(BlockNumber::new(start)),
             )
@@ -405,7 +366,6 @@ async fn a_commit_sets_updated_at_to_the_commit_time() {
     store
         .create_checkpoint(
             "prices",
-            Mode::Live,
             BlockNumber::new(100),
             Start::Block(BlockNumber::new(100)),
         )
@@ -433,16 +393,11 @@ async fn a_new_row_holds_the_start_setting_it_was_created_with() {
     let month = Start::Window(Duration::from_secs(31 * 86_400));
 
     store
-        .create_checkpoint("epochs", Mode::Backfill, BlockNumber::new(9_267_662), month)
+        .create_checkpoint("epochs", BlockNumber::new(9_267_662), month)
         .await
         .unwrap();
     store
-        .create_checkpoint(
-            "prices",
-            Mode::Backfill,
-            BlockNumber::new(9_490_003),
-            Start::Head,
-        )
+        .create_checkpoint("prices", BlockNumber::new(9_490_003), Start::Head)
         .await
         .unwrap();
 
@@ -467,7 +422,7 @@ async fn a_row_without_a_start_setting_adopts_one_and_a_row_with_one_keeps_it() 
     let (store, url) = support::migrated().await;
     let block = BlockNumber::new(100);
     store
-        .create_checkpoint("prices", Mode::Live, block, Start::Block(block))
+        .create_checkpoint("prices", block, Start::Block(block))
         .await
         .unwrap();
     execute(&url, "UPDATE checkpoint SET start_setting = NULL")
@@ -490,7 +445,7 @@ async fn a_stored_start_setting_that_is_no_setting_fails_the_read() {
     let (store, url) = support::migrated().await;
     let block = BlockNumber::new(100);
     store
-        .create_checkpoint("prices", Mode::Live, block, Start::Block(block))
+        .create_checkpoint("prices", block, Start::Block(block))
         .await
         .unwrap();
     execute(&url, "UPDATE checkpoint SET start_setting = 'latest'")
@@ -515,7 +470,7 @@ async fn a_deleted_row_is_gone_and_the_rows_the_job_stored_stay() {
     let block = BlockNumber::new(100);
     for worker in ["prices", "epochs"] {
         store
-            .create_checkpoint(worker, Mode::Live, block, Start::Block(block))
+            .create_checkpoint(worker, block, Start::Block(block))
             .await
             .unwrap();
     }
@@ -545,7 +500,7 @@ async fn a_rewind_moves_the_row_back_inside_its_history_and_nowhere_else() {
     let (store, _) = support::migrated().await;
     let block = BlockNumber::new(100);
     store
-        .create_checkpoint("prices", Mode::Live, block, Start::Block(block))
+        .create_checkpoint("prices", block, Start::Block(block))
         .await
         .unwrap();
     commit(&store, update(150, 1_739_482_836, 150))
@@ -557,15 +512,15 @@ async fn a_rewind_moves_the_row_back_inside_its_history_and_nowhere_else() {
             .await
             .unwrap();
         let cp = store.checkpoint("prices").await.unwrap();
-        (moved, cp.last_block.get(), cp.last_block_ts, cp.mode)
+        (moved, cp.last_block.get(), cp.last_block_ts)
     };
     let committed_at = ts(1_739_482_836);
 
-    assert_eq!(rewind(151).await, (false, 150, committed_at, Mode::Live));
-    assert_eq!(rewind(150).await, (false, 150, committed_at, Mode::Live));
-    assert_eq!(rewind(98).await, (false, 150, committed_at, Mode::Live));
-    assert_eq!(rewind(120).await, (true, 120, ts(0), Mode::Backfill));
-    assert_eq!(rewind(99).await, (true, 99, ts(0), Mode::Backfill));
+    assert_eq!(rewind(151).await, (false, 150, committed_at));
+    assert_eq!(rewind(150).await, (false, 150, committed_at));
+    assert_eq!(rewind(98).await, (false, 150, committed_at));
+    assert_eq!(rewind(120).await, (true, 120, ts(0)));
+    assert_eq!(rewind(99).await, (true, 99, ts(0)));
     let no_row = store
         .rewind_checkpoint("epochs", BlockNumber::new(120))
         .await;
@@ -581,7 +536,7 @@ async fn a_commit_after_a_rewind_moves_the_row_forward_again() {
     let (store, _) = support::migrated().await;
     let block = BlockNumber::new(100);
     store
-        .create_checkpoint("prices", Mode::Live, block, Start::Block(block))
+        .create_checkpoint("prices", block, Start::Block(block))
         .await
         .unwrap();
     commit(&store, update(150, 1_739_482_836, 150))

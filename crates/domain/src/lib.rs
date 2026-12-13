@@ -40,16 +40,13 @@ pub use format::{VolumeWentDown, alpha_value, price_change_1d, volume_1d};
 pub use head::Head;
 pub use identity::SubnetIdentity;
 pub use netuid::NetUid;
-pub use plan::{BLOCK_SECS, Ewma, FIRST_DTAO_BLOCK, next_range};
+pub use plan::{BEHIND_BLOCKS, BLOCK_SECS, Ewma, FIRST_DTAO_BLOCK, mode, next_range};
 pub use price::{PricePoint, PriceSource, storage_price};
-pub use progress::{Checkpoint, Mode, Progress, UnknownMode, progress, progress_of};
+pub use progress::{Checkpoint, Mode, Progress, progress, progress_of};
 pub use readiness::{NotReady, readiness};
 pub use rows::{Baskets, BlockState, Declared, Epochs, Identities, Prices, Validators};
 pub use runtime::StoredRuntime;
-pub use schedule::{
-    BASKETS, EPOCHS, IDENTITIES, Keeps, PRICES, Schedule, VALIDATORS, newest_scheduled,
-    schedule_of, schedules,
-};
+pub use schedule::{JobName, Keeps, Schedule, newest_scheduled};
 pub use start::{
     InvalidStart, Start, Step, UnfitStart, WindowSearch, first_readable, retention_covers,
     start_block,

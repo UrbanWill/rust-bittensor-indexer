@@ -2,7 +2,7 @@
 
 use crate::Job;
 use bt_chain::{BlockSource, Chain, ChainError};
-use bt_domain::{BlockRef, IDENTITIES, Identities, Keeps, Schedule, Start, Timestamp};
+use bt_domain::{BlockRef, Identities, JobName, Keeps, Schedule, Start, Timestamp};
 use bt_store::{StoreError, sync_identities};
 use sqlx::PgTransaction;
 
@@ -16,11 +16,11 @@ impl IdentitiesJob {
 }
 
 impl Job for IdentitiesJob {
-    const NAME: &'static str = IDENTITIES.0;
+    const NAME: &'static str = JobName::Identities.as_str();
     type Rows = Identities;
 
     fn schedule(&self) -> Schedule {
-        IDENTITIES.1
+        JobName::Identities.schedule()
     }
 
     fn keeps(&self) -> Keeps {
@@ -60,10 +60,9 @@ impl Job for IdentitiesJob {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bt_domain::schedules;
 
     #[test]
-    fn the_schedule_table_lists_the_job() {
-        assert!(schedules().contains(&(IdentitiesJob::NAME, IdentitiesJob.schedule())));
+    fn the_job_is_named_after_its_job_name() {
+        assert_eq!(JobName::of(IdentitiesJob::NAME), Some(JobName::Identities));
     }
 }

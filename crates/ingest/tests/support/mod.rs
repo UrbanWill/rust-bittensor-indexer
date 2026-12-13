@@ -10,8 +10,8 @@ use bt_chain::{
     TokenBucket, VersionTable,
 };
 use bt_domain::{
-    BlockHash, BlockNumber, BlockRef, BlockState, Checkpoint, Keeps, Mode, Schedule, SpecAt,
-    SpecVersion, Start, Timestamp,
+    BlockHash, BlockNumber, BlockRef, BlockState, Checkpoint, Keeps, Schedule, SpecAt, SpecVersion,
+    Start, Timestamp,
 };
 use bt_ingest::{BatchSettings, CommitRetry, Job, JobModes, ModeSettings, open_checkpoint};
 use bt_store::{Store, StoreError};
@@ -292,7 +292,6 @@ pub fn in_every_mode(concurrency: NonZeroUsize, batch: BatchSettings) -> JobMode
     JobModes {
         backfill: settings,
         live: settings,
-        ..JobModes::default()
     }
 }
 
@@ -301,7 +300,6 @@ pub fn checkpoint_before(next: BlockNumber) -> Checkpoint {
     let last_block = next.prev().unwrap();
     Checkpoint {
         worker: WORKER.to_owned(),
-        mode: Mode::Live,
         start: Some(Start::Block(next)),
         start_block: next,
         start_block_ts: None,
@@ -317,7 +315,7 @@ pub fn checkpoint_before(next: BlockNumber) -> Checkpoint {
 /// `start` as its first block.
 pub async fn checkpoint_at(store: &Store, start: BlockNumber) -> Checkpoint {
     store
-        .create_checkpoint(WORKER, Mode::Live, start, Start::Block(start))
+        .create_checkpoint(WORKER, start, Start::Block(start))
         .await
         .unwrap();
     let job = Recorder::new(Schedule::EveryBlock);
