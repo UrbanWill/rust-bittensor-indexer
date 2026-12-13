@@ -272,9 +272,15 @@ Restore into a new database as a superuser:
 
 The database reads its three passwords, and Grafana its admin password, only on the first start of their volumes. A later change to `.env` changes nothing in a running stack.
 
+Every port is published on `127.0.0.1`: the database on 55432, Prometheus on 9090 and Grafana on 3000. Set `DB_PORT`, `PROMETHEUS_PORT` or `GRAFANA_PORT` in `.env` when another program holds a port, and change the port in `BT_DATABASE__URL` and `BT_DATABASE__READ_URL` with `DB_PORT`. `PUBLISH_ADDR` publishes all three on another address. Only set it to an address that a firewall keeps private.
+
+Each service restarts after a crash and after the Docker daemon restarts, unless you stopped it. `docker compose ps` shows each service as `healthy` once it answers.
+
 ### Update a stack that ran an older compose file
 
-Before this release, `deploy/compose.yaml` set the passwords itself: `bt` for the superuser, `bt_writer` and `bt_reader` for the two roles, and `admin` for Grafana. The new file refuses to start without `.env`. The volumes keep the old passwords.
+Before this release, `deploy/compose.yaml` set the passwords itself: `bt` for the superuser, `bt_writer` and `bt_reader` for the two roles, and `admin` for Grafana. The new file refuses to start without `.env`. The volumes keep the old passwords and the data.
+
+The next `up` with the new file recreates all three containers, because their settings changed. The database is down for a few seconds. `ingest` retries a commit for `ingest.commit_retry_for`, 2 minutes by default, and `serve` answers 503 until its pool reconnects. To leave no doubt, stop `ingest` and `serve` first and start them again after the `up`.
 
 1. Create `.env` with the passwords that the volumes hold, so that the next `up` works:
 

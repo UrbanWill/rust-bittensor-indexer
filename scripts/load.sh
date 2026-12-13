@@ -43,9 +43,9 @@ if [[ -f .env ]]; then
     . ./.env
     set +a
 fi
-database_url=postgres://bt:${DB_SUPERUSER_PASSWORD:?set DB_SUPERUSER_PASSWORD, as .env.example shows}@127.0.0.1:55432/$db
+database_url=postgres://bt:${DB_SUPERUSER_PASSWORD:?set DB_SUPERUSER_PASSWORD, as .env.example shows}@127.0.0.1:${DB_PORT:-55432}/$db
 # serve refuses a role that can write. deploy/roles.sql creates this one on the compose server.
-read_url=postgres://bt_reader:${DB_READER_PASSWORD:?set DB_READER_PASSWORD, as .env.example shows}@127.0.0.1:55432/$db
+read_url=postgres://bt_reader:${DB_READER_PASSWORD:?set DB_READER_PASSWORD, as .env.example shows}@127.0.0.1:${DB_PORT:-55432}/$db
 # oha opens this many connections. A request waits for a free one, and --latency-correction
 # counts that wait, so the limit does not hide a slow server.
 connections=200

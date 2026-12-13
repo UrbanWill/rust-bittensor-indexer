@@ -926,6 +926,8 @@ The binary also reaches into `bt-api` through `#[doc(hidden)] pub` items, and co
 
 ### H4. The compose file lacks shared memory, restart policies, and configurable ports
 
+**Status.** Done. `db` has `shm_size: 1gb`. All three services have `restart: unless-stopped` and a healthcheck, and `grafana` waits for a healthy `prometheus`. Each port is published on `PUBLISH_ADDR`, `127.0.0.1` by default, at `DB_PORT`, `PROMETHEUS_PORT` and `GRAFANA_PORT`, which default to the old ports, and `.env.example` and `scripts/load.sh` use `DB_PORT`. Prometheus is limited to 1 GB of memory and Grafana to 512 MB. `db` has no limit, because the image sizes `shared_buffers` from the memory it sees on its first start. A stack started from the old file is recreated by its next `up` and keeps its volumes. On a scratch stack started from the old file, the new file came up healthy in 4 s with the data in place and 1 GB in `/dev/shm`. `docs/operations.md` says to stop `ingest` and `serve` around that `up`. The `migrate`, `ingest` and `api` services of plan step 57 do not exist yet, so the image and their compose entries are still to do.
+
 **P2, operability, measured.** The database container has the default 64 MB of shared memory, which D36 records as exhausted by parallel statements. D36 turned parallel query off for the API pool, so the remaining risk is on the ingest pool. No service has a restart policy. The host ports are fixed, and port 8080 was taken on the machine of the real run. Steps 56 and 57 plan the image and the application services.
 
 **Fix.** Set `shm_size`, add `restart: unless-stopped`, and publish ports through variables.
