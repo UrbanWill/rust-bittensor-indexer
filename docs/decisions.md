@@ -864,7 +864,7 @@ A poll of the head is idempotent, and the next one comes 3 s later, so a failed 
 
 **Decision.**
 
-- `finalized_head` returns the head as a `BlockRef` with the hash that `chain_getFinalizedHead` gave. The head tracker publishes it with the block's time as a `BlockState`. `Head`, the row of `chain_head`, keeps the number and the time only.
+- `finalized_head` returns the head as a `BlockRef` with the hash that `chain_getFinalizedHead` gave. The head tracker publishes that `BlockRef`, and stores the block's time with its number in `Head`, the row of `chain_head`.
 - The read stage reads the head block at the published `BlockRef`. It sends no `chain_getBlockHash` for that block. `run_range` looks up the last block of its range first, because that block stands for the head.
 - `SubxtSource` keeps two finalized heads per client: the highest one any answer reported, and the one of the latest answer. The latest one can be lower, when the URL reaches a node that is behind.
 - `block_ref(n)`, `code_hash(n)` and `spec(n)` look `n` up by number only when `n` is at or below the head of the latest answer. Otherwise the source asks the node for its finalized head, with `chain_getFinalizedHead` and `chain_getHeader`, and looks `n` up only if that head is at or past `n`.

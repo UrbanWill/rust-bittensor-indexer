@@ -3,7 +3,7 @@
 use crate::error::stopped_by_cancel;
 use crate::{Job, JobModes, RunnerError, ToWriter};
 use bt_chain::{BlockSource, Chain, ChainError};
-use bt_domain::{BlockNumber, BlockRef, BlockState, Checkpoint, ToF64, mode, next_range};
+use bt_domain::{BlockNumber, BlockRef, Checkpoint, ToF64, mode, next_range};
 use futures::{StreamExt, future, stream};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -77,7 +77,7 @@ pub(crate) fn spawn_read<J: Job, S: BlockSource>(
 pub async fn read_stage<J: Job, S: BlockSource>(
     job: Arc<J>,
     chain: Arc<Chain<S>>,
-    mut head: watch::Receiver<Option<BlockState>>,
+    mut head: watch::Receiver<Option<BlockRef>>,
     plan: ReadPlan,
     modes: JobModes,
     tx: mpsc::Sender<ToWriter<J::Rows>>,
@@ -154,14 +154,14 @@ pub(crate) fn report_concurrency(worker: &'static str, concurrency: std::num::No
 
 /// Waits for a head that gives `planned` a range, and returns that head with the range.
 async fn range_at(
-    head: &mut watch::Receiver<Option<BlockState>>,
+    head: &mut watch::Receiver<Option<BlockRef>>,
     planned: impl Fn(BlockNumber) -> Option<RangeInclusive<BlockNumber>>,
 ) -> Option<(BlockRef, RangeInclusive<BlockNumber>)> {
     let seen = head
-        .wait_for(|head| head.is_some_and(|head| planned(head.at.number).is_some()))
+        .wait_for(|head| head.is_some_and(|head| planned(head.number).is_some()))
         .await
         .ok()?;
-    let newest = (*seen)?.at;
+    let newest = (*seen)?;
 
     planned(newest.number).map(|range| (newest, range))
 }

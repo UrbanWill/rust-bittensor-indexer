@@ -6,9 +6,7 @@ use bt_chain::{
     BlockSource, BoxError, Chain, EVENTS, FetchedMetadata, Item, MetadataStore, READS, Runtimes,
     VersionTable, changes, decode_metadata,
 };
-use bt_domain::{
-    BlockNumber, BlockRef, BlockState, Disposition, HasDisposition, Head, SpecVersion, ToF64,
-};
+use bt_domain::{BlockNumber, BlockRef, Disposition, HasDisposition, Head, SpecVersion, ToF64};
 use bt_store::Store;
 use futures::future::BoxFuture;
 use std::future::Future;
@@ -25,7 +23,7 @@ pub(crate) async fn track_head<S: BlockSource>(
     chain: Arc<Chain<S>>,
     store: Store,
     table: Arc<RwLock<VersionTable>>,
-    tx: watch::Sender<Option<BlockState>>,
+    tx: watch::Sender<Option<BlockRef>>,
     every: Duration,
     give_up_after: Duration,
     token: CancellationToken,
@@ -83,28 +81,28 @@ async fn poll_head<S: BlockSource>(
     chain: &Chain<S>,
     store: &Store,
     table: &RwLock<VersionTable>,
-    tx: &watch::Sender<Option<BlockState>>,
+    tx: &watch::Sender<Option<BlockRef>>,
 ) -> Result<(), RunnerError> {
     let at = chain.finalized_head().await?;
     let published = *tx.borrow();
-    if published.is_some_and(|head| head.at.number >= at.number) {
+    if published.is_some_and(|head| head.number >= at.number) {
         return Ok(());
     }
     // The spec table is complete through the last head this stored. A head is stored only after
     // its upgrades are, so a restart goes on from the stored one.
     let checked = match published {
-        Some(head) => Some(head.at.number),
+        Some(head) => Some(head.number),
         None => store.chain_head().await?.map(|head| head.number),
     };
     learn_upgrades(chain, store, table, checked, at).await?;
-    let head = chain.block_state(at).await?;
+    let (ts, _) = chain.timestamp(at).await?;
     let stored = Head {
         number: at.number,
-        ts: head.ts,
+        ts,
     };
     if store.upsert_chain_head(&stored).await? {
         metrics::gauge!("bt_chain_finalized_block").set(at.number.get());
-        let chain_time = head.ts.0.timestamp_micros().to_f64() / 1e6;
+        let chain_time = ts.0.timestamp_micros().to_f64() / 1e6;
         metrics::gauge!("bt_chain_finalized_timestamp_seconds").set(chain_time);
     } else {
         tracing::warn!(
@@ -113,7 +111,7 @@ async fn poll_head<S: BlockSource>(
         );
     }
     // `send` returns an error when no receiver is alive. The head must still be published.
-    tx.send_replace(Some(head));
+    tx.send_replace(Some(at));
     metrics::gauge!("bt_runtime_spec_version").set(at.spec.state.get());
 
     Ok(())

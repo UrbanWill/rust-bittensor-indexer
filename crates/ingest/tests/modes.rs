@@ -6,7 +6,7 @@
 use bt_test_support::ingest as support;
 
 use bt_chain::{Chain, FixtureSource, RetryPolicy};
-use bt_domain::{BlockNumber, BlockState, Keeps, Mode, Schedule, Start, progress};
+use bt_domain::{BlockNumber, BlockRef, Keeps, Mode, Schedule, Start, progress};
 use bt_ingest::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, JobModes, ModeSettings, ReadPlan, RunnerDeps,
     Supervisor,
@@ -44,7 +44,7 @@ fn follow(
     job: Recorder,
     chain: Arc<Chain<FixtureSource>>,
     store: &Store,
-    head: watch::Receiver<Option<BlockState>>,
+    head: watch::Receiver<Option<BlockRef>>,
     plan: ReadPlan,
     modes: JobModes,
 ) -> Supervisor {

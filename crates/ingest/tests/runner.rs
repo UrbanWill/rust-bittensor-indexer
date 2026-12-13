@@ -3,7 +3,7 @@
 use bt_test_support::ingest as support;
 
 use bt_chain::{Chain, ChainError, FixtureSource, RetryPolicy};
-use bt_domain::{BlockNumber, BlockState, Schedule, Start};
+use bt_domain::{BlockNumber, BlockRef, Schedule, Start};
 use bt_ingest::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, ReadPlan, RunnerDeps, RunnerError, Supervisor, Task,
     TaskFailed, ToWriter, run_range, write_stage,
@@ -24,7 +24,7 @@ fn chain(numbers: RangeInclusive<u32>) -> Chain<FixtureSource> {
     support::chain(FixtureSource::synthetic(blocks(numbers)))
 }
 
-fn no_head() -> watch::Receiver<Option<BlockState>> {
+fn no_head() -> watch::Receiver<Option<BlockRef>> {
     watch::channel(None).1
 }
 
@@ -32,7 +32,7 @@ fn supervise(
     job: Recorder,
     chain: Chain<FixtureSource>,
     store: &Store,
-    head: watch::Receiver<Option<BlockState>>,
+    head: watch::Receiver<Option<BlockRef>>,
     plan: ReadPlan,
 ) -> Supervisor {
     let mut supervisor = Supervisor::new(CancellationToken::new());

@@ -9,7 +9,7 @@ use crate::{
     CommitRetry, Job, JobModes, ReadPlan, RunnerError, Task, TaskFailed, read_stage, write_stage,
 };
 use bt_chain::{BlockSource, Chain, FetchedMetadata, RetryPolicy, VersionTable};
-use bt_domain::{BlockState, mode};
+use bt_domain::{BlockRef, mode};
 use bt_store::Store;
 use std::future::Future;
 use std::num::NonZeroUsize;
@@ -32,7 +32,7 @@ pub struct RunnerDeps<S: BlockSource> {
     pub store: Store,
     /// The finalized head, with the hash the node finalized. The job never reads past it, and
     /// reads the head block itself at this hash.
-    pub head: watch::Receiver<Option<BlockState>>,
+    pub head: watch::Receiver<Option<BlockRef>>,
 }
 
 /// Owns every task of a run. A task starts when it is spawned, and `run` waits for them all.
@@ -76,7 +76,7 @@ impl Supervisor {
         chain: Arc<Chain<S>>,
         store: Store,
         table: Arc<RwLock<VersionTable>>,
-        tx: watch::Sender<Option<BlockState>>,
+        tx: watch::Sender<Option<BlockRef>>,
         every: Duration,
         give_up_after: Duration,
     ) {

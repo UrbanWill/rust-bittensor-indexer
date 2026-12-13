@@ -5,7 +5,7 @@ use crate::error::stopped_by_cancel;
 use crate::{Job, JobModes, RunnerError, ToWriter};
 use bt_chain::{Retried, RetryPolicy, Retrying, retry_with_backoff};
 use bt_domain::{
-    BlockNumber, BlockState, Checkpoint, Ewma, Keeps, Mode, Schedule, Timestamp, ToF64, mode,
+    BlockNumber, BlockRef, Checkpoint, Ewma, Keeps, Mode, Schedule, Timestamp, ToF64, mode,
     progress,
 };
 use bt_store::{CheckpointUpdate, Store, StoreError, lock_checkpoint};
@@ -195,7 +195,7 @@ pub async fn write_stage<J: Job>(
     job: Arc<J>,
     store: Store,
     mut rx: mpsc::Receiver<ToWriter<J::Rows>>,
-    head: watch::Receiver<Option<BlockState>>,
+    head: watch::Receiver<Option<BlockRef>>,
     modes: JobModes,
     retry: CommitRetry,
     token: CancellationToken,
@@ -218,7 +218,7 @@ pub async fn write_stage<J: Job>(
                     taken = taken.max(n);
                     let now_head = head
                         .borrow()
-                        .map(|head| head.at.number)
+                        .map(|head| head.number)
                         .or(cp.target_block)
                         .unwrap_or(cp.last_block);
                     let mode_now =
@@ -244,7 +244,7 @@ pub async fn write_stage<J: Job>(
         if let Some((first, last, rows)) = held.take()
             && let (Some(oldest), Some(newest)) = (rows.first(), rows.last())
         {
-            let target_block = head.borrow().map_or(last, |head| head.at.number);
+            let target_block = head.borrow().map_or(last, |head| head.number);
             let (_, last_block_ts) = J::block(newest);
             let (_, first_block_ts) = J::block(oldest);
             let advanced = last.get().saturating_sub(cp.last_block.get());

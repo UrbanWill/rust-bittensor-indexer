@@ -6,8 +6,8 @@ use crate::{
 };
 use bt_chain::{BlockSource, Chain, ChainError};
 use bt_domain::{
-    BlockNumber, BlockRef, BlockState, Checkpoint, Mode, Start, Timestamp, first_readable, mode,
-    newest_scheduled, retention_covers, start_block,
+    BlockNumber, BlockRef, Checkpoint, Mode, Start, first_readable, mode, newest_scheduled,
+    retention_covers, start_block,
 };
 use bt_store::{Store, StoreError};
 use std::fmt;
@@ -405,11 +405,7 @@ pub async fn run_range<J: Job, S: BlockSource>(
         from: open_at(store, &job, first, last).await?,
         until: Some(last),
     };
-    let head = BlockState {
-        at: chain.block_ref(last).await?,
-        ts: Timestamp(Default::default()),
-    };
-    let (_heads, head) = watch::channel(Some(head));
+    let (_heads, head) = watch::channel(Some(chain.block_ref(last).await?));
     let deps = RunnerDeps {
         chain: Arc::new(chain.for_worker(J::NAME)),
         store: store.clone(),

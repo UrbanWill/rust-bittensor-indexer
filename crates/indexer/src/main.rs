@@ -18,7 +18,7 @@ use bt_test_support::ingest as support;
 use anyhow::Context;
 use bt_api::{AppState, Drained};
 use bt_chain::{BlockSource, Chain, Decodes, Item, RetryPolicy, VersionTable, declares};
-use bt_domain::{BlockNumber, BlockRef, BlockState, JobName, mode, next_range};
+use bt_domain::{BlockNumber, BlockRef, JobName, mode, next_range};
 use bt_ingest::{
     BasketsJob, EpochsJob, GAP_CHECK_INTERVAL, HEAD_POLL_INTERVAL, IdentitiesJob, Job, JobModes,
     PricesJob, ReadPlan, RunnerDeps, Stopped, Supervisor, TaskFailed, ValidatorsJob, basket_floor,
@@ -389,7 +389,7 @@ async fn start_ingest<S: BlockSource>(
         .wait_for(Option::is_some)
         .await
         .map(|head| *head);
-    let Ok(Some(BlockState { at: head, .. })) = published else {
+    let Ok(Some(head)) = published else {
         return Err(match supervisor.run(config.shutdown_timeout).await {
             Err(failed) => failed.into(),
             Ok(_) => anyhow::anyhow!("the head tracker stopped before it published a head"),
@@ -448,7 +448,7 @@ struct JobStarter<S: BlockSource> {
     store: Store,
     table: Arc<RwLock<VersionTable>>,
     chain: Chain<S>,
-    heads: watch::Receiver<Option<BlockState>>,
+    heads: watch::Receiver<Option<BlockRef>>,
     channel_capacity: NonZeroUsize,
     commit_retry: RetryPolicy,
 }

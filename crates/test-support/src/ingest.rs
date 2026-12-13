@@ -8,8 +8,8 @@ use bt_chain::{
     TokenBucket, VersionTable,
 };
 use bt_domain::{
-    BlockHash, BlockNumber, BlockRef, BlockState, Checkpoint, Keeps, Schedule, SpecAt, SpecVersion,
-    Start, Timestamp,
+    BlockHash, BlockNumber, BlockRef, Checkpoint, Keeps, Schedule, SpecAt, SpecVersion, Start,
+    Timestamp,
 };
 use bt_ingest::{BatchSettings, CommitRetry, Job, JobModes, ModeSettings, open_checkpoint};
 use bt_store::{Store, StoreError};
@@ -270,20 +270,13 @@ pub fn block_ref(n: u32) -> BlockRef {
 }
 
 /// Block `n` of a `FixtureSource::synthetic` as the head a `watch` holds.
-pub fn head(n: u32) -> Option<BlockState> {
-    let at = block_ref(n);
-    Some(BlockState {
-        at,
-        ts: block_ts(at.number),
-    })
+pub fn head(n: u32) -> Option<BlockRef> {
+    Some(block_ref(n))
 }
 
 /// Block `n` as `chain` serves it, as the head a `watch` holds.
-pub async fn head_of<S: BlockSource>(chain: &Chain<S>, n: BlockNumber) -> Option<BlockState> {
-    Some(BlockState {
-        at: chain.block_ref(n).await.unwrap(),
-        ts: block_ts(n),
-    })
+pub async fn head_of<S: BlockSource>(chain: &Chain<S>, n: BlockNumber) -> Option<BlockRef> {
+    Some(chain.block_ref(n).await.unwrap())
 }
 
 /// The same settings in both modes, for a test whose reads and commits do not depend on the

@@ -8,7 +8,7 @@ use bt_chain::{
     BlockSource, Chain, Decodes, EVENTS, FixtureSource, Item, READS, VersionTable, changes,
     decode_metadata,
 };
-use bt_domain::{BlockNumber, BlockState, Head, SpecVersion, StoredRuntime, ToF64};
+use bt_domain::{BlockNumber, BlockRef, Head, SpecVersion, StoredRuntime, ToF64};
 use bt_ingest::{DEFAULT_SHUTDOWN_TIMEOUT, Stopped, Supervisor, TaskFailed, load_specs};
 use bt_store::Store;
 use metrics_util::debugging::{DebugValue, DebuggingRecorder};
@@ -72,7 +72,7 @@ fn upgrading(tag: &str) -> (EditedFixtures, FixtureSource) {
 struct Tracker {
     chain: Arc<Chain<FixtureSource>>,
     table: Arc<RwLock<VersionTable>>,
-    head: watch::Receiver<Option<BlockState>>,
+    head: watch::Receiver<Option<BlockRef>>,
     token: CancellationToken,
     running: JoinHandle<Result<Stopped, TaskFailed>>,
 }
@@ -104,8 +104,8 @@ impl Tracker {
     }
 
     /// Waits until the tracker has published block `n`, and returns it.
-    async fn published(&mut self, n: BlockNumber) -> BlockState {
-        let at_n = |head: &Option<BlockState>| head.is_some_and(|head| head.at.number == n);
+    async fn published(&mut self, n: BlockNumber) -> BlockRef {
+        let at_n = |head: &Option<BlockRef>| head.is_some_and(|head| head.number == n);
         within(self.head.wait_for(at_n)).await.unwrap().unwrap()
     }
 
@@ -130,12 +130,13 @@ async fn the_tracker_publishes_the_block_the_node_finalized_and_stores_its_numbe
     let finalized = tracker.chain.source().finalized_head().await.unwrap();
 
     let published = tracker.published(HEAD).await;
+    let (chain_time, _) = tracker.chain.timestamp(finalized).await.unwrap();
     tracker.stop().await;
 
-    assert_eq!(published.at, finalized);
+    assert_eq!(published, finalized);
     assert_ne!(finalized.hash.0, [0; 32]);
     let stored = store.chain_head().await.unwrap().unwrap();
-    assert_eq!((stored.number, stored.ts), (HEAD, published.ts));
+    assert_eq!((stored.number, stored.ts), (HEAD, chain_time));
     let metrics = snapshotter.snapshot().into_vec();
     let gauge = |name| match support::recorded(&metrics, name, &[]) {
         Some(DebugValue::Gauge(value)) => Some(value.0),
@@ -147,7 +148,7 @@ async fn the_tracker_publishes_the_block_the_node_finalized_and_stores_its_numbe
     );
     assert_eq!(
         gauge("bt_chain_finalized_timestamp_seconds"),
-        Some(published.ts.0.timestamp().to_f64())
+        Some(chain_time.0.timestamp().to_f64())
     );
 }
 
@@ -202,8 +203,8 @@ async fn an_upgrade_between_two_polls_is_found_with_reads_only_between_them() {
     tracker.stop().await;
 
     let after = [row(488, 9_442_681), row(490, UPGRADE.get())];
-    assert_eq!(first.at.spec.state, SpecVersion::new(488));
-    assert_eq!(head.at.spec.state, SpecVersion::new(490));
+    assert_eq!(first.spec.state, SpecVersion::new(488));
+    assert_eq!(head.spec.state, SpecVersion::new(490));
     assert_eq!(lowest_asked, Some(FIRST));
     assert_eq!(store.specs().await.unwrap(), after);
     assert_eq!(in_memory, after);

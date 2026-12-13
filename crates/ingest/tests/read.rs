@@ -198,7 +198,7 @@ async fn the_head_block_is_read_at_the_hash_the_head_carries_with_no_lookup() {
     let by_number = BlockHash([0; 32]);
     let chain = Arc::new(support::chain(FixtureSource::synthetic(blocks(1..=3))));
     let mut head = support::head(3).unwrap();
-    head.at.hash = finalized;
+    head.hash = finalized;
     let (_heads, head) = watch::channel(Some(head));
     let plan = ReadPlan {
         from: support::checkpoint_before(BlockNumber::new(1)),
