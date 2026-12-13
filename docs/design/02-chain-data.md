@@ -20,7 +20,7 @@ Subtensor is a Substrate chain with about 12-second blocks. These parts of its m
 
 The spec numbers in this document come from subtensor's git history. Each is the first of the 213 spec-bump commits on `main` that contains the item. Commit order is close to on-chain order, but mainnet did not run every spec. Where the first mainnet spec differs, it follows in parentheses. For example, the swap V3 storage is in the spec 283 commit, but the first mainnet runtime with it is 290.
 
-`spikes/data/specs.csv` holds the 106 specs that mainnet ran from dTAO to 2026-11-12, 233 to 490, with the upgrade block and date of each (`spikes/crates/chain-specs`, `spec-list`). Mainnet never ran 275, 283, 384, 390, 428, 460 or 461. The upgrade block of a spec is the first block whose state reports it, the `first_state_block` column of that file. The previous spec executed that block, and the new spec executes from the next one.
+A bisection on 2026-11-12 found the 106 specs that mainnet ran from dTAO to that day, 233 to 490, with the upgrade block and date of each. Mainnet never ran 275, 283, 384, 390, 428, 460 or 461. The upgrade block of a spec is the first block whose state reports it, the `first_block` of its row in `fixtures/specs.csv`. The previous spec executed that block, and the new spec executes from the next one.
 
 The jobs therefore never branch on a spec number alone. Each job asks the metadata cache whether the right metadata declares the storage item, runtime API, or event it needs. For storage and events at block `n`, that is the metadata of the spec that executed `n`. For a runtime API at `n`, it is the metadata of `n`'s own state spec. [Decode each block](#decode-each-block-with-the-metadata-of-the-runtime-that-ran-it) gives the rule. Metadata V15, which spec 233 already serves through `Metadata_metadata_at_version`, lists runtime APIs too. The spec numbers below say when to expect a change. The metadata decides.
 
@@ -28,7 +28,7 @@ The jobs therefore never branch on a spec number alone. Each job asks the metada
 
 Release 1 decodes no events. It runs five jobs that read storage and runtime APIs at scheduled blocks. [Ingestion](03-ingestion.md#run-every-job-on-one-runner) describes how the runner schedules them.
 
-Release 1's windows reach back only to block 9,260,462, where the 31-day window starts at the head of 9,490,862 measured on 2026-11-12 (`spikes/crates/chain-specs`, `P29`). Release 1 therefore reads specs 475 to 490 and nothing older ([D3](../decisions.md#d3-set-the-milestone-scope-by-what-release-1-reads)). The `prices` window of 2 days starts at spec 488. The older eras below matter for release 2, and the fixtures of milestone M0 ([roadmap](10-roadmap.md)) test them for it.
+Release 1's windows reach back only to block 9,260,462, where the 31-day window starts at the head of 9,490,862 measured on 2026-11-12. Release 1 therefore reads specs 475 to 490 and nothing older ([D3](../decisions.md#d3-set-the-milestone-scope-by-what-release-1-reads)). The `prices` window of 2 days starts at spec 488. The older eras below matter for release 2, and the fixtures of milestone M0 ([roadmap](10-roadmap.md)) test them for it.
 
 | Job (`worker` label) | Schedule | History it keeps | Reads | Writes |
 |---|---|---|---|---|
@@ -42,7 +42,7 @@ Release 1's windows reach back only to block 9,260,462, where the 31-day window 
 
 ### Storage items and runtime APIs
 
-All storage items below are in `SubtensorModule` unless the table names another pallet. "From spec" is the first spec-bump commit that has the item, with the first mainnet spec in parentheses where the two differ. "Key" names the hasher. "Decodes as" is the Rust type that decoded the item through `DecodeAsType` in every mainnet era, 35 of 35 cases (`spikes/crates/chain-decode`, `decode-table`; `spikes/data/decode-cases.csv`). At its 8 upgrade blocks the table decodes with the executing spec's metadata, as the rule [below](#decode-each-block-with-the-metadata-of-the-runtime-that-ran-it) sets.
+All storage items below are in `SubtensorModule` unless the table names another pallet. "From spec" is the first spec-bump commit that has the item, with the first mainnet spec in parentheses where the two differ. "Key" names the hasher. "Decodes as" is the Rust type that decoded the item through `DecodeAsType` in every mainnet era, 35 of 35 recorded cases. At its 8 upgrade blocks the table decodes with the executing spec's metadata, as the rule [below](#decode-each-block-with-the-metadata-of-the-runtime-that-ran-it) sets.
 
 | Item | Declared at | Key | Value | Decodes as | From spec |
 |---|---|---|---|---|---|
@@ -77,18 +77,18 @@ An item that the metadata in use does not declare is absent, and no decoder subs
 
 A job that reads a whole item, a set the item holds, tells an undeclared item from an empty one. `identities` reads `SubnetIdentitiesV3`, `baskets` reads the basket runtime API, and `epochs` reads the epoch items and `NetworkRegisteredAt` as `Declared::Absent` where the metadata does not declare them, and as `Declared::Present` with the entries otherwise. A writer skips an `Absent` read. This matters for `identities`, which replaces its table with the set it reads: an undeclared item deletes no row. The values of one `state_queryStorageAt` are looked up by their storage key, never by their place in the answer.
 
-A declared item with no stored value for a key reads as the default in its metadata. subxt's own `fetch` does this (`spikes/crates/chain-errors`, `missing-storage`). The product decodes raw bytes through `frame-decode`, so our code applies the default. Two items here have nonzero defaults, `TaoWeight` and `Delegates`, so take each default from the metadata and never assume 0.
+A declared item with no stored value for a key reads as the default in its metadata. subxt's own `fetch` does this. The product decodes raw bytes through `frame-decode`, so our code applies the default. Two items here have nonzero defaults, `TaoWeight` and `Delegates`, so take each default from the metadata and never assume 0.
 
-- For `Delegates`, `state_getStorage` answers null, and the metadata's default bytes decode to 11,796 (`spikes/crates/chain-decode`, `default-from-metadata`).
-- `TaoWeight` is first stored at 4,920,351, and 20 samples from there to the head hold no null. At 4,920,350 its read answers null, and spec 219, which executed that block, does not declare it, so the block reads it as absent. The raw null path with spec 233's metadata decodes the default in the table (`spikes/crates/chain-decode`, `taoweight-null`).
+- For `Delegates`, `state_getStorage` answers null, and the metadata's default bytes decode to 11,796.
+- `TaoWeight` is first stored at 4,920,351, and 20 samples from there to the head hold no null. At 4,920,350 its read answers null, and spec 219, which executed that block, does not declare it, so the block reads it as absent. The raw null path with spec 233's metadata decodes the default in the table.
 
-`SubnetTaoProvided` and `SubnetAlphaInProvided` left the pallet at spec 423 (block 8,486,593). The migration `migrate_cleanup_swap_v3` moved their values into `SubnetTAO` and `SubnetAlphaIn` (`pallets/subtensor/src/migrations/migrate_cleanup_swap_v3.rs:39-48`), so from spec 423 the reserves are the two plain items. Their keys outlive them. After 423 the chain still holds 129 keys of each, all zero (`spikes/crates/chain-specs`, `P31-423`). A reader that iterates by prefix sees these stale keys, so read the provided items only by key, and only while the executing spec's metadata declares them.
+`SubnetTaoProvided` and `SubnetAlphaInProvided` left the pallet at spec 423 (block 8,486,593). The migration `migrate_cleanup_swap_v3` moved their values into `SubnetTAO` and `SubnetAlphaIn` (`pallets/subtensor/src/migrations/migrate_cleanup_swap_v3.rs:39-48`), so from spec 423 the reserves are the two plain items. Their keys outlive them. After 423 the chain still holds 129 keys of each, all zero. A reader that iterates by prefix sees these stale keys, so read the provided items only by key, and only while the executing spec's metadata declares them.
 
 `SubnetIdentitiesV3` is declared from spec 290 (block 5,947,548) but holds 0 rows at 5,947,549, while `SubnetIdentitiesV2` holds 112. By spec 352, V3 holds 121 rows and V2 holds 2. Release 1 reads V3 at specs 475 to 490, where it holds the data (121 identities against 128 subnets at 9,490,000). A release 2 identity read at an older block must not pick V3 because it is declared.
 
 ### Read every netuid in one request
 
-The `prices` job computes the storage keys for every netuid and every item once. It reads all of them for a block with one `state_queryStorageAt` call. `Timestamp.Now` goes in the same call, so every job gets the block's time without a second request. The job reads the netuid set from `NetworksAdded` at the block. The workers of one process share that read through `Chain`, which keeps the sets of the last 32 blocks it read, so `prices`, `epochs`, and `validators` at one block read the map once. The read is 3 node requests: a page of keys with its values, and the page with no key that ends the read ([D66](../decisions.md#d66-ask-for-the-heads-header-only-when-its-hash-changed-and-read-a-blocks-netuid-set-once)). The job that reads a block second sends 2 requests for it at spec 490, the price call and the keyed read, and the block's hash comes with the head the tracker published ([D43](../decisions.md#d43-read-the-head-block-at-its-finalized-hash-and-look-up-a-lower-block-only-below-the-nodes-finalized-head)). The keyed read was 54 KB on 2026-11-12 (`spikes/crates/chain-decode`, `out/cost.txt`). [Ingestion](03-ingestion.md#estimate-the-backfill-time) builds its estimate on that cost.
+The `prices` job computes the storage keys for every netuid and every item once. It reads all of them for a block with one `state_queryStorageAt` call. `Timestamp.Now` goes in the same call, so every job gets the block's time without a second request. The job reads the netuid set from `NetworksAdded` at the block. The workers of one process share that read through `Chain`, which keeps the sets of the last 32 blocks it read, so `prices`, `epochs`, and `validators` at one block read the map once. The read is 3 node requests: a page of keys with its values, and the page with no key that ends the read ([D66](../decisions.md#d66-ask-for-the-heads-header-only-when-its-hash-changed-and-read-a-blocks-netuid-set-once)). The job that reads a block second sends 2 requests for it at spec 490, the price call and the keyed read, and the block's hash comes with the head the tracker published ([D43](../decisions.md#d43-read-the-head-block-at-its-finalized-hash-and-look-up-a-lower-block-only-below-the-nodes-finalized-head)). The keyed read was 54 KB on 2026-11-12. [Ingestion](03-ingestion.md#estimate-the-backfill-time) builds its estimate on that cost.
 
 ### Price comes from a weighted balancer pool
 
@@ -100,7 +100,7 @@ The `prices` job uses the runtime API wherever it exists, and storage math only 
 2. From spec 283 (290 on mainnet, block 5,947,548) to spec 390 (385 on mainnet), call `SwapRuntimeApi.current_alpha_price(netuid)` once per subnet.
 3. Before spec 283 (290 on mainnet), compute `SubnetTAO × 10^9 / SubnetAlphaIn` from storage, decoded with the executing spec's metadata. The provided items do not exist yet, so the reserves have no provided term.
 
-At an upgrade block the new code runs over storage that the migration has not touched yet (`spikes/crates/chain-specs`, `P31`, `P31-290`, `P31-423`). At 5,947,548 and 8,486,593 the price API gives prices continuous with the next block. Storage math is different. At block 4,920,350, the dTAO items hold 0 keys while `NetworksAdded` holds 65, and spec 219, which executed that block, does not declare them. Read as zeros, they would give a zero price for every subnet. They are absent ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)), so `prices` writes no row for a subnet whose `SubnetTAO` or `SubnetAlphaIn` is not declared. Release 1 reads only one upgrade block in its `prices` window, 9,478,217 (spec 490), where the API path applies.
+At an upgrade block the new code runs over storage that the migration has not touched yet. At 5,947,548 and 8,486,593 the price API gives prices continuous with the next block. Storage math is different. At block 4,920,350, the dTAO items hold 0 keys while `NetworksAdded` holds 65, and spec 219, which executed that block, does not declare them. Read as zeros, they would give a zero price for every subnet. They are absent ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)), so `prices` writes no row for a subnet whose `SubnetTAO` or `SubnetAlphaIn` is not declared. Release 1 reads only one upgrade block in its `prices` window, 9,478,217 (spec 490), where the API path applies.
 
 Both runtime API calls return rao per whole alpha, which is the unit `subnet_price.price` stores. The runtime computes the price in `current_price` (`pallets/swap/src/pallet/impls.rs:22-35`). It returns 10^9, a price of 1, for any subnet whose mechanism is not 1. It returns 0 for a mechanism-1 subnet whose alpha reserve is 0. `current_alpha_price_all` also returns root (netuid 0) at 10^9, one of its 129 entries at the measured head. The `prices` job drops that entry, so root never gets a price row.
 
@@ -130,7 +130,7 @@ An executing spec that does not declare `NetworkRegisteredAt` gives `Declared::A
 
 The summary has two shapes. Specs 441 to 459 carry a `weights: Vec<(NetUid, u16)>` field between `redeemed_tao` and `holdings`. The spec 461 commit (`7c9d45ebd`) removed it. Mainnet ran 459 and then 464 (block 9,088,597), so 464 is the first mainnet spec without the field.
 
-One struct without `weights` decodes both shapes, because `DecodeAsType` matches fields by name and skips a field our struct does not have. It decoded specs 441 to 490, including 21 nonempty `weights` at block 9,088,596. At 448 and 459 it gave every field equal to the struct with `weights`, for 179 and 187 baskets (`spikes/crates/chain-decode`, `basket-one-struct`).
+One struct without `weights` decodes both shapes, because `DecodeAsType` matches fields by name and skips a field our struct does not have. It decoded specs 441 to 490, including 21 nonempty `weights` at block 9,088,596. At 448 and 459 it gave every field equal to the struct with `weights`, for 179 and 187 baskets.
 
 ```rust
 #[derive(DecodeAsType)]
@@ -140,7 +140,7 @@ struct BasketSummary { hotkey: Hotkey, nav_tao: u64, spot_nav_tao: u64, shares: 
 struct BasketHolding { netuid: u16, alpha: u64, spot_tao: u64, realizable_tao: u64 }
 ```
 
-Release 1 reads only the shape without `weights`. One `get_all_validator_baskets` call took 8.7 to 33.5 s near the head on 2026-11-12, depending on node load, and a snapshot of about 190 baskets cost 3 calls and about 444 KB (`spikes/crates/chain-decode`, `basket-call-time`, `baskets-cost`). So `chain.rpc_timeout` is 90 s ([D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight)).
+Release 1 reads only the shape without `weights`. One `get_all_validator_baskets` call took 8.7 to 33.5 s near the head on 2026-11-12, depending on node load, and a snapshot of about 190 baskets cost 3 calls and about 444 KB. So `chain.rpc_timeout` is 90 s ([D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight)).
 
 `baskets` reads every 500 blocks, about 100 minutes. One call takes up to 34 s and about 444 KB, so a shorter interval costs the node much more and adds little to the root APR. A span of 7 days holds 100 snapshots, and the first interval of a span, which adds nothing to the rate, is under 1% of it ([D80](../decisions.md#d80-define-each-rule-of-the-domain-from-the-chain-or-from-a-decision-of-this-project)).
 
@@ -190,20 +190,20 @@ Each runtime version has its own metadata. The metadata holds a type registry th
 
 The upgrade block `u` of a spec still runs the old runtime, and its post-state reports the new one. Each block therefore has two specs, and `SpecAt { executed_by, state }` keeps both. `BlockRef` carries it. `executed_by` is the state spec of the parent, and `state` is the spec the block's own state reports. They differ only at an upgrade block. Two rules follow ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)).
 
-- **Decode storage and events with the executing spec.** The storage and events of block `n` decode with the metadata of `executed_by`. At `u` the storage is still in the old layout. `System.LastRuntimeUpgrade` still names the old spec, and items the new spec adds have 0 keys until `u + 1`. Key counts show this at 4,920,350, 5,947,548 and 8,486,593 (`spikes/crates/chain-specs`, `P31`, `P31-290`, `P31-423`). The parent's metadata decodes the events of all 106 upgrade blocks with no bytes left over, and the block's own metadata fails at 13 of them (`spikes/crates/chain-specs`, `D-scan`).
+- **Decode storage and events with the executing spec.** The storage and events of block `n` decode with the metadata of `executed_by`. At `u` the storage is still in the old layout. `System.LastRuntimeUpgrade` still names the old spec, and items the new spec adds have 0 keys until `u + 1`. Key counts show this at 4,920,350, 5,947,548 and 8,486,593. The parent's metadata decodes the events of all 106 upgrade blocks with no bytes left over, and the block's own metadata fails at 13 of them.
 - **Call runtime APIs with the state spec.** A runtime API call at `n` runs the node's code for `n`'s state, which is the new code at `u`. Encode its arguments and decode its result with the metadata of `state`.
 
 Decision [D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec) lists the checks behind both rules. They cover every item release 1 reads at the 10 upgrade blocks of its window, sampled maps at 7 older upgrade blocks, and the 35 cases of the decode table.
 
 ### Fetch metadata through the runtime API
 
-Fetch metadata with `state_call("Metadata_metadata_at_version", SCALE(v: u32), hash)`. The result decodes as `Option<Vec<u8>>` holding `RuntimeMetadataPrefixed`. `v` is the highest value that `Metadata_metadata_versions` returns at the same hash, after dropping `4294967295`. That is 16 for specs 326 to 490. subxt chooses the same way. V16 decodes the same cases as V15 with identical output, and gives the same shapes for the 48 recorded specs from 326 to 490 (`spikes/crates/chain-decode`, `metadata-v16`).
+Fetch metadata with `state_call("Metadata_metadata_at_version", SCALE(v: u32), hash)`. The result decodes as `Option<Vec<u8>>` holding `RuntimeMetadataPrefixed`. `v` is the highest value that `Metadata_metadata_versions` returns at the same hash, after dropping `4294967295`. That is 16 for specs 326 to 490. subxt chooses the same way. V16 decodes the same cases as V15 with identical output, and gives the same shapes for the 48 recorded specs from 326 to 490.
 
 For the executing spec, call at the parent hash. For the state spec, call at the block's own hash ([D7](../decisions.md#d7-fetch-metadata-with-metadata_metadata_at_version)). `BlockRef` holds no parent hash, so on a cache miss `Chain::metadata` first calls `source.block_ref(n − 1)` ([D34](../decisions.md#d34-keep-one-fixture-per-test-case-and-record-it-by-running-the-jobs-own-read)).
 
-One fetch took 0.9 to 8.8 s per spec for 400 to 445 KB, measured for specs 475, 482 and 490 (`spikes/crates/chain-errors`, `metadata-fetch-time`). A metadata file is 0.2 to 0.45 MB.
+One fetch took 0.9 to 8.8 s per spec for 400 to 445 KB, measured for specs 475, 482 and 490. A metadata file is 0.2 to 0.45 MB.
 
-Do not use `state_getMetadata`. It returns V14, which lists no runtime APIs, so the metadata could not say whether an API exists (`spikes/crates/chain-specs`, `P4`). `Metadata_metadata_at_version(15)` lists 19 runtime APIs at spec 233 and 26 at spec 490. The versions on offer by era:
+Do not use `state_getMetadata`. It returns V14, which lists no runtime APIs, so the metadata could not say whether an API exists. `Metadata_metadata_at_version(15)` lists 19 runtime APIs at spec 233 and 26 at spec 490. The versions on offer by era:
 
 | Mainnet specs | `Metadata_metadata_versions` |
 |---|---|
@@ -215,17 +215,17 @@ Do not use `state_getMetadata`. It returns V14, which lists no runtime APIs, so 
 
 The `runtime_version` table maps each spec to `first_block`, its upgrade block. The spec executes from `first_block + 1`. So `executed_by(n)` is the spec of the last row with `first_block < n`, and `state(n)` is the spec of the last row with `first_block <= n` ([D8](../decisions.md#d8-find-the-spec-table-by-bisection-over-code-and-persist-only-the-specs-a-job-window-touches)).
 
-The table starts with a base row: spec 219 at 4,920,349, the spec in force at the start block. It makes `executed_by(4920350)` answer 219. With no row below 4,920,350, `OfflineClient::at_block(4920350)` fails with `SpecVersionNotFound` (`spikes/crates/chain-errors`, `metadata-missing`). 219's true upgrade block is earlier and is not needed.
+The table starts with a base row: spec 219 at 4,920,349, the spec in force at the start block. It makes `executed_by(4920350)` answer 219. With no row below 4,920,350, `OfflineClient::at_block(4920350)` fails with `SpecVersionNotFound`. 219's true upgrade block is earlier and is not needed.
 
-The table is found by bisection, not learned when a reader first meets a spec. A reader that skips blocks meets a spec late. One that reads every 100th block first meets 490 at 9,478,300, but 490's upgrade block is 9,478,217 (`spikes/crates/chain-specs`, `P5`).
+The table is found by bisection, not learned when a reader first meets a spec. A reader that skips blocks meets a spec late. One that reads every 100th block first meets 490 at 9,478,300, but 490's upgrade block is 9,478,217.
 
 1. Bisect over `state_getStorageHash(":code")`. A change of the hash between two blocks means an upgrade between them.
 2. Confirm each boundary with `state_getRuntimeVersion` at `n − 1` and `n`.
-3. Search again from the upgrade just found, until the code at the two ends is the same. Upgrades can come 2 blocks apart (4,920,350 and 4,920,352), so one search can find several (`spikes/crates/chain-specs`, `P30`).
+3. Search again from the upgrade just found, until the code at the two ends is the same. Upgrades can come 2 blocks apart (4,920,350 and 4,920,352), so one search can find several.
 
-The whole bisection from dTAO to 2026-11-12 took 3,222 calls and about 1 minute on the keyed archive node, plus about 11 minutes of version checks. It found 106 specs, 233 to 490. On a warm node one `:code` hash took 0.28 to 0.35 s and one runtime version 0.28 to 1.46 s. A bisection over `state_getRuntimeVersion` at 6 concurrent calls found no boundary in 23 minutes (`spikes/crates/chain-specs`, `bisect-method`).
+The whole bisection from dTAO to 2026-11-12 took 3,222 calls and about 1 minute on the keyed archive node, plus about 11 minutes of version checks. It found 106 specs, 233 to 490. On a warm node one `:code` hash took 0.28 to 0.35 s and one runtime version 0.28 to 1.46 s. A bisection over `state_getRuntimeVersion` at 6 concurrent calls found no boundary in 23 minutes.
 
-`bt-indexer chain specs --from 4920349` writes the table to `fixtures/specs.csv`, the product's one committed spec file. Its rows are the 219 base row and the rows of `spikes/data/specs.csv`.
+`bt-indexer chain specs --from 4920349` writes the table to `fixtures/specs.csv`, the product's one committed spec file. Its rows are the 219 base row and one row per mainnet spec from 233.
 
 ### Keep the spec table in the database, and learn an upgrade from the head
 
@@ -249,7 +249,7 @@ A row is stored before the head is, so a crash between the two leaves a row abov
 
 A job that goes on from its checkpoint finds its specs in the table, because every block at or below the last stored head is covered, and the tracker covers every later block before a job may read it. Nothing completes the table downwards. A job whose next block is at or before the table's first row fails at the start with a message that names the block.
 
-`chain` may not depend on `store`, so `Chain::upgrades_to` returns the upgrades, and `ingest` stores them (`spikes/crates/chain-specs`, `P6`, `P7`).
+`chain` may not depend on `store`, so `Chain::upgrades_to` returns the upgrades, and `ingest` stores them.
 
 ### Fetch a spec's metadata when a read first needs it
 
@@ -273,11 +273,11 @@ In each case the run stops with `StatePruned`, whose message names the block and
 
 ### Give subxt the spec and metadata
 
-Storage values and runtime API results decode from raw bytes through `frame-decode`, with a `subxt::Metadata` that we pick by the rules above. subxt's `StorageValue::new` is `pub(crate)`, so subxt cannot decode storage bytes we fetched ourselves (`spikes/crates/chain-decode`, `P19`). One subxt `Config` hook cannot serve both rules either. subxt asks it for one spec per block number and uses that spec's metadata for both events and storage. At 5,228,683 the hook answers 252 while the state reports 257 (`spikes/crates/chain-specs`, `P1`).
+Storage values and runtime API results decode from raw bytes through `frame-decode`, with a `subxt::Metadata` that we pick by the rules above. subxt's `StorageValue::new` is `pub(crate)`, so subxt cannot decode storage bytes we fetched ourselves. One subxt `Config` hook cannot serve both rules either. subxt asks it for one spec per block number and uses that spec's metadata for both events and storage. At 5,228,683 the hook answers 252 while the state reports 257.
 
 The hook therefore serves events only, in release 2, and answers `executed_by`. It implements all 7 associated types. `TransactionExtensions` is `SubstrateExtrinsicParams<Self>`, and the others delegate to `SubstrateConfig`. Its maps sit behind `Arc<RwLock<_>>` because `set_metadata_for_spec_version` takes `&self`.
 
-Events decode only through `OfflineClient`, with the executing spec's metadata registered through `set_metadata_for_spec_version` before `at_block`. An `OnlineClient` fetches missing metadata itself, at the block's own hash, and files it under the hook's spec (`subxt-0.50.3/src/client/online_client.rs:397-403,604-617`). At an upgrade block that stores the new spec's metadata under the old spec's number, and the old spec's ordinary blocks then fail to decode (`spikes/crates/chain-specs`, `online-metadata-miss`).
+Events decode only through `OfflineClient`, with the executing spec's metadata registered through `set_metadata_for_spec_version` before `at_block`. An `OnlineClient` fetches missing metadata itself, at the block's own hash, and files it under the hook's spec (`subxt-0.50.3/src/client/online_client.rs:397-403,604-617`). At an upgrade block that stores the new spec's metadata under the old spec's number, and the old spec's ordinary blocks then fail to decode.
 
 ```rust
 #[derive(Clone, Debug, Default)]
@@ -310,7 +310,7 @@ impl Config for Subtensor {
 }
 ```
 
-At upgrade block 5,228,683, executed by 252 with state 257, this hook decodes the block's 4 `StakeAdded` events with 252's metadata through `OfflineClient`. With 257's metadata the same bytes fail (`spikes/crates/chain-specs`, `subtensor-config`).
+At upgrade block 5,228,683, executed by 252 with state 257, this hook decodes the block's 4 `StakeAdded` events with 252's metadata through `OfflineClient`. With 257's metadata the same bytes fail.
 
 ### Decode into era structs
 
@@ -348,7 +348,7 @@ The `runtime_version` table stores the raw metadata bytes for every spec a job h
 
 Do not rely on release notes to find shape changes. Build a small tool, `bt-indexer metadata diff`. It loads the metadata for every spec from 219, which executed block 4,920,350, to the current one and prints each spec where an item we read or decode changed type. Run it whenever the chain upgrades, and add a struct for each change it reports. A decoder test then decodes a recorded block from each era. [Quality](09-quality.md#test-the-decoders-against-recorded-blocks) describes those tests.
 
-Known shape changes since spec 233. Each block number is the mainnet upgrade block from `spikes/data/specs.csv`.
+Known shape changes since spec 233. Each block number is the mainnet upgrade block from `fixtures/specs.csv`.
 
 - `StakeAdded` and `StakeRemoved` gained the fee field at spec 257 (block 5,228,683).
 - `TotalHotkeyAlphaLastEpoch` appeared at spec 261 (block 5,328,895).
@@ -361,7 +361,7 @@ Known shape changes since spec 233. Each block number is the mainnet upgrade blo
 - Basket storage and the basket runtime API appeared at spec 441 (block 8,765,683). `RootClaimed` gained a `tao` field at the same spec.
 - `BasketSummary` lost `weights` at spec 461 (464 on mainnet, block 9,088,597).
 
-At 13 upgrade blocks the parent's metadata and the block's own metadata disagree on the events. They are the upgrade blocks of specs 233, 252, 257, 273, 290, 320, 334, 365, 372, 385, 411, 423, and 441 (`spikes/crates/chain-specs`, `D-scan`). `bt-indexer metadata diff` names the events that changed at each, before release 2 writes a decoder for them.
+At 13 upgrade blocks the parent's metadata and the block's own metadata disagree on the events. They are the upgrade blocks of specs 233, 252, 257, 273, 290, 320, 334, 365, 372, 385, 411, 423, and 441. `bt-indexer metadata diff` names the events that changed at each, before release 2 writes a decoder for them.
 
 ### Handle an unknown event
 
@@ -369,7 +369,7 @@ The `events` job skips an event it does not index by pallet and variant name bef
 
 ## Index these events in release 2
 
-Release 2 adds the `events` job. Indexing starts at block 4,920,350. That is the upgrade block to spec 233, and spec 219 executed it, so its events decode with 219's metadata (`spikes/crates/chain-specs`, `P2`). The tables list each event, where subtensor defines it, and the specs where its shape changed. Event lines refer to `pallets/subtensor/src/macros/events.rs`.
+Release 2 adds the `events` job. Indexing starts at block 4,920,350. That is the upgrade block to spec 233, and spec 219 executed it, so its events decode with 219's metadata. The tables list each event, where subtensor defines it, and the specs where its shape changed. Event lines refer to `pallets/subtensor/src/macros/events.rs`.
 
 ### SubtensorModule (pallet index 7)
 

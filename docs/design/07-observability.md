@@ -89,7 +89,7 @@ The `metrics` crate records the values, and `metrics-exporter-prometheus` serves
 
 The `worker` label names who made the call or the commit. That is a job, `prices`, `validators`, `epochs`, `baskets`, or `identities`, with `events`, `subnets`, and `positions` in release 2, or `head` for the head tracker's node calls.
 
-The node metrics take `worker` from the `Chain` value that makes the call, because `chain.block_ref(n)` and `job.read(&chain, at)` take no worker argument. `main` builds one `Chain` per job with `chain.for_worker(J::NAME)`, and one for the head tracker with `chain.for_worker("head")`. They share the source, the metadata cache, and the limits behind `Arc` ([D21](../decisions.md#d21-call-the-node-in-two-layers), `spikes/crates/runner-live`, `wiring`).
+The node metrics take `worker` from the `Chain` value that makes the call, because `chain.block_ref(n)` and `job.read(&chain, at)` take no worker argument. `main` builds one `Chain` per job with `chain.for_worker(J::NAME)`, and one for the head tracker with `chain.for_worker("head")`. They share the source, the metadata cache, and the limits behind `Arc` ([D21](../decisions.md#d21-call-the-node-in-two-layers)).
 
 ### Progress
 
@@ -144,18 +144,18 @@ Each stage's time splits into three parts. The read stage is busy while it waits
 | `bt_rpc_request_seconds` | histogram | `worker`, `method` |
 | `bt_rpc_in_flight` | gauge | `worker` |
 | `bt_rpc_permit_wait_seconds` | histogram | `worker` |
-| `bt_rpc_disconnects_total` | counter | none. `Chain::new` creates it at 0, and `Chain::call` adds one for each `ChainError::Disconnected` result, one per call in flight when the socket dropped. A reconnect with no call in flight is not counted, because subxt exposes no reconnect counter or callback (`spikes/crates/chain-errors`, `disconnect-counter`) |
+| `bt_rpc_disconnects_total` | counter | none. `Chain::new` creates it at 0, and `Chain::call` adds one for each `ChainError::Disconnected` result, one per call in flight when the socket dropped. A reconnect with no call in flight is not counted, because subxt exposes no reconnect counter or callback |
 | `bt_db_pool_connections` | gauge | `pool` (`ingest`, or `api` and `ops` for the two pools of `serve`), `state` (`idle` or `used`). Read from the pool every 5 s |
 
 Each session names its process in `application_name`, such as `bt-indexer ingest` or `bt-indexer serve ops`, so `pg_stat_activity` and the `pg_*` metrics of `postgres_exporter` can be split by process ([storage](04-storage.md#name-each-session-and-turn-telemetry-off)).
 
 No metric times each query. sqlx has no hook that runs around a query with a name the code chose, so a `bt_db_query_seconds{query}` would need a wrapper around each of the repository's queries by hand. `bt_batch_commit_seconds` times the writes, and the span of each API request holds the time of its queries.
 
-`bt_rpc_in_flight` and `bt_rpc_permit_wait_seconds` carry `worker`, so the dashboard shows which job is making calls and which one waits. `bt_rpc_permit_wait_seconds` covers the whole wait in front of a node request, first for a `chain.rpc_max_in_flight` permit (default 16) and then for a token from the `chain.rpc_max_per_second` bucket (default 120), as [D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight) sets them. In a test capped at 1 call a second, the second call's wait read 1 s (`spikes/crates/runner-live`, `wait-metric`). That wait is outside `chain.rpc_timeout`, which covers the call only. A timed-out call is recorded with `outcome="timeout"` and its full duration, so a hung node shows up in the latency histogram.
+`bt_rpc_in_flight` and `bt_rpc_permit_wait_seconds` carry `worker`, so the dashboard shows which job is making calls and which one waits. `bt_rpc_permit_wait_seconds` covers the whole wait in front of a node request, first for a `chain.rpc_max_in_flight` permit (default 16) and then for a token from the `chain.rpc_max_per_second` bucket (default 120), as [D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight) sets them. In a test capped at 1 call a second, the second call's wait read 1 s. That wait is outside `chain.rpc_timeout`, which covers the call only. A timed-out call is recorded with `outcome="timeout"` and its full duration, so a hung node shows up in the latency histogram.
 
-`bt_rpc_in_flight` counts calls in progress, not permits held. A permit that the semaphore has granted to a waiter that no task polls does not show in it, and neither does a permit held across the send to the writer. In a test with 8 permits, a job whose reads were not spawned showed 2 calls in flight while it held 6 permits, and a job that held its permits across the send showed 0 while it held all 8 (`spikes/crates/runner`, `read-starvation`, `two-jobs`). The runner spawns every read so that no permit is lost this way.
+`bt_rpc_in_flight` counts calls in progress, not permits held. A permit that the semaphore has granted to a waiter that no task polls does not show in it, and neither does a permit held across the send to the writer. In a test with 8 permits, a job whose reads were not spawned showed 2 calls in flight while it held 6 permits, and a job that held its permits across the send showed 0 while it held all 8. The runner spawns every read so that no permit is lost this way.
 
-The starvation test in [quality](09-quality.md#prove-that-a-stalled-writer-does-not-starve-other-jobs) therefore checks the other job's rate and the free permit count as well as this gauge. Under a rate cap the rate alone can hide lost permits, which only the free permit count shows (`spikes/crates/runner-live`, `stalled-neighbour`).
+The starvation test in [quality](09-quality.md#prove-that-a-stalled-writer-does-not-starve-other-jobs) therefore checks the other job's rate and the free permit count as well as this gauge. Under a rate cap the rate alone can hide lost permits, which only the free permit count shows.
 
 ### API
 
@@ -168,9 +168,9 @@ The starvation test in [quality](09-quality.md#prove-that-a-stalled-writer-does-
 | `bt_api_ready` | gauge | 1 when `/readyz` would answer 200, 0 otherwise. The API recomputes it every 10 s |
 | `bt_history_seconds` | gauge | `worker`. The chain time from the first block the job committed to its last, the `history_seconds` of `GET /status`. The API sets it every 10 s from the `checkpoint` table. A job that has committed nothing has no series |
 
-`route` is the matched route template, such as `/v1/subnets/{netuid}/stakes`, or `unmatched` when no route matched. Shed requests count as `status="503"` on their route. The exporter renders these names and labels as listed (`spikes/crates/api`, `metrics-names`).
+`route` is the matched route template, such as `/v1/subnets/{netuid}/stakes`, or `unmatched` when no route matched. Shed requests count as `status="503"` on their route. The exporter renders these names and labels as listed.
 
-The exporter sets explicit buckets for every histogram whose name ends in `_seconds`, and for `bt_batch_rows`. Without set buckets, `metrics-exporter-prometheus` 0.18.3 renders a histogram as a Prometheus summary, with quantile series only (`spikes/crates/api`, `metrics-buckets`). A summary's quantiles cannot be summed across labels or instances, and `ApiLatency` reads the `_bucket` series of `bt_http_request_seconds`.
+The exporter sets explicit buckets for every histogram whose name ends in `_seconds`, and for `bt_batch_rows`. Without set buckets, `metrics-exporter-prometheus` 0.18.3 renders a histogram as a Prometheus summary, with quantile series only. A summary's quantiles cannot be summed across labels or instances, and `ApiLatency` reads the `_bucket` series of `bt_http_request_seconds`.
 
 ```rust
 PrometheusBuilder::new()

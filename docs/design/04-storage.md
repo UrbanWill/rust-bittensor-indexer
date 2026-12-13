@@ -2,7 +2,7 @@
 
 The indexer uses one PostgreSQL 17 database with the TimescaleDB extension. This document explains which kind of table holds which kind of data, gives the schema for both releases, and estimates the size.
 
-The schema below runs on TimescaleDB 2.31.0 on PostgreSQL 17.11, from the image tag `timescale/timescaledb:2.31.0-pg17`, with sqlx 0.8.6, bigdecimal 0.4.11 and chrono 0.4.45 (`spikes/crates/store`, `ddl-applies`, `sizes`). Every environment pins that image by digest, as `timescale/timescaledb@sha256:b56a3f51991df1f79d0c1a0841cad5c5fa8058fdd6a3ee6886394a6d4c174538` ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)).
+The schema below runs on TimescaleDB 2.31.0 on PostgreSQL 17.11, from the image tag `timescale/timescaledb:2.31.0-pg17`, with sqlx 0.8.6, bigdecimal 0.4.11 and chrono 0.4.45. Every environment pins that image by digest, as `timescale/timescaledb@sha256:b56a3f51991df1f79d0c1a0841cad5c5fa8058fdd6a3ee6886394a6d4c174538` ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)).
 
 ## Match the table kind to the data
 
@@ -46,7 +46,7 @@ No column holds a floating-point amount. The API computes ratios and APYs in `fl
 
 ### Map each column to one Rust type
 
-These bindings round-trip through `sqlx::query!` for every release 1 table, nulls and signed `NUMERIC` included (`spikes/crates/store`, `unnest-types`).
+These bindings round-trip through `sqlx::query!` for every release 1 table, nulls and signed `NUMERIC` included.
 
 | Column type | Rust type | Conversion |
 |---|---|---|
@@ -60,11 +60,11 @@ These bindings round-trip through `sqlx::query!` for every release 1 table, null
 
 `NUMERIC(39,0)` holds 0, 1, `u64::MAX` and `u128::MAX`. A value of 10^39 fails with SQLSTATE 22003. A fraction such as 2.5 is stored as 3 with no error, so the store binds only values built from an integer type, never from a parsed decimal.
 
-All release 1 queries use `sqlx::query!` and friends, checked against a committed `.sqlx/` cache. `cargo sqlx prepare --check` and a build with `SQLX_OFFLINE=true` work from that cache, and the build fails without it (`spikes/crates/store`, `sqlx-offline`).
+All release 1 queries use `sqlx::query!` and friends, checked against a committed `.sqlx/` cache. `cargo sqlx prepare --check` and a build with `SQLX_OFFLINE=true` work from that cache, and the build fails without it.
 
 ### Write batches with UNNEST
 
-Writers insert a batch with `INSERT ... SELECT * FROM UNNEST($1::bytea[], $2::integer[], ...)`. `query!` infers each array parameter as non-null, so a nullable column needs `&v as &[Option<T>]` or an `as _` override, or the build fails. `as _` turns off that column's compile-time check. Two columns of the same type, such as `coldkey` and `hotkey`, can also be swapped without a compile error. `UNNEST` also accepts arrays of unequal length, and a `NULL` reaches the column. A `NOT NULL` column then fails with 23502, but a nullable column takes the `NULL` silently (`spikes/crates/store`, `unnest-ragged`). Three rules close these gaps.
+Writers insert a batch with `INSERT ... SELECT * FROM UNNEST($1::bytea[], $2::integer[], ...)`. `query!` infers each array parameter as non-null, so a nullable column needs `&v as &[Option<T>]` or an `as _` override, or the build fails. `as _` turns off that column's compile-time check. Two columns of the same type, such as `coldkey` and `hotkey`, can also be swapped without a compile error. `UNNEST` also accepts arrays of unequal length, and a `NULL` reaches the column. A `NOT NULL` column then fails with 23502, but a nullable column takes the `NULL` silently. Three rules close these gaps.
 
 - One function per table builds every column array of a batch from the row structs, such as `fn columns(rows: &[StakingActionRow]) -> StakingActionCols`. No other code builds the arrays.
 - That function asserts that every array it returns has the same length.
@@ -78,7 +78,7 @@ The migrations in `crates/store/migrations/` are the source of truth. This secti
 
 ### Pipeline state
 
-Migration `0001` starts by creating the extension. A database made from `template0` has no TimescaleDB, and every later `create_hypertable` call would fail. The compose image hides this, because it installs the extension in its default database (`spikes/crates/store`, `ddl-applies`).
+Migration `0001` starts by creating the extension. A database made from `template0` has no TimescaleDB, and every later `create_hypertable` call would fail. The compose image hides this, because it installs the extension in its default database.
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS timescaledb;
@@ -117,11 +117,11 @@ CREATE TABLE job (
 );
 ```
 
-`runtime_version.first_block` is the upgrade block, the first block whose state reports the spec. The spec executes from `first_block + 1` ([D8](../decisions.md#d8-find-the-spec-table-by-bisection-over-code-and-persist-only-the-specs-a-job-window-touches)). [Chain data](02-chain-data.md#give-subxt-the-spec-and-metadata) explains how the decoder uses it. The insert names its conflict column, `ON CONFLICT (spec_version) DO NOTHING`. A bare `ON CONFLICT DO NOTHING` also swallows a second spec at an existing `first_block` without an error (`spikes/crates/store`, `runtime-insert`).
+`runtime_version.first_block` is the upgrade block, the first block whose state reports the spec. The spec executes from `first_block + 1` ([D8](../decisions.md#d8-find-the-spec-table-by-bisection-over-code-and-persist-only-the-specs-a-job-window-touches)). [Chain data](02-chain-data.md#give-subxt-the-spec-and-metadata) explains how the decoder uses it. The insert names its conflict column, `ON CONFLICT (spec_version) DO NOTHING`. A bare `ON CONFLICT DO NOTHING` also swallows a second spec at an existing `first_block` without an error.
 
 `runtime_version` is the spec table of a run. A row is stored when its upgrade is found, with no metadata. `metadata` is set once, when a read first decodes with the spec, and `fetched_at` is then set to that time. Migration `0009` drops the `NOT NULL` of `metadata`, and migration `0015` drops `checkpoint.mode`, which follows from `last_block` and the head ([D70](../decisions.md#d70-derive-a-jobs-mode-and-use-one-rule-for-a-job-that-is-behind)). The DDL above shows the tables after both ([chain data](02-chain-data.md#keep-the-spec-table-in-the-database-and-learn-an-upgrade-from-the-head)).
 
-A job creates its `checkpoint` row on its first run. The first row holds `last_block = start_block − 1`, the block its reads go on after, `blocks_per_sec = 0`, and `NULL` in `start_block_ts`, `last_block_ts`, and `target_block`, which have no value before a commit. It is inserted with `ON CONFLICT (worker) DO NOTHING`. A restart then inserts nothing and leaves `start_block` unchanged ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests), `spikes/crates/store`, `P12`). `checkpoint set` sets `last_block_ts` to `NULL` too, because the time of the block it moves to is not stored. Migration `0016` turned the placeholders that rows held before it, `to_timestamp(0)` and the block before `start_block`, into `NULL`, and the DDL above shows the table after it. In Rust, `Checkpoint::committed` is `None` while `last_block` is below `start_block`, and `last_block_ts` and `target_block` are `Option`s. [Ingestion](03-ingestion.md#see-where-every-job-is) describes every column.
+A job creates its `checkpoint` row on its first run. The first row holds `last_block = start_block − 1`, the block its reads go on after, `blocks_per_sec = 0`, and `NULL` in `start_block_ts`, `last_block_ts`, and `target_block`, which have no value before a commit. It is inserted with `ON CONFLICT (worker) DO NOTHING`. A restart then inserts nothing and leaves `start_block` unchanged ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)). `checkpoint set` sets `last_block_ts` to `NULL` too, because the time of the block it moves to is not stored. Migration `0016` turned the placeholders that rows held before it, `to_timestamp(0)` and the block before `start_block`, into `NULL`, and the DDL above shows the table after it. In Rust, `Checkpoint::committed` is `None` while `last_block` is below `start_block`, and `last_block_ts` and `target_block` are `Option`s. [Ingestion](03-ingestion.md#see-where-every-job-is) describes every column.
 
 `start_setting` is the text of the `jobs.<name>.start` value that the row was created with, such as `window:31d`. Migration `0010` adds it. A row from before the migration holds `NULL` and takes the configured value at the next start of `ingest`. `ingest` refuses to start a job whose configured value differs from the stored one ([ingestion](03-ingestion.md#start-each-job-where-its-setting-says)).
 
@@ -155,7 +155,7 @@ SELECT add_compression_policy('subnet_price', INTERVAL '2 days');
 SELECT add_retention_policy('subnet_price', INTERVAL '4 days');
 ```
 
-`price` is rao per whole alpha. `tao_reserve` is `SubnetTAO` plus `SubnetTaoProvided`, and `alpha_reserve` is `SubnetAlphaIn` plus `SubnetAlphaInProvided`. The provided terms exist only in specs 290 to 422. The sum has no provided term when the spec that executed the block does not declare those items, which holds for every spec release 1 reads (475 to 490). An item that the metadata in use does not declare is absent. The two provided items are optional ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)), so their absence only drops the provided term. A subnet whose `SubnetTAO` or `SubnetAlphaIn` is not declared gets no row. A declared item with no stored key reads as its metadata default. Our code applies that default on the raw decode path, as shown for `Delegates` (`spikes/crates/chain-decode`, `default-from-metadata`). [D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec) and [chain data](02-chain-data.md#storage-items-and-runtime-apis) give the rule. `lifetime_volume` is the `u128` `SubnetVolume` counter. Root has no rows, so `netuid` starts at 1. `current_alpha_price_all` returns root at 10^9, and the job drops that entry.
+`price` is rao per whole alpha. `tao_reserve` is `SubnetTAO` plus `SubnetTaoProvided`, and `alpha_reserve` is `SubnetAlphaIn` plus `SubnetAlphaInProvided`. The provided terms exist only in specs 290 to 422. The sum has no provided term when the spec that executed the block does not declare those items, which holds for every spec release 1 reads (475 to 490). An item that the metadata in use does not declare is absent. The two provided items are optional ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)), so their absence only drops the provided term. A subnet whose `SubnetTAO` or `SubnetAlphaIn` is not declared gets no row. A declared item with no stored key reads as its metadata default. Our code applies that default on the raw decode path, as shown for `Delegates`. [D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec) and [chain data](02-chain-data.md#storage-items-and-runtime-apis) give the rule. `lifetime_volume` is the `u128` `SubnetVolume` counter. Root has no rows, so `netuid` starts at 1. `current_alpha_price_all` returns root at 10^9, and the job drops that entry.
 
 TimescaleDB requires the time column in every unique index, so `ts` is part of the primary key. One block has one timestamp, so `(netuid, ts)` is unique. `create_hypertable` also creates an index on `ts DESC`, which finds the newest row for `/v1/subnets`.
 
@@ -341,7 +341,7 @@ CREATE TABLE subnet_identity (
 );
 ```
 
-Each text column is `NULL` when the decoded string is empty. A subnet whose identity exists with every field empty still has a row. `updated_block` is the block where the row last changed. The `identities` job writes only rows that changed, and deletes rows for subnets that have lost their identity ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)). An unchanged row keeps its block, and a second pass at the same block writes nothing (`spikes/crates/store`, `P26`). Writing the whole set at every snapshot would move `updated_block` on every row, even with no change.
+Each text column is `NULL` when the decoded string is empty. A subnet whose identity exists with every field empty still has a row. `updated_block` is the block where the row last changed. The `identities` job writes only rows that changed, and deletes rows for subnets that have lost their identity ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)). An unchanged row keeps its block, and a second pass at the same block writes nothing. Writing the whole set at every snapshot would move `updated_block` on every row, even with no change.
 
 ### Subnets
 
@@ -365,7 +365,7 @@ Every value of a netuid counts only the rows with `block_number >= registered_bl
 
 Each windowed table drops chunks older than its window plus 2 days. The age is counted back from the chain time of the newest block its job committed, not from the wall clock, because every window of the API is counted back from that block ([D77](../decisions.md#d77-drop-old-chunks-by-the-chain-time-of-each-jobs-commits)). After each commit, the writer of `prices`, `epochs`, and `baskets` calls `Store::drop_expired` with the chain time of the batch's last block. It runs `drop_chunks(table, older_than => chain_time − age)` for each table of the job that has a chunk to drop, and does nothing on most commits. A job that stops keeps every row of the window that `serve` goes on serving from its checkpoint, however long the stop. A failed drop keeps the rows and logs a warning, and the next commit drops them.
 
-The age is the `drop_after` of the table's retention policy, which migration `0022` keeps but takes off the schedule, so the policy never runs on the wall clock. A chunk is dropped whole, so rows can outlive the age by up to one chunk. The 4-day policy kept a row 4.50 days old, and the 33-day policy kept one 34.00 days old (`spikes/crates/store`, `retention`). The compression policy on `subnet_price` compresses only chunks that ended more than 2 days ago, and the one on `epoch_dividend` chunks that ended more than 7 days ago. Both still run on the wall clock, which changes how a row is stored and not whether it is. A replay or a gap repair into a compressed chunk still works (`spikes/crates/store`, `compression`, `compressed-replay`).
+The age is the `drop_after` of the table's retention policy, which migration `0022` keeps but takes off the schedule, so the policy never runs on the wall clock. A chunk is dropped whole, so rows can outlive the age by up to one chunk. The 4-day policy kept a row 4.50 days old, and the 33-day policy kept one 34.00 days old. The compression policy on `subnet_price` compresses only chunks that ended more than 2 days ago, and the one on `epoch_dividend` chunks that ended more than 7 days ago. Both still run on the wall clock, which changes how a row is stored and not whether it is. A replay or a gap repair into a compressed chunk still works.
 
 Each policy is created once, in the migration that creates its hypertable, as in the DDL above. A second `add_retention_policy` for the same table fails with 42710 ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)).
 
@@ -377,7 +377,7 @@ Each policy is created once, in the migration that creates its hypertable, as in
 | `validator`, `validator_subnet`, `subnet_identity` | `head` | none. The job keeps its newest snapshot and writes the rows that changed |
 | `subnet`, `yield_span`, `stake_yield` | written by `epochs` | none. `subnet` and `yield_span` hold one row per netuid, and `stake_yield` is replaced per subnet |
 
-A start of a job that is to reach back further than its table's policy keeps needs a new migration that changes the policy first. `ingest` refuses the start until then ([ingestion](03-ingestion.md#start-each-job-where-its-setting-says)). The migration calls `remove_retention_policy`, then `add_retention_policy` with the new interval (`spikes/crates/store`, `policy-change`), and then `alter_job(job_id, scheduled => false)` on the new policy, as `0022` does.
+A start of a job that is to reach back further than its table's policy keeps needs a new migration that changes the policy first. `ingest` refuses the start until then ([ingestion](03-ingestion.md#start-each-job-where-its-setting-says)). The migration calls `remove_retention_policy`, then `add_retention_policy` with the new interval, and then `alter_job(job_id, scheduled => false)` on the new policy, as `0022` does.
 
 ### Find gaps with a hashed DISTINCT
 
@@ -395,7 +395,7 @@ WHERE NOT EXISTS (SELECT 1 FROM d WHERE d.b = s.b);
 
 `$2` is the checkpoint's `last_block`. The first check of a run passes the job's `start_block` as `$1`, no time, and `false`, so the range starts at the oldest retained block at or after `start_block`. A row below it is left from before a `checkpoint reset`. A later check passes the block after the last one it looked at, that block's chain time, and `true`. The time bound lets TimescaleDB skip every chunk older than the last check, so the check reads about an hour of rows.
 
-Over 4.64 million `subnet_price` rows the count of a whole table took about 0.12 s. The same count written as `count(DISTINCT p.block_number)` sorted 80 MB on disk and took 1.6 to 2.4 s, measured on 2026-11-12 (`spikes/crates/store`, `read-gap`).
+Over 4.64 million `subnet_price` rows the count of a whole table took about 0.12 s. The same count written as `count(DISTINCT p.block_number)` sorted 80 MB on disk and took 1.6 to 2.4 s, measured on 2026-11-12.
 
 ## Release 2 schema
 
@@ -600,7 +600,7 @@ SELECT add_compression_policy('subnet_snapshot', INTERVAL '60 days');
 
 ### Aggregates
 
-Each continuous aggregate is created `WITH NO DATA`, in an ordinary migration that sqlx runs in its usual transaction. `CREATE MATERIALIZED VIEW ... WITH DATA` cannot run inside a transaction and fails with 25001. `WITH NO DATA`, the refresh policy and the `materialized_only` setting all run inside one, and stay atomic with sqlx's insert into `_sqlx_migrations` (`spikes/crates/store`, `no-tx-cagg`). So every release 1 and release 2 migration runs in a transaction ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)).
+Each continuous aggregate is created `WITH NO DATA`, in an ordinary migration that sqlx runs in its usual transaction. `CREATE MATERIALIZED VIEW ... WITH DATA` cannot run inside a transaction and fails with 25001. `WITH NO DATA`, the refresh policy and the `materialized_only` setting all run inside one, and stay atomic with sqlx's insert into `_sqlx_migrations`. So every release 1 and release 2 migration runs in a transaction ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)).
 
 ```sql
 CREATE MATERIALIZED VIEW IF NOT EXISTS candle_1m
@@ -679,9 +679,9 @@ SELECT pg_reload_conf();
 
 `bt-indexer migrate` applies the migrations in `crates/store/migrations/` with `sqlx::migrate!`. Neither `ingest` nor `serve` applies migrations at start. Each checks the version of the database and exits with an error when it may not run on it. Two processes that both migrate at start can race. A deploy that migrates as its own step can also stop before the new code runs.
 
-- `migrate` runs on a single connection, not a pool, and exits on the first error ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)). A failed `Migrator::run` keeps its advisory lock on the connection it used, and a second run on another connection then waits forever (`spikes/crates/store`, `migrate-lock`). Tests never reuse a pool that ran migrations.
+- `migrate` runs on a single connection, not a pool, and exits on the first error ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)). A failed `Migrator::run` keeps its advisory lock on the connection it used, and a second run on another connection then waits forever. Tests never reuse a pool that ran migrations.
 - `migrate` prints each version it applied as `{:04}_{description}`, with the spaces in sqlx's description replaced by `_`, such as `0001_pipeline_state`. It finds them by comparing `list_applied_migrations()` before and after the run.
-- The version check tells three cases apart without running anything: the database is behind, it is ahead of the binary, or an applied file was edited. sqlx's own `run` reports the last two as `VersionMissing` and `VersionMismatch` (`spikes/crates/store`, `check-version`).
+- The version check tells three cases apart without running anything: the database is behind, it is ahead of the binary, or an applied file was edited. sqlx's own `run` reports the last two as `VersionMissing` and `VersionMismatch`.
 
 A second run of `migrate` applies nothing. Migrations move forward only. To undo one, write a new one.
 
@@ -718,7 +718,7 @@ a migration waited 5s for a lock and stopped, so that no query of its table queu
 
 ## Size the database
 
-Row counts below come from chain measurements on 2026-11-12 where they say so. Sizes per row come from synthetic rows loaded at release 1 counts (`spikes/crates/store`, `reads-data`, `sizes`). Synthetic values compress better than chain data, so the sizes below are estimates. The measured sizes of the first backfill follow the estimates. The chain produces about 7,197 blocks a day at the measured 12.0 s block time.
+Row counts below come from chain measurements on 2026-11-12 where they say so. Sizes per row come from synthetic rows loaded at release 1 counts. Synthetic values compress better than chain data, so the sizes below are estimates. The measured sizes of the first backfill follow the estimates. The chain produces about 7,197 blocks a day at the measured 12.0 s block time.
 
 ### Release 1
 
@@ -743,7 +743,7 @@ Release 1 needs about 2 GB. Plan for 10 GB of disk.
 
 ### Release 2
 
-- **`subnet_price`** keeps full history. About 4.57 million blocks from the dTAO start at 4,920,350 to the head of 9,490,862 on 2026-11-12 (`spikes/crates/chain-specs`, `P29`), times an average of about 100 subnets over that period, gives about 457 million rows. The average subnet count is approximate, because the count grew from 64 to 128. At about 130 bytes per row, that is about 59 GB uncompressed. At the 10 times compression that TimescaleDB documents, it is about 6 GB. A synthetic compressed day shrank about 18 times.
+- **`subnet_price`** keeps full history. About 4.57 million blocks from the dTAO start at 4,920,350 to the head of 9,490,862 on 2026-11-12, times an average of about 100 subnets over that period, gives about 457 million rows. The average subnet count is approximate, because the count grew from 64 to 128. At about 130 bytes per row, that is about 59 GB uncompressed. At the 10 times compression that TimescaleDB documents, it is about 6 GB. A synthetic compressed day shrank about 18 times.
 - **`subnet_snapshot`** has about 100 rows every 100 blocks, about 4.6 million rows and under 1 GB.
 - **`staking_action`**, **`transfer`**, and **`basket_flow`** depend on how many events the chain emitted. Count the events in a sample of 10,000 blocks during the first backfill, then extrapolate.
 - **`block`** has about 4.57 million rows of about 120 bytes, about 550 MB.

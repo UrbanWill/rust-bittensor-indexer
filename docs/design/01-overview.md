@@ -15,7 +15,7 @@ The indexer reads the Bittensor chain (subtensor) and stores chain state in Post
 - **Compatibility with the reference squid or with tao-data-api.** The first design made the squid's paths, shapes, and values a requirement, for tao-data-api as the one client. [D38](../decisions.md#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal) drops that goal.
 - **GraphQL.** The API is HTTP with JSON, described by OpenAPI, in both releases.
 - **A block explorer.** We store no extrinsics, no balances, and no accounts.
-- **Blocks before dTAO.** Nothing starts before block 4,920,350, where dTAO started. That block is the upgrade block to spec 233. Its state holds spec 233, but spec 219 executed it, so its events need 219's metadata (`spikes/crates/chain-specs`, `P2`).
+- **Blocks before dTAO.** Nothing starts before block 4,920,350, where dTAO started. That block is the upgrade block to spec 233. Its state holds spec 233, but spec 219 executed it, so its events need 219's metadata.
 - **Writing to the chain.** The indexer reads only. It holds no keys.
 - **Unfinalized blocks.** We index finalized blocks only. Decision [D4](../decisions.md#d4-index-finalized-blocks-only) explains why.
 
@@ -205,6 +205,6 @@ The `serve` subcommand reads from the database only. Clients call the data route
 ## Runtime requirements
 
 - **An archive node for a backfill.** The jobs read storage and call runtime APIs at old blocks, 31 days back in release 1 and back to block 4,920,350 in release 2. A pruned node keeps only recent state, so a backfill fails on it. Name the node with `BT_CHAIN__URLS`. Once every job follows the head, the indexer reads state only at the head and its parent, which a pruned node serves. Two more cases need old state: a restart across a runtime upgrade, and a first start after an upgrade that `fixtures/specs.csv` lacks. [Chain data](02-chain-data.md#what-still-needs-the-state-of-old-blocks) lists them. A node without the state stops the run with a message that names the block.
-- **A node fast enough for the backfill.** The release 1 backfill is about 757,672 calls at the measured head, and the indexer caps itself at 120 calls a second ([D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight)). On 2026-11-12 the keyed archive node, a hosted endpoint that takes an API key, allowed 200 calls a second per key. The public archive node ran at about 9 calls a second at 4 in flight, with no rate-limit error (`spikes/crates/chain-errors`, `P32`). Run your own node or use a keyed endpoint for the backfills, and your own node for release 2.
+- **A node fast enough for the backfill.** The release 1 backfill is about 757,672 calls at the measured head, and the indexer caps itself at 120 calls a second ([D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight)). On 2026-11-12 the keyed archive node, a hosted endpoint that takes an API key, allowed 200 calls a second per key. The public archive node ran at about 9 calls a second at 4 in flight, with no rate-limit error. Run your own node or use a keyed endpoint for the backfills, and your own node for release 2.
 - **PostgreSQL 17 with TimescaleDB 2.x.** The `deploy/compose.yaml` file starts both.
 - **Disk.** [Storage](04-storage.md) estimates the size.

@@ -4,7 +4,7 @@ Each milestone ends with a check that someone else can run. A milestone is done 
 
 | Milestone | Work | Check |
 |---|---|---|
-| M0 | Prove historic decoding and runtime API calls, including the parent-metadata rule | `cargo test -p bt-chain --offline` decodes the recorded fixtures for every era with no network, and `fixtures/specs.csv` matches `spikes/data/specs.csv` after the base row |
+| M0 | Prove historic decoding and runtime API calls, including the parent-metadata rule | `cargo test -p bt-chain --offline` decodes the recorded fixtures for every era with no network, and `fixtures/specs.csv` holds the base row and every mainnet spec from 233 |
 | M1 | The store, the runner, the checkpoint, `status`, `GET /status`, and the `prices` job live from the head | `bt-indexer status` shows the job live, with lag below 5 for 1 hour, and the same-blocks-twice and crash tests pass |
 | M2 | History windows, then `validators`, `epochs`, `baskets`, and `identities` with backfill | `status` shows each job's backfill progress and each job reaching live, and the README records the backfill time per job |
 | M3 | The five original routes | The route tests pass, a load test at 200 requests per second keeps p99 below 100 ms, and an overload run answers with 503 |
@@ -16,10 +16,10 @@ Each milestone ends with a check that someone else can run. A milestone is done 
 
 ### M0. Prove historic decoding and runtime API calls
 
-The design depends on reading old blocks with the right metadata. Storage and events of a block decode with the metadata of the spec that executed it, and runtime API results with the metadata of the block's own state ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)). With this rule the probes decode 35 of 35 recorded cases across every sampled era, including 8 upgrade blocks decoded with the executing spec's metadata (`spikes/crates/chain-decode`, `decode-table`). A spec that lived between two sampled points could still hide a shape change, and `metadata diff` rules that out. No item that release 1 reads changes shape across its 11 specs, 475 to 490 (`spikes/crates/chain-decode`, `shapes-r1-specs`). M0 builds the rule into the product.
+The design depends on reading old blocks with the right metadata. Storage and events of a block decode with the metadata of the spec that executed it, and runtime API results with the metadata of the block's own state ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)). With this rule the probes decode 35 of 35 recorded cases across every sampled era, including 8 upgrade blocks decoded with the executing spec's metadata. A spec that lived between two sampled points could still hide a shape change, and `metadata diff` rules that out. No item that release 1 reads changes shape across its 11 specs, 475 to 490. M0 builds the rule into the product.
 
 - Create the workspace with the `bt-domain` and `bt-chain` packages ([D32](../decisions.md#d32-name-the-crates-bt-name)).
-- Build `bt-indexer chain specs`, which finds each spec's upgrade block by bisection over `state_getStorageHash(":code")`, and run it with `--from 4920349` to write `fixtures/specs.csv`, the product's one committed spec file. Its first row is the base row, spec 219 at 4,920,349, so `executed_by(4920350)` is 219. Its other rows must equal `spikes/data/specs.csv` ([D8](../decisions.md#d8-find-the-spec-table-by-bisection-over-code-and-persist-only-the-specs-a-job-window-touches)). `first_block` is each spec's upgrade block.
+- Build `bt-indexer chain specs`, which finds each spec's upgrade block by bisection over `state_getStorageHash(":code")`, and run it with `--from 4920349` to write `fixtures/specs.csv`, the product's one committed spec file. Its first row is the base row, spec 219 at 4,920,349, so `executed_by(4920350)` is 219. Its other rows are the specs that the bisection finds ([D8](../decisions.md#d8-find-the-spec-table-by-bisection-over-code-and-persist-only-the-specs-a-job-window-touches)). `first_block` is each spec's upgrade block.
 - Seed the spec table in memory from `fixtures/specs.csv`, and find specs past its last row by bisection. The table is persisted in M1.
 - Fetch metadata with `Metadata_metadata_at_version`, at the parent hash for the executing spec and at the block's own hash for the state spec ([D7](../decisions.md#d7-fetch-metadata-with-metadata_metadata_at_version)).
 - Decode storage values and runtime API results from raw bytes through `frame-decode`. Implement subxt's `Config` hooks from the in-memory table for events only.
@@ -30,7 +30,7 @@ The design depends on reading old blocks with the right metadata. Storage and ev
 
 Release 1 reads only specs 475 to 490, so its jobs exercise only the fixtures of those specs. M0 keeps the older eras, before 261, before 290, 290, 391, 423, and the 441 to 459 basket shape with `weights`, because release 2 needs them ([D3](../decisions.md#d3-set-the-milestone-scope-by-what-release-1-reads)).
 
-**Check.** `cargo test -p bt-chain --offline`, run with no network (`unshare -rn`), decodes the recorded fixtures for every era. That covers the storage values, the runtime API results, and the upgrade-block events. `fixtures/specs.csv` matches `spikes/data/specs.csv` row for row after the base row.
+**Check.** `cargo test -p bt-chain --offline`, run with no network (`unshare -rn`), decodes the recorded fixtures for every era. That covers the storage values, the runtime API results, and the upgrade-block events. `fixtures/specs.csv` holds the base row and one row per mainnet spec.
 
 ### M1. Run the `prices` job live
 
@@ -42,7 +42,7 @@ Release 1 reads only specs 475 to 490, so its jobs exercise only the fixtures of
 - The `bt-api` package with `GET /status` only. M3 adds the data routes.
 - The `bt-telemetry` package with the progress metrics and the progress log line.
 
-**Check.** `bt-indexer status` shows `prices` live, with lag below 5 for 1 hour. The test that indexes the same blocks twice and the test that crashes in the middle of a batch both pass. The readiness rule still reports `prices` not ready, because its history starts at the head. That is expected until M2 adds the window (`spikes/crates/api`, `P23`).
+**Check.** `bt-indexer status` shows `prices` live, with lag below 5 for 1 hour. The test that indexes the same blocks twice and the test that crashes in the middle of a batch both pass. The readiness rule still reports `prices` not ready, because its history starts at the head. That is expected until M2 adds the window.
 
 ### M2. Backfill the other four jobs
 

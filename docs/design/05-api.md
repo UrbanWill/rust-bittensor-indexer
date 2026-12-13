@@ -117,14 +117,14 @@ The server connects with the URL in `database.read_url`, as a role that only rea
 
 The server keeps its own `PgPool`, sized by `api.db_max_connections` (default 20). It lets in at most `api.max_concurrent_requests` requests at once (default 20), which is never more than the pool serves ([Shed load instead of queueing](#shed-load-instead-of-queueing)). It reads `database.read_url`, and never `database.url`, the writer's URL that `ingest` reads. It binds to `api.listen_addr`, default `127.0.0.1:8080`, so that a first run is reachable from no other host. A deployment sets the address its reverse proxy reaches, such as `0.0.0.0:8080` in a container ([D61](../decisions.md#d61-bind-to-loopback-by-default-allow-only-get-and-head-in-cors-and-leave-the-per-client-limit-to-the-proxy)). `/metrics` is served on a separate port (`telemetry.metrics_addr`) that is not exposed to the public. Its default is `127.0.0.1:9100`, and `serve` overrides it to `127.0.0.1:9101`, because `ingest` exports on 9100 ([D31](../decisions.md#d31-export-ingest-metrics-on-9100-and-serve-metrics-on-9101)).
 
-- Each connection sets `statement_timeout` from `api.statement_timeout`, default 5 s, so one slow query cannot hold a connection for long. `after_connect` with `SET statement_timeout = '5s'` and `PgConnectOptions::options([("statement_timeout", "5s")])` both set it on every pooled connection, and the second needs no extra round trip (`spikes/crates/store`, `statement-timeout-opt`). A query cut by the timeout fails with SQLSTATE 57014 after 5.0 s.
+- Each connection sets `statement_timeout` from `api.statement_timeout`, default 5 s, so one slow query cannot hold a connection for long. `after_connect` with `SET statement_timeout = '5s'` and `PgConnectOptions::options([("statement_timeout", "5s")])` both set it on every pooled connection, and the second needs no extra round trip. A query cut by the timeout fails with SQLSTATE 57014 after 5.0 s.
 - `api.acquire_timeout` is 2 seconds by default. That is shorter than `api.request_timeout`, 10 seconds by default, so a request that cannot get a connection fails with 503 instead of waiting out its whole budget. `serve` refuses to start when `api.acquire_timeout` or `api.statement_timeout` is 0 or not shorter than `api.request_timeout`, and when `api.max_concurrent_requests` is 0. A request that was let in waits for a connection only in the two cases that [Shed load instead of queueing](#shed-load-instead-of-queueing) names.
 
 The server does not depend on the `chain` crate. It keeps serving while the node is down, and `/status` and `/readyz` then report the lag.
 
 ### Write each read so it uses an index
 
-These forms used the indexes in `EXPLAIN` at synthetic release 1 sizes (4,644,000 price rows, 3,072,000 epoch rows, 28,000 basket rows, 5,000 validators and 40,000 validator-subnet rows), measured on 2026-11-12 (`spikes/crates/store`, `read-pools-dayago`, `read-root-apr`).
+These forms used the indexes in `EXPLAIN` at synthetic release 1 sizes (4,644,000 price rows, 3,072,000 epoch rows, 28,000 basket rows, 5,000 validators and 40,000 validator-subnet rows), measured on 2026-11-12.
 
 - **The day-ago row of `/v1/subnets`.** Take each netuid at the tip, then `CROSS JOIN LATERAL (SELECT ... FROM subnet_price p WHERE p.netuid = c.netuid AND p.ts > tip − 26 h AND p.ts <= tip − 24 h ORDER BY p.ts DESC LIMIT 1)`. It reads one row per netuid through the primary key in 1.3 to 2.1 ms. The statement also joins `subnet` and keeps only rows with `p.block_number >= registered_block`, and joins `subnet_identity` by its primary key. Both were added after the measurement. `DISTINCT ON (netuid)` read 77,400 rows and sorted them, 31 to 44 ms.
 - **The tip.** The newest `subnet_price` row comes from the `ts DESC` index that `create_hypertable` adds, in 0.22 ms.
@@ -333,9 +333,9 @@ pub struct AppState {
 }
 ```
 
-`OpenApiRouter`, `routes!` and `split_for_parts` come from `utoipa-axum` 0.3.0. [Middleware stack](#middleware-stack) gives the layers inside `shed` and `common`. The two-part router, with shed data routes and unshed ops routes, compiles and serves with axum 0.8.9 (`spikes/crates/api`, `healthz-shed`).
+`OpenApiRouter`, `routes!` and `split_for_parts` come from `utoipa-axum` 0.3.0. [Middleware stack](#middleware-stack) gives the layers inside `shed` and `common`. The two-part router, with shed data routes and unshed ops routes, compiles and serves with axum 0.8.9.
 
-- `AmountString` wraps a `u128` and serializes it as a string, so no amount can reach JSON as a number ([D27](../decisions.md#d27-hold-amounts-in-u128-and-write-the-format-helpers-lint-clean)). It is made only from the typed amounts of `bt-domain`, through `From<Rao>`, `From<RaoSum>`, and `From<Alpha>`, and the name of the field that holds it ends in the unit of the amount ([D81](../decisions.md#d81-give-each-unit-its-own-type-from-the-decode-to-the-json-field)). The `weighted_stake_rao` of a validator is a `RaoSum`. A stored `NUMERIC(39,0)` of 18,446,744,073,709,551,620 serves only through it. A plain `u128` field serializes as a JSON number, and a JavaScript client reads a number above 2^53 with its last digits wrong (`spikes/crates/api`, `P27`).
+- `AmountString` wraps a `u128` and serializes it as a string, so no amount can reach JSON as a number ([D27](../decisions.md#d27-hold-amounts-in-u128-and-write-the-format-helpers-lint-clean)). It is made only from the typed amounts of `bt-domain`, through `From<Rao>`, `From<RaoSum>`, and `From<Alpha>`, and the name of the field that holds it ends in the unit of the amount ([D81](../decisions.md#d81-give-each-unit-its-own-type-from-the-decode-to-the-json-field)). The `weighted_stake_rao` of a validator is a `RaoSum`. A stored `NUMERIC(39,0)` of 18,446,744,073,709,551,620 serves only through it. A plain `u128` field serializes as a JSON number, and a JavaScript client reads a number above 2^53 with its last digits wrong.
 - `Option<f64>` serializes `None` as `null`. No field carries `skip_serializing_if`, so every key is always present.
 - serde prints a float in the shortest form that reads back to the same value. The APY sums run in an order that SQL does not fix, so a value can differ between two plans in the last digit. Tests compare floats with a tolerance.
 
@@ -474,7 +474,7 @@ One function in `bt-domain`, `progress(checkpoint, schedule, head)`, computes th
 | Every such job is not behind | `epochs: 41345 blocks behind` |
 | Every such job has committed a block | `prices: no block committed` |
 
-A job is behind when `last_block < newest_scheduled(schedule, head − 50)`, the rule that also puts it in `backfill` ([D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule), [D70](../decisions.md#d70-derive-a-jobs-mode-and-use-one-rule-for-a-job-that-is-behind)). No setting changes the 50. The test reads the lag against the schedule, not the raw head. For `validators` and `identities` (every 100 blocks) and `baskets` (every 500), the lag at the raw head jumps to 100 or 500 when the head reaches the next scheduled block. A limit on that lag would fail `/readyz` from that block until the snapshot commits, every cycle. On synthetic heads, a healthy job stays ready at 9,612,400 and 9,612,500, and a real lag at 9,612,451 still fails (`spikes/crates/api`, `ready-schedule`).
+A job is behind when `last_block < newest_scheduled(schedule, head − 50)`, the rule that also puts it in `backfill` ([D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule), [D70](../decisions.md#d70-derive-a-jobs-mode-and-use-one-rule-for-a-job-that-is-behind)). No setting changes the 50. The test reads the lag against the schedule, not the raw head. For `validators` and `identities` (every 100 blocks) and `baskets` (every 500), the lag at the raw head jumps to 100 or 500 when the head reaches the next scheduled block. A limit on that lag would fail `/readyz` from that block until the snapshot commits, every cycle. On synthetic heads, a healthy job stays ready at 9,612,400 and 9,612,500, and a real lag at 9,612,451 still fails.
 
 A job that started at the head has a lag of 0 before its first commit, and its table is empty. The last check keeps `/readyz` at 503 until that commit, which took 131 s for a `validators` snapshot at 8 in flight.
 
@@ -501,7 +501,7 @@ The value counts chain time, not rows. A table with a retention policy holds no 
 
 ## Middleware stack
 
-The stack has two parts ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)). The common part wraps every route, the ops routes `/healthz`, `/readyz` and `/status` included, and is applied with `Router::layer` after `.fallback(...)` and `.method_not_allowed_fallback(...)`. The shed part wraps the data router only, inside the common part. A data request therefore passes through every layer of the common part and then every layer of the shed part, in the order of the two tables below. Under overload the data routes shed while the ops routes keep answering, so Docker or Kubernetes does not restart a process that is only busy. With a limit of 4 and 8 requests in flight, the first design's `/pools` answered 503, `/healthz` 200, `/status` 200, `/nope` a 404 problem body, and a slow data request 504 (`spikes/crates/api`, `healthz-shed`).
+The stack has two parts ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)). The common part wraps every route, the ops routes `/healthz`, `/readyz` and `/status` included, and is applied with `Router::layer` after `.fallback(...)` and `.method_not_allowed_fallback(...)`. The shed part wraps the data router only, inside the common part. A data request therefore passes through every layer of the common part and then every layer of the shed part, in the order of the two tables below. Under overload the data routes shed while the ops routes keep answering, so Docker or Kubernetes does not restart a process that is only busy. With a limit of 4 and 8 requests in flight, the first design's `/pools` answered 503, `/healthz` 200, `/status` 200, `/nope` a 404 problem body, and a slow data request 504.
 
 The common part, from the outside in:
 
@@ -526,7 +526,7 @@ The shed part, applied with `.layer(...)` to the data router, from the outside i
 
 The middleware functions have these signatures: `async fn middleware_error(err: BoxError) -> ApiError`, `fn panic_response(_: Box<dyn Any + Send + 'static>) -> Response`, and `async fn http_metrics(req: axum::extract::Request, next: axum::middleware::Next) -> Response`.
 
-Use `GlobalConcurrencyLimitLayer`, not the plain `ConcurrencyLimitLayer`. The plain layer creates a new semaphore each time it wraps a service (`tower-0.5.3/src/limit/concurrency/layer.rs:24-25`), so under `Router::layer` each route gets its own semaphore. It still sheds within one route, but the total concurrency becomes the limit times the number of routes. With the plain layer and a limit of 4, 50 concurrent requests on one route gave 4 × 200 and 46 × 503, and other routes stayed at 200 (`spikes/crates/api`, `per-route-limit`).
+Use `GlobalConcurrencyLimitLayer`, not the plain `ConcurrencyLimitLayer`. The plain layer creates a new semaphore each time it wraps a service (`tower-0.5.3/src/limit/concurrency/layer.rs:24-25`), so under `Router::layer` each route gets its own semaphore. It still sheds within one route, but the total concurrency becomes the limit times the number of routes. With the plain layer and a limit of 4, 50 concurrent requests on one route gave 4 × 200 and 46 × 503, and other routes stayed at 200.
 
 Metrics and traces use the matched route template, such as `/v1/subnets/{netuid}/stakes`, and never the raw path. Raw paths would create one time series per subnet and per hotkey.
 
@@ -544,7 +544,7 @@ The stack fails fast at three points:
 - The pool's `acquire_timeout` of 2 seconds is shorter than the request timeout. A request that was let in waits for a connection in two cases, and sqlx reports both as `PoolTimedOut`. `Store::conn` tells them apart by the size of the pool.
   - *The pool stayed full.* A request whose client hangs up, or that the request timeout ends, frees its place at once. Its connection stays busy until its statement ends, which `statement_timeout` bounds at 5 seconds, because sqlx waits for the statement before it reuses the connection. The next request is let in and finds no connection. It answers `server overloaded`, the same 503 with `Retry-After: 1` as a request over the limit.
   - *The database gave no connection.* The pool has room, and the connect did not succeed in time. A database server that is down answers this way, because sqlx tries a refused connection again until `acquire_timeout`, and the answer comes after 2,002 to 2,004 ms. It answers `database unavailable`.
-- `statement_timeout` ends any query after 5 seconds. Its SQLSTATE 57014 maps to `ApiError::Unavailable`, a 503 with `Retry-After: 1` ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)), so a slow query reads as an unavailable database (`spikes/crates/api`, `stmt-timeout`).
+- `statement_timeout` ends any query after 5 seconds. Its SQLSTATE 57014 maps to `ApiError::Unavailable`, a 503 with `Retry-After: 1` ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)), so a slow query reads as an unavailable database.
 
 A fast 503 lets a client retry or fall back at once. A request that waits 10 seconds before it fails holds the client for those 10 seconds and gives the same result.
 
@@ -610,9 +610,9 @@ The load test of the [roadmap](10-roadmap.md#m3-serve-the-five-original-routes) 
 
 Every handler carries a `#[utoipa::path]` attribute, and every response type derives `ToSchema`. `utoipa-axum` builds the router and the OpenAPI document from the same functions. Swagger UI serves the document at `/docs` through `SwaggerUi::new("/docs").url("/openapi.json", doc)`, and the raw document is at `/openapi.json`. The document is OpenAPI 3.1.0.
 
-The versions are `utoipa` 6.0.0, `utoipa-axum` 0.3.0, and `utoipa-swagger-ui` 10.0.2 with feature `axum`, which compile together with axum 0.8.9 (`spikes/crates/api`, `openapi`). The emitted document lists the data paths and `/healthz`, `/readyz` and `/status`.
+The versions are `utoipa` 6.0.0, `utoipa-axum` 0.3.0, and `utoipa-swagger-ui` 10.0.2 with feature `axum`, which compile together with axum 0.8.9. The emitted document lists the data paths and `/healthz`, `/readyz` and `/status`.
 
-utoipa does not keep the document true on its own. Three rules close the gaps it leaves (`spikes/crates/api`, `openapi-nullable`).
+utoipa does not keep the document true on its own. Three rules close the gaps it leaves.
 
 - **Register every route through `routes!`.** `OpenApiRouter::route` adds a route with no documentation (`utoipa-axum-0.3.0/src/router.rs:251`). A route added that way answers 200 and is absent from the document.
 - **Mark every `Option` field `#[schema(required = true)]`.** Without it, utoipa documents the key as nullable but leaves it out of `required`, while the routes always send the key. `Option<f64>` renders `{"type":["number","null"],"format":"double"}`.

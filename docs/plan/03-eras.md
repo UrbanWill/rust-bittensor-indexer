@@ -7,7 +7,7 @@ This stage goes back to roadmap M0 and finishes it. You find every runtime upgra
 Release 1 reads only specs 475 to 490, because its windows reach back only to block 9,260,462 at the head measured on 2026-11-12 ([D3](../decisions.md#d3-set-the-milestone-scope-by-what-release-1-reads)). Those windows still hold upgrade blocks, 10 for `epochs` and 1 for `prices` (9,478,217), so the D6 rule matters to release 1 too. The fixtures split this way.
 
 - Release 1 exercises the fixtures at block 9,490,000 (spec 490): `prices_head`, `baskets_head`, `identities_head`, `validators_head`, and the `epochs_post_261` fixture, which sits at or after 9,260,462, and `prices_upgrade_block_9478217`, at the upgrade block of spec 490, which spec 488 executed.
-- The fixtures at older blocks exist for release 2. These are spec 233 at 4,920,351, the upgrade block 4,920,350, the 290, 391, and 423 price boundaries, the spec 257 upgrade block, the pre-261 epoch block, the `weights` basket shape of specs 441 to 459, and the two `Delegates` fixtures at 8,636,190 and 8,636,191. All of them decode in `spikes/crates/chain-decode` (26 of 26 cases, `spikes/data/decode-cases.csv`).
+- The fixtures at older blocks exist for release 2. These are spec 233 at 4,920,351, the upgrade block 4,920,350, the 290, 391, and 423 price boundaries, the spec 257 upgrade block, the pre-261 epoch block, the `weights` basket shape of specs 441 to 459, and the two `Delegates` fixtures at 8,636,190 and 8,636,191.
 
 The bisection and the fixture recordings make hundreds of historic calls, and each command can resume. On the keyed archive node, bisecting `:code` across the whole history took 3,222 calls and about 1 minute, plus about 11 minutes of version checks (measured on 2026-11-12, [D8](../decisions.md#d8-find-the-spec-table-by-bisection-over-code-and-persist-only-the-specs-a-job-window-touches)). The public archive node runs at about 9 calls a second ([stage 1](01-read-path.md)), so these commands take much longer there.
 
@@ -40,7 +40,7 @@ The bisection and the fixture recordings make hundreds of historic calls, and ea
 
   `VersionTable` is the one owner of `spec_at`, and it holds every row ([D8](../decisions.md#d8-find-the-spec-table-by-bisection-over-code-and-persist-only-the-specs-a-job-window-touches)).
 - **Who writes what.** The agent writes it. You review it. Review checks:
-  - `first_block` comes from bisection over `:code`, never from the first block some reader happened to see (`spikes/crates/chain-specs`, `P5`). Bisecting over `state_getRuntimeVersion` is too slow on the keyed node (`spikes/crates/chain-specs`, `bisect-method`).
+  - `first_block` comes from bisection over `:code`, never from the first block some reader happened to see. Bisecting over `state_getRuntimeVersion` is too slow on the keyed node.
   - A test serves a fake source whose state switches to spec 2 at block 999 and asserts `next_upgrade(1, 1050) == Some((999, 2))`, so a reader that first saw spec 2 at block 1,050 still gets `first_block = 999`.
   - A spec that goes down is an error, not an assumption. It is `SpecsError::Order` when seeding, and `ChainError::Unknown` naming both specs in `next_upgrade`.
   - The row after the base row agrees with step 1's measurement.
@@ -59,7 +59,6 @@ The bisection and the fixture recordings make hundreds of historic calls, and ea
 
   Then run the standing checks on the full file.
   - `head -3 fixtures/specs.csv` prints `spec,first_block`, `219,4920349`, and `233,4920350`.
-  - `diff <(tail -n +3 fixtures/specs.csv) <(tail -n +2 ../rust-bittensor-indexer-rnd/spikes/data/specs.csv | cut -d, -f1,4)` prints only rows for specs after 490. The second file is in the research repository, checked out beside this one.
   - `cargo test -p bt-chain version_table` passes offline, including `version_table_gives_both_specs_at_the_dtao_upgrade`, with `executed_by=219 state=233` at 4,920,350 and `executed_by=233 state=233` at 4,920,351, the values step 1 printed.
 
   Since dTAO, mainnet has run 106 specs, 233 to 490, the last at 9,478,217. These sample blocks show the file's range. Block 5,500,000 ran spec 261, 6,000,000 ran 292, 7,000,000 ran 348, 8,000,000 ran 393, 8,500,000 ran 423, and 9,000,000 ran 454.
@@ -105,7 +104,7 @@ The bisection and the fixture recordings make hundreds of historic calls, and ea
   - `block_ref(n - 1)` for a recorded block n, which step 4's `Decodes::Storage` fetch asks for, returns `BlockRef { number: n - 1, hash: BlockHash([0; 32]), spec: SpecAt { executed_by: e, state: e } }`, where `e` is the fixture's `executed_by`. The zero hash is never read, because `FixtureSource` serves metadata by spec. Without this answer the test fails with `BlockNotFound(BlockNumber(4920350))`.
   - Metadata calls are served by spec from `fixtures/metadata/` and never from `calls`. `Metadata_metadata_versions` answers the version stored in the `.scale` file, and `Metadata_metadata_at_version` answers `metadata[at.spec.state]`. In `calls`, the two fetches at an upgrade block would share one key, since specs 488 and 490 both serve version 16.
   - A `Prefix` read flattens the recorded pages and cuts them again after `start` at the requested page size, so a test can read with a page size other than the recorder's.
-  - The snapshot shows `ts` 2025-02-13T21:41:24Z, which `chain read --block 4920351` also prints (the `first_executed_utc` column of `spikes/data/specs.csv`).
+  - The snapshot shows `ts` 2025-02-13T21:41:24Z, which `chain read --block 4920351` also prints.
 - **Concepts.**
   - *Integration tests in `tests/`.* Each file in `tests/` is its own crate that sees only the public API of `bt-chain`, so the test uses `Chain` exactly as `bt-ingest` will. Trap: testing private helpers through a `pub` you added only for the test. Source: The Rust Book, "Test Organization".
   - *insta snapshots.* The first run writes the decoded value to a `.snap` file, and later runs fail on any difference. Trap: accepting a new snapshot without reading it. `cargo insta review` shows each diff. Source: insta.rs, "Quickstart".
@@ -120,8 +119,8 @@ The bisection and the fixture recordings make hundreds of historic calls, and ea
   - Each test goes through `Chain::prices` and `FixtureSource`.
   - The test names say the era and the side, such as `prices_before_391` and `prices_from_391`.
   - Each snapshot shows the `PriceSource` the block used.
-  - `prices_upgrade_block_4920350` asserts no pools, meaning an empty `points` and no `DecodeError`. At that block `SubnetTAO`, `SubnetAlphaIn`, `SubnetAlphaOut`, and `SubnetVolume` have 0 keys while `NetworksAdded` has 65, so a decoder that defaulted an absent value would return a zero price for every subnet ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec); `spikes/crates/chain-specs`, `P31`).
-  - `prices_upgrade_block_9478217` is the one release 1 test where `executed_by` (488) differs from `state` (490). Its storage decodes with spec 488's metadata, and its price call with spec 490's. The values are equal under both metadatas at this block, so the test also asserts, through `FixtureSource::served`, which spec's metadata was served for each read, 488 for storage and 490 for the call. Its snapshot shows `AllSubnetsApi` and a full set of points (`spikes/crates/chain-decode`, `storage-executing-spec`).
+  - `prices_upgrade_block_4920350` asserts no pools, meaning an empty `points` and no `DecodeError`. At that block `SubnetTAO`, `SubnetAlphaIn`, `SubnetAlphaOut`, and `SubnetVolume` have 0 keys while `NetworksAdded` has 65, so a decoder that defaulted an absent value would return a zero price for every subnet ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)).
+  - `prices_upgrade_block_9478217` is the one release 1 test where `executed_by` (488) differs from `state` (490). Its storage decodes with spec 488's metadata, and its price call with spec 490's. The values are equal under both metadatas at this block, so the test also asserts, through `FixtureSource::served`, which spec's metadata was served for each read, 488 for storage and 490 for the call. Its snapshot shows `AllSubnetsApi` and a full set of points.
   - `upgrade_block_storage_metadata_9478217` checks which metadata the storage decode uses, since `FixtureSource` sees only which metadata it hands out. It decodes 490's `RuntimeMetadataPrefixed` with `subxt::ext::frame_metadata`, drops `SubtensorModule.SubnetTAO` with `retain`, and re-encodes it into a temporary fixture directory beside a copy of the case and of `488.scale`. It then runs `Chain::prices` and asserts 128 points.
 - **Concepts.** None new.
 - **Check.** Run both commands.
@@ -132,7 +131,7 @@ The bisection and the fixture recordings make hundreds of historic calls, and ea
 
 ## Step 17. `feat(chain): prove the parent-metadata rule at a StakeAdded upgrade`
 
-- **Goal.** Implement subxt's `Config` hooks from a version table, and show offline that the events of the spec 257 upgrade block decode with the parent's metadata and fail with their own ([Chain data](../design/02-chain-data.md#give-subxt-the-spec-and-metadata)). The two rules differ only at the upgrade block, so the test uses block 5,228,683. Spec 252 executed it, its state reports 257, and it holds 4 `StakeAdded` with 5 fields each (`spikes/crates/chain-specs`, `D-stakeadded-257`).
+- **Goal.** Implement subxt's `Config` hooks from a version table, and show offline that the events of the spec 257 upgrade block decode with the parent's metadata and fail with their own ([Chain data](../design/02-chain-data.md#give-subxt-the-spec-and-metadata)). The two rules differ only at the upgrade block, so the test uses block 5,228,683. Spec 252 executed it, its state reports 257, and it holds 4 `StakeAdded` with 5 fields each.
 - **Files.** `crates/chain/src/config.rs`, `crates/chain/src/events.rs`, `crates/domain/src/account.rs`, the `events` read of `fixture record`, the fixture `fixtures/state/stake_added_5228683.json` of block 5,228,683 with `System.Events`, which both tests load ([D34](../decisions.md#d34-keep-one-fixture-per-test-case-and-record-it-by-running-the-jobs-own-read) names it as the one fixture shared by two cases), the tests in `crates/chain/tests/decode.rs`. Dependencies: see [the table](README.md#dependencies-by-step).
 - **Shape.**
 
@@ -161,7 +160,7 @@ The bisection and the fixture recordings make hundreds of historic calls, and ea
   `Subtensor::new` reads the table through `VersionTable::rows`, since the field is private. `stake_added_at` and `StakeAdded` are public, because `tests/decode.rs` sees only the public API. `Hotkey` and `Coldkey` only decode, so code that builds a storage key from one passes `*hk.bytes()`.
 - **Who writes what.** You write it. The agent records the fixture with `fixture record --read events`, which reads the raw `System.Events` through `Chain::storage` and so records the metadata of 252 and 257. Review checks:
   - Events decode only through `OfflineClient`, with the executing spec's metadata registered before `at_block`.
-  - Nothing builds an `OnlineClient<Subtensor>`. Its metadata miss at an upgrade block files the state spec's metadata under the executing spec and breaks that spec's other blocks (`spikes/crates/chain-specs`, `online-metadata-miss`).
+  - Nothing builds an `OnlineClient<Subtensor>`. Its metadata miss at an upgrade block files the state spec's metadata under the executing spec and breaks that spec's other blocks.
   - The negative test gets 257's metadata from step 4's `Chain::metadata` with `Decodes::RuntimeApi` and registers it under 252 with `set_metadata_for_spec_version`.
   - The fields are the ones in [Chain data](../design/02-chain-data.md#give-subxt-the-spec-and-metadata), both behind `Arc<RwLock<_>>` because `set_metadata_for_spec_version` takes `&self`.
   - The hook returns the spec that executed `n`, and only events go through it, because one hook cannot serve both specs ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)). Storage keeps decoding through `frame-decode` with the executing spec's metadata, and runtime API calls with the state spec's.
@@ -170,7 +169,7 @@ The bisection and the fixture recordings make hundreds of historic calls, and ea
   - The `DecodeAsType` derive needs the `scale-decode` crate with its `derive` feature in `bt-domain` and `bt-chain`.
   - The test asserts both directions.
 
-  The worked reference is `spikes/crates/chain-specs/src/cfg.rs` (`spikes/crates/chain-specs`, `subtensor-config`, `P28`). The negative test asserts that decoding fails, not a message, because the message depends on where a decoder stops. Yours picks `StakeAddedV233` from the hook's spec, 252, so with 257's metadata it fails at the first `StakeAdded` with `expected length 5 but got length 6`. The reference stops later, with `Can't decode field "dispatch_info" in event System.ExtrinsicSuccess`.
+  The negative test asserts that decoding fails, not a message, because the message depends on where a decoder stops. Yours picks `StakeAddedV233` from the hook's spec, 252, so with 257's metadata it fails at the first `StakeAdded` with `expected length 5 but got length 6`. The reference stops later, with `Can't decode field "dispatch_info" in event System.ExtrinsicSuccess`.
 - **Concepts.**
   - *A foreign trait with associated types.* `subxt::Config` fixes seven types at compile time and answers two hooks at run time. Six delegate to `SubstrateConfig`, and `TransactionExtensions` names `Self`. Trap: reading a trait as a duck-typed interface that you can satisfy partly. Source: The Rust Book, "Advanced Traits", section "Associated Types".
   - *`[u8; 32]` account newtypes.* `Hotkey` and `Coldkey` both wrap 32 bytes, and stake events put the coldkey first while basket events put the hotkey first. With the newtypes, a `From` that swaps them fails with `E0308`. Trap: a single `AccountId` string type, which lets the swap compile. Source: scale-decode docs, the `DecodeAsType` derive.
@@ -202,7 +201,7 @@ The bisection and the fixture recordings make hundreds of historic calls, and ea
 
 ## Step 19. `feat(chain): read baskets in both summary shapes`
 
-- **Goal.** Call `get_all_validator_baskets` and read `BasketRate` for each returned hotkey ([Chain data](../design/02-chain-data.md#read-baskets-from-the-runtime-api)). Mainnet went from spec 459 to spec 464 at block 9,088,597, and that upgrade dropped `weights` from `BasketSummary`. One struct without `weights` decodes both shapes, because `DecodeAsType` matches fields by name and skips the extra one (`spikes/crates/chain-decode`, `basket-one-struct`, `era-basket-weights`).
+- **Goal.** Call `get_all_validator_baskets` and read `BasketRate` for each returned hotkey ([Chain data](../design/02-chain-data.md#read-baskets-from-the-runtime-api)). Mainnet went from spec 459 to spec 464 at block 9,088,597, and that upgrade dropped `weights` from `BasketSummary`. One struct without `weights` decodes both shapes, because `DecodeAsType` matches fields by name and skips the extra one.
 - **Files.** `crates/domain/src/basket.rs`, `crates/domain/src/rows.rs` (`Baskets`), `crates/chain/src/jobs/baskets.rs`, the `baskets` read of `fixture record`, `fixtures/state/baskets_with_weights.json` at 9,088,596 (spec 459) and `fixtures/state/baskets_head.json` at 9,490,000 (spec 490).
 - **Shape.**
 
@@ -214,7 +213,7 @@ The bisection and the fixture recordings make hundreds of historic calls, and ea
   impl<S: BlockSource> Chain<S> { pub async fn baskets(&self, at: BlockRef) -> Result<Baskets, ChainError> { todo!() } }
   ```
 
-- **Who writes what.** You write it. The agent records the two fixtures with `fixture record --read baskets`. One basket call takes 8.7 to 33.5 s (`spikes/crates/chain-decode`, `basket-call-time`), and `chain.rpc_timeout` is 90 s so that it fits ([D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight)). Step 29 sets the client's own timeout to `rpc_timeout` plus 30 s. Until then the client's default of 60 s applies, and the basket call at 9,088,596 can outlast it and fail with `client error: Request timeout`. `fixture record` is idempotent, so run it again. Review checks:
+- **Who writes what.** You write it. The agent records the two fixtures with `fixture record --read baskets`. One basket call takes 8.7 to 33.5 s, and `chain.rpc_timeout` is 90 s so that it fits ([D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight)). Step 29 sets the client's own timeout to `rpc_timeout` plus 30 s. Until then the client's default of 60 s applies, and the basket call at 9,088,596 can outlast it and fail with `client error: Request timeout`. `fixture record` is idempotent, so run it again. Review checks:
   - The API result decodes with the state spec's metadata, and `BasketRate` with the executing spec's ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)).
   - The `BasketRate` key is built from `*hk.bytes()`.
   - `rate_bits` holds the raw `I96F32` bits as a plain `i128`. A key with no stored value reads the metadata default. `rate_bits` is `None` when the executing spec does not declare `BasketRate`, and the `baskets` job of step 38 then writes no row ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)).
@@ -268,10 +267,10 @@ The bisection and the fixture recordings make hundreds of historic calls, and ea
   - The loop ends only on a short page.
   - An error on any page fails the read, and no page is skipped.
   - Keys decode with `subxt::ext::frame_decode::storage::decode_storage_key`.
-  - The two `Delegates` tests, `delegates_u16_at_424` and `delegates_at_432_first`, decode through `Chain` and `FixtureSource` into the same `u16` take, because `PerU16` wraps a `u16` and the key bytes do not change (`spikes/crates/chain-decode`, `era-peru16`, `netuid-type`).
+  - The two `Delegates` tests, `delegates_u16_at_424` and `delegates_at_432_first`, decode through `Chain` and `FixtureSource` into the same `u16` take, because `PerU16` wraps a `u16` and the key bytes do not change.
 - **Concepts.**
   - *Sequential async paging.* Each page's last key is the cursor for the next page, so the pages cannot run in parallel. Trap: a `Promise.all` over pages that you cannot list ahead of time. Source: subxt-rpcs docs, `LegacyRpcMethods::state_get_keys_paged`.
-- **Check.** `cargo test -p bt-chain validators` passes `validators_head` offline, and `cargo test -p bt-chain delegates_` passes the two `Delegates` tests. `cargo run -p bt-indexer -- chain validators --block 9490000` prints `delegates=<n> pages=<n> calls=<n> elapsed=<s>`. At that block the snapshot has 8,127 delegates and takes 286 calls (140 key pages, 145 queries), in 451 s at 1 in flight and 131 s at 8 (`spikes/crates/chain-decode`, `validators-cost-head`). Write your numbers into the commit body.
+- **Check.** `cargo test -p bt-chain validators` passes `validators_head` offline, and `cargo test -p bt-chain delegates_` passes the two `Delegates` tests. `cargo run -p bt-indexer -- chain validators --block 9490000` prints `delegates=<n> pages=<n> calls=<n> elapsed=<s>`. At that block the snapshot has 8,127 delegates and takes 286 calls (140 key pages, 145 queries), in 451 s at 1 in flight and 131 s at 8. Write your numbers into the commit body.
 
 ## Step 22. `docs: list every shape change since spec 233`
 

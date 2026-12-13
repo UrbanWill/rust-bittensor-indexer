@@ -19,7 +19,7 @@ BT_CHAIN__URLS='wss://<archive node>:443'
 
 direnv needs its hook in your shell's startup file, `eval "$(direnv hook zsh)"` for zsh. It prints `direnv: export +BT_CHAIN__URLS` when it loads the file. The binary never reads `.env`. It reads the environment, so a deployment sets the same variable its own way.
 
-The keyed archive node allows 200 calls a second per key and answers JSON-RPC `-32029` above that. The same gateway with no key accepts the connection and allows 10 calls a second, so a URL that lost its key starts fine and then answers mostly `-32029` (`spikes/crates/chain-errors`, `gateway-keyless`). The public archive node runs at about 9 calls a second at 4 in flight, measured on 2026-11-12 (`spikes/crates/chain-errors`, `P32`). Every check in this stage makes only a few calls, so wait a minute and run it again if you see `-32029`.
+The keyed archive node allows 200 calls a second per key and answers JSON-RPC `-32029` above that. The same gateway with no key accepts the connection and allows 10 calls a second, so a URL that lost its key starts fine and then answers mostly `-32029`. The public archive node runs at about 9 calls a second at 4 in flight, measured on 2026-11-12. Every check in this stage makes only a few calls, so wait a minute and run it again if you see `-32029`.
 
 ## Step 1. `build: create the workspace and print a block's runtime specs`
 
@@ -299,8 +299,8 @@ Two more runs show the rule from both sides.
 | `error: missing documentation for a struct field` | Add a `///` line above that field. |
 | `error: the following required arguments were not provided: --url <URL>` | The variable is not set. Run `direnv allow` in the repository root and check that `.env` holds `BT_CHAIN__URLS`. |
 | `Error: node error` with `Too Many Requests` | The node limits calls (`-32029`). If it comes on the first few calls, the URL has probably lost its key (see the top of this stage), so check that the line in `.env` quotes it. Otherwise wait a minute and run the command again. |
-| `Error: node error` with `status code: 403` | The key in the URL is wrong. The gateway rejects the connection in about 0.3 s (`spikes/crates/chain-errors`, `gateway-handshake-rejected`). |
-| `Error: node error` with `status code: 404` | The path in the URL is wrong. An unrouted path such as `/zzz` gives 404 (`spikes/crates/chain-errors`, `gateway-handshake-rejected`). |
+| `Error: node error` with `status code: 403` | The key in the URL is wrong. The gateway rejects the connection in about 0.3 s. |
+| `Error: node error` with `status code: 404` | The path in the URL is wrong. An unrouted path such as `/zzz` gives 404. |
 | `Error: node error` with `Connection refused` or a TLS error | Check that the URL starts with `wss://` and ends with `:443`. |
 | `Error: node error` with `Other error: block not found` | The block number is above the finalized head. Use a lower one. |
 | `executed_by=233 state=233` for block 4,920,350 | `executed_by` reads at the block's own hash. Read it at `header.parent_hash`. |
@@ -413,9 +413,9 @@ You are done when `git log --oneline -1` shows the new subject and the four chec
   - A `BlockRef` holds no parent hash, so on a cache miss for `Decodes::Storage`, `Chain::metadata` first calls `block_ref(n - 1)` on the source, which costs four more calls.
   - The returned `SpecVersion` is the spec whose metadata it is, and step 5 prints it.
   - No lock guard lives across an `.await`.
-  - The cache fetches each spec once. One fetch takes 0.9 to 8.8 s per spec (`spikes/crates/chain-errors`, `metadata-fetch-time`).
+  - The cache fetches each spec once. One fetch takes 0.9 to 8.8 s per spec.
 
-  The probe `spikes/crates/chain-specs/src/meta.rs` makes the same calls (`spikes/crates/chain-specs`, `meta-calls`, `P4`). The shape writes `impl Chain`, because `Chain` is not generic yet. Step 5 turns it into `impl<S: BlockSource> Chain<S>`.
+  The shape writes `impl Chain`, because `Chain` is not generic yet. Step 5 turns it into `impl<S: BlockSource> Chain<S>`.
 - **Concepts.**
   - *`Arc<RwLock<_>>`.* Every job's `Chain` shares one metadata cache, and the subxt hooks of step 17 take `&self`, so the metadata cache needs shared ownership and interior mutability. Trap: holding a `std::sync` guard across `.await`, which makes the future non-`Send` and fails to compile at `tokio::spawn`. Source: tokio tutorial, "Shared state".
 - **Check.** Run both commands.
@@ -477,14 +477,14 @@ You are done when `git log --oneline -1` shows the new subject and the four chec
   - Step 4's metadata calls go through `runtime_api`, so a test source can serve them.
   - Keys come from `subxt::ext::frame_decode::storage::encode_storage_key`. `frame-decode` is reached through `subxt::ext` and is not a direct dependency.
   - `BlockState` and `Timestamp` live in `bt-domain`, because `bt-store` names them later and never depends on `bt-chain` ([D33](../decisions.md#d33-put-the-types-that-several-crates-name-in-bt-domain)).
-  - Values decode through `frame-decode` with a `subxt::Metadata` the caller picks, because subxt's `StorageValue::new` is `pub(crate)` and calling it fails with E0624 (`spikes/crates/chain-decode`, `P19`).
+  - Values decode through `frame-decode` with a `subxt::Metadata` the caller picks, because subxt's `StorageValue::new` is `pub(crate)` and calling it fails with E0624.
   - An item the executing spec does not declare is absent and gives `None`, never zero. A declared item with no stored key decodes the default bytes from the metadata. Our code applies that default, because frame-decode reads only the bytes it is given ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)).
   - `DecodeError` has the fields of [Error handling](../design/06-error-handling.md#each-library-crate-owns-one-error-enum). `spec` is the spec whose metadata the decode used, so `decode_value` fills it with `at.spec.executed_by`, and a runtime API result (step 8) fills it with `at.spec.state`. `item` is the entry name.
   - `DecodeKind::Event` stays unused until release 2.
 - **Concepts.**
   - *RPITIT with `+ Send`.* `impl Future + Send` in a trait lets a generic caller pass the future to `tokio::spawn`. Trap: a plain `async fn` in a public trait does not promise `Send`, and the error appears far away, at the spawn. Source: Rust Blog, "Announcing `async fn` and return-position `impl Trait` in traits" (2023-12-21).
   - *Static dispatch.* `Chain<S>` is generic and never `dyn BlockSource`, so each source gets its own compiled copy and no allocation per call. Trap: reaching for `Box<dyn Trait>` the way you would pass an interface in TypeScript. Source: The Rust Book, "Traits: Defining Shared Behavior", section "Traits as Parameters".
-- **Check.** `cargo run -p bt-indexer -- chain read --block 4920350` prints `executed_by=219 state=233 decoded_with=219 ts=2025-02-13T21:40:36Z` (`spikes/crates/chain-specs`, `P2`, and the `first_state_block_utc` column of `spikes/data/specs.csv`). `decoded_with` is the `SpecVersion` that `Chain::metadata` returned for the decode. It catches a decoder that used `Decodes::RuntimeApi` metadata, which prints `decoded_with=233`. The `ts` is the same under spec 233's metadata at this block, so it does not catch that decoder.
+- **Check.** `cargo run -p bt-indexer -- chain read --block 4920350` prints `executed_by=219 state=233 decoded_with=219 ts=2025-02-13T21:40:36Z`. `decoded_with` is the `SpecVersion` that `Chain::metadata` returned for the decode. It catches a decoder that used `Decodes::RuntimeApi` metadata, which prints `decoded_with=233`. The `ts` is the same under spec 233's metadata at this block, so it does not catch that decoder.
 
 ## Step 6. `feat(chain): classify node errors and time-bound every call`
 
@@ -520,28 +520,28 @@ You are done when `git log --oneline -1` shows the new subject and the four chec
   - `classify` and `classified` take a block number and an optional spec, because `chain_getBlockHash`, `chain_getHeader`, `state_getRuntimeVersion`, and `chain_getFinalizedHead` run before any hash or spec is known. `spec` is `None` for the calls inside `block_ref` and `finalized_head`, and `finalized_head` passes block 0.
   - `Chain::call` applies the timeout only, in this step. Step 29 adds the permit, the rate token, the retry, and the counters inside the same function, with no signature change. It takes a closure because each attempt needs a new future.
   - `Chain` gets `block_ref`, `storage`, `runtime_api`, and `finalized_head` methods that wrap the source's method in `call`. Every read in `bt-chain` uses them, step 4's metadata fetch included, and never calls `self.source` directly. `block_ref` passes the method name of its first request, `chain_getBlockHash`, and `finalized_head` passes block 0.
-  - The timeout sits in `Chain::call` and not in `SubxtSource`, because step 29's hung-call test runs on a fixture source and expects `Timeout`. The generic `Chain<S>` never holds a `subxt::Error`, so classification sits in `SubxtSource`. Both layers run under the runner (`spikes/crates/runner-live`, `wiring`).
+  - The timeout sits in `Chain::call` and not in `SubxtSource`, because step 29's hung-call test runs on a fixture source and expects `Timeout`. The generic `Chain<S>` never holds a `subxt::Error`, so classification sits in `SubxtSource`. Both layers run under the runner.
   - `disposition` has no wildcard arm. `classify` holds the only wildcard.
   - `DisconnectedWillReconnect` becomes `Disconnected` wherever subxt nests it.
   - A JSON-RPC user error with code `-32029` (the keyed node) or `-32004` becomes `RateLimited`. No documentation names `-32004`, and neither node has returned it, but mapping it costs nothing, since `is_rpc_limit_reached` matches only chainHead `limitReached`.
-  - The node answers an unknown block with 4003 on `state_getStorage`, `state_call`, and `state_getKeysPaged`, and with 4003 for a failing runtime API. It answers 4001 for an unknown block on `state_queryStorageAt`, and 4002 for a `state_getKeysPaged` count above 1000 (`spikes/crates/chain-errors`, `node-error-codes`). All three stay `Unknown` and stop the process.
-  - The client's own `RequestTimeout` becomes `Timeout` with `after: elapsed`, not `Unknown`, so a slow call is retried and does not stop the process (`spikes/crates/chain-errors`, `client-request-timeout`). The plain client of this step nests it as `Client(Box<RequestTimeout>)`. `OtherRpcClientError(Client(RpcError(RequestTimeout)))` is the reconnecting client's shape, which arrives in step 29. The test builds the plain shape.
+  - The node answers an unknown block with 4003 on `state_getStorage`, `state_call`, and `state_getKeysPaged`, and with 4003 for a failing runtime API. It answers 4001 for an unknown block on `state_queryStorageAt`, and 4002 for a `state_getKeysPaged` count above 1000. All three stay `Unknown` and stop the process.
+  - The client's own `RequestTimeout` becomes `Timeout` with `after: elapsed`, not `Unknown`, so a slow call is retried and does not stop the process. The plain client of this step nests it as `Client(Box<RequestTimeout>)`. `OtherRpcClientError(Client(RpcError(RequestTimeout)))` is the reconnecting client's shape, which arrives in step 29. The test builds the plain shape.
   - A codec error becomes `Decode` with `DecodeKind::State` and the `spec` it was given, since storage decodes outside subxt and only RPC and runtime API results reach `classify`. A codec error with `spec: None` becomes `Unknown`, because `DecodeError` needs a spec.
   - `classify` produces `BlockNotFound` and `MetadataMissing` from subxt's at-block errors, and `block_ref` returns `BlockNotFound` for a `None` hash.
   - Raw legacy calls need `.map_err(subxt::Error::from)`. Every subxt variant is boxed, because `subxt::Error` is 240 bytes.
   - The `reconnecting-rpc-client` feature is not a default and stays off until step 29 names it.
   - `Disposition` lives in `bt-domain`, so `StoreError` can share it in step 9.
 
-  A reference `classify` is in `spikes/crates/chain-errors/src/chain_error.rs` (`spikes/crates/chain-errors`, `ratelimit-classify`, `unknown-block`).
+ 
 - **Concepts.**
   - *Exhaustive `match`.* A new `ChainError` variant breaks the build at `disposition` until someone decides whether it retries. Trap: a `default:` arm that silently retries the new case. Source: The Rust Book, "The match Control Flow Construct".
-  - *Boxing a large error.* `subxt::Error` is big enough that `Result<_, subxt::Error>` trips `clippy::result_large_err`, which `-D warnings` makes fatal (`spikes/crates/chain-errors`, `P16`). A `Box` keeps every `Result` small. Source: the clippy lint list, `result_large_err`.
+  - *Boxing a large error.* `subxt::Error` is big enough that `Result<_, subxt::Error>` trips `clippy::result_large_err`, which `-D warnings` makes fatal. A `Box` keeps every `Result` small. Source: the clippy lint list, `result_large_err`.
   - *`tokio::time::timeout`.* It wraps any future and returns `Err(Elapsed)` when the time runs out, dropping the inner future. Trap: expecting the request to stop on the server, as an `AbortController` suggests. The node may still do the work. Source: [tokio, `time::timeout`](https://docs.rs/tokio/1.54.1/tokio/time/fn.timeout.html).
-- **Check.** `cargo test -p bt-chain classify` passes `classify_reconnect_is_disconnected`, `classify_rate_limit_is_rate_limited` (both codes), `classify_codec_is_decode`, and `classify_client_request_timeout_is_timeout`. `cargo run -p bt-indexer -- chain read --block 4920350 --rpc-timeout-ms 1` prints `Error: chain_getBlockHash at block 4920350 timed out after 1ms`, because the block hash is the first call the command makes (`spikes/crates/chain-errors`, `classify-tests`).
+- **Check.** `cargo test -p bt-chain classify` passes `classify_reconnect_is_disconnected`, `classify_rate_limit_is_rate_limited` (both codes), `classify_codec_is_decode`, and `classify_client_request_timeout_is_timeout`. `cargo run -p bt-indexer -- chain read --block 4920350 --rpc-timeout-ms 1` prints `Error: chain_getBlockHash at block 4920350 timed out after 1ms`, because the block hash is the first call the command makes.
 
 ## Step 7. `feat(chain): read prices from storage for the pre-290 era`
 
-- **Goal.** Read every netuid's reserves, `SubnetAlphaOut`, and `SubnetVolume` in one `state_queryStorageAt`, and compute the price the way the chain did before the swap API existed ([Chain data](../design/02-chain-data.md#price-comes-from-a-weighted-balancer-pool)). The check reads block 4,920,351, the first block spec 233 executed. At the upgrade block 4,920,350 the dTAO items have 0 keys, because storage there is still pre-migration ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec); `spikes/crates/chain-specs`, `P31`). Step 16 tests that block.
+- **Goal.** Read every netuid's reserves, `SubnetAlphaOut`, and `SubnetVolume` in one `state_queryStorageAt`, and compute the price the way the chain did before the swap API existed ([Chain data](../design/02-chain-data.md#price-comes-from-a-weighted-balancer-pool)). The check reads block 4,920,351, the first block spec 233 executed. At the upgrade block 4,920,350 the dTAO items have 0 keys, because storage there is still pre-migration ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)). Step 16 tests that block.
 - **Files.** `crates/domain/src/{netuid.rs,amount.rs,price.rs,rows.rs}`, `crates/chain/src/jobs/prices.rs`, the `chain prices` subcommand. Dependencies: see [the table](README.md#dependencies-by-step).
 - **Shape.**
 

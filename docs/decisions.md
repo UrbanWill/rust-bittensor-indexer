@@ -8,7 +8,7 @@ Superseded by [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a
 
 **Decision.** The indexer is compatible when tao-data-api can point `INDEXER_DATA_API_1` or `INDEXER_DATA_API_2` at it and get its five calls answered with the same paths, response shapes, and values as the squid gives. The five routes are `GET /pools`, `GET /validators`, `GET /subnets/{netuid}/validators`, `GET /validators/{hotkey}/subnets`, and `GET /v1/subnet-identities`, at the host root. Nothing else about the squid is a contract. The squid is a data reference for the meaning of each value.
 
-**Reason.** tao-data-api is the only consumer we replace the squid for. It reads the indexer only through `tao-data-api/src/common/indexer.ts`. A contract defined by the consumer can be tested, by running its Zod schemas and comparing live responses. "Match the squid" cannot, because the squid has many routes and behaviors that tao-data-api does not read.
+**Reason.** tao-data-api is the only consumer we replace the squid for. It reads the indexer through one module of its own. A contract defined by the consumer can be tested, by running its Zod schemas and comparing live responses. "Match the squid" cannot, because the squid has many routes and behaviors that tao-data-api does not read.
 
 **Alternatives considered.**
 - *Serve the squid's GraphQL API.* tao-data-api never calls it. It would add a second query language and a second schema to keep in step.
@@ -30,7 +30,7 @@ See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), wh
 
 **Decision.** The milestones M0 to M3 are those of the [roadmap](design/10-roadmap.md). M1 includes the `api` crate with `GET /status` only. M1 starts `prices` at the head, and M2 adds the history windows (D14). A checkpoint's `start_block` never moves, so the M1 database is dropped before M2. Release 1's windows reach back only to block 9,260,462 at the measured head, so release 1 reads specs 475 to 490 and nothing older. M0 keeps the older eras (pre-290, 290, 391, 423, pre-261, and the `weights` basket shape), because the decode table already covers them and release 2 needs them. Release 1's tests exercise the fixtures of specs 475 to 490, and the older fixtures exist for release 2.
 
-**Reason.** M1 and M2 need a way to show progress, and an ops router serves `/status` with no compat route (`spikes/crates/api`, `P22`). `prices` started at the head passes M1's lag check and fails only readiness (`spikes/crates/api`, `P23`). At head 9,490,862, measured on 2026-11-12, the 31-day window starts at 9,260,462 (spec 475) and the `prices` window at 9,469,262 (spec 488) (`spikes/crates/chain-specs`, `P29`). Spec 441 begins at 8,765,683, before the window, so the `baskets` floor never binds in release 1 (`spikes/crates/chain-decode`, `P29-r1`). The decode table passes 35 of 35 cases across every era of every item, and it decodes each of its 8 upgrade blocks by D6 (`spikes/crates/chain-decode`, `decode-table`).
+**Reason.** M1 and M2 need a way to show progress, and an ops router serves `/status` with no compat route. `prices` started at the head passes M1's lag check and fails only readiness. At head 9,490,862, measured on 2026-11-12, the 31-day window starts at 9,260,462 (spec 475) and the `prices` window at 9,469,262 (spec 488). Spec 441 begins at 8,765,683, before the window, so the `baskets` floor never binds in release 1. The decode table passes 35 of 35 cases across every era of every item, and it decodes each of its 8 upgrade blocks by D6.
 
 **Alternatives considered.**
 - *Drop the pre-475 eras from M0.* Release 2 needs them, and the decode table covers them at no extra cost.
@@ -59,7 +59,7 @@ See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), wh
 
 ## D6. Decode storage and events with the executing spec, and runtime APIs with the block's own spec
 
-**Decision.** Storage and events of block n decode with the metadata of the spec that executed n, which is the state spec of n's parent. Runtime API calls at n use the metadata of n's own state spec, because the node runs the new code. `SpecAt { executed_by, state }` keeps both numbers, and `BlockRef` carries it. Storage decodes raw bytes through `frame-decode` with a `subxt::Metadata` we pick (`spikes/crates/chain-decode`, `P19`, `P19-offline-decode`).
+**Decision.** Storage and events of block n decode with the metadata of the spec that executed n, which is the state spec of n's parent. Runtime API calls at n use the metadata of n's own state spec, because the node runs the new code. `SpecAt { executed_by, state }` keeps both numbers, and `BlockRef` carries it. Storage decodes raw bytes through `frame-decode` with a `subxt::Metadata` we pick.
 
 An item that the metadata in use does not declare is absent, and no decoder substitutes a default for it. A row that requires an absent item is not written. A row for which the item is optional is written without it. Four items are optional:
 - `SubnetTaoProvided` and `SubnetAlphaInProvided`. Without them the reserve sum has no provided term.
@@ -68,15 +68,15 @@ An item that the metadata in use does not declare is absent, and no decoder subs
 
 A declared item with no stored key reads as its metadata default. The product decodes raw bytes, so our code applies that default.
 
-**Reason.** At an upgrade block u the storage is still pre-migration. `System.LastRuntimeUpgrade` still names the old spec at u, and the items that the new spec adds have 0 keys until u+1. Key counts show this at 4,920,350 and 5,947,548 (`spikes/crates/chain-specs`, `P31`, `P31-290`) and at 8,486,593 (`spikes/crates/chain-specs`, `P31-423`). At 4,920,350 a decoder that defaults an absent value returns a price of 0 for every subnet, with no error (`spikes/crates/chain-decode`, `p31-4920350`). The parent's metadata decodes the events of all 106 upgrade blocks with 0 bytes left, and the block's own metadata fails at 13 of them (`spikes/crates/chain-specs`, `D-scan`). One subxt `Config` hook takes one spec per block number and uses it for events and storage alike, so it cannot serve both specs (`spikes/crates/chain-specs`, `P1`).
+**Reason.** At an upgrade block u the storage is still pre-migration. `System.LastRuntimeUpgrade` still names the old spec at u, and the items that the new spec adds have 0 keys until u+1. Key counts show this at 4,920,350 and 5,947,548 and at 8,486,593. At 4,920,350 a decoder that defaults an absent value returns a price of 0 for every subnet, with no error. The parent's metadata decodes the events of all 106 upgrade blocks with 0 bytes left, and the block's own metadata fails at 13 of them. One subxt `Config` hook takes one spec per block number and uses it for events and storage alike, so it cannot serve both specs.
 
-A metadata default is not always zero. With no stored key, `Delegates` decodes from its default bytes to 11,796, and `TaoWeight` to 971,718,665,099,567,868 (`spikes/crates/chain-decode`, `default-from-metadata`, `taoweight-null`).
+A metadata default is not always zero. With no stored key, `Delegates` decodes from its default bytes to 11,796, and `TaoWeight` to 971,718,665,099,567,868.
 
 The decode evidence:
-- The decode table holds 35 cases and passes 35 of 35. 27 decode by this rule. At 19 of those the two rules pick the same spec, and 8 sit on upgrade blocks where they differ. The other 8 decode the same 8 upgrade blocks by state spec, for comparison (`spikes/crates/chain-decode`, `decode-table`).
-- In release 1's window, at all 10 upgrade blocks of specs 477 to 490, every storage item release 1 reads is declared under both the executing spec's and the state spec's metadata. Items of other eras, such as the provided reserves, are declared under neither. Every key of every map decodes to equal values under both. The maps were read whole, for example 333,510 `Owner` keys (`spikes/crates/chain-decode`, `storage-executing-spec`).
+- The decode table holds 35 cases and passes 35 of 35. 27 decode by this rule. At 19 of those the two rules pick the same spec, and 8 sit on upgrade blocks where they differ. The other 8 decode the same 8 upgrade blocks by state spec, for comparison.
+- In release 1's window, at all 10 upgrade blocks of specs 477 to 490, every storage item release 1 reads is declared under both the executing spec's and the state spec's metadata. Items of other eras, such as the provided reserves, are declared under neither. Every key of every map decodes to equal values under both. The maps were read whole, for example 333,510 `Owner` keys.
 - At 7 older upgrade blocks (4,920,350, 5,947,548, 7,063,679, 7,782,857, 8,486,593, 8,765,683, and 9,088,597), on maps sampled at 2,000 keys, no value differs either. There the two rules differ in what they can see. An item that only the state spec declares holds 0 keys, while an item that only the executing spec declares still holds data, such as 2 `SubnetIdentitiesV2` keys at 7,063,679 and 129 `SubnetTaoProvided` keys at 8,486,593. A reader that used the state spec would miss those.
-- No item release 1 reads changes shape across specs 475 to 490, checked on all 11 mainnet specs in that range (`spikes/crates/chain-decode`, `shapes-r1-specs`).
+- No item release 1 reads changes shape across specs 475 to 490, checked on all 11 mainnet specs in that range.
 
 **Alternatives considered.**
 - *The block's own spec for state and events.* One rule for every read, but storage at an upgrade block still has the old layout, and events fail to decode at 13 of 106 upgrade blocks.
@@ -85,30 +85,30 @@ The decode evidence:
 
 ## D7. Fetch metadata with `Metadata_metadata_at_version`
 
-**Decision.** Fetch metadata with `state_call("Metadata_metadata_at_version", SCALE(v: u32), hash)` and decode the answer as `Option<Vec<u8>>` holding `RuntimeMetadataPrefixed`. `v` is the highest value from `Metadata_metadata_versions` after dropping `4294967295`. Metadata for the events of block n is the same call at n's parent hash (D6). The versions by era are `[14, 15]` for specs 219 to 277, `[14, 15, 4294967295]` for specs 290 to 323, and `[14, 15, 16]` for specs 326 to 490 (`spikes/crates/chain-specs`, `meta-calls`, `meta-eras`).
+**Decision.** Fetch metadata with `state_call("Metadata_metadata_at_version", SCALE(v: u32), hash)` and decode the answer as `Option<Vec<u8>>` holding `RuntimeMetadataPrefixed`. `v` is the highest value from `Metadata_metadata_versions` after dropping `4294967295`. Metadata for the events of block n is the same call at n's parent hash (D6). The versions by era are `[14, 15]` for specs 219 to 277, `[14, 15, 4294967295]` for specs 290 to 323, and `[14, 15, 16]` for specs 326 to 490.
 
-**Reason.** `state_getMetadata` returns V14, which lists no runtime APIs, so a job cannot ask the metadata whether an API exists. `Metadata_metadata_at_version(15)` lists 19 runtime APIs at spec 233 and 26 at spec 490 (`spikes/crates/chain-specs`, `P4`). subxt picks the version in the same way. V16, fetched for the 48 recorded specs from 326 to 490, decodes the 35 cases of the decode table with output identical to V15 and gives the same shapes (`spikes/crates/chain-decode`, `metadata-v16`).
+**Reason.** `state_getMetadata` returns V14, which lists no runtime APIs, so a job cannot ask the metadata whether an API exists. `Metadata_metadata_at_version(15)` lists 19 runtime APIs at spec 233 and 26 at spec 490. subxt picks the version in the same way. V16, fetched for the 48 recorded specs from 326 to 490, decodes the 35 cases of the decode table with output identical to V15 and gives the same shapes.
 
 **Alternatives considered.**
 - *`state_getMetadata`.* One plain call, but it returns V14 with no runtime API list.
 
 ## D8. Find the spec table by bisection over `:code`, and persist only the specs a job window touches
 
-**Decision.** `runtime_version.first_block` is the upgrade block, the first block whose state reports the spec (`first_state_block` in `spikes/data/specs.csv`). The spec executes from `first_block + 1`. The table is found by bisection over `state_getStorageHash(":code")`, with `state_getRuntimeVersion` at n−1 and n to confirm each boundary. D44 replaced the rest of this paragraph: how a run learns an upgrade, and what it stores. The first version hashed `:code` at each range end and at each new head, and `chain` returned a `NewRuntime` with the metadata of each spec it found.
+**Decision.** `runtime_version.first_block` is the upgrade block, the first block whose state reports the spec. The spec executes from `first_block + 1`. The table is found by bisection over `state_getStorageHash(":code")`, with `state_getRuntimeVersion` at n−1 and n to confirm each boundary. D44 replaced the rest of this paragraph: how a run learns an upgrade, and what it stores. The first version hashed `:code` at each range end and at each new head, and `chain` returned a `NewRuntime` with the metadata of each spec it found.
 
-The product's committed spec file is `fixtures/specs.csv`. `bt-indexer chain specs --from 4920349` writes it by bisection. Its first row is a base row: spec 219 at block 4,920,349, the spec in force at the start block, so `executed_by(4920350)` is 219. The other rows are the 106 mainnet specs, 233 to 490, from dTAO to 2026-11-12, and they equal the rows of `spikes/data/specs.csv`. They span about 4.57 million blocks, from 4,920,350 to the head of 2026-11-12 (D3).
+The product's committed spec file is `fixtures/specs.csv`. `bt-indexer chain specs --from 4920349` writes it by bisection. Its first row is a base row: spec 219 at block 4,920,349, the spec in force at the start block, so `executed_by(4920350)` is 219. The other rows are the 106 mainnet specs, 233 to 490, from dTAO to 2026-11-12, as the bisection of 2026-11-12 found them. They span about 4.57 million blocks, from 4,920,350 to the head of 2026-11-12 (D3).
 
 The in-memory table was seeded from `fixtures/specs.csv` and held every row of the file, from M0. From M1, `runtime_version` got a row, with its metadata, only for a spec that a job window touched. D44 replaced both rules: `runtime_version` is the one table and holds every row, and a row gets its metadata when a read first decodes with the spec. The file has 107 rows.
 
-The table gives these boundaries (`spikes/crates/chain-specs`, `item-eras`):
-- Baskets drop `weights` at mainnet spec 464 (block 9,088,597). Mainnet ran 459 and then 464 (`spikes/crates/chain-decode`, `era-basket-weights`).
-- `Delegates` is `u16` through spec 424 and `PerU16` from spec 432 (block 8,636,190). The `NetUid` newtype also starts at 432 (`spikes/crates/chain-decode`, `era-peru16`, `netuid-type`).
+The table gives these boundaries:
+- Baskets drop `weights` at mainnet spec 464 (block 9,088,597). Mainnet ran 459 and then 464.
+- `Delegates` is `u16` through spec 424 and `PerU16` from spec 432 (block 8,636,190). The `NetUid` newtype also starts at 432.
 
-**Reason.** A spec learned when a reader first sees it is wrong for a sparse or late reader. A reader of every 100th block first meets spec 490 at 9,478,300, but 490 first executed at 9,478,218. `epochs` would store 9,260,462 for spec 475, but 475 first executed at 9,233,782 (`spikes/crates/chain-specs`, `P5`). Upgrades come as close as 2 blocks apart, so only a check per range end rules out a new spec (`spikes/crates/chain-specs`, `P30`). `chain` may not depend on `store`, so it cannot fill the table itself (`spikes/crates/chain-specs`, `P6`, `P7`).
+**Reason.** A spec learned when a reader first sees it is wrong for a sparse or late reader. A reader of every 100th block first meets spec 490 at 9,478,300, but 490 first executed at 9,478,218. `epochs` would store 9,260,462 for spec 475, but 475 first executed at 9,233,782. Upgrades come as close as 2 blocks apart, so only a check per range end rules out a new spec. `chain` may not depend on `store`, so it cannot fill the table itself.
 
-A table with no row below 4,920,350 leaves `executed_by(4920350)` undefined, and `OfflineClient::at_block(4920350)` then fails with `SpecVersionNotFound` (`spikes/crates/chain-errors`, `metadata-missing`). The base row defines it. 219's true upgrade block is earlier and is not needed. The in-memory table holds every row, so `executed_by(n)` is defined for every block.
+A table with no row below 4,920,350 leaves `executed_by(4920350)` undefined, and `OfflineClient::at_block(4920350)` then fails with `SpecVersionNotFound`. The base row defines it. 219's true upgrade block is earlier and is not needed. The in-memory table holds every row, so `executed_by(n)` is defined for every block.
 
-On the keyed archive node the whole `:code` bisection took 3,222 calls and about 1 minute, plus about 11 minutes of version checks (`spikes/crates/chain-specs`, `spec-list`). On a warm node one `:code` hash took 0.28 to 0.35 s and one runtime version 0.28 to 1.46 s (`spikes/crates/chain-specs`, `bisect-method`).
+On the keyed archive node the whole `:code` bisection took 3,222 calls and about 1 minute, plus about 11 minutes of version checks. On a warm node one `:code` hash took 0.28 to 0.35 s and one runtime version 0.28 to 1.46 s.
 
 Release 1 reads only specs 475 to 490, which are 11 specs and about 5 MB of metadata ([storage](design/04-storage.md), D3). The metadata of the other specs would cost node calls and disk for specs that no release 1 job decodes.
 
@@ -131,9 +131,9 @@ Release 1 reads only specs 475 to 490, which are 11 specs and about 5 MB of meta
 
 **Decision.** The `prices` job reads `SwapRuntimeApi.current_alpha_price_all` from spec 391 and `SwapRuntimeApi.current_alpha_price(netuid)` per subnet for specs 290 to 390 (`pallets/swap/runtime-api/src/lib.rs:29-30`). Spec 290 is the first mainnet runtime with that API, which git dates to the spec 283 commit. Before spec 290 it computes `SubnetTAO × 10^9 / SubnetAlphaIn`, because the provided items do not exist yet. The job picks the era from what the block's metadata declares, not from the spec number. The runtime API returns 10^9, a price of 1, for a subnet whose mechanism is not 1 (`pallets/swap/src/pallet/impls.rs:22-36`, `runtime/src/lib.rs:2874-2878`). At an upgrade block the price items can be absent, and `prices` then writes no row (D6).
 
-In release 2, `prices` keeps full history (D14). The per-subnet era of specs 290 to 390 then costs one runtime API call per subnet per block. That is 234,919,552 price calls, about 23 days at 120 calls a second (D23), which is a floor. The figure counts the 128 price calls per block. With the 3 fixed calls a block costs 131 (`spikes/crates/chain-decode`, `backfill-r2-price`). The whole release 2 backfill takes about 2.5 days without that era and at least about 25 days with it ([ingestion](design/03-ingestion.md#estimate-the-backfill-time)). Whether candles for those specs use the per-subnet API or the squid's `AlphaSqrtPrice` math is decided before that backfill. Release 1 is not affected.
+In release 2, `prices` keeps full history (D14). The per-subnet era of specs 290 to 390 then costs one runtime API call per subnet per block. That is 234,919,552 price calls, about 23 days at 120 calls a second (D23), which is a floor. The figure counts the 128 price calls per block. With the 3 fixed calls a block costs 131. The whole release 2 backfill takes about 2.5 days without that era and at least about 25 days with it ([ingestion](design/03-ingestion.md#estimate-the-backfill-time)). Whether candles for those specs use the per-subnet API or the squid's `AlphaSqrtPrice` math is decided before that backfill. Release 1 is not affected.
 
-**Reason.** This follows D9. The runtime API is the chain's own price, so we do not reimplement the swap math of each era. The squid computed its V3-era prices from `AlphaSqrtPrice` storage (`bittensor-squid/src/main.ts:1408-1418`), so our historic prices can differ from its stored values by 1 rao. `/pools` reads only the last 26 hours, which are all in the runtime API era, so no compat value changes.
+**Reason.** This follows D9. The runtime API is the chain's own price, so we do not reimplement the swap math of each era. The squid computed its V3-era prices from `AlphaSqrtPrice` storage, so our historic prices can differ from its stored values by 1 rao. `/pools` reads only the last 26 hours, which are all in the runtime API era, so no compat value changes.
 
 **Alternatives considered.**
 - *Copy the squid's `AlphaSqrtPrice` math.* It matches old squid rows to the rao, but it reimplements chain math that the runtime already exposes, and no compat value depends on it.
@@ -204,7 +204,7 @@ Later, only `subnet_price` and, since [D73](#d73-compress-epoch_dividend-after-7
 Migrations:
 - `0001` starts with `CREATE EXTENSION IF NOT EXISTS timescaledb;`.
 - The migration that creates each hypertable also creates its retention and compression policies. A later change uses `remove_retention_policy` and then `add_retention_policy`.
-- Every release 1 and release 2 migration runs in a transaction, without `-- no-transaction` (`spikes/crates/store`, `no-tx-r1`, `no-tx-cagg`).
+- Every release 1 and release 2 migration runs in a transaction, without `-- no-transaction`.
 - `bt-indexer migrate` uses one connection and exits on error.
 - The read-only API role is granted with `ALTER DEFAULT PRIVILEGES FOR ROLE <migrate role>`. [D75](#d75-connect-as-a-writer-that-owns-the-database-and-a-reader-that-only-connects-and-name-neither-in-a-migration) replaces this: migration `0021` grants `SELECT` to `PUBLIC`, and `deploy/roles.sql` lets only the reader connect.
 
@@ -214,21 +214,21 @@ Writes:
 - `sqlx::Error::Io`, `sqlx::Error::PoolTimedOut`, and SQLSTATE 40001, 40P01, 57014, 57P01, 57P02, and 57P03 are classed as `Retry`.
 - The `UNNEST` column builder asserts equal array lengths.
 - Columns map as `TIMESTAMPTZ` to `DateTime<Utc>`, `INTEGER` to `i32`, `BIGINT` to `i64` through `try_from`, `NUMERIC(39,0)` to `BigDecimal`, `BYTEA` to `Vec<u8>`, and `REAL` to `f32`.
-- Queries are `sqlx::query!` with a committed `.sqlx/` cache (`spikes/crates/store`, `sqlx-offline`).
+- Queries are `sqlx::query!` with a committed `.sqlx/` cache.
 
 Tests:
 - Each test gets its own database, cloned from a migrated template database, on one container per test binary. Since finding H1 of [improvements](improvements.md), one server that `scripts/test-db.sh` starts can serve every test binary of a run.
 
 **Reason.** Each rule answers a behaviour of TimescaleDB 2.31.0 on PostgreSQL 17.
-- A database made from `template0` has no extension (`spikes/crates/store`, `ddl-applies`).
-- A hypertable holds one retention policy. A second `add_retention_policy` fails with 42710, so a change removes the policy first (`spikes/crates/store`, `retention-policy-dup`, `policy-change`).
-- A failed `Migrator::run` keeps its advisory lock on the pooled connection, and a second run on another connection waits indefinitely (`spikes/crates/store`, `migrate-lock`).
-- Default privileges apply only to tables that the named role creates (`spikes/crates/store`, `api-role`).
-- A checkpoint row without the three values fails with 23502 (`spikes/crates/store`, `P12`).
-- Replacing the whole identity set moves `updated_block` on every row (`spikes/crates/store`, `P26`).
-- A lost connection arrives first as 57P01 and then as `Io(UnexpectedEof)` (`spikes/crates/store`, `sqlstate-map`, `outage`). 57P02 and 57P03 are in the list by class, because they also mean the server went away. `PoolTimedOut`, 40001, 40P01, and 57014 are transient, and a retry of the whole batch writes the same rows.
-- `UNNEST` accepts arrays of unequal length instead of rejecting them, and a NULL reaches the column (`spikes/crates/store`, `unnest-ragged`).
-- A container per test takes 2.84 s, a database created and migrated per test takes 103 to 184 ms, and a clone of a migrated template takes 28 ms (`spikes/crates/store`, `test-db-per-test`).
+- A database made from `template0` has no extension.
+- A hypertable holds one retention policy. A second `add_retention_policy` fails with 42710, so a change removes the policy first.
+- A failed `Migrator::run` keeps its advisory lock on the pooled connection, and a second run on another connection waits indefinitely.
+- Default privileges apply only to tables that the named role creates.
+- A checkpoint row without the three values fails with 23502.
+- Replacing the whole identity set moves `updated_block` on every row.
+- A lost connection arrives first as 57P01 and then as `Io(UnexpectedEof)`. 57P02 and 57P03 are in the list by class, because they also mean the server went away. `PoolTimedOut`, 40001, 40P01, and 57014 are transient, and a retry of the whole batch writes the same rows.
+- `UNNEST` accepts arrays of unequal length instead of rejecting them, and a NULL reaches the column.
+- A container per test takes 2.84 s, a database created and migrated per test takes 103 to 184 ms, and a clone of a migrated template takes 28 ms.
 
 **Alternatives considered.**
 - *Replace the identity set on each read.* One statement, but `updated_block` loses its meaning.
@@ -276,14 +276,14 @@ where E: HasDisposition + Display, F: FnMut() -> Fut, Fut: Future<Output = Resul
 - A cancel during a commit backoff gives up the batch and exits 0. In `commit_batch`, a `Retry` error after a cancelled token becomes `Ok(Committed::Stopped)`, so the writer stops cleanly. The guard is `Err(e) if matches!(e.disposition(), Disposition::Retry) && token.is_cancelled()`. Any other error stays an error, so a fatal error such as SQLSTATE 23505 during shutdown exits 1.
 
 **Reason.** Each shape answers a constraint of the runner.
-- Tests drive reads through `BlockSource`, so `Chain` is generic over the source. `Chain<S>` runs with a fake source (`spikes/crates/runner`, `P8`).
-- `tokio::spawn` needs a `'static` future, so each read owns its job and its chain through `async move` over `Arc`s (`spikes/crates/runner`, `P9`).
-- The batching writer holds `&[Rows]` across `write().await` in a spawned task, so `Rows` must be `Sync` (`spikes/crates/runner`, `job-trait`, `job-bounds`).
-- A plain `JoinHandle` detaches its task on drop, so a stopped read stage would leave reads running that hold their permits (`spikes/crates/runner`, `detach`).
-- A commit inside a `select!` branch is lost with its batch when another branch wins (`spikes/crates/runner`, `writer-select`). With `recv` before the deadline, a busy channel never lets the deadline win, and the first commit holds 100,000 blocks against 1 (`spikes/crates/runner`, `writer-bias`).
+- Tests drive reads through `BlockSource`, so `Chain` is generic over the source. `Chain<S>` runs with a fake source.
+- `tokio::spawn` needs a `'static` future, so each read owns its job and its chain through `async move` over `Arc`s.
+- The batching writer holds `&[Rows]` across `write().await` in a spawned task, so `Rows` must be `Sync`.
+- A plain `JoinHandle` detaches its task on drop, so a stopped read stage would leave reads running that hold their permits.
+- A commit inside a `select!` branch is lost with its batch when another branch wins. With `recv` before the deadline, a busy channel never lets the deadline win, and the first commit holds 100,000 blocks against 1.
 - `Every(0)` would divide by zero in `newest_scheduled`, hence `NonZeroU32`.
-- In a test with a `batch_blocks` of 500, a `channel_capacity` of 256 and a `concurrency` of 32, a stalled writer holds rows alive at 788, which is 500 + 256 + 32 (`spikes/crates/runner`, `backpressure`).
-- The shutdown exits are safe, because writes are idempotent and an abort rolls back its transaction (`spikes/crates/runner`, `shutdown`). After a cancel in a commit backoff the next run writes the same blocks again, and the process exits 0 through the writer and the supervisor (`spikes/crates/runner`, `cancel-in-commit-backoff`).
+- In a test with a `batch_blocks` of 500, a `channel_capacity` of 256 and a `concurrency` of 32, a stalled writer holds rows alive at 788, which is 500 + 256 + 32.
+- The shutdown exits are safe, because writes are idempotent and an abort rolls back its transaction. After a cancel in a commit backoff the next run writes the same blocks again, and the process exits 0 through the writer and the supervisor.
 
 **Alternatives considered.**
 - *A concrete `Chain` in `Job::read`.* A shorter signature, but a test source cannot drive it.
@@ -296,7 +296,7 @@ where E: HasDisposition + Display, F: FnMut() -> Fut, Fut: Future<Output = Resul
 
 **Decision.** The head tracker polls `chain_getFinalizedHead` every 3 s. It does not subscribe to finalized heads.
 
-**Reason.** `BlockSource` has no subscription, so a tracker that subscribes cannot run on a test source. A subscription also ends on any socket drop. The reconnecting client yields one `DisconnectedWillReconnect` item and then ends the stream, and the plain client just ends it (`spikes/crates/chain-errors`, `reconnect-subscription`). Measured over 120 s, polling reached the same last head as a subscription, 2.1 s later on average and 3.5 s at most, and never went backwards. Each poll was one call of two node requests then (`spikes/crates/chain-errors`, `P24`). [D65](#d65-gate-each-node-request-not-each-call) counts the requests of a poll as they are now.
+**Reason.** `BlockSource` has no subscription, so a tracker that subscribes cannot run on a test source. A subscription also ends on any socket drop. The reconnecting client yields one `DisconnectedWillReconnect` item and then ends the stream, and the plain client just ends it. Measured over 120 s, polling reached the same last head as a subscription, 2.1 s later on average and 3.5 s at most, and never went backwards. Each poll was one call of two node requests then. [D65](#d65-gate-each-node-request-not-each-call) counts the requests of a poll as they are now.
 
 **Alternatives considered.**
 - *Subscribe to finalized heads.* About 2 s fresher, but `BlockSource` cannot express it, and it would need its own resubscribe loop.
@@ -307,7 +307,7 @@ where E: HasDisposition + Display, F: FnMut() -> Fut, Fut: Future<Output = Resul
 
 **Decision.** `newest_scheduled(schedule, head)` is the reference point. Percent done is `(last_block − start_block) / (newest_scheduled(schedule, head) − start_block)`, and 100 when the divisor is not positive. A job is behind when `last_block < newest_scheduled(schedule, head − max_lag_blocks)`. `bt-domain` holds one table from worker name to `Schedule`.
 
-**Reason.** The checkpoint row does not hold the schedule, and the lag of an `Every(k)` job cannot be computed without it (`spikes/crates/runner`, `P25`). Measured against the raw head, readiness fails the moment the head reaches the next scheduled block for the 100- and 500-block jobs, and stays failed until that snapshot commits. On synthetic heads, the rule above gives no false failure at 9,612,400 or 9,612,500, and real lag at 9,612,451 still fails (`spikes/crates/api`, `ready-schedule`). Percent done against the raw head prints 0.0 % for a caught-up `validators` job (`spikes/crates/runner`, `progress`).
+**Reason.** The checkpoint row does not hold the schedule, and the lag of an `Every(k)` job cannot be computed without it. Measured against the raw head, readiness fails the moment the head reaches the next scheduled block for the 100- and 500-block jobs, and stays failed until that snapshot commits. On synthetic heads, the rule above gives no false failure at 9,612,400 or 9,612,500, and real lag at 9,612,451 still fails. Percent done against the raw head prints 0.0 % for a caught-up `validators` job.
 
 **Alternatives considered.**
 - *Lag against the raw head.* No schedule table, but `/readyz` fails at every scheduled block for the 100- and 500-block jobs.
@@ -341,7 +341,7 @@ where Fut: Future<Output = Result<T, ChainError>>;
 - `classify` takes a block number and an optional spec, because a `BlockRef` does not exist yet for the call that makes it. `chain_getBlockHash` has a number and no hash, and `finalized_head` has neither.
 - `chain.block_ref(n)` and `job.read(&chain, at)` carry no worker, so each `Chain` carries the `worker` label of `bt_rpc_requests_total`, `bt_rpc_in_flight` and `bt_rpc_permit_wait_seconds` itself.
 
-The runner stages run with this shape on the keyed node, with a `SubxtSource` on the reconnecting client (`spikes/crates/runner-live`, `wiring`).
+The runner stages run with this shape on the keyed node, with a `SubxtSource` on the reconnecting client.
 
 **Alternatives considered.**
 - *One function that classifies, times out, and retries.* A generic `Chain<S>` never sees a `subxt::Error`, and a future passed in cannot be retried.
@@ -365,7 +365,7 @@ The runner stages run with this shape on the keyed node, with a `SubxtSource` on
 - `ServerError`, `BlockNotFound`, and `HeadNotFound` are retried. `StatePruned` and `BlockPastHead` stop the process, and so does `Unknown`.
 - A block above the finalized head of the node's latest answer is not looked up at all. D43 gives that rule and its two errors, `BlockNotFinalized` and `BlockPastHead`.
 - `MetadataMissing` comes from the subxt error that means it. subxt's own `BlockNotFound` follows the rule for an unknown block.
-- A decode error carries the spec of the metadata used for the decode. `DecodeError.spec` is `executed_by` for storage and events, and `state` for a runtime API result. `DecodeKind` derives `Debug, Clone, Copy, PartialEq, Eq`. Events decode with subxt 0.50.3's `decode_fields_unchecked_as::<T>()` (`spikes/crates/chain-errors`, `P18`).
+- A decode error carries the spec of the metadata used for the decode. `DecodeError.spec` is `executed_by` for storage and events, and `state` for a runtime API result. `DecodeKind` derives `Debug, Clone, Copy, PartialEq, Eq`. Events decode with subxt 0.50.3's `decode_fields_unchecked_as::<T>()`.
 
 The client is subxt's reconnecting client, behind the `reconnecting-rpc-client` feature, which the manifest names. It retries one URL forever and has no failover, so `chain.urls` holds exactly one URL, and a second one fails at load (D30). Our own timeouts bound every wait on it:
 - Each call runs inside our `tokio::time::timeout` of `chain.rpc_timeout` (D21). A call made during an outage waits until then.
@@ -384,20 +384,20 @@ The first version of this decision left every state error code and every server 
 - `crates/chain/tests/node.rs` sends each of these answers from a JSON-RPC server and asserts the variant and its disposition. The messages in it are written by hand after the two answers above, because the output of the two starts was not kept.
 
 The other arms:
-- A raw call in flight at a dropped socket fails with `DisconnectedWillReconnect` (`spikes/crates/chain-errors`, `P14`).
-- The keyed node answers a rate limit with `-32029` (`spikes/crates/chain-errors`, `ratelimit-classify`). subxt's `is_rpc_limit_reached` matches only chainHead's `limitReached`, and subxt sends 1 request and gives up on `-32029` (`spikes/crates/chain-errors`, `subxt-no-retry-on-limit`).
-- Both clients have their own request timeout of 60 s, below `rpc_timeout`. A hung call fails at 60.00 s as `OtherRpcClientError(Client(RpcError(RequestTimeout)))`. With `request_timeout` above `rpc_timeout` the outer timeout fires first, and the arm turns the client's timeout into `Timeout` (`spikes/crates/chain-errors`, `client-request-timeout`). When a node lists `archive_v1_*` methods, as the keyed node does, `runtime_apis().call_raw` tries `archive_v1_call` and then `state_call`, so it fails only after two client timeouts, 120 s at the default. Our outer timeout bounds it.
-- An unknown hash, a pruned block, and a failing runtime API all answer code 4003 on the single-block reads, and an unknown block answers 4001 on `state_queryStorageAt`, so the code cannot tell them apart (`spikes/crates/chain-errors`, `unknown-block`, `node-error-codes`).
-- `MetadataNotFound` comes only from `OfflineClient::at_block`, and a real call with no metadata registered returns it (`spikes/crates/chain-errors`, `P15`, `metadata-missing`).
-- `size_of::<subxt::Error>()` is 240 bytes, which trips `clippy::result_large_err` by value (`spikes/crates/chain-errors`, `P16`).
+- A raw call in flight at a dropped socket fails with `DisconnectedWillReconnect`.
+- The keyed node answers a rate limit with `-32029`. subxt's `is_rpc_limit_reached` matches only chainHead's `limitReached`, and subxt sends 1 request and gives up on `-32029`.
+- Both clients have their own request timeout of 60 s, below `rpc_timeout`. A hung call fails at 60.00 s as `OtherRpcClientError(Client(RpcError(RequestTimeout)))`. With `request_timeout` above `rpc_timeout` the outer timeout fires first, and the arm turns the client's timeout into `Timeout`. When a node lists `archive_v1_*` methods, as the keyed node does, `runtime_apis().call_raw` tries `archive_v1_call` and then `state_call`, so it fails only after two client timeouts, 120 s at the default. Our outer timeout bounds it.
+- An unknown hash, a pruned block, and a failing runtime API all answer code 4003 on the single-block reads, and an unknown block answers 4001 on `state_queryStorageAt`, so the code cannot tell them apart.
+- `MetadataNotFound` comes only from `OfflineClient::at_block`, and a real call with no metadata registered returns it.
+- `size_of::<subxt::Error>()` is 240 bytes, which trips `clippy::result_large_err` by value.
 - A block number alone cannot fill `DecodeError.spec`, so `classify` takes the spec.
 
 The client's waits:
-- The reconnecting client retries forever inside `build` (`subxt-rpcs-0.50.3/src/client/reconnecting_rpc_client/mod.rs:331-334`), so without a timeout a wrong URL hangs at startup with no error (`spikes/crates/chain-errors`, `connect-timeout`). The URL can hold a key, so the error names only its index.
-- After startup, a call on the reconnecting client whose handshake is rejected sees no error and waits until the outer timeout (`spikes/crates/chain-errors`, `reconnecting-handshake-rejected`). The plain client returns an error at once (`spikes/crates/chain-errors`, `ws-handshake-rejected`).
-- On the real gateway a wrong key gets `403 Forbidden` on the handshake. The reconnecting `build` stays pending, while the plain client returns `Rejected { status_code: 403 }` in about 0.3 s, and a wrong path gives 404 the same way. Neither error text holds the key or the host (`spikes/crates/chain-errors`, `gateway-handshake-rejected`). Without the plain attempt, a wrong key waits the full `rpc_timeout` and reports only a timeout.
-- A URL with no key is not rejected. It connects and runs at 10 calls a second, so it fails later with `-32029`, not at startup (`spikes/crates/chain-errors`, `gateway-keyless`).
-- The feature is opt-in (`spikes/crates/chain-errors`, `P17`). The client has no failover (`spikes/crates/chain-errors`, `url-failover`), and it holds a call through an outage (`spikes/crates/chain-errors`, `reconnect-outage`).
+- The reconnecting client retries forever inside `build` (`subxt-rpcs-0.50.3/src/client/reconnecting_rpc_client/mod.rs:331-334`), so without a timeout a wrong URL hangs at startup with no error. The URL can hold a key, so the error names only its index.
+- After startup, a call on the reconnecting client whose handshake is rejected sees no error and waits until the outer timeout. The plain client returns an error at once.
+- On the real gateway a wrong key gets `403 Forbidden` on the handshake. The reconnecting `build` stays pending, while the plain client returns `Rejected { status_code: 403 }` in about 0.3 s, and a wrong path gives 404 the same way. Neither error text holds the key or the host. Without the plain attempt, a wrong key waits the full `rpc_timeout` and reports only a timeout.
+- A URL with no key is not rejected. It connects and runs at 10 calls a second, so it fails later with `-32029`, not at startup.
+- The feature is opt-in. The client has no failover, and it holds a call through an outage.
 
 **Alternatives considered.**
 - *subxt's `is_rpc_limit_reached` for rate limits.* It never matches a JSON-RPC rate limit.
@@ -420,21 +420,21 @@ The client's waits:
 - The bucket uses `tokio::time::Instant`, which advances on paused time in tests.
 - `rand::rng()` is created inside the `backoff` call and never held across an await.
 
-**Reason.** Measured on the keyed node on 2026-11-12, the limit is 200 calls a second per key (`x-ratelimit-limit-sec: 200`). A limited call answers JSON-RPC `-32029`, inside HTTP 429 over HTTP (`spikes/crates/chain-errors`, `ratelimit-shape-http`), and as a per-call error over WebSocket with the socket left open (`spikes/crates/chain-errors`, `ratelimit-shape-ws`). 133 calls a second ran clean for 60 s (`spikes/crates/chain-errors`, `sustain-http-historic`). Permits alone do not bound the rate. A permit frees as soon as its call returns, and the p50 is 90 to 140 ms. The cap of 120 is 60 % of the limit, because the key is shared.
+**Reason.** Measured on the keyed node on 2026-11-12, the limit is 200 calls a second per key (`x-ratelimit-limit-sec: 200`). A limited call answers JSON-RPC `-32029`, inside HTTP 429 over HTTP, and as a per-call error over WebSocket with the socket left open. 133 calls a second ran clean for 60 s. Permits alone do not bound the rate. A permit frees as soon as its call returns, and the p50 is 90 to 140 ms. The cap of 120 is 60 % of the limit, because the key is shared.
 
-One `get_all_validator_baskets` call takes 8.7 to 33.5 s, depending on node load (`spikes/crates/chain-decode`, `basket-call-time`), and historic `state_call` latency varies from 0.3 s to 19 s for one call (`spikes/crates/chain-errors`, `statecall-variance`), hence 90 s.
+One `get_all_validator_baskets` call takes 8.7 to 33.5 s, depending on node load, and historic `state_call` latency varies from 0.3 s to 19 s for one call, hence 90 s.
 
-The public archive node drew no limit error in three runs, the last of 47 calls mixing `state_getKeysPaged` and `state_call` (`spikes/crates/chain-errors`, `P32`). Release 1 runs on the keyed node.
+The public archive node drew no limit error in three runs, the last of 47 calls mixing `state_getKeysPaged` and `state_call`. Release 1 runs on the keyed node.
 
-The cap sets the floor of the release 1 backfill. About 757,672 calls take about 1 h 30 min to 1 h 45 min at 120 calls a second (649,384 calls at 2.53 `epochs` calls per block, 757,672 at 3.0). The `epochs` term of 3.0 calls per block, measured near the head, is an upper end, because a block at 9,260,000 took 2.53 (`spikes/crates/chain-decode`, `backfill-r1`). [Ingestion](design/03-ingestion.md#estimate-the-backfill-time) gives the whole estimate.
+The cap sets the floor of the release 1 backfill. About 757,672 calls take about 1 h 30 min to 1 h 45 min at 120 calls a second (649,384 calls at 2.53 `epochs` calls per block, 757,672 at 3.0). The `epochs` term of 3.0 calls per block, measured near the head, is an upper end, because a block at 9,260,000 took 2.53. [Ingestion](design/03-ingestion.md#estimate-the-backfill-time) gives the whole estimate.
 
 The bucket, measured on 2026-11-13:
-- With one token, a 1 s window at a cap of 120 holds 120 calls on paused time (`spikes/crates/runner-live`, `bucket-burst`).
-- On the keyed node, the most attempts started in any 1 s window was the cap plus one: 41 at 40, 11 at 10, 3 at 2, and 2 at 1 (`spikes/crates/runner-live`, `cap-window`).
-- With the permit first, a caller that queues for a permit holds no token. At a cap of 10 with 2 permits, 12 readers and two slow calls, 10 calls started in one window (`spikes/crates/runner-live`, `token-permit-order`).
-- At a cap of 1 with 8 reads, each call waits 9 s for its token under a 5 s `rpc_timeout`. With the timeout around the call only, all 85 attempts succeed and the run exits 0 (`spikes/crates/runner-live`, `timeout-scope`).
-- One `finalized_head` attempt takes one token and makes two node requests, counted through a proxy (`spikes/crates/runner-live`, `head-two-requests`).
-- `ThreadRng` is not `Send`, so a generator held across the backoff sleep would keep a read from being spawned. `backoff(policy, attempt, &mut rand::rng())` creates and drops it in one statement (`spikes/crates/runner-live`, `rng-send`).
+- With one token, a 1 s window at a cap of 120 holds 120 calls on paused time.
+- On the keyed node, the most attempts started in any 1 s window was the cap plus one: 41 at 40, 11 at 10, 3 at 2, and 2 at 1.
+- With the permit first, a caller that queues for a permit holds no token. At a cap of 10 with 2 permits, 12 readers and two slow calls, 10 calls started in one window.
+- At a cap of 1 with 8 reads, each call waits 9 s for its token under a 5 s `rpc_timeout`. With the timeout around the call only, all 85 attempts succeed and the run exits 0.
+- One `finalized_head` attempt takes one token and makes two node requests, counted through a proxy.
+- `ThreadRng` is not `Send`, so a generator held across the backoff sleep would keep a read from being spawned. `backoff(policy, attempt, &mut rand::rng())` creates and drops it in one statement.
 
 **Alternatives considered.**
 - *Bound the load with permits alone.* The rate then grows as latency falls, and the node answers `-32029`.
@@ -456,24 +456,24 @@ The bucket, measured on 2026-11-13:
 
 See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), which says what this decision becomes now that compatibility with the squid is not a goal. [D48](#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job) stores the sums behind the epoch APYs when the `epochs` job writes, so the stake routes no longer sum raw rows per request. This decision left a cache out because tao-data-api cached each route, and that reason is gone. A response cache is still finding E4. [D49](#d49-let-in-no-more-requests-than-the-pool-serves) replaces the limit of 64 requests on 20 connections, and answers a pool that stays full with `server overloaded`. [D50](#d50-tag-each-answer-with-the-commits-it-was-computed-from-and-keep-its-encoded-bodies) adds the response cache that this decision left out.
 
-**Decision.** The API limits concurrent requests on the compat routes and answers the overflow with 503 at once (`spikes/crates/api`, `n-plus-1`). The API pool's `acquire_timeout` is 2 seconds, shorter than the 10 second request timeout. Release 1 has no per-IP rate limit and no in-process response cache.
+**Decision.** The API limits concurrent requests on the compat routes and answers the overflow with 503 at once. The API pool's `acquire_timeout` is 2 seconds, shorter than the 10 second request timeout. Release 1 has no per-IP rate limit and no in-process response cache.
 
-`HandleErrorLayer`, tower's `TimeoutLayer`, `load_shed`, and `GlobalConcurrencyLimitLayer` wrap the compat router only. Request ID, trace, metrics, propagate, CORS, catch panic, and compression wrap everything. `/healthz`, `/readyz`, and `/status` stay up under overload. A query cut by `statement_timeout` (SQLSTATE 57014) maps to `Unavailable`, 503 with `Retry-After: 1`. [API](design/05-api.md#middleware-stack) gives the layer order (`spikes/crates/api`, `stack-order`).
+`HandleErrorLayer`, tower's `TimeoutLayer`, `load_shed`, and `GlobalConcurrencyLimitLayer` wrap the compat router only. Request ID, trace, metrics, propagate, CORS, catch panic, and compression wrap everything. `/healthz`, `/readyz`, and `/status` stay up under overload. A query cut by `statement_timeout` (SQLSTATE 57014) maps to `Unavailable`, 503 with `Retry-After: 1`. [API](design/05-api.md#middleware-stack) gives the layer order.
 
 **Reason.** Without a limit, requests queue on the pool. 939 requests waited at once, and 600 timed out after 10 to 12 seconds. With shedding, at most 64 waited and the rest got 503 within 2 seconds.
 
 The health checks sit outside the shed stack, because an orchestrator could otherwise restart a process that is only busy. At a limit of 4 and 8 held requests, `/pools` answers 503 while `/healthz` and `/status` answer 200.
 
-A query cut by `statement_timeout` is load, not a bug, so it answers 503 and stays out of the error rate (`spikes/crates/api`, `stmt-timeout`).
+A query cut by `statement_timeout` is load, not a bug, so it answers 503 and stays out of the error rate.
 
-tao-data-api is one client behind one address, and it has its own per-client limiter (`tao-data-api/src/index.ts:27`). A per-IP limit at the indexer would throttle that one client. tao-data-api also caches each route for 5 to 15 minutes and lets concurrent requests wait on one refresh, so an indexer cache would save almost nothing.
+tao-data-api is one client behind one address, and it has its own per-client limiter. A per-IP limit at the indexer would throttle that one client. tao-data-api also caches each route for 5 to 15 minutes and lets concurrent requests wait on one refresh, so an indexer cache would save almost nothing.
 
 **Alternatives considered.**
 - *`tower_governor` per client IP.* It throttles the one real client, and behind a proxy every client shares one IP.
 - *A `moka` cache keyed by block, with ETags.* It adds invalidation rules for a load that tao-data-api's own cache already absorbs.
-- *One shed stack over every route.* Less wiring, but an overloaded process then answers `/healthz` and `/status` with 503 (`spikes/crates/api`, `healthz-shed`, `global-limit`).
-- *A limit per route with the plain `ConcurrencyLimitLayer`.* It sheds within a route and limits each route separately, so the routes do not share one limit (`spikes/crates/api`, `per-route-limit`).
-- *tower-http's `TimeoutLayer`.* Deprecated since 0.6.7, and it answers 408 with no body (`spikes/crates/api`, `tower-http-timeout`).
+- *One shed stack over every route.* Less wiring, but an overloaded process then answers `/healthz` and `/status` with 503.
+- *A limit per route with the plain `ConcurrencyLimitLayer`.* It sheds within a route and limits each route separately, so the routes do not share one limit.
+- *tower-http's `TimeoutLayer`.* Deprecated since 0.6.7, and it answers 408 with no body.
 
 ## D26. Set `Cache-Control` on successful compat responses only
 
@@ -481,7 +481,7 @@ See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), wh
 
 **Decision.** `Cache-Control: public, max-age=12` goes on successful (2xx) compat responses only. A 400 or a 503 never carries it, and the ops routes never do. A `map_response` layer on the compat router sets the header when the status is a success.
 
-**Reason.** A 400, or the 503 that a handler answers for a pool timeout, must not be cacheable, or a client could cache an error for one block time. The `map_response` layer sets the header on 2xx responses and on nothing else (`spikes/crates/api`, `cache-control-2xx`).
+**Reason.** A 400, or the 503 that a handler answers for a pool timeout, must not be cacheable, or a client could cache an error for one block time. The `map_response` layer sets the header on 2xx responses and on nothing else.
 
 **Alternatives considered.**
 - *`SetResponseHeaderLayer::overriding` on the compat router.* One line, but it marks errors as cacheable.
@@ -492,11 +492,11 @@ See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), wh
 
 **Decision.** `AmountString` wraps a `u128` with `From<u64>`. The format helpers in `bt-domain` take their scale as a const generic, for example `fmt_scaled<const SCALE: u32>(value: u128)`, and pass `clippy::arithmetic_side_effects` as they stand.
 
-**Reason.** `global_weighted_stake` is a `NUMERIC(39,0)` `u128`. A stored value of 18446744073709551620 serves only through `AmountString(u128)`, and a `u128` written as a JSON number fails tao-data-api's Zod schema (`spikes/crates/api`, `P27`, `db-u128`). The helpers pass the lint and match the squid on 27,026 rows (`spikes/crates/api`, `P33-lint-clean`). A runtime `scale` panics at 39, and a `const SCALE` turns that into a compile error (`spikes/crates/api`, `fmt-overflow`).
+**Reason.** `global_weighted_stake` is a `NUMERIC(39,0)` `u128`. A stored value of 18446744073709551620 serves only through `AmountString(u128)`, and a `u128` written as a JSON number fails tao-data-api's Zod schema. The helpers pass the lint and match the squid on 27,026 rows. A runtime `scale` panics at 39, and a `const SCALE` turns that into a compile error.
 
 **Alternatives considered.**
 - *`AmountString` over `u64`.* It cannot hold `global_weighted_stake`.
-- *`#[expect(clippy::arithmetic_side_effects)]` on helpers that take a runtime `scale`.* It passes the lint (`spikes/crates/api`, `P33-lint-expect`), but it keeps the panic at a `scale` of 39.
+- *`#[expect(clippy::arithmetic_side_effects)]` on helpers that take a runtime `scale`.* It passes the lint, but it keeps the panic at a `scale` of 39.
 
 ## D28. Anchor APY on the indexed head and break rank ties by hotkey
 
@@ -507,7 +507,7 @@ See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), wh
 - The APY routes anchor both the 30-day row filter and the annualizing window at the chain time of the newest block the job has committed, never at `now()`. Validator APY uses the `epochs` checkpoint and root APR uses the `baskets` checkpoint ([analytics](design/08-analytics.md#numbers-the-five-routes-serve)).
 - `rank` in `GET /validators`, and the order of rows with equal stake, break ties by `hotkey`. `GET /validators/{hotkey}/subnets` breaks ties by `netuid`.
 
-**Reason.** The squid filters epoch rows by wall-clock `NOW()` but annualizes over a window that ends at its indexed head (`bittensor-squid/api/src/routes/validators.ts:113` against `validators.ts:73-75`). When it lags, it counts fewer epochs over the same window. When the indexer is caught up, our anchor matches the squid within about 24 seconds of window. When it lags, ours stays consistent with itself. The squid's `ROW_NUMBER()` has no tiebreaker (`bittensor-squid/api/src/routes/validators.ts:270`), so its order for tied rows is arbitrary, and any fixed order is one it could return.
+**Reason.** The squid filters epoch rows by wall-clock `NOW()` but annualizes over a window that ends at its indexed head. When it lags, it counts fewer epochs over the same window. When the indexer is caught up, our anchor matches the squid within about 24 seconds of window. When it lags, ours stays consistent with itself. The squid's `ROW_NUMBER()` has no tiebreaker, so its order for tied rows is arbitrary, and any fixed order is one it could return.
 
 **Alternatives considered.**
 - *Copy `NOW()`.* A lagging indexer would report a lower APY for no reason in the data.
@@ -519,7 +519,7 @@ See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), wh
 
 **Decision.** At a 100 % take with 10 or more earning epochs, the gross APY of that row is `null` and the net APY is computed. When the compounded value overflows, both are `null`. `compat diff` treats a squid 500 on those rows as expected. APY fields compare through `apy_matches`, never `==`. This is a deliberate deviation from the squid, like those in D28.
 
-**Reason.** In both situations the squid's SQL raises an error, `division by zero` or `value out of range: overflow`, and the error fails its whole route. Where the squid returns a value, in 27 of 30 cases, our formula equals the squid's own SQL on PostgreSQL 17, with a largest relative difference of 1.0e-12 (`spikes/crates/api`, `apy-formula`). serde_json writes `0.0` where the squid writes `0`, and `serde_json::Value` treats the two as different (`spikes/crates/api`, `value-zero`, `serde-floats`).
+**Reason.** In both situations the squid's SQL raises an error, `division by zero` or `value out of range: overflow`, and the error fails its whole route. Where the squid returns a value, in 27 of 30 cases, our formula equals the squid's own SQL on PostgreSQL 17, with a largest relative difference of 1.0e-12. serde_json writes `0.0` where the squid writes `0`, and `serde_json::Value` treats the two as different.
 
 **Alternatives considered.**
 - *Copy the squid's error.* One row would fail the whole route.
@@ -562,10 +562,10 @@ See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), wh
 
 **Decision.** Directories are `crates/{domain,chain,ingest,store,api,telemetry,indexer}`. Packages are `bt-domain`, `bt-chain`, `bt-ingest`, `bt-store`, `bt-api`, `bt-telemetry`, and `bt-indexer`. Every command uses `-p bt-<name>`.
 
-**Reason.** Every crate name must start with `bt_`. Cargo selects a package by its name, so a package named `bt-chain` does not match `-p chain` (`spikes/crates/chain-decode`, `P20`).
+**Reason.** Every crate name must start with `bt_`. Cargo selects a package by its name, so a package named `bt-chain` does not match `-p chain`.
 
 **Alternatives considered.**
-- *A package named `chain` with `[lib] name = "bt_chain"`.* It works (`spikes/crates/chain-decode`, `P20-lib-name`), but the package and the library then have different names.
+- *A package named `chain` with `[lib] name = "bt_chain"`.* It works, but the package and the library then have different names.
 
 ## D33. Put the types that several crates name in `bt-domain`
 
@@ -600,7 +600,7 @@ See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), wh
 - For paged reads, `FixtureSource` flattens the recorded pages and cuts them again at the requested size after `start`.
 
 **Reason.**
-- Recording every case grows `fixtures/` to 365 MB, almost all of it validator snapshots (`spikes/crates/chain-decode`, `fixtures-size`).
+- Recording every case grows `fixtures/` to 365 MB, almost all of it validator snapshots.
 - The per-subnet price API needs one call per netuid, and only the job read knows the netuids. For map items, a prefix scan also records a different set of requests from the one `Chain::prices` sends. Recorded through the job read, all ten price fixtures replay offline.
 - Reading `System.Events` asks only for `Decodes::Storage`. A recording with that fetch alone holds `252.scale` and lacks `257.scale`, which the negative test needs. The two files are 224,549 and 227,933 bytes.
 - `Chain::metadata` asks for the parent block, so `FixtureSource` must answer for it.
@@ -641,7 +641,7 @@ The tests behind D8:
 - `first_block` is the upgrade block, and the spec executes from the next block. `version_table_gives_both_specs_at_the_dtao_upgrade` and `version_table_gives_specs_between_upgrades` check both.
 - Bisection over `:code` finds the true upgrade block. `sparse_reader_gets_true_first_block` finds it for a reader that starts late, and `finds_upgrades_two_blocks_apart_one_at_a_time` finds two upgrades 2 blocks apart.
 - The table holds every row of `fixtures/specs.csv`, from the base row of spec 219 at 4,920,349. `version_table_seed_holds_every_spec_since_dtao` checks it.
-- The rows up to spec 490 equal `spikes/data/specs.csv`. No test checks this. The command `diff <(tail -n +3 fixtures/specs.csv) <(tail -n +2 ../rust-bittensor-indexer-rnd/spikes/data/specs.csv | cut -d, -f1,4)` prints only the 7 rows after 490.
+- The rows up to spec 490 equal the table that the bisection of 2026-11-12 found. No test checks this.
 - Baskets drop `weights` at spec 464. `baskets_with_weights`, `baskets_head`, and `basket_summary_loses_weights_after_459` check it.
 - `Delegates` becomes `PerU16` at spec 432, and the `NetUid` newtype starts there. `delegates_u16_at_424`, `delegates_at_432_first`, and `delegates_becomes_per_u16_at_432` check the first. `identities_before_432` and `validators_before_432`, against `identities_head` and `validators_head`, check the keys.
 - The check of each new head and the persisted table are D44's. Its tests are the `upgrades_to` tests in `crates/chain/src/upgrades.rs`, `crates/chain/tests/specs.rs`, the last three tests of `crates/chain/tests/node.rs`, and `crates/ingest/tests/head.rs`.
@@ -669,7 +669,7 @@ See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), wh
 **Decision.** PostgreSQL sums the rows behind `thirty_day_apy` and `thirty_day_apy_gross`, and the API process reads one row of sums for each stake.
 
 - For a stake on a subnet, the sums are the count of earning epochs, `Σ ln(1 + y)`, and `Σ ln(1 + y / (1 − take))`. The type is `EpochSums`.
-- For a stake on root, they are what the squid's lateral computes (`bittensor-squid/api/src/routes/validators.ts:163-181`): the count of snapshots, the count of priced ones, the largest share price step, the span in seconds, and the window yield. The type is `RootWindow`.
+- For a stake on root, they are what the squid's lateral computes: the count of snapshots, the count of priced ones, the largest share price step, the span in seconds, and the window yield. The type is `RootWindow`.
 
 `bt-domain` still owns every rule of [analytics](design/08-analytics.md#epoch-apy). `epoch_apy` takes the sums and applies the 10-epoch rule, the measurable rule, the null gross at a take of 100 %, the zero window, the annualizing power, and the null for a value that is not finite. `root_apr` takes the window and applies its four conditions. `EpochSums::of` and `RootWindow::of` build the same sums from rows in Rust. The unit tests of `apy.rs` keep the squid's cases through them, and `stake_apys_equal_the_domain_values_of_the_same_rows` compares both routes with them on one seed.
 
@@ -684,7 +684,7 @@ The statements follow these rules.
 - **The API's connections run no parallel workers** (`max_parallel_workers_per_gather = 0`). PostgreSQL plans the epoch sums in parallel on a connection's first five runs. Each such statement takes dynamic shared memory, and with 20 at once the 64 MB of `/dev/shm` of the database container ran out. In the first seconds of a route's load, 54 requests failed with `could not resize shared memory segment`. With the setting, the same load failed none. The ingest pool keeps the server's setting.
 - **The checkpoints come from one read, and the reads after it run at the same time.** The hotkey route sends 5 statements and waits for 3 in a row, where it sent 6 one after another.
 
-**Reason.** One request read 71,162 to 83,376 rows, 2.5 to 8.3 MB, into the API process to sum them. On the load test's machine the limit was the port that Docker Desktop forwards, at about 160 MB a second ([README](../README.md#load-test-on-generated-rows)). The reference squid sums in SQL (`validators.ts:44-182`).
+**Reason.** One request read 71,162 to 83,376 rows, 2.5 to 8.3 MB, into the API process to sum them. On the load test's machine the limit was the port that Docker Desktop forwards, at about 160 MB a second ([README](../README.md#load-test-on-generated-rows)). The reference squid sums in SQL.
 
 With the sums in SQL, the same load test answered 9,633 and 10,874 of 12,000 requests on the largest subnet, where it answered 1,924 and 1,970. It answered 2,714 and 3,111 on root against 870 and 939, and 3,918 and 3,924 for the validator of rank 1 against 1,997 and 2,013. All three still miss a p99 of 100 ms at 200 requests a second at those sizes. PostgreSQL's CPU is now the limit.
 
@@ -709,9 +709,9 @@ See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), wh
 
 **Reason.** The squid reads both items in its validator snapshot. At its commit 9e1ac38 of 2026-12-09, they reach no value that tao-data-api keeps.
 
-- `ValidatorPermit`, resolved to hotkeys through `Keys`, sets one flag on a stake row, `has_validator_permit` (`bittensor-squid/src/main.ts:1642-1697`). None of the five route queries selects that column (`bittensor-squid/api/src/routes/pools.ts`, `validators.ts`, `subnet-identities.ts`).
-- `Keys` of netuid 0 also gives the root uid of a basket snapshot (`main.ts:1491-1498`, `2046`, `2081`). The stake routes send it inside `basket`, a key that tao-data-api's schemas strip (`tests/compat/tda-schemas.mjs`).
-- Whether a `validator` row or a stake row exists is decided before the permit step, from `Delegates` and a stake above 0 (`main.ts:1590-1634`). We use the same rule (`crates/domain/src/validators.rs`). The values that tao-data-api keeps come from other storage items.
+- `ValidatorPermit`, resolved to hotkeys through `Keys`, sets one flag on a stake row, `has_validator_permit`. None of the five route queries selects that column.
+- `Keys` of netuid 0 also gives the root uid of a basket snapshot. The stake routes send it inside `basket`, a key that tao-data-api's schemas strip.
+- Whether a `validator` row or a stake row exists is decided before the permit step, from `Delegates` and a stake above 0. We use the same rule (`crates/domain/src/validators.rs`). The values that tao-data-api keeps come from other storage items.
 
 A hotkey without a permit therefore has the same rows and the same kept values on both sides. If a route did filter by the permit, `compat diff` would report our rows for those hotkeys as Extra on the stake routes.
 
@@ -841,7 +841,7 @@ The check cannot require the update to change one row. A commit whose reply was 
 
 The bound stays. D22 retries a server error and an unknown block, and a node can answer either on every attempt. With no bound such a node would hold a job forever while `up` stayed 1. After the time the process stops, the container's supervisor starts it again, and the restart shows.
 
-Both defaults are judgments, not measurements. 10 minutes is meant to cover a restart of the node or of the gateway in front of it. 2 minutes is meant to cover a restart of PostgreSQL. Once the server is back, the pool recovers in 262 ms (`spikes/crates/store`, `outage`), so the time is spent waiting for the server.
+Both defaults are judgments, not measurements. 10 minutes is meant to cover a restart of the node or of the gateway in front of it. 2 minutes is meant to cover a restart of PostgreSQL. Once the server is back, the pool recovers in 262 ms, so the time is spent waiting for the server.
 
 A call that waits for minutes asks the node again at most once per cap. With 16 calls in flight, a cap of 60 s asks a node that is coming back half as often as a cap of 30 s did.
 

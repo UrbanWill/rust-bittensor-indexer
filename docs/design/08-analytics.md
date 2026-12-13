@@ -68,7 +68,7 @@ pub fn price_change_1d(cur: Rao, old: Option<Rao>) -> Option<f64>;
 pub fn volume_1d(cur: RaoSum, old: Option<RaoSum>) -> Result<Option<RaoSum>, VolumeWentDown>;
 ```
 
-The lint rejects a plain `/` by an integer that could be 0, the `u128` product in `alpha_value`, and `cur - old` in `volume_1d` (`spikes/crates/api`, `P33`). Each body uses an operation the lint accepts instead.
+The lint rejects a plain `/` by an integer that could be 0, the `u128` product in `alpha_value`, and `cur - old` in `volume_1d`. Each body uses an operation the lint accepts instead.
 
 - `alpha_value` multiplies with `u128::strict_mul`, and divides by `const { NonZeroU128::new(1_000_000_000).unwrap() }`. Two `u64` values always fit a `u128` product.
 - `price_change_1d` drops an `old` of 0, divides `cur.abs_diff(old) as f64` by `old as f64`, and negates the result when `cur < old`.

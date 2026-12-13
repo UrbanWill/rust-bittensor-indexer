@@ -32,9 +32,9 @@ We record at least one block per era for each value a job reads, one before and 
 
 Each decoder test loads a fixture, decodes it, and compares the result with an `insta` snapshot. A change in decoded output then appears as a reviewable diff of the snapshot file. Storage bytes decode through `frame-decode` with a `subxt::Metadata` built from the fixture's metadata file, the same path the online decoder takes, because subxt's own storage value type has a `pub(crate)` constructor. Storage and events of block n decode with the metadata of the spec that executed n, and runtime API responses at n with the metadata of n's own state spec ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)).
 
-`spikes/data/decode-cases.csv` lists 35 recorded cases. This path decodes all of them offline, across every era of every item, and the 8 upgrade blocks among them decode with the executing spec's metadata into the shapes that rule predicts (`spikes/crates/chain-decode`, `decode-table`). For release 1's window, the executing and state specs' metadatas give equal values for every key of every item at all 10 upgrade blocks of specs 477 to 490 (`spikes/crates/chain-decode`, `storage-executing-spec`).
+A survey on 2026-11-12 recorded 35 decode cases. This path decoded all of them offline, across every era of every item, and the 8 upgrade blocks among them decoded with the executing spec's metadata into the shapes that rule predicts. For release 1's window, the executing and state specs' metadatas give equal values for every key of every item at all 10 upgrade blocks of specs 477 to 490.
 
-**Which fixtures release 1 exercises.** Release 1 reads only specs 475 to 490, because its longest window reaches back only to about block 9,260,462 at the head of 9,490,862 on 2026-11-12 (`spikes/crates/chain-specs`, `P29`, [D3](../decisions.md#d3-set-the-milestone-scope-by-what-release-1-reads)). The fixtures for the older eras (before 261, before 290, 290, 391, 423, and the 441 to 459 basket shape with `weights`) serve release 2, so they stay in the repository.
+**Which fixtures release 1 exercises.** Release 1 reads only specs 475 to 490, because its longest window reaches back only to about block 9,260,462 at the head of 9,490,862 on 2026-11-12 ([D3](../decisions.md#d3-set-the-milestone-scope-by-what-release-1-reads)). The fixtures for the older eras (before 261, before 290, 290, 391, 423, and the 441 to 459 basket shape with `weights`) serve release 2, so they stay in the repository.
 
 **What is committed.** A metadata file is about 0.2 to 0.45 MB per spec, 201,451 bytes for spec 219 and 444,782 bytes for the largest, the V16 `490.scale`. Commit metadata only for the specs a test uses. A whole validator snapshot is 56 to 117 MB of state per block, so it is never committed whole. The `validators` decoder test uses a trimmed subset of that state.
 
@@ -52,7 +52,7 @@ Store tests run real queries against the pinned `timescale/timescaledb:2.31.0-pg
 | Database per test, created and migrated | 103 to 184 ms |
 | Database per test, cloned from a migrated template | 28 ms |
 
-The clone keeps the hypertables, the retention jobs and the migration history, and a later `migrate` on it applies nothing (`spikes/crates/store`, `test-db-per-test`). The container starts with `-c timescaledb.max_background_workers=0`, so a scheduled retention run cannot drop back-dated test rows. A test that needs a policy to run calls `CALL run_job(id)` (`spikes/crates/store`, `test-bg-jobs`). The flag also keeps the TimescaleDB scheduler from holding a session in the template, which would make the clone fail with SQLSTATE 55006.
+The clone keeps the hypertables, the retention jobs and the migration history, and a later `migrate` on it applies nothing. The container starts with `-c timescaledb.max_background_workers=0`, so a scheduled retention run cannot drop back-dated test rows. A test that needs a policy to run calls `CALL run_job(id)`. The flag also keeps the TimescaleDB scheduler from holding a session in the template, which would make the clone fail with SQLSTATE 55006.
 
 The module `db` of the dev-only crate `bt-test-support` (`crates/test-support`) follows these rules. The tests and benchmarks of `bt-store`, `bt-ingest`, `bt-api` and `bt-indexer` take it as a dev-dependency, with the helpers of the ingest tests in `ingest` and of the API tests in `api`.
 
@@ -114,7 +114,7 @@ These tests run the real runner against `FixtureSource` and a real database.
 
 Two jobs share the global RPC permits. If one job's writer stalls, its reads must give their permits back, or the other job stops too. Each read runs in its own task for this reason. A read future that sits in a paused `buffered` stream, never polled, keeps its permit.
 
-The test runs on real time. A's writer calls `store.begin()` on the real test database before its `write` reaches the blocked gate, and paused tokio time auto-advances during real I/O. On paused time, a 5 s timeout around a 200 ms socket reply fires after 21 µs of wall time (`spikes/crates/runner`, `paused-time`). So the test waits on what the code does, and never on a quiet period or a rate measured over a window. A loaded machine then makes it slower, and never makes it fail.
+The test runs on real time. A's writer calls `store.begin()` on the real test database before its `write` reaches the blocked gate, and paused tokio time auto-advances during real I/O. On paused time, a 5 s timeout around a 200 ms socket reply fires after 21 µs of wall time. So the test waits on what the code does, and never on a quiet period or a rate measured over a window. A loaded machine then makes it slower, and never makes it fail.
 
 1. Configure `chain.rpc_max_in_flight = 8`. Give job A a concurrency of 8 and a channel capacity of 8, and job B a concurrency of 4. `FixtureSource` answers every call after 50 ms.
 2. Run A with its writer blocked on a `Notify` that never fires. Wait until A has read the 17 blocks it can hold (1 in the stalled batch, 8 in the channel, 1 waiting to be sent, and 7 in `buffered`) and A has no call in flight.
@@ -125,7 +125,7 @@ Each wait fails the test after 10 s. An earlier version compared B's call rate b
 
 When you change the test, break it twice and confirm that it fails each time.
 
-- **Remove the `tokio::spawn` once.** A's unpolled reads then hold 6 of the 8 permits, 2 in calls and 4 granted to semaphore waiters that no task polls (`spikes/crates/runner`, `read-starvation`). A never reaches 0 calls in flight, so step 2 fails, and step 4 would.
+- **Remove the `tokio::spawn` once.** A's unpolled reads then hold 6 of the 8 permits, 2 in calls and 4 granted to semaphore waiters that no task polls. A never reaches 0 calls in flight, so step 2 fails, and step 4 would.
 - **Hold each permit across the send to the writer once.** A then holds all 8 permits, and B commits nothing, so step 3 fails.
 
 A third test proves the bound on A's reads without a database. It runs the read stage alone on paused time, with a channel that nobody empties, and sleeps an hour. The hour passes only once no task can run, so the count of reads after it is final: the channel's capacity plus the concurrency.

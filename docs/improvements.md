@@ -987,6 +987,8 @@ A reader, or an agent that follows the plan, would keep the squid's quirks.
 
 ### I3. The documents cite repositories that a reader of this one cannot open
 
+**Status.** Done. No document, crate, config, deploy file, or script names a path in the probe repository, the squid, or tao-data-api any more. Before this commit, 302 lines of the documents named a `spikes/` path or the probe repository. A script removed each citation that stood alone in parentheses, and the 48 lines it left were rewritten by hand: each rule now rests on its measured number and date, on `fixtures/specs.csv`, or on code and tests of this repository. `docs/README.md` says that the probes were never published and that the documents quote their results with a date. The 12 citations of squid and tao-data-api files in the decisions, and 2 in the plan, are gone, and the sentences around them stay as history, as D38 says. Stages 5 to 7 of the plan no longer take an expected value from the squid's code. The documents still name the squid and tao-data-api where they tell the history of the goal that D38 dropped, and two explicit anchors keep their old names so that links from the plan resolve.
+
 **P3, docs, read.** Evidence is cited as paths in `rust-bittensor-indexer-rnd`, `bittensor-squid`, and `tao-data-api`.
 
 **Fix.** Drop the squid and tao-data-api citations during the rewrite of I1. Quote a measured number inline with its date where a decision still depends on it.

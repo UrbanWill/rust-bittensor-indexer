@@ -18,12 +18,10 @@ These documents describe the Bittensor indexer before its product code is writte
 
 ## Evidence
 
-Each claim about the chain, the node, the database, or a library rests on a probe, a small program that runs one command and prints what happened. The probes and their results live in a separate repository, `rust-bittensor-indexer-rnd`, so that this one holds only the docs and what ships.
-
-Every path in these docs that starts with `spikes/` is a path in that repository. A citation such as (`spikes/crates/chain-specs`, `P30`) names the probe crate and the row of its ledger. `spikes/README.md` there merges every row into one evidence ledger, with the command behind each row, what it printed, and the date.
+Each claim about the chain, the node, the database, or a library rests on a measurement: a command that ran and printed what happened. The documents quote the result and its date where a rule depends on it. The probes that made the first measurements were never published, and these documents do not cite them. A claim that the code depends on has a test in this repository.
 
 ## Sources
 
 The subtensor node at `../subtensor`, at commit `d967d1358` (spec version 490), defines every storage item, runtime API, and event we read. Paths in these docs that start with `pallets/`, `primitives/`, `common/`, or `runtime/` point into that repository.
 
-The first design also took the meaning of each served value from two other repositories. tao-data-api is the client the indexer was built for, and the reference squid is the TypeScript indexer it was to replace. [D38](decisions.md#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal) drops compatibility with both. Citations into them remain, as history, only in the decisions log, in the plan stages written under that goal, and in the [improvements](improvements.md) audit.
+The first design also took the meaning of each served value from two other projects: tao-data-api, the client the indexer was built for, and the reference squid, the TypeScript indexer it was to replace. [D38](decisions.md#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal) drops compatibility with both. Each rule is now defined from the chain or from a decision of this project ([D80](decisions.md#d80-define-each-rule-of-the-domain-from-the-chain-or-from-a-decision-of-this-project)). The decisions log and the plan stages written under the old goal still name the two projects, as history, and cite none of their files.
