@@ -16,7 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
-use support::{EditedFixtures, within};
+use support::{EditedFixtures, Events, within};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -236,6 +236,7 @@ async fn a_node_behind_the_stored_head_does_not_move_the_stored_head_back() {
         .await
         .unwrap();
 
+    let (events, _recording) = Events::record();
     let mut tracker = Tracker::start(recorded(), &known, &store);
     tracker.published(HEAD).await;
     tracker.stop().await;
@@ -243,6 +244,14 @@ async fn a_node_behind_the_stored_head_does_not_move_the_stored_head_back() {
     assert_eq!(
         store.chain_head().await.unwrap(),
         Some(stored_by_the_last_run)
+    );
+    assert_eq!(
+        events.warnings_with("keeps its head"),
+        [format!(
+            "message=the node reports a finalized head below the one in chain_head, which \
+             keeps its head block={} ",
+            HEAD.get()
+        )]
     );
 }
 

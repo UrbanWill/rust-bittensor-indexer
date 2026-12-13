@@ -42,7 +42,7 @@ pub(crate) async fn check_gaps(
                 }
             }
             Some(Err(err)) if err.disposition() == Disposition::Retry => {
-                tracing::warn!(worker, %err, "the gap check failed");
+                tracing::warn!(worker, error = %err, "the gap check failed");
             }
             Some(Err(err)) => return Err(err.into()),
         }

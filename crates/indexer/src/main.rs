@@ -21,8 +21,8 @@ use bt_chain::{BlockSource, Chain, Decodes, Item, RetryPolicy, VersionTable, dec
 use bt_domain::{BlockNumber, BlockRef, BlockState, JobName, mode, next_range};
 use bt_ingest::{
     BasketsJob, EpochsJob, GAP_CHECK_INTERVAL, HEAD_POLL_INTERVAL, IdentitiesJob, Job, JobModes,
-    PricesJob, ReadPlan, RunnerDeps, Supervisor, ValidatorsJob, basket_floor, load_specs,
-    open_checkpoint,
+    PricesJob, ReadPlan, RunnerDeps, Supervisor, TaskFailed, ValidatorsJob, basket_floor,
+    load_specs, open_checkpoint,
 };
 use bt_store::{IngestLock, PoolSettings, SchemaUse, Store};
 use clap::builder::PossibleValuesParser;
@@ -222,9 +222,15 @@ fn log_start(command: &str, settings: &impl std::fmt::Debug) {
 }
 
 /// Logs the error that ended `command` at `error`, with its chain, and returns the exit code.
+/// A task that failed was logged at `error` by the supervisor, with its task and worker, so its
+/// end is one `info` line and the failure stays one `error` line.
 fn logged(command: &str, ended: anyhow::Result<()>) -> ExitCode {
     match ended {
         Ok(()) => ExitCode::SUCCESS,
+        Err(err) if err.is::<TaskFailed>() => {
+            tracing::info!(command, "{command} stopped, because a task failed");
+            ExitCode::FAILURE
+        }
         Err(err) => {
             tracing::error!(
                 command,
@@ -740,6 +746,31 @@ mod stop_test {
         assert_eq!(
             ended.unwrap_err().to_string(),
             "stopped at once on a second signal, before the tasks ended"
+        );
+    }
+
+    /// The supervisor has logged a task's failure at `error`, so the end of `ingest` adds no
+    /// second `error` line. Any other error is the one line that says why it stopped.
+    #[test]
+    fn a_failed_task_is_logged_once_at_error_and_any_other_failure_by_the_command() {
+        let (events, _recording) = support::Events::record();
+        let failed = bt_ingest::TaskFailed {
+            task: bt_ingest::Task::Write { job: "prices" },
+            error: bt_ingest::RunnerError::UpstreamClosed,
+        };
+
+        let codes = [
+            logged("ingest", Err(failed.into())),
+            logged("serve", Err(anyhow::anyhow!("cannot listen"))),
+        ];
+
+        assert_eq!(codes, [ExitCode::FAILURE, ExitCode::FAILURE]);
+        assert_eq!(
+            events.all(),
+            [
+                r#"message=ingest stopped, because a task failed command="ingest" "#,
+                r#"message=serve stopped on an error command="serve" error="cannot listen" "#,
+            ]
         );
     }
 

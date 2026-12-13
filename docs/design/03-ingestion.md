@@ -352,11 +352,7 @@ The runner exports these gauges and counters per job. [Observability](07-observa
 
 The Grafana indexer dashboard opens with a "Progress" row. The row has one stat panel per job, showing its block, mode, lag, percent done, and ETA.
 
-Every commit logs one `info` line.
-
-```
-worker=epochs mode=backfill from=9449501 to=9450000 head=9491345 lag=41345 rate=21.9/s eta=31m28s
-```
+Each commit logs one `debug` line, and a job logs its progress at `info` at most once a minute ([observability](07-observability.md#log-the-progress)).
 
 The switch between modes logs once, at `info`, with the worker, the old and new mode, and the block.
 

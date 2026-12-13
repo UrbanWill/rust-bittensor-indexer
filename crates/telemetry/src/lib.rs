@@ -15,9 +15,10 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer, fmt};
 
-/// The filter when `RUST_LOG` is not set: `debug` for the workspace's crates, whose targets all
-/// start with `bt_`, and `info` for the rest.
-const DEFAULT_FILTER: &str = "info,bt_=debug";
+/// The filter when `RUST_LOG` is not set. It also decides which spans reach the OTLP export.
+/// `RUST_LOG=info,bt_=debug` turns on the `debug` lines of the workspace's crates, whose targets
+/// all start with `bt_`.
+const DEFAULT_FILTER: &str = "info";
 
 /// The log targets of the libraries that connect to the node. At `debug` the first two write the
 /// node URL, which carries the node's key, and `rustls` writes the node's host.
@@ -127,11 +128,7 @@ pub fn init(config: &TelemetryConfig) -> Result<Guard, TelemetryError> {
             source,
         })?;
 
-    let filter = match env::var("RUST_LOG") {
-        Ok(directives) => EnvFilter::try_new(directives)
-            .map_err(|err| TelemetryError::Subscriber(Box::new(err)))?,
-        Err(_) => EnvFilter::new(DEFAULT_FILTER),
-    };
+    let filter = log_filter(env::var("RUST_LOG").ok().as_deref())?;
     let provider = config
         .otlp_endpoint
         .as_deref()
@@ -163,6 +160,12 @@ pub fn exporter() -> Result<PrometheusBuilder, BuildError> {
             Matcher::Full("bt_batch_rows".to_owned()),
             &BATCH_ROWS_BUCKETS,
         )
+}
+
+/// The filter of `rust_log`, or `DEFAULT_FILTER` when it is not set.
+fn log_filter(rust_log: Option<&str>) -> Result<EnvFilter, TelemetryError> {
+    EnvFilter::try_new(rust_log.unwrap_or(DEFAULT_FILTER))
+        .map_err(|err| TelemetryError::Subscriber(Box::new(err)))
 }
 
 /// Holds `NODE_CLIENT_TARGETS` at `info` and lets every other line through. It is a filter of its
@@ -235,6 +238,47 @@ mod tests {
             assert!(rendered.contains(line), "{line}\n{rendered}");
         }
         assert!(!rendered.contains("summary"), "{rendered}");
+    }
+
+    fn written_under(filter: EnvFilter) -> Vec<(String, Level)> {
+        let written = Written::default();
+        let subscriber = tracing_subscriber::registry()
+            .with(filter)
+            .with(written.clone());
+        // With a second dispatcher alive, tracing asks each one whether a callsite is on,
+        // instead of keeping what the other test's filter answered first.
+        let _second = tracing::Dispatch::new(tracing_subscriber::registry());
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::debug!(target: "bt_ingest::writer", "committed a batch");
+            tracing::info!(target: "bt_ingest::writer", "progress");
+            tracing::debug!(target: "sqlx::query", "SELECT 1");
+            tracing::warn!(target: "sqlx::query", "slow statement");
+        });
+        let written = written.0.lock().unwrap();
+        written.clone()
+    }
+
+    #[test]
+    fn with_no_rust_log_the_workspace_writes_info_and_above() {
+        assert_eq!(
+            written_under(log_filter(None).unwrap()),
+            [
+                ("bt_ingest::writer".to_owned(), Level::INFO),
+                ("sqlx::query".to_owned(), Level::WARN),
+            ]
+        );
+    }
+
+    #[test]
+    fn rust_log_can_turn_on_the_debug_lines_of_the_workspace() {
+        assert_eq!(
+            written_under(log_filter(Some("info,bt_=debug")).unwrap()),
+            [
+                ("bt_ingest::writer".to_owned(), Level::DEBUG),
+                ("bt_ingest::writer".to_owned(), Level::INFO),
+                ("sqlx::query".to_owned(), Level::WARN),
+            ]
+        );
     }
 
     #[test]

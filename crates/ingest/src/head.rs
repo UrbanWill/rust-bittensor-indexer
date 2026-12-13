@@ -106,7 +106,7 @@ async fn poll_head<S: BlockSource>(
         metrics::gauge!("bt_chain_finalized_block").set(at.number.get());
     } else {
         tracing::warn!(
-            node_head = %at.number,
+            block = at.number.get(),
             "the node reports a finalized head below the one in chain_head, which keeps its head"
         );
     }

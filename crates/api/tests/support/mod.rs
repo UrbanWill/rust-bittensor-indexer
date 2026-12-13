@@ -1,4 +1,9 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    dead_code
+)]
 //! What the test binaries of the API share: a database of its own for each test, a response
 //! read to its end, and the stores and rows that more than one of them needs.
 
@@ -100,6 +105,66 @@ struct Fields(String);
 impl Visit for Fields {
     fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
         write!(self.0, "{}={value:?} ", field.name()).unwrap();
+    }
+}
+
+/// The JSON log lines this thread writes at `info` and above, as the production subscriber
+/// writes them, while the guard lives.
+#[derive(Clone, Default)]
+pub struct JsonLines(Arc<Mutex<Vec<u8>>>);
+
+impl JsonLines {
+    pub fn record() -> (
+        JsonLines,
+        (tracing::subscriber::DefaultGuard, tracing::Dispatch),
+    ) {
+        let lines = JsonLines::default();
+        let subscriber = tracing_subscriber::fmt()
+            .json()
+            .flatten_event(true)
+            .with_writer(lines.clone())
+            .finish();
+        // With a second dispatcher alive, tracing asks each one whether a callsite is on,
+        // instead of the one that reached the callsite first, which can be another test's.
+        let second = tracing::Dispatch::new(tracing_subscriber::registry());
+        let default = tracing::subscriber::set_default(subscriber);
+        (lines, (default, second))
+    }
+
+    /// Each line's `level`, `message`, and the fields of the span it was written in.
+    pub fn written(&self) -> Vec<serde_json::Value> {
+        let bytes = self.0.lock().unwrap().clone();
+        String::from_utf8(bytes)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let line: serde_json::Value = serde_json::from_str(line).unwrap();
+                serde_json::json!({
+                    "level": line["level"],
+                    "message": line["message"],
+                    "span": line["span"],
+                })
+            })
+            .collect()
+    }
+}
+
+impl std::io::Write for JsonLines {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for JsonLines {
+    type Writer = JsonLines;
+
+    fn make_writer(&'a self) -> JsonLines {
+        self.clone()
     }
 }
 

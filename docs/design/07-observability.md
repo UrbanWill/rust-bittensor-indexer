@@ -7,20 +7,24 @@ This document lists the traces, logs, metrics, dashboards, and alerts. With them
 The `bt-telemetry` crate builds the `tracing` subscriber. The binary calls it once, at the start of `main`.
 
 - **Format.** JSON lines in production (`telemetry.log_format = "json"`). Readable, colored lines in development (`"pretty"`).
-- **Filter.** `RUST_LOG` sets it, with the default `info,bt_=debug,sqlx=warn`. Every workspace package is named `bt-<name>` (`bt-chain`, `bt-ingest`, `bt-store`, `bt-api`, and the others, in directories `crates/<name>`), so its library crate is `bt_<name>` and its log targets start with `bt_` ([D32](../decisions.md#d32-name-the-crates-bt-name)). `EnvFilter` matches a directive's target as a prefix of the event's target (`tracing-subscriber-0.3.23/src/filter/env/directive.rs:246`), so `bt_=debug` covers every crate in the workspace and no dependency. `sqlx=warn` keeps `sqlx` quiet, because it logs every query at `info`, which is too much for production.
+- **Filter.** `RUST_LOG` sets it, with the default `info`. The same filter decides which spans reach the OTLP export. Every workspace package is named `bt-<name>` (`bt-chain`, `bt-ingest`, `bt-store`, `bt-api`, and the others, in directories `crates/<name>`), so its library crate is `bt_<name>` and its log targets start with `bt_` ([D32](../decisions.md#d32-name-the-crates-bt-name)). `EnvFilter` matches a directive's target as a prefix of the event's target (`tracing-subscriber-0.3.23/src/filter/env/directive.rs:246`), so `RUST_LOG=info,bt_=debug` turns on the `debug` lines of every crate in the workspace and of no dependency.
+- **Levels.** `error` is a fault an operator must fix: a task that stops the process, a gap in a history, a request that answers 500. `warn` is a fault that clears without the operator, or one to look at: a retry, a 503 or 504, a node behind the stored head. `info` is a fact about the run: a start step, a job's progress once a minute, a mode switch. `debug` is per block or per batch.
+- **Fields.** One fact is one line. The same thing has the same field name in every crate: `worker` for a job or `head`, `block` for a block number, `spec` for a spec version, and `error` for an error. A number is a JSON number, not a string with a unit.
 - **Export.** With `telemetry.otlp_endpoint` set, a `tracing-opentelemetry` layer sends spans to an OpenTelemetry collector. Without it, spans appear only in the logs.
 
 Library crates use `tracing` macros and `#[tracing::instrument]`. They never install a subscriber.
 
-## Log every commit
+## Log the progress
 
-Every commit logs one `info` line, so `docker compose logs ingest` shows each job's progress with no dashboard.
+Each commit logs one `debug` line, `committed a batch`. The first commit of a run, and then the first commit a minute or more after the last `progress` line, also logs one `info` line, `progress`. So `docker compose logs ingest` shows each job's progress with no dashboard, and a job in live mode writes one line a minute and not one per block.
 
+```json
+{"level":"INFO","message":"progress","worker":"epochs","mode":"backfill","block":9450000,"head":9491345,"lag":41345,"blocks_per_sec":21.9,"eta_seconds":1888,"blocks":10500,"commits":21}
 ```
-worker=epochs mode=backfill from=9449501 to=9450000 head=9491345 lag=41345 rate=21.9/s eta=31m28s
-```
 
-A job logs once when it switches mode, as `worker=prices mode=live block=9491343`. It logs the switch back to backfill the same way.
+Every value is a number or a fixed word. `block` is the last block committed, `blocks` and `commits` count what the job committed since its last `progress` line, and `eta_seconds` is absent in live mode. The `debug` line has the same fields for one commit, with `first_block` in the place of `blocks` and `commits`.
+
+A job logs one `info` line, `switched mode`, when it switches mode, with `worker`, `was`, `mode`, and `block`. It logs the switch back to backfill the same way.
 
 ## Log the start
 
@@ -49,7 +53,7 @@ A failure that stops the process leaves `error` lines in the log, so the log alo
   ```
 
 - Each task that fails while the others stop logs one `warn` line with the same fields.
-- `ingest` and `serve` then log the error that ends them at `error`, as `ingest stopped on an error`, before the logs stop. Only an error before the logs start, such as a config error, goes to stderr alone.
+- `ingest` and `serve` then log the error that ends them at `error`, as `ingest stopped on an error`, before the logs stop. When that error is the task failure the supervisor already logged, `ingest` logs `ingest stopped, because a task failed` at `info` instead, so the failure is one `error` line. Only an error before the logs start, such as a config error, goes to stderr alone.
 - A node call or a commit that waits for its next attempt logs one `warn` line per wait after the first, with `worker`, `method`, `block` (none for the read of the finalized head), `attempt`, and `error`.
 
 ## Name spans after the work
@@ -67,21 +71,17 @@ batch{worker="epochs" from=9487621 to=9488120}
 
 Every span that handles a block records `block` and `spec` as fields. A log line inside the span then carries both, with no extra code. `#[instrument(skip_all, fields(block = %at.number))]` keeps large arguments out of the span.
 
-At backfill rates, one span per block is too many. Create `read` and `rpc` spans at `debug` level, and `batch` and `write_batch` at `info`. The default filter records the `debug` spans too, which helps in development. Production sets `RUST_LOG=info,sqlx=warn`, which records one span per batch.
+At backfill rates, one span per block is too many. Create `read` and `rpc` spans at `debug` level, and `batch` and `write_batch` at `info`. The default filter, `info`, records one span per batch. `RUST_LOG=info,bt_=debug` records the `debug` spans too, which helps in development.
 
 ### Trace a request
 
-The API's `TraceLayer` creates one span per request.
+The API's `TraceLayer` creates one `info` span per request, `request`, with `method`, `route` (the route template, or `unmatched`), and `request_id`, the `x-request-id` the response carries. A line that the request logs carries those fields in its `span` object.
 
 ```rust
-TraceLayer::new_for_http().make_span_with(|req: &Request<_>| {
-    let route = req.extensions().get::<MatchedPath>().map_or("unmatched", MatchedPath::as_str);
-    let request_id = req.headers().get("x-request-id").and_then(|v| v.to_str().ok());
-    tracing::info_span!("http", method = %req.method(), route, request_id, status = tracing::field::Empty)
-})
+TraceLayer::new_for_http().make_span_with(request_span).on_failure(())
 ```
 
-`on_response` records `status` and the latency. Query spans from `crates/store` nest inside the request span, so a slow request shows which query took the time.
+A request that fails logs one line, from `ApiError`: a 500 at `error`, with the cause, and a 503 or a 504 at `warn`. A 4xx logs nothing. The layer's own line for a 5xx is off, because it repeated that line at `error` with no cause. Query spans from `crates/store` nest inside the request span, so a slow request shows which query took the time.
 
 ## Export these metrics
 

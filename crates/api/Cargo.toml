@@ -35,6 +35,7 @@ metrics-util.workspace = true
 sqlx.workspace = true
 testcontainers-modules.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
+tracing-subscriber.workspace = true
 
 [[bench]]
 name = "subnets"

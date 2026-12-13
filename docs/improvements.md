@@ -755,6 +755,8 @@ Retries are invisible too. The 12-hour log has 0 WARN and 0 ERROR lines, while t
 
 ### F4. The logs are hard to query and noisy at the wrong levels
 
+**Status.** Done. Each commit logs one `debug` line, `committed a batch`, and a job logs one `info` line, `progress`, at its first commit and then at most once a minute, so a job in live mode no longer writes a line per block. Both lines have a `message` and numeric `block`, `head`, `lag`, `blocks_per_sec` and `eta_seconds`. The default filter is `info`, for the logs and the OTLP export. Each request runs in an `info` span `request` with `method`, `route` and `request_id`, the `TraceLayer` line for a 5xx is off, and `ApiError` logs one line: a 500 at `error`, a 503 or 504 at `warn`, a 4xx nothing. A task failure that the supervisor logged at `error` ends `ingest` with an `info` line and not a second `error`. The head tracker, the gap check and the validator snapshot now name their fields `block`, `error` and `seconds` as the other crates do. `docs/design/07-observability.md` states the levels and the field names. Tests capture the lines of each rule: the commit and progress lines, the default filter, a failed request, the end of `ingest`, and the head warning.
+
 **P2, operability, measured.** Four defects share one cause, which is that the log lines were never read as an operator reads them.
 
 - 99% of the ingest log lines have no `message` key (`crates/ingest/src/writer.rs:271-280`). `rate` and `eta` are strings.

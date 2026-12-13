@@ -44,7 +44,8 @@ impl Job for ValidatorsJob {
             delegates = inputs.delegates.len(),
             rows = snapshot.rows.len(),
             calls = chain.calls().saturating_sub(calls),
-            secs = %format_args!("{:.1}", started.elapsed().as_secs_f64()),
+            block = at.number.get(),
+            seconds = started.elapsed().as_secs_f64(),
             "read the validator snapshot"
         );
 

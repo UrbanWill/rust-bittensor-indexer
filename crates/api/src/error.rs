@@ -81,11 +81,16 @@ impl From<StoreError> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        if let Self::Unavailable(source) = &self {
-            tracing::error!(error = ?source, "a request failed: {self}");
-        }
-        if let Self::Internal(source) = &self {
-            tracing::error!(error = ?source, "a request failed: {self}");
+        // The one line of a failed request. It runs in the request's span, which names the
+        // route and the request id. A 503 or a 504 clears once the load or the database
+        // recovers, so only a 500, a bug, is an error.
+        match &self {
+            Self::Internal(source) => tracing::error!(error = ?source, "a request failed: {self}"),
+            Self::Unavailable(source) => {
+                tracing::warn!(error = ?source, "a request failed: {self}")
+            }
+            Self::Overloaded | Self::Timeout => tracing::warn!("a request failed: {self}"),
+            Self::InvalidParameter { .. } | Self::NotFound { .. } | Self::MethodNotAllowed => {}
         }
         let detail = self.to_string();
         let kind = self.kind();

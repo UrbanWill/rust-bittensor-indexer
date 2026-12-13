@@ -62,7 +62,11 @@ pub fn common() -> impl Layer<
     ServiceBuilder::new()
         .map_response(IntoResponse::into_response)
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
-        .layer(TraceLayer::new_for_http())
+        .layer(
+            TraceLayer::new_for_http()
+                .make_span_with(request_span)
+                .on_failure(()),
+        )
         .layer(axum::middleware::from_fn(http_metrics))
         .layer(PropagateRequestIdLayer::x_request_id())
         .layer(
@@ -74,6 +78,25 @@ pub fn common() -> impl Layer<
         )
         .layer(CatchPanicLayer::custom(panic_response))
         .layer(CompressionLayer::new())
+}
+
+/// The `info` span of a request. A line that the request logs carries its `method`, its
+/// `route` template, and the `request_id` it answers with in `x-request-id`.
+fn request_span(req: &Request) -> tracing::Span {
+    let route = req
+        .extensions()
+        .get::<MatchedPath>()
+        .map_or("unmatched", MatchedPath::as_str);
+    let request_id = req
+        .headers()
+        .get("x-request-id")
+        .and_then(|id| id.to_str().ok());
+    tracing::info_span!(
+        "request",
+        method = method_label(req.method()),
+        route,
+        request_id
+    )
 }
 
 /// What a request answers when a layer of `shed` fails it before or instead of its handler.

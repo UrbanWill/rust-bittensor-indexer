@@ -10,10 +10,11 @@ use axum::http::{Method, Request, StatusCode};
 use axum::routing::get;
 use bt_api::{ApiConfig, ApiError, router, router_with};
 use bt_store::{Store, StoreError};
+use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
-use support::{Answer, Events, caught_up, db, no_database};
+use support::{Answer, Events, JsonLines, caught_up, db, no_database};
 use tower::ServiceExt;
 
 const HOUR: Duration = Duration::from_secs(3600);
@@ -299,6 +300,57 @@ async fn a_panic_answers_500_frees_its_slot_and_only_the_log_holds_its_message()
     );
 }
 
+/// The span fields of a request that `Failing` sends to `route`.
+fn request_span(route: &str) -> serde_json::Value {
+    json!({"name": "request", "method": "GET", "route": route, "request_id": "from-the-client"})
+}
+
+#[tokio::test]
+async fn a_failed_request_writes_one_line_in_its_span_and_only_a_500_is_an_error() {
+    let full = Failing::new(no_database(), 1);
+    full.hold(1).await;
+    let app = Failing::new(no_database(), 64);
+    let (lines, _recording) = JsonLines::record();
+
+    full.get("/test/slow").await;
+    app.get("/nope").await;
+    app.get("/healthz").await;
+    app.get("/test/panic").await;
+
+    assert_eq!(
+        lines.written(),
+        [
+            json!({
+                "level": "WARN",
+                "message": "a request failed: server overloaded",
+                "span": request_span("/test/slow"),
+            }),
+            json!({
+                "level": "ERROR",
+                "message": "a request failed: internal error",
+                "span": request_span("/test/panic"),
+            }),
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_that_times_out_writes_one_warning() {
+    let app = Failing::new(no_database(), 64);
+    let (lines, _recording) = JsonLines::record();
+
+    app.get("/test/slow").await;
+
+    assert_eq!(
+        lines.written(),
+        [json!({
+            "level": "WARN",
+            "message": "a request failed: request timed out",
+            "span": request_span("/test/slow"),
+        })]
+    );
+}
+
 #[tokio::test]
 async fn a_request_over_the_limit_answers_503_on_every_data_route() {
     let app = Failing::new(no_database(), 2);
@@ -391,7 +443,7 @@ async fn a_query_cut_by_statement_timeout_answers_503_and_only_the_log_holds_its
     assert_eq!(answer.header("retry-after"), Some("1"));
     let logged = events.with("a request failed: database unavailable");
     assert_eq!(logged.len(), 1, "{logged:?}");
-    assert!(logged[0].starts_with("ERROR "), "{logged:?}");
+    assert!(logged[0].starts_with("WARN "), "{logged:?}");
     for cause in [
         r#"code: "57014""#,
         "canceling statement due to statement timeout",

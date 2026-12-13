@@ -136,6 +136,17 @@ async fn next_event<R>(
 
 const RATE_WINDOW: Duration = Duration::from_secs(60);
 
+/// The shortest time between two `progress` lines of a job.
+const PROGRESS_EVERY: Duration = Duration::from_secs(60);
+
+/// When a job last logged its progress at `info`, and what it committed since.
+#[derive(Default)]
+struct ProgressLog {
+    logged_at: Option<Instant>,
+    blocks: u64,
+    commits: u64,
+}
+
 /// Commits the blocks that arrive on `rx` in batches, in the order they arrive, until
 /// `ToWriter::End` or until `token` is cancelled. Each batch commits its rows and the job's
 /// checkpoint in one transaction, and the checkpoint's target is the newest head on `head` at
@@ -173,8 +184,10 @@ const RATE_WINDOW: Duration = Duration::from_secs(60);
 /// A channel that closes before `End` is `RunnerError::UpstreamClosed`, after every block that
 /// arrived is committed, so a run never ends as a success with part of its range missing.
 ///
-/// Each commit runs in an `info` span `batch`, logs one `info` line with the job's progress, and
-/// moves the job's progress metrics on from its checkpoint row, which must exist. The time from taking
+/// Each commit runs in an `info` span `batch`, logs one `debug` line, `committed a batch`, and
+/// moves the job's progress metrics on from its checkpoint row, which must exist. The first
+/// commit of a run, and then the first one `PROGRESS_EVERY` after the last, also logs one
+/// `info` line, `progress`, so a job in live mode does not log a line per block. The time from taking
 /// a batch to the end of its commit is recorded in `bt_pipeline_stage_busy_seconds{stage="write"}`,
 /// and the time of the commit alone, retries included, in `bt_batch_commit_seconds`.
 pub async fn write_stage<J: Job>(
@@ -192,6 +205,7 @@ pub async fn write_stage<J: Job>(
     let mut current: Option<Mode> = None;
     let mut rate = Ewma::new(RATE_WINDOW);
     let mut measured_from = Instant::now();
+    let mut progress_log = ProgressLog::default();
     let mut held = Batch::default();
     let mut draining = false;
     loop {
@@ -263,7 +277,19 @@ pub async fn write_stage<J: Job>(
             match committed {
                 Committed::Done => {
                     let was = current.replace(committed_mode);
-                    report_commit(&mut cp, schedule, first, advanced, &update, was);
+                    let commit = Commit {
+                        first,
+                        advanced,
+                        update: &update,
+                        was,
+                    };
+                    report_commit(
+                        &mut cp,
+                        schedule,
+                        &commit,
+                        &mut progress_log,
+                        Instant::now(),
+                    );
                     drop_expired::<J>(&store, last_block_ts).await;
                 }
                 Committed::Stopped => return Ok(()),
@@ -365,14 +391,28 @@ fn report_mode(worker: &'static str, current: Mode) {
     }
 }
 
+/// What one commit wrote: its first block, the blocks it moved the checkpoint on by, the row it
+/// stored, and the mode the job was in before it.
+struct Commit<'a> {
+    first: BlockNumber,
+    advanced: u32,
+    update: &'a CheckpointUpdate,
+    was: Option<Mode>,
+}
+
 fn report_commit(
     cp: &mut Checkpoint,
     schedule: Schedule,
-    first: BlockNumber,
-    advanced: u32,
-    committed: &CheckpointUpdate,
-    was: Option<Mode>,
+    commit: &Commit<'_>,
+    log: &mut ProgressLog,
+    now: Instant,
 ) {
+    let Commit {
+        first,
+        advanced,
+        update: committed,
+        was,
+    } = *commit;
     let worker = committed.worker;
     cp.last_block = cp.last_block.max(committed.last_block);
     cp.target_block = Some(committed.target_block);
@@ -389,20 +429,43 @@ fn report_commit(
         );
     }
     report_mode(worker, p.mode);
-    let eta = p
-        .eta_secs()
-        .map(|secs| format!("{secs}s"))
-        .unwrap_or_default();
-    tracing::info!(
-        worker = %worker,
+    let (block, head) = (committed.last_block.get(), committed.target_block.get());
+    let blocks_per_sec = f64::from(cp.blocks_per_sec);
+    let eta_seconds = p.eta_secs();
+    tracing::debug!(
+        worker,
         mode = %p.mode,
-        from = first.get(),
-        to = committed.last_block.get(),
-        head = committed.target_block.get(),
+        first_block = first.get(),
+        block,
+        head,
         lag = p.lag,
-        rate = %format_args!("{:.1}/s", cp.blocks_per_sec),
-        eta = %eta,
+        blocks_per_sec,
+        eta_seconds,
+        "committed a batch"
     );
+    log.blocks = log.blocks.saturating_add(u64::from(advanced));
+    log.commits = log.commits.saturating_add(1);
+    if log
+        .logged_at
+        .is_none_or(|at| now.duration_since(at) >= PROGRESS_EVERY)
+    {
+        tracing::info!(
+            worker,
+            mode = %p.mode,
+            block,
+            head,
+            lag = p.lag,
+            blocks_per_sec,
+            eta_seconds,
+            blocks = log.blocks,
+            commits = log.commits,
+            "progress"
+        );
+        *log = ProgressLog {
+            logged_at: Some(now),
+            ..ProgressLog::default()
+        };
+    }
 
     metrics::gauge!("bt_checkpoint_block", "worker" => worker).set(cp.last_block.get());
     metrics::gauge!("bt_lag_blocks", "worker" => worker).set(p.lag);
@@ -417,6 +480,159 @@ fn report_commit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::{TimeZone, Utc};
+    use serde_json::{Value, json};
+    use std::io;
+    use std::sync::Mutex;
+    use tracing_subscriber::fmt::MakeWriter;
+
+    /// The JSON log lines, `debug` included, written while it is this thread's default
+    /// subscriber.
+    #[derive(Clone, Default)]
+    struct Lines(Arc<Mutex<Vec<u8>>>);
+
+    impl Lines {
+        fn record() -> (
+            Lines,
+            (tracing::subscriber::DefaultGuard, tracing::Dispatch),
+        ) {
+            let lines = Lines::default();
+            let subscriber = tracing_subscriber::fmt()
+                .json()
+                .flatten_event(true)
+                .with_max_level(tracing::Level::DEBUG)
+                .with_writer(lines.clone())
+                .finish();
+            // With a second dispatcher alive, tracing asks each one whether a callsite is on.
+            let second = tracing::Dispatch::new(tracing_subscriber::registry());
+            let default = tracing::subscriber::set_default(subscriber);
+            (lines, (default, second))
+        }
+
+        fn written(&self) -> Vec<Value> {
+            let bytes = self.0.lock().unwrap().clone();
+            String::from_utf8(bytes)
+                .unwrap()
+                .lines()
+                .map(|line| {
+                    let mut line: Value = serde_json::from_str(line).unwrap();
+                    let fields = line.as_object_mut().unwrap();
+                    fields.remove("timestamp");
+                    fields.remove("target");
+                    line
+                })
+                .collect()
+        }
+    }
+
+    impl io::Write for Lines {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> MakeWriter<'a> for Lines {
+        type Writer = Lines;
+
+        fn make_writer(&'a self) -> Lines {
+            self.clone()
+        }
+    }
+
+    fn at(secs: i64) -> Timestamp {
+        Timestamp(Utc.timestamp_opt(1_700_000_000 + secs, 0).unwrap())
+    }
+
+    /// A commit of `prices` that ends at `last` with the head at `head`.
+    fn update(last: u32, head: u32) -> CheckpointUpdate {
+        CheckpointUpdate {
+            worker: "prices",
+            last_block: block(last),
+            last_block_ts: at(i64::from(last) * 12),
+            first_block_ts: at(i64::from(last) * 12),
+            target_block: block(head),
+            blocks_per_sec: 2.0,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn each_commit_is_a_debug_line_and_the_progress_an_info_line_a_minute() {
+        let (lines, _recording) = Lines::record();
+        let mut cp = Checkpoint {
+            worker: "prices".to_owned(),
+            start: None,
+            start_block: block(1),
+            start_block_ts: None,
+            last_block: block(99),
+            last_block_ts: None,
+            target_block: None,
+            blocks_per_sec: 0.0,
+            updated_at: at(0),
+        };
+        let mut log = ProgressLog::default();
+        let start = Instant::now();
+        let commits = [
+            (100, 1_100, None, 0),
+            (1_099, 1_100, Some(Mode::Backfill), 12),
+            (1_100, 1_100, Some(Mode::Live), 61),
+        ];
+
+        for (last, head, was, secs) in commits {
+            let update = update(last, head);
+            let commit = Commit {
+                first: block(last),
+                advanced: last - cp.last_block.get(),
+                update: &update,
+                was,
+            };
+            let now = start + Duration::from_secs(secs);
+            report_commit(&mut cp, Schedule::EveryBlock, &commit, &mut log, now);
+        }
+
+        // A job in live mode has no ETA, and its lines no `eta_seconds`.
+        let with_eta = |mut line: Value, eta: Option<u32>| {
+            if let Some(eta) = eta {
+                line["eta_seconds"] = json!(eta);
+            }
+            line
+        };
+        let committed = |first: u32, block: u32, mode: &str, lag: u32, eta: Option<u32>| {
+            let line = json!({
+                "level": "DEBUG", "message": "committed a batch", "worker": "prices",
+                "mode": mode, "first_block": first, "block": block, "head": 1_100, "lag": lag,
+                "blocks_per_sec": 2.0,
+            });
+            with_eta(line, eta)
+        };
+        let progress =
+            |block: u32, mode: &str, lag: u32, eta: Option<u32>, blocks: u32, commits: u32| {
+                let line = json!({
+                    "level": "INFO", "message": "progress", "worker": "prices", "mode": mode,
+                    "block": block, "head": 1_100, "lag": lag, "blocks_per_sec": 2.0,
+                    "blocks": blocks, "commits": commits,
+                });
+                with_eta(line, eta)
+            };
+        assert_eq!(
+            lines.written(),
+            [
+                committed(100, 100, "backfill", 1_000, Some(500)),
+                progress(100, "backfill", 1_000, Some(500), 1, 1),
+                json!({
+                    "level": "INFO", "message": "switched mode", "worker": "prices",
+                    "was": "backfill", "mode": "live", "block": 1_099,
+                }),
+                committed(1_099, 1_099, "live", 1, None),
+                committed(1_100, 1_100, "live", 0, None),
+                progress(1_100, "live", 0, None, 1_000, 2),
+            ]
+        );
+    }
 
     fn block(n: u32) -> BlockNumber {
         BlockNumber::new(n)
