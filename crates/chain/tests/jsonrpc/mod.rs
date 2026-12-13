@@ -1,4 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![allow(dead_code, reason = "each test binary uses some of the server")]
 //! A JSON-RPC server over WebSocket for tests. It answers each method from a script, and keeps
 //! every request it received.
 

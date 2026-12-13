@@ -317,7 +317,7 @@ where E: HasDisposition + Display, F: FnMut() -> Fut, Fut: Future<Output = Resul
 **Decision.** A node call passes through two functions.
 
 ```rust
-// crates/chain/src/source.rs. Used only by SubxtSource.
+// crates/chain/src/source/subxt.rs. Used only by SubxtSource.
 async fn classified<T>(method: &'static str, block: BlockNumber, spec: Option<SpecVersion>,
     request: impl Future<Output = Result<T, subxt::Error>>) -> Result<T, ChainError>;
 fn classify(err: subxt::Error, method: &'static str, block: BlockNumber, spec: Option<SpecVersion>,
@@ -381,7 +381,7 @@ The first version of this decision left every state error code and every server 
 - A block above every head the process has seen may not exist. A command that is given such a number fails at once, and does not retry a block that will never come.
 - `StatePruned` is not transient. A node that prunes state gives the same answer on every attempt, so a retry only delays the message. The remedy is an archive node in `chain.urls`, and a new URL takes a restart. The error therefore stops the process, and its message names the block and says that `chain.urls` needs an archive node. It is `StopProcess` and not `StopJob`, because one node serves every job.
 - The node has no code of its own for a pruned state or an unknown block, so the message is the only evidence. A gateway in front of the node can pass the text on under a code of its own, so the message is matched under any code.
-- `crates/chain/tests/node.rs` sends each of these answers from a JSON-RPC server and asserts the variant and its disposition. The messages in it are written by hand after the two answers above, because the output of the two starts was not kept.
+- `crates/chain/tests/node_errors.rs` sends each of these answers from a JSON-RPC server and asserts the variant and its disposition. The messages in it are written by hand after the two answers above, because the output of the two starts was not kept.
 
 The other arms:
 - A raw call in flight at a dropped socket fails with `DisconnectedWillReconnect`.
@@ -644,7 +644,7 @@ The tests behind D8:
 - The rows up to spec 490 equal the table that the bisection of 2026-11-12 found. No test checks this.
 - Baskets drop `weights` at spec 464. `baskets_with_weights`, `baskets_head`, and `basket_summary_loses_weights_after_459` check it.
 - `Delegates` becomes `PerU16` at spec 432, and the `NetUid` newtype starts there. `delegates_u16_at_424`, `delegates_at_432_first`, and `delegates_becomes_per_u16_at_432` check the first. `identities_before_432` and `validators_before_432`, against `identities_head` and `validators_head`, check the keys.
-- The check of each new head and the persisted table are D44's. Its tests are the `upgrades_to` tests in `crates/chain/src/upgrades.rs`, `crates/chain/tests/specs.rs`, the last three tests of `crates/chain/tests/node.rs`, and `crates/ingest/tests/head.rs`.
+- The check of each new head and the persisted table are D44's. Its tests are the `upgrades_to` tests in `crates/chain/src/upgrades.rs`, `crates/chain/tests/specs.rs`, the tests of `crates/chain/tests/node_upgrades.rs`, and `crates/ingest/tests/head.rs`.
 
 Every storage and runtime API row of `docs/shape-changes.md` has a fixture test on each side that a job reaches, with these exceptions:
 - `current_alpha_price` takes a `NetUid` from spec 432. `prices` calls it only where `current_alpha_price_all` is not declared, which is specs 290 to 385, so no job reaches its side from 432.

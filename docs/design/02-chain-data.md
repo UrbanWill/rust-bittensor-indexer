@@ -182,7 +182,7 @@ A read that fails the second rule sends no lookup. Its error depends on what the
 
 The second rule rests on the answers of one client, so it has a limit. It trusts the latest answer until the next one. When the URL moves to a node that is behind, a lookup below the head can reach that node before the next poll shows that it is behind. That window is at most one poll interval, and the block must be one that the new node has not finalized. A lost connection closes the window at once: the source forgets the head of the latest answer when a call fails with `Disconnected`, because the client reconnects and may reach another node, and the next lookup asks for the head again. Closing it fully needs a proof per answer, which is a walk of headers from the finalized hash down to the block. Most live reads are the head block, which the first rule covers without that limit.
 
-`crates/chain/tests/node.rs` checks the second rule against a JSON-RPC server, with the raw requests of each read. `crates/ingest/tests/read.rs` checks the first rule.
+`crates/chain/tests/node_finality.rs` checks the second rule against a JSON-RPC server, with the raw requests of each read. `crates/ingest/tests/read.rs` checks the first rule.
 
 ## Decode each block with the metadata of the runtime that ran it
 

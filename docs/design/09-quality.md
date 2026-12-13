@@ -66,7 +66,7 @@ The module `db` of the dev-only crate `bt-test-support` (`crates/test-support`) 
 
 ### Test the node client against a JSON-RPC server
 
-`FixtureSource` replaces `SubxtSource`, so no test above sends a request. `crates/chain/tests/node.rs` tests `SubxtSource` itself. A JSON-RPC server over WebSocket listens on a loopback port (`crates/chain/tests/jsonrpc/mod.rs`). A test gives it a script per method. Each reply is a result, an error with a code and a message, `null`, or a closed socket. The server keeps every request it received.
+`FixtureSource` replaces `SubxtSource`, so no test above sends a request. The `crates/chain/tests/node_*.rs` tests test `SubxtSource` itself, and share the helpers of `crates/chain/tests/node/mod.rs`. A JSON-RPC server over WebSocket listens on a loopback port (`crates/chain/tests/jsonrpc/mod.rs`). A test gives it a script per method. Each reply is a result, an error with a code and a message, `null`, or a closed socket. The server keeps every request it received.
 
 Each test connects through `connect`, makes one `BlockSource` call, and asserts three things:
 

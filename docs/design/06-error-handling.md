@@ -165,7 +165,7 @@ Release 2 adds jobs that no release 1 route reads. For those, `StopJob` stops on
 `subxt::Error` is `#[non_exhaustive]` (`subxt-0.50.3/src/error.rs:31`), so a `match` on it needs a wildcard. That wildcard lives in exactly one function. Every node call in `crates/chain` goes through two functions ([D21](../decisions.md#d21-call-the-node-in-two-layers)). `SubxtSource` wraps each raw request in its method `classified`, which turns `subxt::Error` into `ChainError` and gives `classify` the highest finalized head the source has read. `Chain::call` wraps each `BlockSource` method in the permit, the rate token, the timeout, and the retry, and counts each `Disconnected` result in `bt_rpc_disconnects_total`, which [observability](07-observability.md#node-and-database) defines. It takes a closure, because each attempt needs a new future.
 
 ```rust
-// crates/chain/src/source.rs
+// crates/chain/src/source/subxt.rs
 impl SubxtSource {
     async fn classified<T>(
         &self,
@@ -300,10 +300,10 @@ const SERVER_ERROR_CODES: [i32; 2] = [-32603, -32000];
 
 /// The client's own request timeout. The plain client boxes jsonrpsee's `RequestTimeout` bare inside
 /// `subxt::rpcs::Error::Client`. The reconnecting client boxes it inside its own `Error::RpcError`.
-fn is_request_timeout(err: &RpcsError) -> bool { /* in crates/chain/src/source.rs */ }
+fn is_request_timeout(err: &RpcsError) -> bool { /* in crates/chain/src/source/classify.rs */ }
 ```
 
-`classify` is in `crates/chain/src/source.rs`. Its unit tests, and the tests of `crates/chain/tests/node.rs` against a scripted JSON-RPC server, check the arms against the errors that a dropped socket, a rate limit, a bad block, and a hung call produce on subxt 0.50.3 ([D22](../decisions.md#d22-classify-chain-errors-by-what-the-node-sends-and-bound-the-clients-waits-with-our-own-timeouts)). `classify` takes the call and the spec, not a `BlockRef`, because the first calls of a read have no `BlockRef` yet. `spec` is `None` for the calls inside `block_ref` and `finalized_head`. The read of the finalized head has no block, so its `Call` holds `None`, and neither an error nor the warning of a retry shows a placeholder block. `DecodeError.spec` is the spec of the metadata used for the decode. That is `executed_by` for storage and events, and `state` for a runtime API result. `MetadataMissing` takes the spec from the error itself.
+`classify` is in `crates/chain/src/source/classify.rs`. Its unit tests, and the tests of `crates/chain/tests/node_errors.rs` against a scripted JSON-RPC server, check the arms against the errors that a dropped socket, a rate limit, a bad block, and a hung call produce on subxt 0.50.3 ([D22](../decisions.md#d22-classify-chain-errors-by-what-the-node-sends-and-bound-the-clients-waits-with-our-own-timeouts)). `classify` takes the call and the spec, not a `BlockRef`, because the first calls of a read have no `BlockRef` yet. `spec` is `None` for the calls inside `block_ref` and `finalized_head`. The read of the finalized head has no block, so its `Call` holds `None`, and neither an error nor the warning of a retry shows a placeholder block. `DecodeError.spec` is the spec of the metadata used for the decode. That is `executed_by` for storage and events, and `state` for a runtime API result. `MetadataMissing` takes the spec from the error itself.
 
 - `rpc_error` finds the `subxt::rpcs::Error` wherever subxt nested it. A raw legacy call puts it in `OtherRpcClientError`, and subxt's own calls put it inside a `BackendError` in `StorageError::CannotFetchValue`, `RuntimeApiError::CannotCallApi`, and the other fetch wrappers. The wrappers hold the `BackendError` without `#[source]`, so `Error::source()` cannot reach it, and `rpc_error` names each wrapper. Raw legacy calls need `.map_err(subxt::Error::from)` before they reach `classified`.
 - `DisconnectedWillReconnect` is `Disconnected`. A raw call in flight when the socket drops gets it, and subxt does not replay that call. subxt replays its own backend calls internally, in a loop with no backoff, so they return `Ok` after the reconnect. A call made while the socket is down queues and waits, with no error, until `chain.rpc_timeout`.
@@ -328,7 +328,7 @@ One other place repeats an operation after an error. The head tracker polls ever
 
 `SubxtSource` looks a block up by number only at or below the finalized head of the node's latest answer ([chain data](02-chain-data.md#read-a-block-at-the-hash-the-node-finalized)). A block above that head is not looked up. It is `BlockNotFinalized`, which retries, when an earlier answer reported a finalized head at or past it, and `BlockPastHead` otherwise.
 
-[D22](../decisions.md#d22-classify-chain-errors-by-what-the-node-sends-and-bound-the-clients-waits-with-our-own-timeouts) gives the reason for each arm. `crates/chain/tests/node.rs` sends each answer from a JSON-RPC server and asserts the variant, its disposition, and the raw requests of the call ([quality](09-quality.md#test-the-node-client-against-a-json-rpc-server)).
+[D22](../decisions.md#d22-classify-chain-errors-by-what-the-node-sends-and-bound-the-clients-waits-with-our-own-timeouts) gives the reason for each arm. `crates/chain/tests/node_errors.rs` sends each answer from a JSON-RPC server and asserts the variant, its disposition, and the raw requests of the call ([quality](09-quality.md#test-the-node-client-against-a-json-rpc-server)).
 
 **Connecting.** The chain crate builds its client with subxt's reconnecting RPC client. That client sits behind the `reconnecting-rpc-client` feature, which is not a default, so the manifest names it. It retries one URL forever and never fails over to another URL.
 
