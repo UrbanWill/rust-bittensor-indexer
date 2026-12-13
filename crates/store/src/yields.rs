@@ -38,6 +38,10 @@ pub async fn refresh_stake_yields(tx: &mut PgTransaction<'_>) -> Result<(), Stor
     // From its sixth run on a connection, the sums statement gets one plan for every subnet,
     // which expects a few rows. On the 598,000 rows of one subnet that plan sorted them on disk
     // and took 520 ms, against 305 ms with a plan made for the subnet.
+    let caller_mode =
+        sqlx::query_scalar!(r#"SELECT current_setting('plan_cache_mode') AS "mode!""#)
+            .fetch_one(&mut **tx)
+            .await?;
     sqlx::query!("SET LOCAL plan_cache_mode = force_custom_plan")
         .execute(&mut **tx)
         .await?;
@@ -45,6 +49,12 @@ pub async fn refresh_stake_yields(tx: &mut PgTransaction<'_>) -> Result<(), Stor
         sum_again(tx, &subnet, history.last_block).await?;
         store_span(tx, &subnet).await?;
     }
+    sqlx::query_scalar!(
+        "SELECT set_config('plan_cache_mode', $1, true)",
+        caller_mode
+    )
+    .fetch_one(&mut **tx)
+    .await?;
 
     Ok(())
 }

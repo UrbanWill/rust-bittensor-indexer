@@ -131,6 +131,28 @@ async fn a_refresh_stores_the_sums_of_every_paid_hotkey_and_the_epochs_of_every_
     );
 }
 
+/// The refresh plans its sums for each subnet, and gives the rest of the caller's transaction
+/// back the plan cache mode it had.
+#[tokio::test]
+async fn a_refresh_leaves_the_plan_cache_mode_of_the_transaction_as_it_found_it() {
+    let store = seeded().await;
+    let mut tx = store.begin().await.unwrap();
+    sqlx::query("SET LOCAL plan_cache_mode = force_generic_plan")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+
+    refresh_stake_yields(&mut tx).await.unwrap();
+    let mode: String = sqlx::query_scalar("SHOW plan_cache_mode")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(mode, "force_generic_plan");
+    assert_eq!(spans(&store).await.len(), 2);
+}
+
 #[tokio::test]
 async fn a_second_refresh_writes_no_row() {
     let store = seeded().await;

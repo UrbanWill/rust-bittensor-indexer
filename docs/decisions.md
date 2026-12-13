@@ -1046,7 +1046,7 @@ The migration can only know the epochs that paid a hotkey. For the history a dat
 - Each stake route sends one statement for its rows. The statement joins `checkpoint`, `subnet`, `yield_span`, and `stake_yield` to the stake, and `Stake::epochs` carries the `EpochWindow` of the row. The root APR keeps its own statement.
 - `EpochWindow` holds the count of the subnet's epochs, and `bt-domain` decides from it whether the subnet is measurable. The number 10 no longer appears in SQL.
 - Migration `0012` creates both tables empty and drops the `(netuid, ts DESC)` index of `epoch_dividend`. The first commit of the job after the migration sums every subnet.
-- The sums statement runs with `plan_cache_mode = force_custom_plan`, set for the transaction.
+- The sums statement runs with `plan_cache_mode = force_custom_plan`. `refresh_stake_yields` sets it for its own statements and then gives the transaction back the mode it had.
 
 **Reason.** A request for the stakes of a subnet summed every dividend row of the subnet's 30 days. On generated rows shaped like netuid 24 of the chain, with 598,000 rows of one subnet in the span, 1,000 paid hotkeys, and 594 stakes, the sums took 370 ms. The stakes, the registration, and the measurable test of the same request took 2 ms together. The answer changes only when a commit of `epochs` changes the subnet's rows. The one statement that replaces all four took 1.4 ms. For a hotkey with stake on 128 subnets the sums took 68 ms, and the new statement 0.5 ms. Each figure is the median of runs 7 to 12 of a prepared statement in `psql`, with `max_parallel_workers_per_gather = 0`, in three sessions, and the rows were in memory. The load test over HTTP of the [README](../README.md#load-test-on-generated-rows) was not repeated.
 
