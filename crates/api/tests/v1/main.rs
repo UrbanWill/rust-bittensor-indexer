@@ -7,8 +7,7 @@ mod conditional;
 mod document;
 mod stake;
 mod subnets;
-#[path = "../support/mod.rs"]
-mod support;
+use bt_test_support::api as support;
 mod validators;
 
 use bt_api::{ApiConfig, router};

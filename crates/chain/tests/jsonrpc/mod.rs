@@ -13,7 +13,7 @@ use tokio_util::compat::TokioAsyncReadCompatExt;
 
 /// What the server does with one request.
 #[derive(Clone, Debug)]
-pub enum Reply {
+pub(crate) enum Reply {
     /// Answers with this result. `Value::Null` is the `null` a node sends for a value it lacks.
     Result(Value),
     /// Answers with a JSON-RPC error.
@@ -29,7 +29,7 @@ pub enum Reply {
 
 /// One request the server received.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Request {
+pub(crate) struct Request {
     /// The JSON-RPC method.
     pub method: String,
     /// The parameters, as the client sent them.
@@ -70,7 +70,7 @@ impl State {
 
 /// A server on a loopback port. It accepts every connection, so a client whose socket it
 /// dropped can connect again. Dropping it stops it.
-pub struct Node {
+pub(crate) struct Node {
     port: u16,
     state: Arc<Mutex<State>>,
     accepting: JoinHandle<()>,
@@ -78,7 +78,7 @@ pub struct Node {
 
 impl Node {
     /// Starts a server with an empty script. A method with no script answers `-32601`.
-    pub async fn start() -> Node {
+    pub(crate) async fn start() -> Node {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let state = Arc::new(Mutex::new(State::default()));
@@ -97,30 +97,30 @@ impl Node {
     }
 
     /// The URL of the server. `connect` takes it, because a loopback host needs no TLS.
-    pub fn url(&self) -> String {
+    pub(crate) fn url(&self) -> String {
         format!("ws://127.0.0.1:{}", self.port)
     }
 
     /// Sets the replies of `method`. Its first request gets the first reply, and so on, and the
     /// last reply answers every later request.
-    pub fn script(&self, method: &'static str, replies: impl IntoIterator<Item = Reply>) {
+    pub(crate) fn script(&self, method: &'static str, replies: impl IntoIterator<Item = Reply>) {
         let mut state = self.state.lock().unwrap();
         state.script.insert(method, replies.into_iter().collect());
         state.answered.remove(method);
     }
 
     /// Sets one result as the answer to every request of `method`.
-    pub fn answer(&self, method: &'static str, result: Value) {
+    pub(crate) fn answer(&self, method: &'static str, result: Value) {
         self.script(method, [Reply::Result(result)]);
     }
 
     /// The requests received since the last call, in order.
-    pub fn take_requests(&self) -> Vec<Request> {
+    pub(crate) fn take_requests(&self) -> Vec<Request> {
         std::mem::take(&mut self.state.lock().unwrap().received)
     }
 
     /// How many requests of `method` the server has received since it started.
-    pub fn count(&self, method: &str) -> usize {
+    pub(crate) fn count(&self, method: &str) -> usize {
         let state = self.state.lock().unwrap();
         state.counts.get(method).copied().unwrap_or(0)
     }

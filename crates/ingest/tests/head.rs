@@ -2,7 +2,7 @@
 //! The head tracker against a real database and recorded blocks: the head it publishes, the
 //! state it reads to keep the spec table current, and the metadata a read stores.
 
-mod support;
+use bt_test_support::ingest as support;
 
 use bt_chain::{
     BlockSource, Chain, Decodes, EVENTS, FixtureSource, Item, READS, VersionTable, changes,

@@ -1,9 +1,7 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
 //! A migrated database of its own for each test, helpers that read and move a job's tables, and
 //! a job over synthetic blocks.
 
-#[path = "../../../store/tests/support/mod.rs"]
-pub mod db;
+pub use crate::db;
 
 use bt_chain::{
     BlockSource, Chain, ChainError, FixtureSource, RetryPolicy, Retrying, RpcLimits, StorageQuery,
@@ -40,6 +38,7 @@ const VOLATILE: [(&str, &str); 3] = [
     ("runtime_version", "fetched_at"),
 ];
 
+/// A migrated database of its own.
 pub async fn test_db() -> Store {
     db::migrated().await.0
 }
@@ -192,6 +191,7 @@ pub fn recorded_chain(case: &str) -> Chain<FixtureSource> {
 pub struct EditedFixtures(PathBuf);
 
 impl EditedFixtures {
+    /// An empty folder named after `tag`.
     pub fn new(tag: &str) -> EditedFixtures {
         let dir = EditedFixtures(
             std::env::temp_dir().join(format!("bt-ingest-{tag}-{}", std::process::id())),
@@ -251,6 +251,7 @@ pub fn block_ts(n: BlockNumber) -> Timestamp {
     )
 }
 
+/// The block numbers of `numbers`.
 pub fn blocks(numbers: RangeInclusive<u32>) -> RangeInclusive<BlockNumber> {
     BlockNumber::new(*numbers.start())..=BlockNumber::new(*numbers.end())
 }
@@ -325,7 +326,9 @@ pub async fn checkpoint_at(store: &Store, start: BlockNumber) -> Checkpoint {
 /// A job over `FixtureSource::synthetic` blocks. Its rows are the block number that the block's
 /// one key holds, and it writes no table.
 pub struct Recorder {
+    /// The blocks the job reads.
     pub schedule: Schedule,
+    /// Whether the job keeps history.
     pub keeps: Keeps,
     /// The block whose write fails.
     pub fail_at: Option<BlockNumber>,
@@ -340,6 +343,7 @@ pub struct Recorder {
 }
 
 impl Recorder {
+    /// A job over the blocks `schedule` selects that keeps history and never fails.
     pub fn new(schedule: Schedule) -> Self {
         Self {
             schedule,

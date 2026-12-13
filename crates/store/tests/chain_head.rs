@@ -1,6 +1,6 @@
 //! The `chain_head` row against a real database.
 
-mod support;
+use bt_test_support::db as support;
 
 use bt_domain::{BlockNumber, Head, Timestamp};
 use bt_store::StoreError;

@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 //! `refresh_stake_yields`: the stored sums behind the epoch APY, against a real database.
 
-mod support;
+use bt_test_support::db as support;
 
 use bt_store::{Store, refresh_stake_yields};
 use chrono::{DateTime, TimeZone, Utc};

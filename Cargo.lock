@@ -861,6 +861,7 @@ dependencies = [
  "axum",
  "bt-domain",
  "bt-store",
+ "bt-test-support",
  "chrono",
  "criterion",
  "flate2",
@@ -937,6 +938,7 @@ dependencies = [
  "bt-ingest",
  "bt-store",
  "bt-telemetry",
+ "bt-test-support",
  "chrono",
  "clap",
  "figment",
@@ -963,6 +965,7 @@ dependencies = [
  "bt-chain",
  "bt-domain",
  "bt-store",
+ "bt-test-support",
  "chrono",
  "futures",
  "metrics",
@@ -983,6 +986,7 @@ version = "0.1.0"
 dependencies = [
  "bigdecimal",
  "bt-domain",
+ "bt-test-support",
  "chrono",
  "criterion",
  "metrics",
@@ -1005,6 +1009,29 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tracing-opentelemetry",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "bt-test-support"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "bt-api",
+ "bt-chain",
+ "bt-domain",
+ "bt-ingest",
+ "bt-store",
+ "chrono",
+ "metrics",
+ "metrics-util",
+ "serde_json",
+ "sqlx",
+ "testcontainers-modules",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "tracing",
  "tracing-subscriber",
 ]
 

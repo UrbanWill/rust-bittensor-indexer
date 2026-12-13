@@ -119,7 +119,7 @@ impl IntoResponse for ApiError {
 /// - `/problems/timeout`: 504. The request ran past the request timeout.
 /// - `/problems/internal`: 500. Anything else. The log holds the cause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
-pub enum ProblemType {
+pub(crate) enum ProblemType {
     /// 400.
     #[serde(rename = "/problems/invalid-parameter")]
     InvalidParameter,

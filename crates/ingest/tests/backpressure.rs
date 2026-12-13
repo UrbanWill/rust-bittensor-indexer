@@ -2,7 +2,7 @@
 //! Backpressure between jobs: a job whose writer never returns gives its node permits back, so
 //! another job that shares the permits and the rate cap still reads.
 
-mod support;
+use bt_test_support::ingest as support;
 
 use bt_chain::{
     BlockSource, Chain, ChainError, DEFAULT_PER_SECOND, DEFAULT_TIMEOUT, FixtureSource,

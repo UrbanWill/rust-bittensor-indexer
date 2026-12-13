@@ -12,7 +12,7 @@ use utoipa::ToSchema;
 
 /// A stake's yield over the span of chain time the indexer covers. Every key is always present.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct YieldDto {
+pub(super) struct YieldDto {
     /// How `net` and `gross` are annualized.
     pub kind: YieldKindDto,
     /// The yield after the validator's take, as a fraction, so 0.59 means 59%. `null` when
@@ -36,7 +36,7 @@ pub struct YieldDto {
 /// How a yield is annualized.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
-pub enum YieldKindDto {
+pub(super) enum YieldKindDto {
     /// Compounded per epoch, for a stake on a subnet.
     Apy,
     /// A simple rate with no compounding, for a stake at netuid 0.

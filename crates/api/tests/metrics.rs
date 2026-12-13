@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! The HTTP metrics that the router records for each request.
 
-mod support;
+use bt_test_support::api as support;
 
 use axum::Router;
 use axum::body::Body;

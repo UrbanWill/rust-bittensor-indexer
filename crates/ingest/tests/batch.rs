@@ -1,7 +1,7 @@
 //! The writer against a real database: a batch's rows and its checkpoint commit together, or
 //! neither does.
 
-mod support;
+use bt_test_support::ingest as support;
 
 use bt_chain::{BlockSource, Chain, ChainError};
 use bt_domain::{BlockNumber, BlockRef, Keeps, Schedule, Start, Timestamp};

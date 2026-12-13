@@ -29,7 +29,7 @@ pub struct ReadPlan {
 /// `known` is block `n` when the caller holds it already, as the read stage holds the finalized
 /// head. The read then asks the node for no hash. Without it the read looks the block up by its
 /// number.
-pub fn spawn_read<J: Job, S: BlockSource>(
+pub(crate) fn spawn_read<J: Job, S: BlockSource>(
     job: Arc<J>,
     chain: Arc<Chain<S>>,
     n: BlockNumber,

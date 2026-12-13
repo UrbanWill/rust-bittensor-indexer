@@ -874,6 +874,8 @@ The binary also reaches into `bt-api` through `#[doc(hidden)] pub` items, and co
 
 ### G4. Public items that are not a public API
 
+**Status.** Partly done. The workspace sets `unreachable_pub`, which made 66 items `pub(crate)`, and 7 more reachable items that no other crate uses lost `pub`, among them `BEHIND_BLOCKS`, `price_source` and `spawn_read`. `EpochSums::of` and `RootWindow::of`, with the row types they read, are behind the `test-util` feature of `bt-domain`. The shared test helpers are the dev-only crate `bt-test-support`, which replaces every `#[path]` include. `router_with`, `subnet_dtos` and `decode_total_hotkey_alpha` stay `#[doc(hidden)] pub`, because a test or a benchmark of their own crate calls them. Not done: `bt-domain` still derives `DecodeAsType` for `Hotkey` and `Coldkey` and implements `Serialize` for five types, because moving them means a wrapper type at each of about 30 decode sites in `bt-chain` and in each API row, a change of its own that does not change what is public. [D82](decisions.md#d82-make-an-item-public-only-where-another-crate-uses-it) records the rules.
+
 **P3, design, read.** `EpochSums::of` and `RootWindow::of` exist for tests and are `pub` (`crates/domain/src/apy.rs:48`, `225`). `bt_api::router_with` and `bt_chain::decode_total_hotkey_alpha` are `#[doc(hidden)] pub`. `bt-domain` has no I/O, and it still pulls in the SCALE codec and fixes the API's wire formats through its `Serialize` impls.
 
 **Fix.** Put test constructors behind a `test-util` feature. Share database test helpers through a dev-only crate. Move `DecodeAsType` to wrappers in `bt-chain`.

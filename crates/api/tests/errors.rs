@@ -2,7 +2,7 @@
 //! Every failure through the router: its status, its problem body, its headers, and what it
 //! writes to the log.
 
-mod support;
+use bt_test_support::api as support;
 
 use axum::Router;
 use axum::body::Body;
@@ -123,18 +123,16 @@ fn invalid_parameter(name: &str, detail: &str) -> String {
     )
 }
 
-impl Answer {
-    /// Asserts the status and the body, and the headers that every failure carries.
-    fn assert_problem(&self, status: StatusCode, body: &str) {
-        assert_eq!(self.status, status);
-        assert_eq!(self.body, body);
-        assert_eq!(
-            self.header("content-type"),
-            Some("application/problem+json")
-        );
-        assert_eq!(self.header("access-control-allow-origin"), Some("*"));
-        assert_eq!(self.header("x-request-id"), Some("from-the-client"));
-    }
+/// Asserts the status and the body of `answer`, and the headers that every failure carries.
+fn assert_problem(answer: &Answer, status: StatusCode, body: &str) {
+    assert_eq!(answer.status, status);
+    assert_eq!(answer.body, body);
+    assert_eq!(
+        answer.header("content-type"),
+        Some("application/problem+json")
+    );
+    assert_eq!(answer.header("access-control-allow-origin"), Some("*"));
+    assert_eq!(answer.header("x-request-id"), Some("from-the-client"));
 }
 
 #[tokio::test]
@@ -143,7 +141,8 @@ async fn an_unknown_path_answers_404() {
 
     let answer = app.get("/nope").await;
 
-    answer.assert_problem(
+    assert_problem(
+        &answer,
         StatusCode::NOT_FOUND,
         r#"{"detail":"route not found","status":404,"title":"Not Found","type":"/problems/not-found"}"#,
     );
@@ -189,7 +188,8 @@ async fn a_netuid_that_is_not_a_whole_number_to_65535_answers_400_before_any_que
 
             let answer = Answer::of(app.clone().oneshot(request).await.unwrap()).await;
 
-            answer.assert_problem(
+            assert_problem(
+                &answer,
                 StatusCode::BAD_REQUEST,
                 &invalid_parameter("netuid", "the netuid is not a whole number from 0 to 65535"),
             );
@@ -269,7 +269,8 @@ async fn a_method_the_route_lacks_answers_405_and_names_the_ones_it_has() {
     for path in ["/healthz", "/test/slow"] {
         let answer = app.send(Method::POST, path).await;
 
-        answer.assert_problem(
+        assert_problem(
+            &answer,
             StatusCode::METHOD_NOT_ALLOWED,
             r#"{"detail":"method not allowed","status":405,"title":"Method Not Allowed","type":"/problems/method-not-allowed"}"#,
         );
@@ -286,7 +287,8 @@ async fn a_panic_answers_500_frees_its_slot_and_only_the_log_holds_its_message()
     for _ in 0..2 {
         let answer = app.get("/test/panic").await;
 
-        answer.assert_problem(
+        assert_problem(
+            &answer,
             StatusCode::INTERNAL_SERVER_ERROR,
             r#"{"detail":"internal error","status":500,"title":"Internal Server Error","type":"/problems/internal"}"#,
         );
@@ -359,7 +361,8 @@ async fn a_request_over_the_limit_answers_503_on_every_data_route() {
     for path in ["/test/slow", "/test/panic"] {
         let answer = app.get(path).await;
 
-        answer.assert_problem(
+        assert_problem(
+            &answer,
             StatusCode::SERVICE_UNAVAILABLE,
             r#"{"detail":"server overloaded","status":503,"title":"Service Unavailable","type":"/problems/overloaded"}"#,
         );
@@ -374,7 +377,8 @@ async fn a_request_that_runs_10_seconds_answers_504() {
 
     let answer = app.get("/test/slow").await;
 
-    answer.assert_problem(
+    assert_problem(
+        &answer,
         StatusCode::GATEWAY_TIMEOUT,
         r#"{"detail":"request timed out","status":504,"title":"Gateway Timeout","type":"/problems/timeout"}"#,
     );
@@ -436,7 +440,8 @@ async fn a_query_cut_by_statement_timeout_answers_503_and_only_the_log_holds_its
 
     let answer = app.get("/test/db").await;
 
-    answer.assert_problem(
+    assert_problem(
+        &answer,
         StatusCode::SERVICE_UNAVAILABLE,
         r#"{"detail":"database unavailable","status":503,"title":"Service Unavailable","type":"/problems/unavailable"}"#,
     );

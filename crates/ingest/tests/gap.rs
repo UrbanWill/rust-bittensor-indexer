@@ -2,7 +2,7 @@
 //! The gap check of `prices`: the gauge it sets, the error it logs, the blocks it looks at, and
 //! how it stops.
 
-mod support;
+use bt_test_support::ingest as support;
 
 use bt_domain::{BlockNumber, Start};
 use bt_ingest::{GAP_CHECK_INTERVAL, Supervisor};

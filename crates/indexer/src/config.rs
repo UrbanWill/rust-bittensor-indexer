@@ -39,7 +39,7 @@ const SERVE_METRICS_ADDR: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCA
 
 /// The `chain.*` settings.
 #[derive(Debug, Deserialize)]
-pub struct ChainConfig {
+pub(crate) struct ChainConfig {
     urls: Urls,
     #[serde(default = "default_per_second")]
     rpc_max_per_second: NonZeroU32,
@@ -70,7 +70,7 @@ fn default_retry_for() -> Duration {
 impl ChainConfig {
     /// The node URL, with its key, as the list of one that `connect` takes. Pass it to the
     /// client and nowhere else.
-    pub fn exposed_urls(&self) -> Vec<String> {
+    pub(crate) fn exposed_urls(&self) -> Vec<String> {
         self.urls
             .0
             .iter()
@@ -80,7 +80,7 @@ impl ChainConfig {
 
     /// The limits every node call passes. A call that keeps failing with a retryable error is
     /// made again until it has gone `chain.rpc_retry_for` without a success.
-    pub fn limits(&self) -> RpcLimits {
+    pub(crate) fn limits(&self) -> RpcLimits {
         let retry = RetryPolicy {
             give_up_after: self.rpc_retry_for,
             ..RetryPolicy::default()
@@ -145,7 +145,7 @@ fn urls<'a, E: de::Error>(items: impl Iterator<Item = &'a str>) -> Result<Urls, 
 
 /// The `database.*` settings.
 #[derive(Debug, Deserialize)]
-pub struct DatabaseConfig {
+pub(crate) struct DatabaseConfig {
     #[serde(deserialize_with = "database_url")]
     url: SecretString,
 }
@@ -159,21 +159,21 @@ fn database_url<'de, D: Deserializer<'de>>(deserializer: D) -> Result<SecretStri
 
 impl DatabaseConfig {
     /// The URL, with its password. Pass it to the pool and nowhere else.
-    pub fn exposed_url(&self) -> &str {
+    pub(crate) fn exposed_url(&self) -> &str {
         self.url.expose_secret()
     }
 }
 
 /// The `database.read_url` setting, the URL of a role that only reads.
 #[derive(Debug, Deserialize)]
-pub struct ReadDatabaseConfig {
+pub(crate) struct ReadDatabaseConfig {
     #[serde(deserialize_with = "database_url")]
     read_url: SecretString,
 }
 
 impl ReadDatabaseConfig {
     /// The URL, with its password. Pass it to the pool and nowhere else.
-    pub fn exposed_read_url(&self) -> &str {
+    pub(crate) fn exposed_read_url(&self) -> &str {
         self.read_url.expose_secret()
     }
 }
@@ -181,7 +181,7 @@ impl ReadDatabaseConfig {
 /// The `ingest.*` settings.
 #[derive(Debug, Deserialize)]
 #[serde(default)]
-pub struct IngestConfig {
+pub(crate) struct IngestConfig {
     db_max_connections: NonZeroU32,
     #[serde(with = "humantime_serde")]
     acquire_timeout: Duration,
@@ -248,7 +248,7 @@ impl Default for IngestConfig {
 
 impl IngestConfig {
     /// How the ingest pool connects.
-    pub fn pool(&self) -> PoolSettings {
+    pub(crate) fn pool(&self) -> PoolSettings {
         PoolSettings {
             max_connections: self.db_max_connections.get(),
             acquire_timeout: self.acquire_timeout,
@@ -259,17 +259,17 @@ impl IngestConfig {
 
     /// How a writer makes a failed commit again: until the commit has gone
     /// `ingest.commit_retry_for` without a success.
-    pub fn commit_retry(&self) -> RetryPolicy {
+    pub(crate) fn commit_retry(&self) -> RetryPolicy {
         commit_policy(self.commit_retry_for)
     }
 
     /// Blocks in the channel from a job's reads to its writer.
-    pub fn channel_capacity(&self) -> NonZeroUsize {
+    pub(crate) fn channel_capacity(&self) -> NonZeroUsize {
         self.channel_capacity
     }
 
     /// What every job reads and commits with in each mode.
-    pub fn modes(&self) -> JobModes {
+    pub(crate) fn modes(&self) -> JobModes {
         JobModes {
             backfill: ModeSettings {
                 concurrency: self.backfill.concurrency,
@@ -291,7 +291,7 @@ impl IngestConfig {
 
 /// One job's settings: `jobs.<name>.start` and `jobs.<name>.enabled`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct JobSettings {
+pub(crate) struct JobSettings {
     /// Where the job starts on its first run.
     pub start: Start,
     /// Whether `ingest` runs the job.
@@ -301,7 +301,7 @@ pub struct JobSettings {
 /// The `jobs.*` settings. A key that is missing takes the job's default.
 #[derive(Debug, Deserialize)]
 #[serde(try_from = "RawJobs")]
-pub struct JobsConfig {
+pub(crate) struct JobsConfig {
     /// `jobs.prices.*`.
     pub prices: JobSettings,
     /// `jobs.validators.*`.
@@ -317,12 +317,12 @@ pub struct JobsConfig {
 
 impl JobsConfig {
     /// The most snapshots the `baskets` job reads at once, `jobs.baskets.concurrency`.
-    pub fn basket_reads(&self) -> NonZeroUsize {
+    pub(crate) fn basket_reads(&self) -> NonZeroUsize {
         self.basket_reads
     }
 
     /// Each job's name with whether `ingest` runs it.
-    pub fn enabled(&self) -> [(&'static str, bool); 5] {
+    pub(crate) fn enabled(&self) -> [(&'static str, bool); 5] {
         [
             (PricesJob::NAME, self.prices.enabled),
             (ValidatorsJob::NAME, self.validators.enabled),
@@ -418,28 +418,28 @@ fn job<J: Job>(job: &J, raw: &RawJob, default: JobSettings) -> Result<JobSetting
 
 /// What a command that only calls the node reads.
 #[derive(Debug, Deserialize)]
-pub struct Node {
+pub(crate) struct Node {
     /// The node and its limits.
     pub chain: ChainConfig,
 }
 
 /// What a command that uses the database as the writer reads.
 #[derive(Debug, Deserialize)]
-pub struct Db {
+pub(crate) struct Db {
     /// The database URL.
     pub database: DatabaseConfig,
 }
 
 /// What a command that only reads the database reads.
 #[derive(Debug, Deserialize)]
-pub struct ReadDb {
+pub(crate) struct ReadDb {
     /// The URL of the role that only reads.
     pub database: ReadDatabaseConfig,
 }
 
 /// What `ingest` reads.
 #[derive(Debug, Deserialize)]
-pub struct Ingest {
+pub(crate) struct Ingest {
     /// The node and its limits.
     pub chain: ChainConfig,
     /// The database URL.
@@ -464,7 +464,7 @@ fn default_shutdown_timeout() -> Duration {
 
 /// What `serve` reads. It needs no node URL.
 #[derive(Debug, Deserialize)]
-pub struct Serve {
+pub(crate) struct Serve {
     /// The URL of the role that only reads.
     pub database: ReadDatabaseConfig,
     /// The listen address and the limits of the API.
@@ -719,13 +719,13 @@ fn check(key: &str, value: &Value, takes: Takes) -> Result<(), String> {
 
 /// Loads the sections `T` reads, and fails with the key's name for a missing or invalid value.
 /// A secret in a file is an error, because secrets come only from the environment.
-pub fn load<T: DeserializeOwned>() -> Result<T, Box<figment::Error>> {
+pub(crate) fn load<T: DeserializeOwned>() -> Result<T, Box<figment::Error>> {
     extract(Figment::new(), DEFAULT_FILE)
 }
 
 /// Loads `Serve`, whose default for `telemetry.metrics_addr` is 9101. Fails when
 /// `api.max_concurrent_requests` admits more requests than `api.db_max_connections` serves.
-pub fn load_serve() -> Result<Serve, Box<figment::Error>> {
+pub(crate) fn load_serve() -> Result<Serve, Box<figment::Error>> {
     let defaults = Figment::from(Serialized::default(
         "telemetry.metrics_addr",
         SERVE_METRICS_ADDR,

@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 //! The `subnet` rows against a real database.
 
-mod support;
+use bt_test_support::db as support;
 
 use bt_domain::{
     BlockHash, BlockNumber, BlockRef, BlockState, Declared, Epochs, NetUid, SpecAt, SpecVersion,

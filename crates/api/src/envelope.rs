@@ -9,7 +9,7 @@ use utoipa::{PartialSchema, ToSchema};
 
 /// The body of a route that lists rows.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct List<T> {
+pub(crate) struct List<T> {
     /// The rows.
     pub data: Vec<T>,
     /// The blocks the rows are from.
@@ -21,7 +21,7 @@ pub struct List<T> {
 
 /// The body of a route that returns one item.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct Item<T> {
+pub(crate) struct Item<T> {
     /// The item.
     pub data: T,
     /// The blocks the item is from.
@@ -55,7 +55,7 @@ impl<T> List<T> {
     "sources": {"validators": {"block": 9491300, "time": "2026-11-12T16:01:12Z"},
         "baskets": {"block": 9491000, "time": "2026-11-12T15:01:12Z"}, "epochs": null}
 })))]
-pub struct AsOf {
+pub(crate) struct AsOf {
     /// The lowest `block` among `sources`. Every value in the response is from this block or a
     /// later one. `null` when no source has committed a block.
     #[schema(value_type = Option<u32>, required = true)]
@@ -72,7 +72,7 @@ pub struct AsOf {
 /// committed no block is `null`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
-pub struct Sources(BTreeMap<&'static str, Option<Source>>);
+pub(crate) struct Sources(BTreeMap<&'static str, Option<Source>>);
 
 impl PartialSchema for Sources {
     /// An object with a job's name as each key, which a derive cannot say for a map whose
@@ -101,7 +101,7 @@ impl ToSchema for Sources {
 
 /// Where one job stood when the response was computed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
-pub struct Source {
+pub(crate) struct Source {
     /// The last block the job committed. Its rows in the response are from this block.
     #[schema(value_type = u32)]
     pub block: BlockNumber,

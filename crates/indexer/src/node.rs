@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 
 /// Connects to the archive node at the one URL of `chain`. A node that gives no answer
 /// within `rpc_timeout` is an error, so a wrong URL ends the start and does not hang it.
-pub async fn source(
+pub(crate) async fn source(
     chain: &ChainConfig,
     rpc_timeout: Duration,
 ) -> Result<SubxtSource, ConnectError> {
@@ -16,7 +16,7 @@ pub async fn source(
 
 /// A chain over the node of `chain` as `wrap` shows it, for a subcommand that makes its calls and
 /// exits. It has the limits of `chain`, and nothing cancels its calls.
-pub async fn chain_over<S: BlockSource>(
+pub(crate) async fn chain_over<S: BlockSource>(
     chain: &ChainConfig,
     wrap: impl FnOnce(SubxtSource) -> S,
 ) -> Result<Chain<S>, ConnectError> {
@@ -27,6 +27,6 @@ pub async fn chain_over<S: BlockSource>(
 }
 
 /// A chain over the node of `config`, as `chain_over` builds it.
-pub async fn chain(config: &ChainConfig) -> Result<Chain<SubxtSource>, ConnectError> {
+pub(crate) async fn chain(config: &ChainConfig) -> Result<Chain<SubxtSource>, ConnectError> {
     chain_over(config, |node| node).await
 }

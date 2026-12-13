@@ -55,7 +55,7 @@ async fn lock(database_url: &str) -> anyhow::Result<IngestLock> {
 }
 
 /// Every job's checkpoint row as a table. A block or a time the row does not hold yet is `-`.
-pub async fn show(database_url: &str) -> anyhow::Result<String> {
+pub(crate) async fn show(database_url: &str) -> anyhow::Result<String> {
     let store = connect(database_url).await?;
     let rows: Vec<_> = store.checkpoints().await?.iter().map(row).collect();
 
@@ -80,7 +80,7 @@ fn row(cp: &Checkpoint) -> [String; 6] {
 /// The rows the job stored stay. Each is a fact about one block, and it stays true. A row below
 /// the new start block is outside the job's new history: no yield counts it, and the table's
 /// retention policy drops it.
-pub async fn reset(database_url: &str, worker: &str, yes: bool) -> anyhow::Result<String> {
+pub(crate) async fn reset(database_url: &str, worker: &str, yes: bool) -> anyhow::Result<String> {
     let store = connect(database_url).await?;
     if !yes {
         let cp = stored(&store, worker).await?;
@@ -112,7 +112,7 @@ pub async fn reset(database_url: &str, worker: &str, yes: bool) -> anyhow::Resul
 /// unread inside the history, where a yield would count them as blocks that earned nothing.
 /// The time of `block` is not stored, so the row has no `last_block_ts` until the job's next
 /// commit, and a yield measured up to that time is `null` until then.
-pub async fn set(
+pub(crate) async fn set(
     database_url: &str,
     worker: &str,
     block: BlockNumber,

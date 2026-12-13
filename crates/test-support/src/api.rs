@@ -1,14 +1,8 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    dead_code
-)]
+#![allow(clippy::indexing_slicing)]
 //! What the test binaries of the API share: a database of its own for each test, a response
 //! read to its end, and the stores and rows that more than one of them needs.
 
-#[path = "../../../store/tests/support/mod.rs"]
-pub mod db;
+pub use crate::db;
 
 use axum::Router;
 use axum::body::Body;
@@ -25,8 +19,11 @@ use tower::ServiceExt;
 use tracing::field::{Field, Visit};
 use tracing::span;
 
+/// A response, read to its end.
 pub struct Answer {
+    /// The status.
     pub status: StatusCode,
+    /// The headers.
     pub headers: HeaderMap,
     /// The body as text. A byte that is not UTF-8, as gzip has, reads as U+FFFD.
     pub body: String,
@@ -35,6 +32,7 @@ pub struct Answer {
 }
 
 impl Answer {
+    /// Reads `response` to its end.
     pub async fn of(response: Response) -> Answer {
         let (parts, body) = response.into_parts();
         let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
@@ -47,6 +45,7 @@ impl Answer {
         }
     }
 
+    /// The value of the header `name`, which must be text.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.get(name).map(|value| value.to_str().unwrap())
     }
@@ -114,6 +113,7 @@ impl Visit for Fields {
 pub struct JsonLines(Arc<Mutex<Vec<u8>>>);
 
 impl JsonLines {
+    /// Starts recording, with the guards that keep the recording on this thread.
     pub fn record() -> (
         JsonLines,
         (tracing::subscriber::DefaultGuard, tracing::Dispatch),
@@ -195,6 +195,7 @@ pub async fn pages(app: Router, path: &str) -> Vec<Vec<serde_json::Value>> {
     }
 }
 
+/// Sends `GET path` through `app`, with no port.
 pub async fn get(app: Router, path: &str) -> Answer {
     get_with(app, path, &[]).await
 }

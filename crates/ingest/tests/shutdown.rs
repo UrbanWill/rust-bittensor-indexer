@@ -1,7 +1,7 @@
 //! Stopping a run: a cancel wakes every task that waits, a failed job stops the rest, and a task
 //! that does not stop is aborted.
 
-mod support;
+use bt_test_support::ingest as support;
 
 use bt_chain::{Chain, FixtureError, FixtureSource, RetryPolicy, RpcLimits, VersionTable};
 use bt_domain::{BlockNumber, Checkpoint, Schedule, Start};

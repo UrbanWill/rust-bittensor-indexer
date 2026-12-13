@@ -8,6 +8,7 @@ members = [
     "crates/ingest",
     "crates/store",
     "crates/telemetry",
+    "crates/test-support",
 ]
 
 [workspace.package]
@@ -22,6 +23,7 @@ bt-domain = { path = "crates/domain" }
 bt-ingest = { path = "crates/ingest" }
 bt-store = { path = "crates/store" }
 bt-telemetry = { path = "crates/telemetry" }
+bt-test-support = { path = "crates/test-support" }
 anyhow = "1.0.104"
 axum = { version = "=0.8.9", features = ["macros"] }
 bigdecimal = "0.4.11"
@@ -76,6 +78,7 @@ inherits = "release"
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+unreachable_pub = "warn"
 
 [workspace.lints.clippy]
 unwrap_used = "deny"

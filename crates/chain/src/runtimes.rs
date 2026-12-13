@@ -22,7 +22,7 @@ pub fn decode_metadata(bytes: &[u8]) -> Result<Metadata, subxt::ext::codec::Erro
 
 /// The default of the decoded metadata a `Runtimes` keeps. A run decodes with the spec of its
 /// newest blocks, and a backfill across an upgrade with one or two more.
-pub const DEFAULT_DECODED: usize = 4;
+pub(crate) const DEFAULT_DECODED: usize = 4;
 
 /// Where a `Runtimes` finds the metadata of a spec that no read of this run has decoded yet.
 pub trait MetadataStore: Send + Sync + 'static {

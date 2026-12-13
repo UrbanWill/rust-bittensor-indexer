@@ -26,7 +26,7 @@ use utoipa::ToSchema;
     "yield": {"kind": "apy", "net": 0.157, "gross": 0.2, "window_seconds": 2592000,
         "points": 120}
 })))]
-pub struct SubnetStakeDto {
+pub(super) struct SubnetStakeDto {
     /// The hotkey, as an SS58 address with prefix 42.
     #[schema(value_type = Ss58Address)]
     pub hotkey: Hotkey,

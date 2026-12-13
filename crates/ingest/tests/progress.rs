@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 //! The progress metrics the writer sets, read through a recorder local to each test.
 
-mod support;
+use bt_test_support::ingest as support;
 
 use bt_domain::{BlockNumber, Schedule, Start, progress};
 use bt_ingest::{BatchSettings, ToWriter, write_stage};

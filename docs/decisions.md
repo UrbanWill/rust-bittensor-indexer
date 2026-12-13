@@ -1782,3 +1782,19 @@ A job that `jobs.<name>.enabled` turns off makes no commit, so its table keeps t
 **Alternatives considered.**
 - *A generic `Amount<Unit>` with a marker type.* One type with one parameter reads the same at each use and adds trait bounds to every helper.
 - *A separate JSON type per unit.* The field name already carries the unit, and the OpenAPI document would gain a schema per unit for one rule, digits in a string.
+
+## D82. Make an item public only where another crate uses it
+
+**Decision.**
+
+- **The workspace sets `unreachable_pub = "warn"`,** and CI turns the warning into an error. `cargo fix` changed the 66 items it named to `pub(crate)`.
+- **A reachable item that no other crate uses is `pub(crate)` too.** Each `pub` item that no other crate names was made `pub(crate)` in turn, and kept `pub` only where the build failed: a type in a public signature, or an item that a test or a benchmark of its own crate uses, because those build as crates of their own. Seven items lost `pub`.
+- **The test helpers are one dev-only crate, `bt-test-support`,** with the modules `db`, `ingest` and `api`. It replaces the `#[path]` includes of `tests/support/mod.rs` from other crates, and the `dead_code` allows that each include needed.
+- **The constructors that compute in Rust what the store computes in SQL are behind the `test-util` feature of `bt-domain`:** `EpochSums::of`, `RootWindow::of`, `EpochYield` and `BasketPoint`.
+- **Three `#[doc(hidden)] pub` hooks stay:** `bt_api::router_with` for the error tests, `bt_api::subnet_dtos` for the subnets benchmark, and `bt_chain::decode_total_hotkey_alpha` for the decode benchmark.
+
+**Reason.** Test constructors and internal helpers were `pub`, so the public surface of each crate said nothing about what other crates rely on (finding G4 of [improvements](improvements.md)). A lint keeps the rule without a review.
+
+**Alternatives considered.**
+- *A `test-util` feature for the three hooks.* An item that the crate also uses itself would need a second, gated path to it, or a crate that depends on itself, for a test or a benchmark of the same crate.
+- *Keep the `#[path]` includes.* Each includer compiled its own copy, and every item that one includer left unused needed `dead_code` allowed.

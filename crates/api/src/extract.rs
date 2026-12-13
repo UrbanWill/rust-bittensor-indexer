@@ -32,7 +32,7 @@ async fn path_text<S: Send + Sync>(
 /// The query parameters, parsed into `T`. A parameter that `T` does not document, a parameter
 /// given twice, or a query that does not parse answers 400 as a problem body. axum's `Query`
 /// ignores the first two and answers the third in plain text.
-pub struct ApiQuery<T>(pub T);
+pub(crate) struct ApiQuery<T>(pub T);
 
 impl<T: DeserializeOwned + IntoParams + Send, S: Send + Sync> FromRequestParts<S> for ApiQuery<T> {
     type Rejection = ApiError;
@@ -76,11 +76,11 @@ fn unknown_parameter(name: &str, taken: &[String]) -> String {
 /// The query of a route that takes no query parameter.
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
-pub struct NoQuery {}
+pub(crate) struct NoQuery {}
 
 /// The `{netuid}` of the path. Anything but the decimal digits of a number from 0 to 65535
 /// answers 400.
-pub struct NetuidPath(pub NetUid);
+pub(crate) struct NetuidPath(pub NetUid);
 
 impl<S: Send + Sync> FromRequestParts<S> for NetuidPath {
     type Rejection = ApiError;
@@ -119,7 +119,7 @@ impl utoipa::PartialSchema for Ss58Address {
 impl utoipa::ToSchema for Ss58Address {}
 
 /// The `{hotkey}` of the path. A string that is not an SS58 address with prefix 42 answers 400.
-pub struct HotkeyPath(pub Hotkey);
+pub(crate) struct HotkeyPath(pub Hotkey);
 
 impl<S: Send + Sync> FromRequestParts<S> for HotkeyPath {
     type Rejection = ApiError;

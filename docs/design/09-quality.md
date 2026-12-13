@@ -54,14 +54,14 @@ Store tests run real queries against the pinned `timescale/timescaledb:2.31.0-pg
 
 The clone keeps the hypertables, the retention jobs and the migration history, and a later `migrate` on it applies nothing (`spikes/crates/store`, `test-db-per-test`). The container starts with `-c timescaledb.max_background_workers=0`, so a scheduled retention run cannot drop back-dated test rows. A test that needs a policy to run calls `CALL run_job(id)` (`spikes/crates/store`, `test-bg-jobs`). The flag also keeps the TimescaleDB scheduler from holding a session in the template, which would make the clone fail with SQLSTATE 55006.
 
-The support module in `tests/support/mod.rs` follows these rules.
+The module `db` of the dev-only crate `bt-test-support` (`crates/test-support`) follows these rules. The tests and benchmarks of `bt-store`, `bt-ingest`, `bt-api` and `bt-indexer` take it as a dev-dependency, with the helpers of the ingest tests in `ingest` and of the API tests in `api`.
 
 - It holds one mutex around the clone, because two clones of one template at once fail with the same SQLSTATE 55006.
 - With `BT_TEST_DATABASE_URL` set, every test binary uses that server and starts no container. `scripts/test-db.sh` starts one such server for a test run, and `scripts/test-db.sh stop` removes it.
-- With the variable unset, each test binary starts its own container with `testcontainers`. The name starts with `bt-test-` and holds the crate, the process id and a random suffix, so two runs at once never share a name. The container carries the label `bt-test=1`.
+- With the variable unset, each test binary starts its own container with `testcontainers`. The name starts with `bt-test-` and holds the test binary, the process id and a random suffix, so two runs at once never share a name. The container carries the label `bt-test=1`.
 - A container held in a static is not removed when the test binary exits. So the binary also starts a detached shell that waits for the binary's process to end, then removes the container. The shell ignores the signals of a Ctrl-C, so it also cleans up after an interrupted or killed run. The container also starts with auto-remove, so it goes away if it stops by itself.
 - Each process names its template and its databases after a random run id. Two runs that share a server never touch each other's databases. Each process holds a session advisory lock on its run id for its whole life. At start, a process drops every database of a run whose lock is free, because that run's process has ended. A run takes its lock before it creates a database, so a live run is never swept.
-- The file opens with `#![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]`, because the clippy settings for tests cover only `#[test]` functions and each test binary uses only part of the module.
+- The crate allows `clippy::unwrap_used` and `clippy::expect_used`, because the clippy settings for tests cover only `#[test]` functions, and a failed step of a test helper should stop the test.
 - Tests never reuse a pool that ran migrations, because a failed run keeps its advisory lock on that pool's connection.
 
 ### Test the node client against a JSON-RPC server
@@ -183,7 +183,7 @@ GitHub Actions runs these jobs. A pull request merges only when all of them pass
 
 `SQLX_OFFLINE=true` makes the build use the committed `.sqlx/` query data, so only the test job needs a database.
 
-The workspace sets lints once in `Cargo.toml` under `[workspace.lints]`. Each crate has `[lints] workspace = true`. [Error handling](06-error-handling.md#do-not-panic-in-library-code) lists the Clippy lints. The workspace also sets `unsafe_code = "forbid"` and `missing_docs = "warn"` for public items.
+The workspace sets lints once in `Cargo.toml` under `[workspace.lints]`. Each crate has `[lints] workspace = true`. [Error handling](06-error-handling.md#do-not-panic-in-library-code) lists the Clippy lints. The workspace also sets `unsafe_code = "forbid"`, `missing_docs = "warn"` for public items, and `unreachable_pub = "warn"`, so an item that no other crate can reach is `pub(crate)` or private. CI turns each warning into an error. An item stays `pub` only when another crate, or a test or a benchmark of its own crate, uses it ([D82](../decisions.md#d82-make-an-item-public-only-where-another-crate-uses-it)). `EpochSums::of`, `RootWindow::of`, `EpochYield` and `BasketPoint`, which compute in Rust what the store computes in SQL, exist only under the `test-util` feature of `bt-domain`, which the dev-dependency of `bt-api` turns on.
 
 ## Configuration
 

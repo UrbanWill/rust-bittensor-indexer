@@ -2,7 +2,7 @@
 //! fails and is made again, a commit that is made again after it succeeded, and a cancel while a
 //! commit waits for its next attempt.
 
-mod support;
+use bt_test_support::ingest as support;
 
 use bt_chain::{BlockSource, Chain, ChainError, FixtureSource, RetryPolicy};
 use bt_domain::{BlockNumber, BlockRef, Checkpoint, Keeps, Schedule, Timestamp};

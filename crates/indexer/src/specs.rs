@@ -6,7 +6,7 @@ use std::io::{self, Write};
 
 /// Prints `spec,first_block`, the base row (the spec of `from`'s state, at `from`), then one row
 /// per upgrade after `from`. Each row is flushed as it is found, so an interrupted run keeps them.
-pub async fn run<S: BlockSource>(chain: &Chain<S>, from: BlockNumber) -> anyhow::Result<()> {
+pub(crate) async fn run<S: BlockSource>(chain: &Chain<S>, from: BlockNumber) -> anyhow::Result<()> {
     let head = chain.finalized_head().await?.number;
     let mut out = io::stdout();
     writeln!(out, "spec,first_block")?;

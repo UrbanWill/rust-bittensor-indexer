@@ -27,6 +27,7 @@ tracing.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+bt-test-support.workspace = true
 figment = { workspace = true, features = ["test"] }
 metrics-util.workspace = true
 serde_json.workspace = true

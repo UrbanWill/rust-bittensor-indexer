@@ -13,8 +13,7 @@ mod validators;
 #[cfg(test)]
 mod start_test;
 #[cfg(test)]
-#[path = "../../ingest/tests/support/mod.rs"]
-mod support;
+use bt_test_support::ingest as support;
 
 use anyhow::Context;
 use bt_api::{AppState, Drained};

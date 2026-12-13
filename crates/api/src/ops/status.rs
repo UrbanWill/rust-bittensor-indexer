@@ -13,7 +13,7 @@ use utoipa::openapi::schema::{ObjectBuilder, OneOfBuilder, Schema, Type};
 /// The body of `GET /status`. Every key is always present. A value that cannot be measured is
 /// `null`.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct StatusDto {
+pub(super) struct StatusDto {
     /// The head the tracker last wrote. `null` before its first write.
     #[schema(required = true)]
     pub chain: Option<ChainDto>,
@@ -33,7 +33,7 @@ pub struct StatusDto {
 
 /// The `chain_head` row.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct ChainDto {
+pub(super) struct ChainDto {
     /// The newest finalized block.
     #[schema(value_type = u32)]
     pub finalized_block: BlockNumber,
@@ -44,7 +44,7 @@ pub struct ChainDto {
 
 /// One job's `checkpoint` row, with its progress measured against its schedule.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct WorkerDto {
+pub(super) struct WorkerDto {
     /// The job's name, such as `"prices"`.
     pub worker: String,
     /// Whether `ingest` runs the job. `false` when `jobs.<name>.enabled` turns it off, and

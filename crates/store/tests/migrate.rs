@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 //! Migrations, the version check, and error classification against a real database.
 
-mod support;
+use bt_test_support::db as support;
 
 use bt_domain::{BlockNumber, Disposition, HasDisposition, NetUid, RaoSum, Take};
 use bt_store::{

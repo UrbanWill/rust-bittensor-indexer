@@ -15,7 +15,7 @@ const CACHE: &str = ".cache/metadata";
 /// Prints, as a Markdown table, each item of `READS` and `EVENTS` whose shape differs between
 /// consecutive rows of `fixtures/specs.csv`. It uses `node` only for a spec whose metadata is not
 /// in the cache yet, so an error that loading it gave is reported only then.
-pub async fn diff(node: &Result<Node, Box<figment::Error>>) -> anyhow::Result<()> {
+pub(crate) async fn diff(node: &Result<Node, Box<figment::Error>>) -> anyhow::Result<()> {
     let chain = OnceCell::new();
     let mut specs = Vec::new();
     for (first_block, spec) in VersionTable::seed()?.rows() {

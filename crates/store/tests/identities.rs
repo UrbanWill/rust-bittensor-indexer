@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 //! The `subnet_identity` sync against a real database.
 
-mod support;
+use bt_test_support::db as support;
 
 use bt_domain::{
     BlockHash, BlockNumber, BlockRef, BlockState, Declared, Identities, NetUid, SpecAt,

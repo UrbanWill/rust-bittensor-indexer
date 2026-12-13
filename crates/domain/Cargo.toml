@@ -11,6 +11,11 @@ serde.workspace = true
 subxt-utils-accountid32.workspace = true
 thiserror.workspace = true
 
+[features]
+# The constructors that compute in Rust what the store computes in SQL, for a test that has the
+# rows.
+test-util = []
+
 [dev-dependencies]
 proptest.workspace = true
 

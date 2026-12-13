@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 //! The retention policies of the windowed tables, run by hand on back-dated rows.
 
-mod support;
+use bt_test_support::db as support;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use sqlx::{Connection, PgConnection};

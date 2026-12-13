@@ -5,7 +5,7 @@
 //! The timeouts run on the real clock, at half a second, and each bound below leaves seconds of
 //! margin, so a loaded machine does not fail them.
 
-mod support;
+use bt_test_support::api as support;
 
 use axum::Router;
 use axum::routing::get;

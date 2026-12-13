@@ -2,7 +2,7 @@
 //! `GET /status`, `GET /healthz`, `GET /readyz`, and the gauges `bt_api_ready` and
 //! `bt_history_seconds`, against a real database.
 
-mod support;
+use bt_test_support::api as support;
 
 use axum::http::StatusCode;
 use bt_api::{ApiConfig, AppState, refresh_gauges, router};

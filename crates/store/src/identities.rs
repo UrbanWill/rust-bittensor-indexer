@@ -21,7 +21,7 @@ pub struct IdentityChanges {
 
 /// The changes that turn `old` into `new`. Two identities are equal when their netuid and every
 /// text field are equal.
-pub fn identity_changes(old: &[SubnetIdentity], new: &[SubnetIdentity]) -> IdentityChanges {
+pub(crate) fn identity_changes(old: &[SubnetIdentity], new: &[SubnetIdentity]) -> IdentityChanges {
     let old: BTreeMap<NetUid, &SubnetIdentity> = old.iter().map(|i| (i.netuid, i)).collect();
     let new: BTreeMap<NetUid, &SubnetIdentity> = new.iter().map(|i| (i.netuid, i)).collect();
 

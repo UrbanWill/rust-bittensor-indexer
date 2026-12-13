@@ -1,6 +1,6 @@
 //! Both stages of a job against a real database and synthetic blocks.
 
-mod support;
+use bt_test_support::ingest as support;
 
 use bt_chain::{Chain, ChainError, FixtureSource, RetryPolicy};
 use bt_domain::{BlockNumber, BlockState, Schedule, Start};

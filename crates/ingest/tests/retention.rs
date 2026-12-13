@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 //! Retention by the chain time of a job's commits, not by the wall clock.
 
-mod support;
+use bt_test_support::ingest as support;
 
 use bt_chain::{Chain, FixtureSource};
 use bt_domain::BlockNumber;

@@ -1,6 +1,6 @@
 //! The ingest lock against a real database.
 
-mod support;
+use bt_test_support::db as support;
 
 use bt_domain::{Disposition, HasDisposition};
 use bt_store::{IngestLock, StoreError};

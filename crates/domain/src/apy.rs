@@ -1,15 +1,21 @@
 //! The epoch APY and the root APR of a validator's stake, and the span of chain time each is
 //! measured over.
 
-use crate::{Alpha, BlockNumber, Rao, Take, Timestamp};
+use crate::{BlockNumber, Take, Timestamp};
 use chrono::{DateTime, TimeDelta, Utc};
 use std::num::NonZeroU64;
+
+#[cfg(any(test, feature = "test-util"))]
+mod rows;
+
+#[cfg(any(test, feature = "test-util"))]
+pub use rows::{BasketPoint, EpochYield};
 
 const YEAR_SECS: f64 = 365.25 * 86_400.0;
 
 /// The shortest covered span a yield is annualized over. A shorter span gives no value, because
 /// a few hours of dividends say little about a year.
-pub const MIN_SPAN_SECS: u64 = 7 * 86_400;
+pub(crate) const MIN_SPAN_SECS: u64 = 7 * 86_400;
 
 /// The fewest earning epochs, or basket snapshots, a yield is computed from. Also the fewest
 /// epochs of a subnet that make it measurable, so that a hotkey with no earning epoch earned 0.
@@ -18,9 +24,6 @@ const MIN_POINTS: u64 = 10;
 
 /// The largest share price step between two snapshots that still gives a root APR.
 const MAX_PRICE_STEP: f64 = 2.0;
-
-/// One whole unit in the raw bits of an `I96F32`.
-const I96F32_ONE: f64 = (1_u64 << 32) as f64;
 
 /// Where a job's history starts: its `start_block`, and the chain time of the first block it
 /// committed.
@@ -131,15 +134,6 @@ impl Yield {
     }
 }
 
-/// One hotkey's dividend at one epoch of a subnet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EpochYield {
-    /// The dividend.
-    pub dividend: Alpha,
-    /// The hotkey's alpha at the epoch.
-    pub stake_at_epoch: Alpha,
-}
-
 /// The sums over one hotkey's earning epochs on one subnet in the covered span. An epoch earns
 /// when its dividend is above 0. A hotkey with no earning epoch has no sums.
 ///
@@ -153,27 +147,6 @@ pub struct EpochSums {
     /// `Σ ln(1 + y / (1 − take))`, the same sum before the validator's take. `None` at a take of
     /// 1 or more, where the division has no value.
     pub log_growth_gross: Option<f64>,
-}
-
-impl EpochSums {
-    /// Sums `epochs` as the store's SQL does, for a test that has the rows. `take` is the
-    /// validator's take. `None` when no epoch earned.
-    pub fn of(epochs: &[EpochYield], take: Take) -> Option<EpochSums> {
-        let take = take.fraction();
-        let earned = epochs.iter().filter(|epoch| epoch.dividend > Alpha::ZERO);
-        let log_growth = |kept: f64| -> f64 {
-            earned
-                .clone()
-                .map(|epoch| (1.0 + epoch_yield(epoch) / kept).ln())
-                .sum()
-        };
-
-        Some(EpochSums {
-            epochs: NonZeroU64::new(earned.clone().count() as u64)?,
-            log_growth: log_growth(1.0),
-            log_growth_gross: (take < 1.0).then(|| log_growth(1.0 - take)),
-        })
-    }
 }
 
 /// What the epoch APY of one hotkey on one subnet is computed from.
@@ -231,27 +204,6 @@ fn annualized(w: &EpochWindow, log_growth: impl FnOnce(&EpochSums) -> Option<f64
     apy.is_finite().then_some(apy)
 }
 
-fn epoch_yield(epoch: &EpochYield) -> f64 {
-    if epoch.stake_at_epoch == Alpha::ZERO {
-        0.0
-    } else {
-        epoch.dividend.get() as f64 / epoch.stake_at_epoch.get() as f64
-    }
-}
-
-/// One basket snapshot of a validator.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BasketPoint {
-    /// The time of the snapshot's block.
-    pub ts: Timestamp,
-    /// The basket's net asset value.
-    pub nav_tao: Rao,
-    /// The shares root stakers own.
-    pub shares: u64,
-    /// The raw bits of the `I96F32` `BasketRate`.
-    pub rate_bits: i128,
-}
-
 /// The sums over a validator's basket snapshots in the covered span. A snapshot is priced when
 /// it has shares and a NAV above 0. Its share price is then `nav_tao / shares`.
 ///
@@ -270,43 +222,6 @@ pub struct RootWindow {
     /// change of `rate_bits` since the snapshot before, over 2^32, which is the interval's new
     /// shares per rao. `price` is the share price of the snapshot that ends the interval.
     pub window_yield: f64,
-}
-
-impl RootWindow {
-    /// Sums `points` as the store's SQL does, for a test that has the rows. `points` are ordered
-    /// by `ts`.
-    ///
-    /// `None` when `rate_bits` changes between two snapshots by more than an `i128` holds. The
-    /// SQL takes the difference in `numeric`, which has no such limit.
-    pub fn of(points: &[BasketPoint]) -> Option<RootWindow> {
-        let mut max_price_step: f64 = 1.0;
-        let mut window_yield = 0.0;
-        for (prev, point) in points.iter().zip(points.iter().skip(1)) {
-            // The difference is taken in `i128` because an `f64` holds only 53 of the 128 bits.
-            let rate_delta = point.rate_bits.checked_sub(prev.rate_bits)? as f64 / I96F32_ONE;
-            let Some(price) = share_price(point) else {
-                continue;
-            };
-            window_yield += rate_delta * price;
-            if let Some(prev_price) = share_price(prev) {
-                max_price_step = max_price_step
-                    .max(price / prev_price)
-                    .max(prev_price / price);
-            }
-        }
-
-        Some(RootWindow {
-            snapshots: points.len() as u64,
-            priced: points.iter().filter_map(share_price).count() as u64,
-            max_price_step,
-            window_yield,
-        })
-    }
-}
-
-fn share_price(point: &BasketPoint) -> Option<f64> {
-    (point.shares > 0 && point.nav_tao > Rao::new(0))
-        .then(|| point.nav_tao.get() as f64 / point.shares as f64)
 }
 
 /// Returns the simple annual rate a validator's root stakers earned over the covered span of
@@ -339,6 +254,7 @@ pub fn root_apr(w: &RootWindow, window_secs: u64) -> Yield {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Alpha, Rao};
     use proptest::prelude::*;
 
     const WEEK_SECS: u64 = 604_800;

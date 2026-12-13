@@ -25,7 +25,7 @@ use tower_http::trace::TraceLayer;
 /// across every route under it, the next one answers 503 at once, and one that runs past
 /// `cfg.request_timeout` answers 504. `ApiConfig::validate` holds that count to what the pool serves,
 /// so that requests do not queue on the pool behind the limit.
-pub fn shed(
+pub(crate) fn shed(
     cfg: &ApiConfig,
 ) -> impl Layer<
     Route,
@@ -48,7 +48,7 @@ pub fn shed(
 }
 
 /// The layers of every route.
-pub fn common() -> impl Layer<
+pub(crate) fn common() -> impl Layer<
     Route,
     Service: Service<Request, Response = Response, Error = Infallible, Future: Send + 'static>
                  + Clone

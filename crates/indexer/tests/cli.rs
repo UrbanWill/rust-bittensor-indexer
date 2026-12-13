@@ -8,8 +8,7 @@
 //! `ingest` and `serve` against a test database. Every listener binds to port 0, so a run takes
 //! no port of a live process.
 
-#[path = "../../store/tests/support/mod.rs"]
-mod db;
+use bt_test_support::db;
 
 use bt_store::IngestLock;
 use std::fs;

@@ -23,7 +23,7 @@ use utoipa::ToSchema;
     "yield": {"kind": "apr", "net": 0.041, "gross": null, "window_seconds": 2592000,
         "points": 1440}
 })))]
-pub struct ValidatorStakeDto {
+pub(super) struct ValidatorStakeDto {
     /// The subnet.
     #[schema(value_type = u16)]
     pub netuid: NetUid,

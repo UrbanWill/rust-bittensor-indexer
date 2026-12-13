@@ -23,7 +23,7 @@ use utoipa::{IntoParams, ToSchema};
     "weighted_stake_rao": "1250000000000000", "nominators": 812, "active_subnets": 47,
     "rank": 3
 })))]
-pub struct ValidatorDto {
+pub(super) struct ValidatorDto {
     /// The hotkey, as an SS58 address with prefix 42.
     #[schema(value_type = Ss58Address)]
     pub hotkey: Hotkey,

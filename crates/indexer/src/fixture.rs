@@ -11,7 +11,7 @@ use std::path::Path;
 /// The `Chain` read to record. Each is the method the decoder test calls.
 #[derive(Clone, Copy, ValueEnum)]
 #[value(rename_all = "snake_case")]
-pub enum Read {
+pub(crate) enum Read {
     /// `Chain::block_state`.
     BlockState,
     /// `Chain::prices`.
@@ -32,7 +32,7 @@ pub enum Read {
 
 /// Records `read` at `block` into `fixtures/state/<case>.json`, and the metadata of both of the
 /// block's specs into `fixtures/metadata/<spec>.scale` where that file is missing.
-pub async fn record(
+pub(crate) async fn record(
     config: &ChainConfig,
     block: BlockNumber,
     case: &str,

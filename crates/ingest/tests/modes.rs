@@ -3,7 +3,7 @@
 //! logs a switch, and the rate a backfill's ETA comes from. The mode is derived from the last
 //! block and the head, and no row stores it.
 
-mod support;
+use bt_test_support::ingest as support;
 
 use bt_chain::{Chain, FixtureSource, RetryPolicy};
 use bt_domain::{BlockNumber, BlockState, Keeps, Mode, Schedule, Start, progress};

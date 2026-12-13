@@ -28,9 +28,11 @@ mod validators;
 
 pub use account::{Coldkey, Hotkey};
 pub use amount::{Alpha, Rao, RaoSum, Take};
+#[cfg(any(test, feature = "test-util"))]
+pub use apy::{BasketPoint, EpochYield};
 pub use apy::{
-    BasketPoint, EpochSums, EpochWindow, EpochYield, JobStart, MIN_SPAN_SECS, Registered,
-    RootWindow, Span, Yield, YieldKind, epoch_apy, root_apr,
+    EpochSums, EpochWindow, JobStart, Registered, RootWindow, Span, Yield, YieldKind, epoch_apy,
+    root_apr,
 };
 pub use basket::BasketSnapshot;
 pub use block::{BlockHash, BlockNumber, BlockNumberError, BlockRef, SpecAt, SpecVersion};
@@ -39,7 +41,7 @@ pub use epoch::{EpochDividend, epoch_netuids};
 pub use head::Head;
 pub use identity::SubnetIdentity;
 pub use netuid::NetUid;
-pub use plan::{BEHIND_BLOCKS, BLOCK_SECS, Ewma, FIRST_DTAO_BLOCK, mode, next_range};
+pub use plan::{BLOCK_SECS, Ewma, mode, next_range};
 pub use pool::{VolumeWentDown, alpha_value, price_change_1d, volume_1d};
 pub use price::{PricePoint, PriceSource, storage_price};
 pub use progress::{Checkpoint, Mode, Progress, progress, progress_of};

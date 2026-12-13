@@ -21,7 +21,11 @@ const LARGEST: usize = 20;
 /// With `stake`, that line goes to stderr, and stdout gets `<hotkey> <weighted_stake>`
 /// for the 20 validators with the largest stake, largest first, ties by hotkey, as
 /// `validator_snapshot` computes them. The hotkey prints as `0x` and 64 hex digits.
-pub async fn run(config: &ChainConfig, block: BlockNumber, stake: bool) -> anyhow::Result<()> {
+pub(crate) async fn run(
+    config: &ChainConfig,
+    block: BlockNumber,
+    stake: bool,
+) -> anyhow::Result<()> {
     let chain = node::chain_over(config, Counted::new).await?;
     let at = chain.block_ref(block).await?;
     chain.metadata(at, Decodes::Storage).await?;

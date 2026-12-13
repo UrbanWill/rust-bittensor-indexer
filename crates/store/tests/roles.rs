@@ -2,7 +2,7 @@
 //! The two roles of a deployment: a writer that owns the database, and a reader that only
 //! connects.
 
-mod support;
+use bt_test_support::db as support;
 
 use bt_store::{IngestLock, PoolSettings, SchemaUse, Store, StoreError};
 use sqlx::{Connection, PgConnection};

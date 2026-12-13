@@ -1,6 +1,6 @@
 //! The `subnet_price` batch insert against a real database.
 
-mod support;
+use bt_test_support::db as support;
 
 use bigdecimal::BigDecimal;
 use bt_domain::{

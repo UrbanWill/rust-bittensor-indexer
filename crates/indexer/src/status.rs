@@ -29,7 +29,7 @@ type Row = [String; COLUMNS];
 
 /// Prints the status from the database alone. With `watch`, prints it again every `WATCH_EVERY`
 /// until Ctrl-C.
-pub async fn run(database_url: &str, watch: bool) -> anyhow::Result<()> {
+pub(crate) async fn run(database_url: &str, watch: bool) -> anyhow::Result<()> {
     let settings = PoolSettings {
         max_connections: 1,
         application_name: "bt-indexer status",

@@ -1,6 +1,6 @@
 //! The `checkpoint` rows against a real database.
 
-mod support;
+use bt_test_support::db as support;
 
 use bt_domain::{
     Alpha, BlockHash, BlockNumber, BlockRef, BlockState, Checkpoint, Disposition, HasDisposition,

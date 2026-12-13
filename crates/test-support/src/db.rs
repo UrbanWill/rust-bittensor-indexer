@@ -1,4 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
 //! A TimescaleDB server for the tests, and a database of its own for each test.
 //!
 //! With `BT_TEST_DATABASE_URL` set, every test binary uses that server, which
@@ -17,8 +16,11 @@ use testcontainers_modules::testcontainers::runners::AsyncRunner;
 use testcontainers_modules::testcontainers::{ContainerAsync, ImageExt};
 use tokio::sync::{Mutex, OnceCell};
 
+/// The image of the test database server.
 pub const IMAGE: &str = "timescale/timescaledb";
+/// The tag of `IMAGE`.
 pub const TAG: &str = "2.31.0-pg17";
+/// The digest that pins `TAG`.
 pub const DIGEST: &str = "sha256:b56a3f51991df1f79d0c1a0841cad5c5fa8058fdd6a3ee6886394a6d4c174538";
 
 const SHARED_URL: &str = "BT_TEST_DATABASE_URL";
@@ -39,6 +41,7 @@ static NEXT_DATABASE: AtomicU32 = AtomicU32::new(0);
 /// Two clones of one template at once fail with SQLSTATE 55006.
 static CLONE: Mutex<()> = Mutex::const_new(());
 
+/// A database of its own with every migration applied, and its URL.
 pub async fn migrated() -> (Store, String) {
     let server = server().await;
     let url = clone_of(server, &server.template).await;
@@ -51,6 +54,7 @@ pub async fn migrated() -> (Store, String) {
     (store, url)
 }
 
+/// The URL of a database of its own with no migration applied.
 pub async fn empty() -> String {
     clone_of(server().await, "template0").await
 }
@@ -210,7 +214,10 @@ async fn drop_dead_runs(conn: &mut PgConnection, own: i64) {
 async fn start_container() -> (String, ContainerAsync<Postgres>) {
     let name = format!(
         "bt-test-{}-{}-{:08x}",
-        env!("CARGO_CRATE_NAME"),
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.file_stem()?.to_str().map(str::to_owned))
+            .unwrap_or_default(),
         std::process::id(),
         RandomState::new().hash_one(0_u8) as u32,
     );

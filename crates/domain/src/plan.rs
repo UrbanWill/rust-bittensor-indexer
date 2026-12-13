@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use std::time::Duration;
 
 /// The first dTAO block, where a `full` start begins. No job starts below it.
-pub const FIRST_DTAO_BLOCK: BlockNumber = BlockNumber::new(4_920_350);
+pub(crate) const FIRST_DTAO_BLOCK: BlockNumber = BlockNumber::new(4_920_350);
 
 /// The slot time of the chain. A block takes this long or, after a missed slot, longer.
 pub const BLOCK_SECS: u64 = 12;
@@ -45,7 +45,7 @@ pub fn next_range(
 /// How many blocks below the head a job may be and still follow it. One number answers both
 /// questions about a job that is behind: which settings it reads and commits with, and whether
 /// `/readyz` counts it as ready.
-pub const BEHIND_BLOCKS: u32 = 50;
+pub(crate) const BEHIND_BLOCKS: u32 = 50;
 
 /// The mode of a job whose last block is `last_block` when the finalized head is `head`.
 ///

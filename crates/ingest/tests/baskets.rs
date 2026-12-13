@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 //! The `baskets` job over recorded blocks, into a real database.
 
-mod support;
+use bt_test_support::ingest as support;
 
 use bt_chain::{Chain, FixtureSource, VersionTable};
 use bt_domain::{BlockNumber, Checkpoint};

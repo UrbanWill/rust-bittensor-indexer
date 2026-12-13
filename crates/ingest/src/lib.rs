@@ -15,7 +15,7 @@ pub use gap::GAP_CHECK_INTERVAL;
 pub use head::{HEAD_POLL_INTERVAL, load_specs};
 pub use job::{Job, ToWriter};
 pub use jobs::{BasketsJob, EpochsJob, IdentitiesJob, PricesJob, ValidatorsJob, basket_floor};
-pub use read::{ReadPlan, read_stage, spawn_read};
+pub use read::{ReadPlan, read_stage};
 pub use runner::{
     DEFAULT_CHANNEL_CAPACITY, JobModes, Kept, ModeSettings, StartError, open_checkpoint, run_range,
 };

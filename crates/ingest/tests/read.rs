@@ -1,7 +1,7 @@
 //! The read stage over synthetic blocks: block order, the limit on reads at once, a read that
 //! panics, and the hash the head block is read at.
 
-mod support;
+use bt_test_support::ingest as support;
 
 use bt_chain::{BlockSource, Chain, ChainError, FixtureSource};
 use bt_domain::{BlockHash, BlockNumber, BlockRef, Keeps, Schedule, Timestamp};

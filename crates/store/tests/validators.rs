@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 //! The `validator` and `validator_subnet` replace against a real database.
 
-mod support;
+use bt_test_support::db as support;
 
 use bt_domain::{
     Alpha, BlockHash, BlockNumber, BlockRef, BlockState, Coldkey, Hotkey, NetUid, RaoSum, SpecAt,

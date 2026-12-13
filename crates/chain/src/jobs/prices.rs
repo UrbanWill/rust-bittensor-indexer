@@ -37,7 +37,7 @@ const PRICE_ALL: &str = "current_alpha_price_all";
 /// Picks the price era from what `api_md` declares, never from a spec number.
 ///
 /// `api_md` is the `Decodes::RuntimeApi` metadata.
-pub fn price_source(api_md: &Metadata) -> PriceSource {
+pub(crate) fn price_source(api_md: &Metadata) -> PriceSource {
     if declares(api_md, Item::Api(SWAP_API, PRICE_ALL)) {
         PriceSource::AllSubnetsApi
     } else if declares(api_md, Item::Api(SWAP_API, PRICE)) {

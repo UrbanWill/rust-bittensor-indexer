@@ -15,7 +15,7 @@ use utoipa_axum::routes;
 /// The data routes. Each answers through `respond::answer`, which sets the `ETag` and the
 /// `Cache-Control` of a success. An error carries neither, so that a client does not serve a
 /// 503 after the database is back.
-pub fn routes() -> OpenApiRouter<AppState> {
+pub(crate) fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(subnets::list))
         .routes(routes!(subnets::one))

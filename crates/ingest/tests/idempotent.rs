@@ -1,6 +1,6 @@
 //! Indexing blocks a second time leaves every table as the first run left it.
 
-mod support;
+use bt_test_support::ingest as support;
 
 use bt_chain::{Chain, FixtureError, FixtureSource};
 use bt_domain::{BlockNumber, Timestamp};

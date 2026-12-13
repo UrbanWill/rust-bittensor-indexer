@@ -1,8 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Writes a 500-block batch of `subnet_price` rows to a test database, as the writer commits it.
 
-#[path = "../tests/support/mod.rs"]
-mod support;
+use bt_test_support::db as support;
 
 use bt_domain::{
     Alpha, BlockHash, BlockNumber, BlockRef, BlockState, NetUid, PricePoint, PriceSource, Prices,

@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 //! Where a job starts on its first run, what a later run does with a changed start setting, and
 //! which blocks a snapshot job reads.
-mod support;
+use bt_test_support::ingest as support;
 
 use bt_chain::{Chain, FixtureSource, RetryPolicy};
 use bt_domain::{BlockNumber, Checkpoint, Keeps, Schedule, Start};

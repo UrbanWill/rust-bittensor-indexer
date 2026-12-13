@@ -85,7 +85,7 @@ impl From<Exit> for ExitCode {
 /// A step of the start of `ingest` or `serve`. A failure there is `Exit::StartFailed`, unless
 /// its cause marks another kind.
 #[derive(Clone, Copy, Debug)]
-pub enum Step {
+pub(crate) enum Step {
     /// Take the ingest lock.
     TakeLock,
     /// Connect to the database.
@@ -124,7 +124,7 @@ impl fmt::Display for Step {
 
 /// A stop that did not end in time.
 #[derive(Debug, thiserror::Error)]
-pub enum StopCut {
+pub(crate) enum StopCut {
     /// A second signal ended the wait for the tasks.
     #[error("stopped at once on a second signal, before the tasks ended")]
     SecondSignal,
@@ -139,7 +139,7 @@ pub enum StopCut {
     "database.read_url connects as role `{role}`, which can write table `{table}`. `serve` takes \
      a role that only reads, such as the reader of deploy/roles.sql"
 )]
-pub struct WrongRole {
+pub(crate) struct WrongRole {
     /// The role.
     pub role: String,
     /// A table it can write.
