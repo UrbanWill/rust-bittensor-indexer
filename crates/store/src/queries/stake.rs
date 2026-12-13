@@ -129,7 +129,7 @@ fn last_block(anchor: &Checkpoint) -> Result<i32, StoreError> {
 }
 
 impl Store {
-    /// Reads the stakes above 0 on `netuid` of `page`, the largest first, and equal ones by
+    /// Reads the stakes on `netuid` of `page`, the largest first, and equal ones by
     /// hotkey. `page.after` is the stake and the hotkey of the row the page comes after.
     ///
     /// One statement reads the stake, the take, the subnet's price, and what the stake's epoch
@@ -178,7 +178,7 @@ impl Store {
                    LEFT JOIN yield_span span ON span.netuid = $1
                )
                SELECT s.hotkey, s.netuid, s.alpha_stake, n.price AS "price?",
-                   COALESCE(v.take, 0) AS "take!",
+                   v.take,
                    n.start_block AS "start_block?", n.start_block_ts,
                    n.last_block_ts AS "last_block_ts?",
                    n.registered_block AS "registered_block?", n.seen_ts AS "seen_ts?",
@@ -187,9 +187,9 @@ impl Store {
                    y.log_growth_gross
                FROM validator_subnet s
                CROSS JOIN of_subnet n
-               LEFT JOIN validator v ON v.hotkey = s.hotkey
+               JOIN validator v ON v.hotkey = s.hotkey
                LEFT JOIN stake_yield y ON y.netuid = s.netuid AND y.hotkey = s.hotkey
-               WHERE s.netuid = $1 AND s.alpha_stake > 0
+               WHERE s.netuid = $1
                    AND s.alpha_stake <= $3 AND (s.alpha_stake < $3 OR s.hotkey > $4)
                ORDER BY s.alpha_stake DESC, s.hotkey
                LIMIT $5"#,
@@ -205,7 +205,7 @@ impl Store {
         rows.into_iter().map(Stake::try_from).collect()
     }
 
-    /// Reads the stakes above 0 of `hotkey`, by netuid. The caller orders them by value, which
+    /// Reads the stakes of `hotkey`, by netuid. The caller orders them by value, which
     /// needs each subnet's price.
     ///
     /// One statement reads every part of a row, as in `subnet_stakes`. Each price is one row
@@ -217,7 +217,7 @@ impl Store {
                    SELECT ts FROM subnet_price ORDER BY ts DESC LIMIT 1
                )
                SELECT s.hotkey, s.netuid, s.alpha_stake, price.price AS "price?",
-                   COALESCE(v.take, 0) AS "take!",
+                   v.take,
                    cp.start_block AS "start_block?", cp.start_block_ts,
                    cp.last_block_ts AS "last_block_ts?",
                    sn.registered_block AS "registered_block?", sn.seen_ts AS "seen_ts?",
@@ -231,12 +231,12 @@ impl Store {
                    WHERE p.netuid = s.netuid AND p.ts = tip.ts
                    ORDER BY p.ts DESC LIMIT 1
                ) price ON true
-               LEFT JOIN validator v ON v.hotkey = s.hotkey
+               JOIN validator v ON v.hotkey = s.hotkey
                LEFT JOIN checkpoint cp ON cp.worker = $2
                LEFT JOIN subnet sn ON sn.netuid = s.netuid
                LEFT JOIN yield_span span ON span.netuid = s.netuid
                LEFT JOIN stake_yield y ON y.netuid = s.netuid AND y.hotkey = s.hotkey
-               WHERE s.hotkey = $1 AND s.alpha_stake > 0
+               WHERE s.hotkey = $1
                ORDER BY s.netuid"#,
             hotkey.bytes().as_slice(),
             JobName::Epochs.as_str(),

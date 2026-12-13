@@ -41,6 +41,7 @@ async fn migrate_applies_once_then_reports_up_to_date() {
                 "0016_checkpoint_nothing_committed".to_owned(),
                 "0017_validator_changed_rows".to_owned(),
                 "0018_validator_figure_names".to_owned(),
+                "0019_validator_invariants".to_owned(),
             ]
         }
     );
@@ -118,6 +119,7 @@ async fn migration_0008_gives_a_job_that_committed_before_it_the_time_of_its_ear
             "0016_checkpoint_nothing_committed",
             "0017_validator_changed_rows",
             "0018_validator_figure_names",
+            "0019_validator_invariants",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -448,6 +450,7 @@ async fn migration_0009_keeps_the_stored_metadata_and_lets_a_row_hold_none() {
             "0016_checkpoint_nothing_committed",
             "0017_validator_changed_rows",
             "0018_validator_figure_names",
+            "0019_validator_invariants",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -494,6 +497,7 @@ async fn migration_0010_leaves_a_stored_row_without_a_start_setting_and_no_job_d
             "0016_checkpoint_nothing_committed",
             "0017_validator_changed_rows",
             "0018_validator_figure_names",
+            "0019_validator_invariants",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -554,6 +558,11 @@ async fn the_first_commit_after_migration_0012_sums_the_epochs_a_database_alread
          VALUES ('epochs', 'live', 100, to_timestamp(1200), 72100, to_timestamp(865200), 72100, 0)",
         "INSERT INTO subnet (netuid, registered_block, seen_block, seen_ts) \
          VALUES (1, 50, 100, to_timestamp(1200))",
+        "INSERT INTO validator \
+             (hotkey, take, global_weighted_stake, global_nominators, active_subnets, \
+              snapshot_block) \
+         VALUES (decode(repeat('01', 32), 'hex'), 0, 1000, 0, 0, 1), \
+                (decode(repeat('02', 32), 'hex'), 0, 1000, 0, 0, 1)",
         "INSERT INTO validator_subnet (hotkey, netuid, alpha_stake, snapshot_block) \
          VALUES (decode(repeat('01', 32), 'hex'), 1, 1000, 1), \
                 (decode(repeat('02', 32), 'hex'), 1, 1000, 1)",
@@ -636,7 +645,8 @@ async fn migration_0013_ranks_the_validators_a_database_already_held() {
             "0015_checkpoint_mode",
             "0016_checkpoint_nothing_committed",
             "0017_validator_changed_rows",
-            "0018_validator_figure_names"
+            "0018_validator_figure_names",
+            "0019_validator_invariants"
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -678,7 +688,8 @@ async fn migration_0014_keeps_the_snapshots_and_one_row_for_a_hotkey_at_a_time()
             "0015_checkpoint_mode",
             "0016_checkpoint_nothing_committed",
             "0017_validator_changed_rows",
-            "0018_validator_figure_names"
+            "0018_validator_figure_names",
+            "0019_validator_invariants"
         ]
     );
     let again = "INSERT INTO basket_snapshot (ts, block_number, hotkey, rate_bits, shares, nav_tao) \
@@ -721,7 +732,8 @@ async fn migration_0016_turns_the_placeholders_of_a_row_into_null() {
         [
             "0016_checkpoint_nothing_committed",
             "0017_validator_changed_rows",
-            "0018_validator_figure_names"
+            "0018_validator_figure_names",
+            "0019_validator_invariants"
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -766,7 +778,10 @@ async fn migration_0018_keeps_the_figures_a_database_already_held() {
 
     let report = Store::migrate(&url).await.unwrap();
 
-    assert_eq!(report.applied, ["0018_validator_figure_names"]);
+    assert_eq!(
+        report.applied,
+        ["0018_validator_figure_names", "0019_validator_invariants"]
+    );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
     let held = store
         .validator(bt_domain::Hotkey::new([7; 32]))
@@ -783,4 +798,37 @@ async fn migration_0018_keeps_the_figures_a_database_already_held() {
         ),
         (11_796, 123_456_789_012_345_678_901_234, 42, 3, Some(1))
     );
+}
+
+/// A database from before migration 0019 can hold stake rows that the constraints of 0019
+/// refuse: a stake of 0, which the column allowed, and the stake of a hotkey with no `validator`
+/// row. The migration deletes both, as the next snapshot would, and keeps every other row.
+#[tokio::test]
+async fn migration_0019_deletes_the_stakes_its_constraints_refuse() {
+    let url = support::empty().await;
+    migrate_through(&url, 18).await;
+    let rows = "INSERT INTO validator \
+                    (hotkey, take, weighted_stake, nominators, active_subnets, updated_block, rank) \
+                VALUES (decode(repeat('11', 32), 'hex'), 0, 5, 0, 0, 1, 1), \
+                       (decode(repeat('22', 32), 'hex'), 0, 0, 0, 0, 1, NULL); \
+                INSERT INTO validator_subnet (hotkey, netuid, alpha_stake, updated_block) \
+                VALUES (decode(repeat('11', 32), 'hex'), 1, 5, 1), \
+                       (decode(repeat('11', 32), 'hex'), 2, 0, 1), \
+                       (decode(repeat('22', 32), 'hex'), 0, 3, 1), \
+                       (decode(repeat('33', 32), 'hex'), 1, 7, 1)";
+    let mut conn = PgConnection::connect(&url).await.unwrap();
+    sqlx::raw_sql(rows).execute(&mut conn).await.unwrap();
+
+    let report = Store::migrate(&url).await.unwrap();
+
+    assert_eq!(report.applied, ["0019_validator_invariants"]);
+    let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
+    let kept: Vec<(u8, u16, u64)> = store
+        .validator_subnets()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(_, s)| (s.hotkey.bytes()[0], s.netuid.get(), s.alpha_stake))
+        .collect();
+    assert_eq!(kept, [(0x11, 1, 5), (0x22, 0, 3)]);
 }

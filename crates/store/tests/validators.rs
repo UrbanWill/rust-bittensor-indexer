@@ -81,7 +81,7 @@ fn edges() -> Validators {
     let subnets = vec![
         subnet(1, 0, u64::try_from(i64::MAX).unwrap()),
         subnet(1, 65_535, 9),
-        subnet(3, 12, 0),
+        subnet(3, 12, 1),
         subnet(4, 64, 10),
     ];
     validators(4_294_967, rows, subnets)
@@ -383,6 +383,40 @@ async fn a_failed_replace_leaves_the_old_snapshot() {
     );
 }
 
+fn sqlstate(err: &StoreError) -> Option<String> {
+    match err {
+        StoreError::Db(err) => err
+            .as_database_error()
+            .and_then(|err| err.code().map(|code| code.into_owned())),
+        _ => None,
+    }
+}
+
+/// A stake row needs the row of its validator and a stake above 0. The schema refuses a snapshot
+/// that breaks either, and the stored snapshot stays.
+#[tokio::test]
+async fn a_stake_without_its_validator_or_of_0_is_refused() {
+    let (store, _) = support::migrated().await;
+    let old = validators(9_490_000, vec![row(1, 10)], vec![subnet(1, 1, 100)]);
+    replace(&store, &old).await.unwrap();
+    let orphan = validators(
+        9_490_100,
+        vec![row(1, 10)],
+        vec![subnet(1, 1, 100), subnet(9, 1, 5)],
+    );
+    let zero = validators(9_490_100, vec![row(1, 10)], vec![subnet(1, 1, 0)]);
+
+    let orphan = replace(&store, &orphan).await.unwrap_err();
+    let zero = replace(&store, &zero).await.unwrap_err();
+
+    assert_eq!(sqlstate(&orphan).as_deref(), Some("23503"), "{orphan:?}");
+    assert_eq!(sqlstate(&zero).as_deref(), Some("23514"), "{zero:?}");
+    assert_eq!(
+        stored(&store).await,
+        (vec![BlockNumber::new(9_490_000)], old.snapshot)
+    );
+}
+
 #[tokio::test]
 async fn an_empty_snapshot_empties_both_tables() {
     let (store, _) = support::migrated().await;
@@ -449,8 +483,8 @@ async fn a_stored_stake_beyond_u128_is_an_overflow_on_the_way_out() {
     let mut conn = PgConnection::connect(&url).await.unwrap();
     sqlx::query(
         "INSERT INTO validator (hotkey, take, weighted_stake, nominators, \
-             active_subnets, updated_block) \
-         VALUES ($1, 0, 10::numeric ^ 39 - 1, 0, 0, 9490000)",
+             active_subnets, updated_block, rank) \
+         VALUES ($1, 0, 10::numeric ^ 39 - 1, 0, 0, 9490000, 1)",
     )
     .bind(vec![1_u8; 32])
     .execute(&mut conn)

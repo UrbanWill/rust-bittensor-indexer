@@ -526,6 +526,8 @@ Both stake routes then become one indexed join. Repeat the load test with row co
 
 ### S8. `validator_subnet` invariants exist in code and not in the schema
 
+**Status.** Done. Migration `0019` gives `validator_subnet.hotkey` a deferred foreign key to `validator`, changes the check on `alpha_stake` to `> 0`, and checks that a validator has a rank exactly when its `weighted_stake` is above 0. It first deletes the stake rows those constraints refuse, which an older database can hold and the next snapshot would delete, and a test runs it over such rows. Both stake routes now join `validator` with an inner join, take its `take` without a fallback of 0, and no longer filter out a stake of 0, which the schema refuses. Four API test fixtures held stakes with no validator row, and now write one.
+
 **P3, schema, measured.** Every `validator_subnet` row has a `validator` row and a stake above 0, and the schema enforces neither. The stake query uses `LEFT JOIN validator ... COALESCE(v.take, 0)` (`crates/store/src/queries/stake.rs:75-78`). If the invariant broke, the gross APY would be computed with a take of 0.
 
 **Fix.** Add a deferred foreign key and `CHECK (alpha_stake > 0)`, and use an inner join.

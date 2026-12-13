@@ -63,7 +63,7 @@ async fn validator(store: &Store, byte: u8, stake: &str) {
                   updated_block, rank) \
              VALUES (decode(repeat('{byte:02x}', 32), 'hex'), 0, {stake}, 0, 0, 9491300, {byte}) \
              ON CONFLICT (hotkey) DO UPDATE \
-             SET weighted_stake = EXCLUDED.weighted_stake"
+             SET weighted_stake = EXCLUDED.weighted_stake, rank = EXCLUDED.rank"
         ),
     )
     .await;

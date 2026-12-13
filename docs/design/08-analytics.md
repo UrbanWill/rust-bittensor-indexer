@@ -110,8 +110,8 @@ Compute the sum in `u128` with `checked_mul` and `checked_add`. An overflow is a
 
 Both routes read `validator_subnet`, which the same `validators` job writes. A row exists for every pair of a hotkey with a `validator` row and a netuid with nonzero `TotalHotkeyAlpha`.
 
-- `/v1/subnets/{netuid}/stakes` returns that netuid's rows with `alpha_stake > 0`, ordered by `alpha_stake` descending, then by hotkey. Every row has the same price, so this is also the order by value.
-- `/v1/validators/{hotkey}/stakes` returns that hotkey's rows with `alpha_stake > 0`, ordered by `stake_value_rao` descending, then by netuid. A row with no value comes last.
+- `/v1/subnets/{netuid}/stakes` returns that netuid's rows, ordered by `alpha_stake` descending, then by hotkey. Every row has the same price, so this is also the order by value.
+- `/v1/validators/{hotkey}/stakes` returns that hotkey's rows, ordered by `stake_value_rao` descending, then by netuid. A row with no value comes last.
 
 | Field | JSON | Definition |
 |---|---|---|

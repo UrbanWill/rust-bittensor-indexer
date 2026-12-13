@@ -174,15 +174,18 @@ CREATE TABLE validator (
     active_subnets         INTEGER NOT NULL CHECK (active_subnets >= 0),
     updated_block          INTEGER NOT NULL,
     rank                   INTEGER CHECK (rank > 0),
-    CONSTRAINT validator_rank_key UNIQUE (rank) DEFERRABLE INITIALLY DEFERRED
+    CONSTRAINT validator_rank_key UNIQUE (rank) DEFERRABLE INITIALLY DEFERRED,
+    CONSTRAINT validator_ranked_check CHECK ((rank IS NULL) = (weighted_stake = 0))
 );
 
 CREATE TABLE validator_subnet (
     hotkey          BYTEA NOT NULL CHECK (length(hotkey) = 32),
     netuid          INTEGER NOT NULL CHECK (netuid BETWEEN 0 AND 65535),
-    alpha_stake     BIGINT NOT NULL CHECK (alpha_stake >= 0),
+    alpha_stake     BIGINT NOT NULL CHECK (alpha_stake > 0),
     updated_block   INTEGER NOT NULL,
-    PRIMARY KEY (hotkey, netuid)
+    PRIMARY KEY (hotkey, netuid),
+    CONSTRAINT validator_subnet_hotkey_fkey FOREIGN KEY (hotkey) REFERENCES validator (hotkey)
+        DEFERRABLE INITIALLY DEFERRED
 );
 CREATE INDEX ON validator_subnet (netuid, alpha_stake DESC, hotkey);
 ```
@@ -202,6 +205,8 @@ A hotkey has a `validator` row when it is a key of `Delegates` and has a nonzero
 | `validator_subnet.alpha_stake` | `TotalHotkeyAlpha(hotkey, netuid)`, raw. At root it is TAO in rao |
 
 The three figures are stored because the list is ordered and ranked by `weighted_stake`, and because the values they come from are maps of every coldkey and every dividend, which the tables do not hold. Their inputs are not stored ([D72](../decisions.md#d72-name-the-validator-figures-for-what-they-count-and-store-no-inputs-for-them)). No history is kept, so a new definition takes effect at the next snapshot, at most 100 blocks later. [Analytics](08-analytics.md#validators) gives the figures as the API serves them. Migration `0018` renamed `global_weighted_stake` to `weighted_stake` and `global_nominators` to `nominators`, with their checks.
+
+The schema holds the invariants of a snapshot. A stake row has the `validator` row of its hotkey and a stake above 0, so the stake routes join `validator` with an inner join and read its take. A validator has a rank exactly when its weighted stake is above 0. The foreign key is checked at the commit, because one write deletes a validator and its stakes, or inserts both, in either order. Its check on a delete reads the primary key of `validator_subnet`, which starts with `hotkey`. Migration `0019` added the three constraints. It first deleted the stake rows they refuse, a stake of 0 and a stake of a hotkey with no `validator` row, which the next snapshot would have deleted. No database written by the job since migration `0013` holds a validator whose rank breaks the check, so the migration changes no `validator` row.
 
 The `validators` job makes both tables equal to its newest snapshot in one transaction, so a reader never sees half of a snapshot. It writes only the rows that differ ([D71](../decisions.md#d71-write-only-the-validator-rows-that-changed)). A row that is new or changed is upserted, and the row of a validator or a stake that left the snapshot is deleted. `updated_block` is the block of the row's last change, and an unchanged row keeps it. The block of the snapshot is the `last_block` of the `validators` checkpoint. The rank is compared like any other column, so a row whose rank moved is written even when its stake did not. One write can give two validators each other's rank, and a unique index checks each row as it is written, so `validator_rank_key` is checked at the commit instead. Migration `0017` renamed `snapshot_block` to `updated_block` and replaced the unique index of migration `0013` with that constraint.
 

@@ -276,7 +276,8 @@ async fn validator(tx: &mut PgTransaction<'_>, hotkey: Hotkey, take: i32) {
     sqlx::query(
         "INSERT INTO validator \
              (hotkey, take, weighted_stake, nominators, active_subnets, updated_block) \
-         VALUES ($1, $2, 0, 0, 0, 1)",
+         VALUES ($1, $2, 0, 0, 0, 1) \
+         ON CONFLICT (hotkey) DO UPDATE SET take = EXCLUDED.take",
     )
     .bind(hotkey.bytes().as_slice())
     .bind(take)
@@ -285,7 +286,17 @@ async fn validator(tx: &mut PgTransaction<'_>, hotkey: Hotkey, take: i32) {
     .unwrap();
 }
 
+/// Writes a stake, and a validator with a take of 0 for a hotkey that has none.
 async fn stake(tx: &mut PgTransaction<'_>, hotkey: Hotkey, netuid: i32, alpha_stake: i64) {
+    sqlx::query(
+        "INSERT INTO validator \
+             (hotkey, take, weighted_stake, nominators, active_subnets, updated_block) \
+         VALUES ($1, 0, 0, 0, 0, 1) ON CONFLICT (hotkey) DO NOTHING",
+    )
+    .bind(hotkey.bytes().as_slice())
+    .execute(&mut **tx)
+    .await
+    .unwrap();
     sqlx::query(
         "INSERT INTO validator_subnet (hotkey, netuid, alpha_stake, updated_block) \
          VALUES ($1, $2, $3, 1)",
@@ -505,7 +516,7 @@ fn amounts<K: DeserializeOwned>(body: &str) -> Vec<(K, String, Option<String>)> 
 /// Subnet 3 is at 2.5 TAO per alpha at the newest block, and was at 9 TAO a block before. A
 /// stake of 5 raw alpha is worth 12.5 rao, which is 12 whole rao.
 #[tokio::test]
-async fn subnet_stakes_orders_by_stake_then_by_hotkey_and_drops_a_stake_of_0() {
+async fn subnet_stakes_orders_by_stake_then_by_hotkey() {
     let (store, _) = db::migrated().await;
     let mut tx = store.begin().await.unwrap();
     let above_2_pow_53 = i64::MAX;
@@ -513,7 +524,6 @@ async fn subnet_stakes_orders_by_stake_then_by_hotkey_and_drops_a_stake_of_0() {
         (SPARSE, 5),
         (ALICE, 5),
         (EARNER, 5),
-        (IDLE, 0),
         (FULL_TAKE, above_2_pow_53),
     ] {
         stake(&mut tx, hotkey, 3, alpha_stake).await;
@@ -717,14 +727,7 @@ async fn validator_stakes_orders_by_value_then_by_netuid_with_an_unpriced_stake_
     let (store, _) = db::migrated().await;
     let mut tx = store.begin().await.unwrap();
     let above_2_pow_53 = i64::MAX;
-    for (netuid, alpha_stake) in [
-        (6, 100),
-        (5, 7),
-        (2, 7),
-        (ROOT, 9),
-        (9, 0),
-        (1, above_2_pow_53),
-    ] {
+    for (netuid, alpha_stake) in [(6, 100), (5, 7), (2, 7), (ROOT, 9), (1, above_2_pow_53)] {
         stake(&mut tx, ALICE, netuid, alpha_stake).await;
     }
     stake(&mut tx, EARNER, 3, 8).await;
@@ -1600,6 +1603,15 @@ async fn subnet_stakes_read_what_the_subnet_shares_once_on_each_of_seven_runs() 
     for blocks_before_tip in 0..3 {
         price(&mut tx, 1, blocks_before_tip, 2_000_000_000).await;
     }
+    sqlx::query(
+        "INSERT INTO validator \
+             (hotkey, take, weighted_stake, nominators, active_subnets, updated_block) \
+         SELECT decode(lpad(to_hex(h), 64, '0'), 'hex'), 0, 0, 0, 0, 1 \
+         FROM generate_series(1, 64) h",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
     sqlx::query(
         "INSERT INTO validator_subnet (hotkey, netuid, alpha_stake, updated_block) \
          SELECT decode(lpad(to_hex(h), 64, '0'), 'hex'), n, 1000 + h, 1 \

@@ -167,7 +167,10 @@ async fn every_route_seeded() -> Store {
              (hotkey, name, take, weighted_stake, nominators, active_subnets, \
               updated_block, rank) \
          VALUES (decode(repeat('01', 32), 'hex'), 'One', 11796, 5000, 12, 2, 100000, 1), \
-                (decode(repeat('06', 32), 'hex'), NULL, 0, 4000, 3, 1, 100000, 2)",
+                (decode(repeat('06', 32), 'hex'), NULL, 0, 4000, 3, 1, 100000, 2) \
+         ON CONFLICT (hotkey) DO UPDATE SET name = EXCLUDED.name, take = EXCLUDED.take, \
+             weighted_stake = EXCLUDED.weighted_stake, nominators = EXCLUDED.nominators, \
+             active_subnets = EXCLUDED.active_subnets, rank = EXCLUDED.rank",
         "INSERT INTO checkpoint \
              (worker, start_block, start_block_ts, last_block, last_block_ts, \
               target_block, blocks_per_sec) \
