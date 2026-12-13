@@ -233,3 +233,25 @@ async fn stored_metadata_that_declares_another_spec_is_refused() -> TestResult {
     assert_eq!(chain.source().served(), []);
     Ok(())
 }
+
+/// A read that retries the fetch of one spec's metadata, here because the node keeps dropping
+/// the call at the parent block, holds up no fetch of another spec, such as the head tracker's.
+#[tokio::test]
+async fn a_fetch_that_retries_does_not_hold_up_the_fetch_of_another_spec() -> TestResult {
+    let parent = UPGRADE.prev().ok_or("block 0")?;
+    let source = FixtureSource::load(&fixtures(), &[CASE])?.fail_at(parent);
+    let chain = chain(source, Runtimes::default());
+    let at = chain.block_ref(UPGRADE).await?;
+    let retrying = chain.metadata(at, Decodes::Storage);
+    tokio::pin!(retrying);
+
+    let other = tokio::select! {
+        biased;
+        stuck = &mut retrying => panic!("the fetch at a failing block ended: {stuck:?}"),
+        other = tokio::time::timeout(Duration::from_secs(5), chain.metadata(at, Decodes::RuntimeApi)) => other,
+    };
+
+    let (spec, _) = other.map_err(|_| "the fetch of spec 490 waited for that of spec 488")??;
+    assert_eq!(spec, SpecVersion::new(490));
+    Ok(())
+}

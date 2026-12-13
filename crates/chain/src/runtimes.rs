@@ -4,6 +4,7 @@ use crate::RuntimeCall;
 use crate::{BlockSource, Chain, ChainError, DecodeError};
 use bt_domain::{BlockRef, SpecVersion, StoredRuntime};
 use futures::future::BoxFuture;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use subxt::ArcMetadata;
@@ -70,8 +71,9 @@ pub struct Runtimes {
     /// included.
     decodes: Arc<AtomicU64>,
     stored: Option<Arc<dyn MetadataStore>>,
-    /// Held across a fetch, so that reads which miss the same spec at once fetch it once.
-    fetching: Arc<tokio::sync::Mutex<()>>,
+    /// One lock per spec, held across a fetch of that spec, so that reads which miss the same
+    /// spec at once fetch it once, and a fetch that retries holds up no other spec.
+    fetching: Arc<Mutex<HashMap<SpecVersion, Arc<tokio::sync::Mutex<()>>>>>,
     /// Where each metadata fetched from the node goes, for the caller to store.
     fetched: Option<mpsc::UnboundedSender<FetchedMetadata>>,
 }
@@ -164,6 +166,12 @@ impl Runtimes {
         Ok(md)
     }
 
+    /// The lock that a fetch of `spec` holds.
+    fn fetching(&self, spec: SpecVersion) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self.fetching.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(locks.entry(spec).or_default())
+    }
+
     /// The stored metadata of `spec`. A store that fails is logged, and the node is asked.
     async fn stored(&self, spec: SpecVersion) -> Option<Vec<u8>> {
         let stored = self.stored.as_ref()?;
@@ -212,7 +220,8 @@ impl<S: BlockSource> Chain<S> {
         if let Some(md) = self.runtimes.get(spec) {
             return Ok((spec, md));
         }
-        let _fetching = self.runtimes.fetching.lock().await;
+        let fetching = self.runtimes.fetching(spec);
+        let _fetching = fetching.lock().await;
         if let Some(md) = self.runtimes.get(spec) {
             return Ok((spec, md));
         }
