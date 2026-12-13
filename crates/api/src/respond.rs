@@ -45,8 +45,8 @@ impl<S: Sync> FromRequestParts<S> for Asked {
 }
 
 impl Asked {
-    /// Whether the client holds the answer that `tag` names. `If-None-Match` compares weakly,
-    /// so a `W/` in front of either tag does not count, and `*` stands for any answer.
+    /// Whether the client holds the answer that `tag` names, or any answer when `tag` is `*`.
+    /// `If-None-Match` compares weakly, so a `W/` in front of either tag does not count.
     fn holds(&self, tag: &str) -> bool {
         fn opaque(tag: &str) -> &str {
             let tag = tag.trim();
@@ -57,7 +57,7 @@ impl Asked {
             .iter()
             .filter_map(|value| value.to_str().ok())
             .flat_map(|value| value.split(','))
-            .any(|held| held.trim() == "*" || opaque(held) == opaque(tag))
+            .any(|held| opaque(held) == opaque(tag))
     }
 }
 
@@ -139,7 +139,8 @@ pub(crate) struct Reading {
 /// from `read`, which gets the checkpoints and the `as_of` they give, and returns the body to
 /// encode. The `ETag` and the `as_of` therefore name the same commits. Requests for one
 /// resource at one version share one call of `read`: the first makes it, and the others wait for
-/// its body. When it fails, the next one in line makes its own.
+/// its body. When it fails, the next one in line makes its own. `If-None-Match: *` gets its 304
+/// only once the body is read, so a resource that does not exist answers its 404.
 ///
 /// The version is read before the rows. A commit that lands between the two puts newer rows
 /// under the older version and the older `as_of`, and a later request with that tag then gets a
@@ -189,6 +190,9 @@ where
     let outcome = if encoded_here { "miss" } else { "hit" };
     metrics::counter!("bt_api_cache_answers_total", "outcome" => outcome).increment(1);
     metrics::gauge!("bt_api_cache_bytes").set(s.cache.bytes().to_f64());
+    if asked.holds("*") {
+        return Ok((StatusCode::NOT_MODIFIED, validators).into_response());
+    }
 
     let json_type = (CONTENT_TYPE, "application/json");
     Ok(match gzip {

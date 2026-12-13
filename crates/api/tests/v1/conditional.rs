@@ -147,6 +147,20 @@ async fn a_request_with_the_tag_of_the_newest_answer_gets_304_and_no_body() {
     }
 }
 
+/// `If-None-Match: *` matches any answer that exists, and an unknown netuid or hotkey has none.
+#[tokio::test]
+async fn a_request_for_any_answer_of_a_resource_that_does_not_exist_gets_404() {
+    let app = serving(&seeded().await).await;
+    let unknown_hotkey = "/v1/validators/5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
+
+    for path in ["/v1/subnets/99", "/v1/subnets/99/stakes", unknown_hotkey] {
+        let answer = support::get_with(app.clone(), path, &[("if-none-match", "*")]).await;
+
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(answer.header("etag"), None, "{path}");
+    }
+}
+
 #[tokio::test]
 async fn a_request_with_another_tag_gets_the_body() {
     let app = serving(&seeded().await).await;
