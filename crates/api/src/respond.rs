@@ -1,10 +1,10 @@
 //! How a data route answers: with a validator from the version of its rows, with 304 for a
 //! client that holds that version, and with a body that is encoded once for each version.
 
+use crate::cache::Body;
 use crate::envelope::AsOf;
 use crate::resource::{Resource, Version};
 use crate::{ApiError, AppState};
-use axum::body::Bytes;
 use axum::extract::FromRequestParts;
 use axum::http::header::{
     ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, ETAG, IF_NONE_MATCH, VARY,
@@ -12,14 +12,11 @@ use axum::http::header::{
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use bt_domain::{Checkpoint, Timestamp, ToF64};
+use bt_domain::{Checkpoint, Timestamp};
 use chrono::Utc;
-use flate2::Compression;
-use flate2::write::GzEncoder;
 use serde::Serialize;
 use std::convert::Infallible;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::Write;
 
 /// What the request says about the answer the client holds and the encodings it reads.
 pub(crate) struct Asked {
@@ -168,56 +165,23 @@ where
         return Ok((StatusCode::NOT_MODIFIED, validators).into_response());
     }
 
-    let bodies = s.cache.at(resource, &version);
-    let mut encoded_here = false;
-    let read = bodies
-        .json
-        .get_or_try_init(|| async {
-            encoded_here = true;
-            let as_of = resource.as_of(&checkpoints);
-            let value = read(Reading { checkpoints, as_of }).await?;
-            serde_json::to_vec(&value)
-                .map(Bytes::from)
-                .map_err(|err| ApiError::Internal(Box::new(err)))
-        })
-        .await;
-    let json = match read {
-        Ok(json) => json,
-        Err(err) => {
-            s.cache.unread(resource, &bodies);
-            return Err(err);
-        }
+    let read_rows = || {
+        let as_of = resource.as_of(&checkpoints);
+        read(Reading { checkpoints, as_of })
     };
-    let gzip = if asked.gzip {
-        Some(bodies.gzip.get_or_try_init(|| async { gzip(json) }).await?)
-    } else {
-        None
-    };
-    s.cache.encoded(resource, &bodies);
-    let outcome = if encoded_here { "miss" } else { "hit" };
-    metrics::counter!("bt_api_cache_answers_total", "outcome" => outcome).increment(1);
-    metrics::gauge!("bt_api_cache_bytes").set(s.cache.bytes().to_f64());
+    let body = s
+        .cache
+        .body(resource, &version, asked.gzip, read_rows)
+        .await?;
     if asked.holds("*") {
         return Ok((StatusCode::NOT_MODIFIED, validators).into_response());
     }
 
     let json_type = (CONTENT_TYPE, "application/json");
-    Ok(match gzip {
-        Some(gzip) => (
-            validators,
-            [json_type, (CONTENT_ENCODING, "gzip")],
-            gzip.clone(),
-        )
-            .into_response(),
-        None => (validators, [json_type], json.clone()).into_response(),
+    Ok(match body {
+        Body::Gzip(gzip) => {
+            (validators, [json_type, (CONTENT_ENCODING, "gzip")], gzip).into_response()
+        }
+        Body::Json(json) => (validators, [json_type], json).into_response(),
     })
-}
-
-fn gzip(body: &[u8]) -> Result<Bytes, ApiError> {
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-    encoder
-        .write_all(body)
-        .and_then(|()| encoder.finish())
-        .map(Bytes::from)
-        .map_err(|err| ApiError::Internal(Box::new(err)))
 }

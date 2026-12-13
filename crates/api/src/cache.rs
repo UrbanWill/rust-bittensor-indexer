@@ -1,8 +1,14 @@
 //! The encoded bodies of the data routes, kept in memory.
 
+use crate::ApiError;
 use crate::resource::{Resource, Version};
 use axum::body::Bytes;
+use bt_domain::ToF64;
+use flate2::Compression;
+use flate2::write::GzEncoder;
+use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
+use std::io::Write;
 use std::sync::{Arc, Mutex, PoisonError};
 use tokio::sync::OnceCell;
 
@@ -15,9 +21,17 @@ const SLOT_BYTES: usize = 256;
 pub(crate) struct Bodies {
     version: Version,
     /// The JSON.
-    pub(crate) json: OnceCell<Bytes>,
+    json: OnceCell<Bytes>,
     /// The JSON, compressed with gzip.
-    pub(crate) gzip: OnceCell<Bytes>,
+    gzip: OnceCell<Bytes>,
+}
+
+/// The body of one answer.
+pub(crate) enum Body {
+    /// The JSON.
+    Json(Bytes),
+    /// The JSON, compressed with gzip.
+    Gzip(Bytes),
 }
 
 impl Bodies {
@@ -65,12 +79,63 @@ impl ResponseCache {
         }
     }
 
+    /// The body of `resource` at `version`, compressed with gzip when `gzip` says so. The JSON
+    /// comes from the value that `read` returns, and each body is encoded once for each version.
+    /// Requests for one resource at one version share one call of `read`: the first makes it,
+    /// and the others wait for its body. When it fails, the next one in line makes its own.
+    pub(crate) async fn body<T, F>(
+        &self,
+        resource: Resource,
+        version: &Version,
+        gzip: bool,
+        read: impl FnOnce() -> F,
+    ) -> Result<Body, ApiError>
+    where
+        T: Serialize,
+        F: Future<Output = Result<T, ApiError>>,
+    {
+        let bodies = self.at(resource, version);
+        let mut encoded_here = false;
+        let read = bodies
+            .json
+            .get_or_try_init(|| async {
+                encoded_here = true;
+                let value = read().await?;
+                serde_json::to_vec(&value)
+                    .map(Bytes::from)
+                    .map_err(|err| ApiError::Internal(Box::new(err)))
+            })
+            .await;
+        let json = match read {
+            Ok(json) => json,
+            Err(err) => {
+                self.unread(resource, &bodies);
+                return Err(err);
+            }
+        };
+        let body = if gzip {
+            let compressed = bodies
+                .gzip
+                .get_or_try_init(|| async { compress(json) })
+                .await?;
+            Body::Gzip(compressed.clone())
+        } else {
+            Body::Json(json.clone())
+        };
+        self.encoded(resource, &bodies);
+        let outcome = if encoded_here { "miss" } else { "hit" };
+        metrics::counter!("bt_api_cache_answers_total", "outcome" => outcome).increment(1);
+        metrics::gauge!("bt_api_cache_bytes").set(self.bytes().to_f64());
+
+        Ok(body)
+    }
+
     /// The bodies of `resource` at `version`. They are the held ones when those are of that
     /// version. Otherwise they are new and empty, and take the place of the held ones.
     ///
     /// New bodies count `SLOT_BYTES` at once, and push out nothing. `encoded` shrinks the cache
     /// to its bound once they hold a body, and `unread` drops them when the read fails.
-    pub(crate) fn at(&self, resource: Resource, version: &Version) -> Arc<Bodies> {
+    fn at(&self, resource: Resource, version: &Version) -> Arc<Bodies> {
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         held.uses = held.uses.saturating_add(1);
         let now = held.uses;
@@ -94,7 +159,7 @@ impl ResponseCache {
     /// Counts the bodies that `bodies` has gained since `at` returned it, and drops the
     /// resources asked for longest ago until the cache is within its bound. Does nothing when
     /// the cache no longer holds `bodies`.
-    pub(crate) fn encoded(&self, resource: Resource, bodies: &Arc<Bodies>) {
+    fn encoded(&self, resource: Resource, bodies: &Arc<Bodies>) {
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(used) = held
             .slots
@@ -111,7 +176,7 @@ impl ResponseCache {
     /// Drops the slot of `resource` when it holds `bodies` and they have no JSON, as after a
     /// read that failed, such as for an unknown hotkey. The empty slot would count `SLOT_BYTES`
     /// against the bound, and push out bodies that were encoded.
-    pub(crate) fn unread(&self, resource: Resource, bodies: &Arc<Bodies>) {
+    fn unread(&self, resource: Resource, bodies: &Arc<Bodies>) {
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         let empty = held.slots.get(&resource).is_some_and(|slot| {
             Arc::ptr_eq(&slot.bodies, bodies) && !slot.bodies.json.initialized()
@@ -129,6 +194,15 @@ impl ResponseCache {
             .unwrap_or_else(PoisonError::into_inner)
             .bytes
     }
+}
+
+fn compress(body: &[u8]) -> Result<Bytes, ApiError> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder
+        .write_all(body)
+        .and_then(|()| encoder.finish())
+        .map(Bytes::from)
+        .map_err(|err| ApiError::Internal(Box::new(err)))
 }
 
 impl Held {
