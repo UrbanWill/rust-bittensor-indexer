@@ -70,21 +70,31 @@ impl Store {
     ///
     /// With `after`, it looks only at the blocks after `after.block`, and at the rows no older
     /// than `after.ts`, so its cost follows the blocks committed since then and not the size of
-    /// the table. Without it, it looks from the oldest stored block at or after the job's
+    /// the table. An `after` below the block before `start_block` is ignored. Without it, it looks from the oldest stored block at or after the job's
     /// `start_block`, because retention has dropped the rows below that. A row below
     /// `start_block` is left from before a `checkpoint reset` and is not part of the history.
     ///
     /// No row to look at, or no checkpoint, finds nothing and leaves `after` as it is.
     pub async fn price_gaps(&self, after: Option<Scanned>) -> Result<PriceGaps, StoreError> {
+        let cp = match self.checkpoint("prices").await {
+            Ok(cp) => cp,
+            Err(StoreError::NotFound) => {
+                return Ok(PriceGaps {
+                    missing: 0,
+                    first_missing: None,
+                    scanned: after,
+                });
+            }
+            Err(err) => return Err(err),
+        };
+        // A skip past retention moves `start_block` past the last check, and the blocks between
+        // are not part of the history, so the check looks again from the new start.
+        let after =
+            after.filter(|seen| seen.block.next().is_none_or(|next| next >= cp.start_block));
         let nothing = PriceGaps {
             missing: 0,
             first_missing: None,
             scanned: after,
-        };
-        let cp = match self.checkpoint("prices").await {
-            Ok(cp) => cp,
-            Err(StoreError::NotFound) => return Ok(nothing),
-            Err(err) => return Err(err),
         };
         let from = match after {
             Some(seen) => match seen.block.next() {

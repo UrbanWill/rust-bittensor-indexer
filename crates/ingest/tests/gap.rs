@@ -178,6 +178,43 @@ async fn gap_check_looks_again_only_at_the_blocks_committed_since_the_last_check
     );
 }
 
+/// A job that stopped past its retention skips ahead at its next start, which moves its
+/// `start_block` past the blocks the last check looked at. The blocks it skipped are not part
+/// of its history, so the next check counts only the block missing after the new start.
+#[tokio::test]
+async fn gap_check_counts_nothing_that_a_skip_past_the_last_check_left_out() {
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let _local = metrics::set_default_local_recorder(&recorder);
+    let (events, _guard) = Events::record();
+    let store = prices_through_last().await;
+    let token = CancellationToken::new();
+    let skipped_to = LAST + 100;
+
+    let run = start(store.clone(), Duration::from_millis(20), &token);
+    gauge_reaches(&snapshotter, 0.0).await;
+    assert!(
+        store
+            .skip_to("prices", BlockNumber::new(skipped_to))
+            .await
+            .unwrap()
+    );
+    insert_blocks(&store, skipped_to..=skipped_to + 3).await;
+    delete_block(&store, i32::try_from(skipped_to + 1).unwrap()).await;
+    support::rewind(&store, "prices", BlockNumber::new(skipped_to + 3)).await;
+    gauge_reaches(&snapshotter, 1.0).await;
+    token.cancel();
+    within(run).await.unwrap();
+
+    let errors = events.with("blocks are missing below the checkpoint");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let first = skipped_to + 1;
+    assert!(
+        errors[0].contains(&format!("missing=1 first_missing={first} ")),
+        "{errors:?}"
+    );
+}
+
 #[tokio::test]
 async fn gap_check_sets_0_on_an_empty_table() {
     let recorder = DebuggingRecorder::new();

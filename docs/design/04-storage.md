@@ -381,7 +381,7 @@ A start of a job that is to reach back further than its table's policy keeps nee
 
 ### Find gaps with a hashed DISTINCT
 
-The hourly gap check counts the blocks of `prices` up to its checkpoint that have no row. Write it with a `SELECT DISTINCT` subquery, which PostgreSQL hashes, and compare it with every block of the range.
+The hourly gap check counts the blocks of `prices` up to its checkpoint that have no row. A later check looks only at the blocks after the last one it looked at. When a skip past retention has moved `start_block` above that block, the check looks again from the new `start_block`, because the blocks between are not part of the history. Write it with a `SELECT DISTINCT` subquery, which PostgreSQL hashes, and compare it with every block of the range.
 
 ```sql
 WITH d AS MATERIALIZED (

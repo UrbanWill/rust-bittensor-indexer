@@ -380,9 +380,6 @@ async fn start_ingest<S: BlockSource>(
         HEAD_POLL_INTERVAL,
         node_retry_for,
     );
-    if settings.prices.enabled {
-        supervisor.spawn_gap_check(store.clone(), GAP_CHECK_INTERVAL);
-    }
     supervisor.spawn_metadata_store(fetched_metadata, store.clone());
 
     // A job's setup reads blocks by number, and the source labels them with the specs of
@@ -438,6 +435,10 @@ async fn start_ingest<S: BlockSource>(
         None,
     )
     .await?;
+    // The first check reads the `prices` checkpoint as its setup left it.
+    if settings.prices.enabled {
+        supervisor.spawn_gap_check(jobs.store.clone(), GAP_CHECK_INTERVAL);
+    }
 
     Ok((lock, supervisor))
 }
