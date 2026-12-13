@@ -242,12 +242,25 @@ impl Store {
     /// Applies the embedded migrations on one connection, not a pool.
     /// A failed run keeps its advisory lock until its connection closes, so the connection closes here.
     ///
+    /// It refuses with `StoreError::MigrateAsAnotherRole`, before it applies anything, when
+    /// `_sqlx_migrations` exists and belongs to another role than the one it connected as.
+    ///
     /// A statement that waits `MIGRATE_LOCK_TIMEOUT` for a lock fails with
     /// `StoreError::MigrationBlocked`, which names the sessions that held the lock. A second
     /// connection reads them while the migrations run.
     pub async fn migrate(url: &str) -> Result<MigrateReport, StoreError> {
         let options = connect_options(url, MIGRATE)?;
         let mut conn = PgConnection::connect_with(&options).await?;
+        let (role, owner): (String, Option<String>) = sqlx::query_as(
+            "SELECT current_user::text, (SELECT pg_get_userbyid(relowner)::text FROM pg_class \
+             WHERE oid = to_regclass('public._sqlx_migrations'))",
+        )
+        .fetch_one(&mut conn)
+        .await?;
+        if let Some(owner) = owner.filter(|owner| *owner != role) {
+            let _ = conn.close().await;
+            return Err(StoreError::MigrateAsAnotherRole { role, owner });
+        }
         let mut watcher = PgConnection::connect_with(&options).await?;
         let report = apply_watched(&mut conn, &mut watcher).await;
         let _ = conn.close().await;

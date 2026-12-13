@@ -26,6 +26,10 @@ SET client_min_messages = warning;
 -- TimescaleDB is not a trusted extension, so only a superuser creates it.
 CREATE EXTENSION IF NOT EXISTS timescaledb;
 
+-- Migration 0021 grants SELECT to PUBLIC on the tables that the role that ran it creates later.
+-- When a superuser ran it, the writer's own later tables need the same default.
+ALTER DEFAULT PRIVILEGES FOR ROLE :"writer" IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC;
+
 -- ALTER TABLE on a hypertable also gives the writer its chunks and its policy jobs.
 SELECT format('ALTER TABLE public.%I OWNER TO %I', c.relname, :'writer')
 FROM pg_class c

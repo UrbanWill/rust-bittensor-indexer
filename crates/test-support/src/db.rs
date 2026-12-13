@@ -24,6 +24,8 @@ pub const TAG: &str = "2.31.0-pg17";
 pub const DIGEST: &str = "sha256:b56a3f51991df1f79d0c1a0841cad5c5fa8058fdd6a3ee6886394a6d4c174538";
 
 const SHARED_URL: &str = "BT_TEST_DATABASE_URL";
+/// The container of the server at `SHARED_URL`, as `scripts/test-db.sh` names it.
+const SHARED_NAME: &str = "BT_TEST_DB_NAME";
 
 struct Server {
     /// The URL without a database, such as `postgres://u:p@127.0.0.1:5432`.
@@ -33,6 +35,8 @@ struct Server {
     /// Holds the advisory lock on `run` for the life of the process. When the process ends the
     /// session ends, and a later run may drop this run's databases.
     _liveness: Mutex<PgConnection>,
+    /// The name of the Docker container the server runs in.
+    container: String,
     _container: Option<ContainerAsync<Postgres>>,
 }
 
@@ -106,6 +110,38 @@ pub async fn empty_owned_by(role: &str) -> String {
     url
 }
 
+/// Runs `deploy/roles.sql` with `psql` in the server's container, as a superuser, for the
+/// database of `url` and the roles `writer` and `reader`, as an operator sets up a deployment.
+/// A role that exists keeps its password. One that does not gets `ROLE_PASSWORD`.
+pub async fn apply_roles(url: &str, writer: &str, reader: &str) {
+    let server = server().await;
+    let database = url.rsplit('/').next().unwrap();
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/roles.sql");
+    let applied = Command::new("docker")
+        .args(["exec", "--interactive", &server.container])
+        .args([
+            "psql",
+            "--quiet",
+            "--username",
+            "postgres",
+            "--dbname",
+            "postgres",
+        ])
+        .args(["-v", &format!("writer={writer}")])
+        .args(["-v", &format!("writer_password={ROLE_PASSWORD}")])
+        .args(["-v", &format!("reader={reader}")])
+        .args(["-v", &format!("reader_password={ROLE_PASSWORD}")])
+        .args(["-v", &format!("database={database}"), "-f", "-"])
+        .stdin(std::fs::File::open(script).unwrap())
+        .output()
+        .unwrap();
+    assert!(
+        applied.status.success(),
+        "deploy/roles.sql failed: {}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+}
+
 async fn server() -> &'static Server {
     SERVER.get_or_init(start).await
 }
@@ -127,11 +163,14 @@ async fn clone_of(server: &Server, template: &str) -> String {
 }
 
 async fn start() -> Server {
-    let (base, container) = match std::env::var(SHARED_URL) {
-        Ok(shared) => (base_of(&shared), None),
+    let (base, name, container) = match std::env::var(SHARED_URL) {
+        Ok(shared) => {
+            let name = std::env::var(SHARED_NAME).unwrap_or_else(|_| "bt-test-db".to_owned());
+            (base_of(&shared), name, None)
+        }
         Err(_) => {
-            let (base, container) = start_container().await;
-            (base, Some(container))
+            let (base, name, container) = start_container().await;
+            (base, name, Some(container))
         }
     };
     let run = i64::try_from(RandomState::new().hash_one(std::process::id()) >> 1).unwrap();
@@ -158,6 +197,7 @@ async fn start() -> Server {
         template,
         run,
         _liveness: Mutex::new(liveness),
+        container: name,
         _container: container,
     }
 }
@@ -211,7 +251,7 @@ async fn drop_dead_runs(conn: &mut PgConnection, own: i64) {
 /// Starts this process's container. A static is never dropped, so testcontainers never removes
 /// it. A detached shell waits for this process to end and removes the container then, even
 /// after a panic or a kill.
-async fn start_container() -> (String, ContainerAsync<Postgres>) {
+async fn start_container() -> (String, String, ContainerAsync<Postgres>) {
     let name = format!(
         "bt-test-{}-{}-{:08x}",
         std::env::current_exe()
@@ -242,6 +282,7 @@ async fn start_container() -> (String, ContainerAsync<Postgres>) {
 
     (
         format!("postgres://postgres:postgres@127.0.0.1:{port}"),
+        name,
         container,
     )
 }

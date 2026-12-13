@@ -1851,3 +1851,16 @@ A job that `jobs.<name>.enabled` turns off makes no commit, so its table keeps t
 - *Check a stored row against the node at start.* It needs node requests per stored spec on every start.
 - *Check fetched metadata by its `System` `Version` constant instead of a node request.* It saves two requests per fetch. The test fixtures serve real metadata under a made-up spec 0, so every test that decodes a made-up block would need new fixtures.
 - *Replace a wrong stored row by itself.* The rows that the wrong metadata decoded stay wrong, so the operator has to act anyway, and a stop makes sure the operator sees it.
+
+## D86. Run `migrate` only as the owner of the migrations table
+
+**Decision.**
+
+- **`migrate` refuses to run as a role that does not own `_sqlx_migrations`, once that table exists.** It checks before it applies anything, and the error names its role and the owner.
+- **`deploy/roles.sql` sets the writer's default privileges.** It runs `ALTER DEFAULT PRIVILEGES FOR ROLE <writer> IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC`.
+
+**Reason.** Migration `0021` runs `ALTER DEFAULT PRIVILEGES` without `FOR ROLE`, which covers only the tables that the role that ran it creates later. A database that a superuser migrated and `roles.sql` then gave to the writer had no such default for the writer, so a table of a later migration gave the reader no `SELECT`, and `serve` failed with `permission denied` (finding RS1 of the final review). A `migrate` as another role than the owner would also create tables that the writer does not own, which its policy jobs and its later migrations cannot change.
+
+**Alternatives considered.**
+- *Grant `SELECT` in each migration that creates a table.* It works for any role, but each new migration must remember it, and the tables would still belong to the role that ran it.
+- *Change migration `0021`.* An applied migration does not change, and a new migration would again cover only the role that runs it.

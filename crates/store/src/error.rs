@@ -74,6 +74,19 @@ pub enum StoreError {
         /// query.
         held_by: String,
     },
+    /// `migrate` connected as `role`, and `_sqlx_migrations` belongs to `owner`. The tables
+    /// that `role` would create would not belong to the writer, and the grants that the writer's
+    /// default privileges give would not reach them.
+    #[error(
+        "`migrate` runs as {role}, and _sqlx_migrations belongs to {owner}. Run it as {owner}, \
+         or give every table to the writer with deploy/roles.sql first"
+    )]
+    MigrateAsAnotherRole {
+        /// The role `migrate` connected as.
+        role: String,
+        /// The owner of `_sqlx_migrations`.
+        owner: String,
+    },
     /// Any other database error.
     #[error("database error")]
     Db(#[source] sqlx::Error),
@@ -106,6 +119,7 @@ impl HasDisposition for StoreError {
             | Self::StaleCommit { .. }
             | Self::IngestRunning
             | Self::MigrationBlocked { .. }
+            | Self::MigrateAsAnotherRole { .. }
             | Self::Version(_) => Disposition::StopProcess,
             Self::PoolBusy => Disposition::Retry,
             Self::Db(err) => db_disposition(err),

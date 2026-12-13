@@ -163,3 +163,48 @@ async fn a_role_that_only_connects_reads_what_serve_reads_and_nothing_else() {
     assert_eq!(owner_role, "postgres");
     assert_eq!(owner_writes.as_deref(), Some("_sqlx_migrations"));
 }
+
+/// A database that a superuser migrated, and that `deploy/roles.sql` then gave to the writer.
+/// A table that a later migration of the writer creates is read like the others.
+#[tokio::test]
+async fn a_table_the_writer_creates_after_deploy_roles_sql_is_read_by_the_reader() {
+    let (_admin, url) = support::migrated().await;
+    support::login_role(WRITER).await;
+    support::login_role(READER).await;
+    support::apply_roles(&url, WRITER, READER).await;
+    let mut writer = PgConnection::connect(&support::as_role(&url, WRITER))
+        .await
+        .unwrap();
+    let mut reader = PgConnection::connect(&support::as_role(&url, READER))
+        .await
+        .unwrap();
+
+    let created = refused(&mut writer, "CREATE TABLE added_later (x int)").await;
+    let read = refused(&mut reader, "SELECT count(*) FROM added_later").await;
+
+    assert_eq!(created, None);
+    assert_eq!(read, None);
+    let migrated = Store::migrate(&support::as_role(&url, WRITER)).await;
+    assert!(migrated.is_ok(), "{migrated:?}");
+}
+
+/// `migrate` as a role that does not own `_sqlx_migrations` would create tables that belong to
+/// that role, so it refuses before it applies anything.
+#[tokio::test]
+async fn migrate_refuses_a_role_that_does_not_own_the_migration_table() {
+    let (_admin, url) = support::migrated().await;
+    support::login_role(WRITER).await;
+
+    let refused = Store::migrate(&support::as_role(&url, WRITER)).await;
+
+    let Err(err) = refused else {
+        panic!("migrate ran as a role that does not own _sqlx_migrations")
+    };
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "`migrate` runs as {WRITER}, and _sqlx_migrations belongs to postgres. Run it as \
+             postgres, or give every table to the writer with deploy/roles.sql first"
+        )
+    );
+}

@@ -37,7 +37,7 @@ $ echo $?
      -v database=bt -f deploy/roles.sql
    ```
 
-   The writer owns the database and runs `migrate`, `ingest` and `checkpoint`. The reader only reads, and runs `serve` and `status`. You can run `roles.sql` again at any time. It creates only what is missing.
+   The writer owns the database and runs `migrate`, `ingest` and `checkpoint`. `migrate` refuses to run as any other role once the migrations table exists, and names the role that owns it. The reader only reads, and runs `serve` and `status`. You can run `roles.sql` again at any time. It creates only what is missing.
 
 2. Set the two database URLs.
 
