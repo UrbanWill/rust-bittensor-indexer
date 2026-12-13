@@ -490,6 +490,8 @@ Both stake routes then become one indexed join. Repeat the load test with row co
 
 ### S4. `epoch_dividend` is not compressed and carries an index with no reader
 
+**Status.** Done. Migration `0020` drops the `ts DESC` indexes of `epoch_dividend` and `basket_snapshot`, which `EXPLAIN` showed no read using, and compresses `epoch_dividend` by `netuid`, ordered by `hotkey, ts`, once a chunk ended 7 days ago. On 5.2 million generated rows the table went from 990 MB to 371 MB, and the sums of the largest subnet from 471 to 617 ms to 211 to 287 ms. A backfill 20 days back still writes each row once, and its writes into compressed chunks took 5.95 s per day where they took 1.25 s. [D73](decisions.md#d73-compress-epoch_dividend-after-7-days-by-subnet-and-drop-the-two-unused-time-indexes) records the trade-off.
+
 **P2, performance, measured.** `timescaledb_information.hypertables` shows compression on for `subnet_price` only. D15 says time series go in compressed hypertables. The default `ts DESC` indexes on `epoch_dividend` and `basket_snapshot` have one reader in the code, `compat diff`, through `epoch_times` and `basket_times`. `docs/design/04-storage.md` measured `epoch_dividend` at 503 MB of table and 591 MB of indexes.
 
 **Fix.** Confirm with `EXPLAIN` that no remaining query uses the two `ts DESC` indexes, then drop them. Compress `epoch_dividend` with `segmentby = 'netuid'` and an order by hotkey and time, after 7 days. Measure the per-hotkey read against a compressed chunk before shipping, because a compressed chunk has no B-tree on `hotkey`.

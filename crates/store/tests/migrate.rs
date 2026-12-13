@@ -42,6 +42,7 @@ async fn migrate_applies_once_then_reports_up_to_date() {
                 "0017_validator_changed_rows".to_owned(),
                 "0018_validator_figure_names".to_owned(),
                 "0019_validator_invariants".to_owned(),
+                "0020_epoch_dividend_compression".to_owned(),
             ]
         }
     );
@@ -120,6 +121,7 @@ async fn migration_0008_gives_a_job_that_committed_before_it_the_time_of_its_ear
             "0017_validator_changed_rows",
             "0018_validator_figure_names",
             "0019_validator_invariants",
+            "0020_epoch_dividend_compression",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -451,6 +453,7 @@ async fn migration_0009_keeps_the_stored_metadata_and_lets_a_row_hold_none() {
             "0017_validator_changed_rows",
             "0018_validator_figure_names",
             "0019_validator_invariants",
+            "0020_epoch_dividend_compression",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -498,6 +501,7 @@ async fn migration_0010_leaves_a_stored_row_without_a_start_setting_and_no_job_d
             "0017_validator_changed_rows",
             "0018_validator_figure_names",
             "0019_validator_invariants",
+            "0020_epoch_dividend_compression",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -616,10 +620,7 @@ async fn the_first_commit_after_migration_0012_sums_the_epochs_a_database_alread
     .fetch_all(&mut conn)
     .await
     .unwrap();
-    assert_eq!(
-        dividend_indexes,
-        ["epoch_dividend_pkey", "epoch_dividend_ts_idx"]
-    );
+    assert_eq!(dividend_indexes, ["epoch_dividend_pkey"]);
 }
 
 /// A database from before migration 0013 holds validators with no rank. The migration ranks
@@ -646,7 +647,8 @@ async fn migration_0013_ranks_the_validators_a_database_already_held() {
             "0016_checkpoint_nothing_committed",
             "0017_validator_changed_rows",
             "0018_validator_figure_names",
-            "0019_validator_invariants"
+            "0019_validator_invariants",
+            "0020_epoch_dividend_compression"
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -689,7 +691,8 @@ async fn migration_0014_keeps_the_snapshots_and_one_row_for_a_hotkey_at_a_time()
             "0016_checkpoint_nothing_committed",
             "0017_validator_changed_rows",
             "0018_validator_figure_names",
-            "0019_validator_invariants"
+            "0019_validator_invariants",
+            "0020_epoch_dividend_compression"
         ]
     );
     let again = "INSERT INTO basket_snapshot (ts, block_number, hotkey, rate_bits, shares, nav_tao) \
@@ -733,7 +736,8 @@ async fn migration_0016_turns_the_placeholders_of_a_row_into_null() {
             "0016_checkpoint_nothing_committed",
             "0017_validator_changed_rows",
             "0018_validator_figure_names",
-            "0019_validator_invariants"
+            "0019_validator_invariants",
+            "0020_epoch_dividend_compression"
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -780,7 +784,11 @@ async fn migration_0018_keeps_the_figures_a_database_already_held() {
 
     assert_eq!(
         report.applied,
-        ["0018_validator_figure_names", "0019_validator_invariants"]
+        [
+            "0018_validator_figure_names",
+            "0019_validator_invariants",
+            "0020_epoch_dividend_compression"
+        ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
     let held = store
@@ -821,7 +829,13 @@ async fn migration_0019_deletes_the_stakes_its_constraints_refuse() {
 
     let report = Store::migrate(&url).await.unwrap();
 
-    assert_eq!(report.applied, ["0019_validator_invariants"]);
+    assert_eq!(
+        report.applied,
+        [
+            "0019_validator_invariants",
+            "0020_epoch_dividend_compression"
+        ]
+    );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
     let kept: Vec<(u8, u16, u64)> = store
         .validator_subnets()

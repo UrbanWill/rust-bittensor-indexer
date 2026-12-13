@@ -1596,3 +1596,28 @@ The figures cannot move to the API. The list is ordered and ranked by `weighted_
 - *Compute `weighted_stake` in a view.* Every page of the list would join the 13,600 stake rows to rank the validators, where the stored rank reads one range of an index.
 - *Drop the figure.* The list would need another order, which is a product change and not a storage one.
 - *Rename `active_subnets`.* It is the name the API serves, and a column named apart from its field adds a mapping for a reader.
+
+## D73. Compress `epoch_dividend` after 7 days by subnet, and drop the two unused time indexes
+
+**Decision.**
+
+- **Migration `0020` drops `epoch_dividend_ts_idx` and `basket_snapshot_ts_idx`,** the `ts DESC` indexes that `create_hypertable` creates.
+- **It compresses `epoch_dividend`** with `segmentby = 'netuid'` and `orderby = 'hotkey, ts'`, and a policy that compresses each chunk that ended more than 7 days ago.
+- **Nothing in the code changes.** The sums of the `epochs` job and the writes of a backfill run against compressed chunks as they are.
+
+**Reason.** `epoch_dividend` was the largest table and was not compressed, and both tables carried an index that no read used (finding S4 of [improvements](improvements.md)). The table has one reader, the sums of the `epochs` job, which take one subnet's rows of a span and group them by hotkey. Segments by `netuid` let that read open only the subnet's batches. The order by `hotkey, ts` follows the primary key, so a write that comes again finds the batches that can hold its key from their ranges. A hotkey's stake moves little from one epoch to the next, so `stake_at_epoch` compresses best in that order. On generated rows where each hotkey keeps its stake, the two orders came out the same, 85 MB with `hotkey, ts` against 80 MB with `ts DESC`, so the order was chosen for the reads. `EXPLAIN` of the sums and of the root APR, in both a generic and a custom plan, used the primary keys and never a `ts` index.
+
+The measurements ran on a scratch server with 5,222,295 generated rows: 33 days of 127 subnets at a tempo of about 360, 55 paid hotkeys of 120 per epoch, and one subnet with 1,000 of 1,100. The 4 chunks that ended more than 7 days before the newest row were compressed, and the 2 newer ones were not, as the policy would leave them.
+
+| | Before | After |
+|---|---|---|
+| Size of `epoch_dividend` | 990 MB | 371 MB |
+| Sum of the large subnet, 599,000 rows | 471 to 617 ms | 211 to 287 ms |
+| One day of a backfill 20 days back, 157,500 rows that are stored already, 15 batches | 1.25 s | 5.95 s |
+
+Dropping the `ts` index alone took the table from 991 MB to 929 MB. A backfill pays for the compression: each batch looks for its keys in compressed batches. A backfill of 20 days costs about 2 minutes of writes instead of 25 s, against hours of reads from the node. A row that a compressed chunk lacks is written to the chunk uncompressed, 1,100 rows in 26 ms, and the policy compresses it at its next run. The rows stay stored once, and the sums read the same rows.
+
+**Alternatives considered.**
+- *Keep `epoch_dividend` uncompressed.* The sums would be slower, and the table about 2.7 times its compressed size.
+- *Compress after 2 days, as `subnet_price` is.* The chunks are 7 days long, so a chunk could only be compressed 9 days after it started either way, and a backfill of a week would write into compressed chunks more often.
+- *Compress `basket_snapshot` too.* It holds about 20 MB, and its reader reads only the index of its primary key, which [D62](#d62-keep-every-column-of-a-basket-snapshot-in-the-index-of-its-primary-key) built for that read.

@@ -135,6 +135,42 @@ async fn writing_a_batch_twice_leaves_the_same_rows() {
     assert_eq!(rows(&url).await.unwrap(), once);
 }
 
+/// A backfill writes the dividends of a compressed chunk again, and one that the chunk lacks.
+/// The chunk keeps one row of each, and stays compressed.
+#[tokio::test]
+async fn a_batch_written_again_into_a_compressed_chunk_adds_only_the_rows_it_lacked() {
+    let (store, url) = support::migrated().await;
+    let mut tx = store.begin().await.unwrap();
+    insert_epoch_dividends(&mut tx, &batch()).await.unwrap();
+    tx.commit().await.unwrap();
+    let once = rows(&url).await.unwrap();
+    execute(
+        &url,
+        "SELECT compress_chunk(c) FROM show_chunks('epoch_dividend') c",
+    )
+    .await
+    .unwrap();
+    let mut again = batch();
+    again[1] = block(9_260_480, secs(1_759_000_012), vec![dividend(2, 4, 5, 6)]);
+
+    let mut tx = store.begin().await.unwrap();
+    insert_epoch_dividends(&mut tx, &again).await.unwrap();
+    tx.commit().await.unwrap();
+
+    let mut expected = once;
+    expected.insert(3, row(1_759_000_012, 9_260_480, 2, 4, 5, 6));
+    assert_eq!(rows(&url).await.unwrap(), expected);
+    let mut conn = PgConnection::connect(&url).await.unwrap();
+    let compressed: Vec<bool> = sqlx::query_scalar(
+        "SELECT is_compressed FROM timescaledb_information.chunks \
+         WHERE hypertable_name = 'epoch_dividend'",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(compressed, [true]);
+}
+
 async fn epochs(url: &str) -> Vec<(DateTime<Utc>, i32, i32)> {
     let mut conn = PgConnection::connect(url).await.unwrap();
     sqlx::query_as("SELECT ts, block_number, netuid FROM subnet_epoch ORDER BY netuid, ts")

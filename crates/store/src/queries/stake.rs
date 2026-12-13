@@ -120,10 +120,6 @@ impl TryFrom<StakeRow> for Stake {
 /// The upper bound of the snapshots a root APR anchored at `anchor` is computed from. The job
 /// commits its rows with its checkpoint, so a commit after `anchor` was read adds no row to
 /// them.
-///
-/// The bound is the block and not `anchor.last_block_ts`. With two bounds on `ts`, a generic
-/// plan takes the range for 0.5% of a chunk and reads it through the `ts` index, which holds
-/// every hotkey's rows.
 fn last_block(anchor: &Checkpoint) -> Result<i32, StoreError> {
     block_to_column(LAST_BLOCK, anchor.last_block)
 }

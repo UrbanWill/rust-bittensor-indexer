@@ -246,9 +246,20 @@ CREATE TABLE epoch_dividend (
 );
 SELECT create_hypertable('epoch_dividend', 'ts', chunk_time_interval => INTERVAL '7 days');
 SELECT add_retention_policy('epoch_dividend', INTERVAL '33 days');
+DROP INDEX epoch_dividend_ts_idx;
+ALTER TABLE epoch_dividend SET (
+    timescaledb.compress,
+    timescaledb.compress_segmentby = 'netuid',
+    timescaledb.compress_orderby = 'hotkey, ts'
+);
+SELECT add_compression_policy('epoch_dividend', INTERVAL '7 days');
 ```
 
 The job writes only nonzero dividends and skips root. The one reader of the table is the `epochs` job, which sums a subnet's rows through the primary key ([stake yields](#stake-yields)). Migration `0012` dropped the `(netuid, ts DESC)` index that the table had until then, because the read that used it is gone. On 5,172,000 generated rows, summing the 598,000 rows of one subnet took 288 ms with that index and 302 ms without it, and the index took 61 MB.
+
+Migration `0020` dropped the `ts DESC` index that `create_hypertable` creates, which no read uses, and compresses each chunk that ended more than 7 days ago ([D73](../decisions.md#d73-compress-epoch_dividend-after-7-days-by-subnet-and-drop-the-two-unused-time-indexes)). A compressed chunk holds each subnet's rows in batches ordered by hotkey and time. The sums filter on `netuid` and read only that subnet's batches, and a write that comes again finds its key through the hotkey and time ranges of each batch. The newest chunk stays uncompressed for the writes at the head.
+
+On 5,222,295 generated rows shaped like the chain, 33 days of 127 subnets with 55 paid hotkeys per epoch and one subnet with 1,000, the table took 990 MB before the migration and 371 MB after it, with 4 of 6 chunks compressed from 642 MB to 85 MB. Summing the 599,000 rows of the large subnet took 471 to 617 ms before and 211 to 287 ms after. A backfill after `checkpoint set` moves the job 20 days back writes rows the compressed chunks hold already. One day of it, 157,500 rows in 15 batches of 500 blocks, took 1.25 s into uncompressed chunks and 5.95 s into compressed ones, so 20 days cost about 2 minutes of writes instead of 25 s. Each row stays stored once, and the chunk stays compressed. A row that a compressed chunk lacks is written to the chunk uncompressed, and the next run of the policy compresses it.
 
 ### Stake yields
 
@@ -300,6 +311,7 @@ CREATE TABLE basket_snapshot (
 );
 SELECT create_hypertable('basket_snapshot', 'ts', chunk_time_interval => INTERVAL '7 days');
 SELECT add_retention_policy('basket_snapshot', INTERVAL '33 days');
+DROP INDEX basket_snapshot_ts_idx;
 ALTER TABLE basket_snapshot SET (
     autovacuum_vacuum_insert_scale_factor = 0,
     autovacuum_vacuum_insert_threshold = 1000
@@ -307,6 +319,8 @@ ALTER TABLE basket_snapshot SET (
 ```
 
 Migration `0014` put every column in the index of the primary key and set the two autovacuum values ([D62](../decisions.md#d62-keep-every-column-of-a-basket-snapshot-in-the-index-of-its-primary-key)). The job writes one snapshot of every hotkey at a time, so the rows of one hotkey lie on a heap page each. The root APR reads every snapshot of a hotkey in its span, and with every column in the index it reads only the index, where the rows of a hotkey are neighbours in the order of `ts`. Such a read skips the heap only for pages that a vacuum has marked all-visible, so autovacuum comes to a chunk after every 1,000 inserts, about 5 snapshots.
+
+Migration `0020` dropped the `ts DESC` index that `create_hypertable` creates. On 90,440 generated rows of 190 hotkeys, the read of the root APR took the primary key in both its generic and its custom plan. That index was also the one a generic plan with two bounds on `ts` read the whole range through, which is why the read bounds the span from above by block number.
 
 `rate_bits` is the raw `I96F32` of `BasketRate`. A basket with no stored `BasketRate` key reads the item's metadata default, as any declared item does. If the executing spec does not declare `BasketRate`, the job writes no row ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)). `shares` is a `u64` on chain.
 
@@ -349,7 +363,7 @@ Every value of a netuid counts only the rows with `block_number >= registered_bl
 
 ### Drop old chunks with retention policies
 
-Each windowed table drops chunks older than its window plus 2 days. The margin keeps a full window while the job runs a little behind, and a chunk is dropped whole, so rows can outlive the policy by up to one chunk. The 4-day policy kept a row 4.50 days old, and the 33-day policy kept one 34.00 days old (`spikes/crates/store`, `retention`). The compression policy on `subnet_price` compresses only chunks that ended more than 2 days ago. A replay or a gap repair into a compressed chunk still works (`spikes/crates/store`, `compression`, `compressed-replay`).
+Each windowed table drops chunks older than its window plus 2 days. The margin keeps a full window while the job runs a little behind, and a chunk is dropped whole, so rows can outlive the policy by up to one chunk. The 4-day policy kept a row 4.50 days old, and the 33-day policy kept one 34.00 days old (`spikes/crates/store`, `retention`). The compression policy on `subnet_price` compresses only chunks that ended more than 2 days ago, and the one on `epoch_dividend` chunks that ended more than 7 days ago. A replay or a gap repair into a compressed chunk still works (`spikes/crates/store`, `compression`, `compressed-replay`).
 
 Each policy is created once, in the migration that creates its hypertable, as in the DDL above. A second `add_retention_policy` for the same table fails with 42710 ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)).
 
@@ -647,7 +661,7 @@ Row counts below come from chain measurements on 2026-11-12 where they say so. S
 | `epoch_dividend` | 5,216,204 | 1,095 MB | 503 MB | 591 MB |
 | `basket_snapshot` | 89,006 | 18 MB | 9 MB | 9 MB |
 
-An epoch paid 63.3 validators on average, against the 50 of the estimate, so `epoch_dividend` reached the estimated 5.2 million rows in 32 days. Its 591 MB of indexes include the `(netuid, ts DESC)` index that migration `0012` dropped. `subnet_price` held 3.3 days of rows and grows to 4 to 5 days.
+An epoch paid 63.3 validators on average, against the 50 of the estimate, so `epoch_dividend` reached the estimated 5.2 million rows in 32 days. Its 591 MB of indexes include the `(netuid, ts DESC)` index that migration `0012` dropped and the `ts DESC` index that migration `0020` dropped. Migration `0020` also compresses its chunks after 7 days, which took generated rows of the same count from 990 MB to 371 MB ([epoch dividends](#epoch-dividends)). `subnet_price` held 3.3 days of rows and grows to 4 to 5 days.
 
 Release 1 needs about 2 GB. Plan for 10 GB of disk.
 
