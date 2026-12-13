@@ -32,6 +32,7 @@ type Row = [String; COLUMNS];
 pub async fn run(database_url: &str, watch: bool) -> anyhow::Result<()> {
     let settings = PoolSettings {
         max_connections: 1,
+        application_name: "bt-indexer status",
         ..PoolSettings::ingest()
     };
     let store = Store::connect(database_url, settings).await?;

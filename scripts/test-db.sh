@@ -22,7 +22,7 @@ start)
 		# fails with SQLSTATE 55006.
 		docker run --detach --rm --name "$name" --label bt-test=1 \
 			--env POSTGRES_PASSWORD=postgres --publish 127.0.0.1::5432 \
-			"$image" -c timescaledb.max_background_workers=0 >/dev/null
+			"$image" -c timescaledb.max_background_workers=0 -c timescaledb.telemetry_level=off >/dev/null
 	fi
 	# The image's first start runs a server that listens on no TCP port, so a TCP check
 	# passes only on the final server.

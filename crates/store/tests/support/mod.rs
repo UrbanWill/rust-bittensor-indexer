@@ -42,7 +42,11 @@ static CLONE: Mutex<()> = Mutex::const_new(());
 pub async fn migrated() -> (Store, String) {
     let server = server().await;
     let url = clone_of(server, &server.template).await;
-    let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
+    let settings = PoolSettings {
+        application_name: "test",
+        ..PoolSettings::ingest()
+    };
+    let store = Store::connect(&url, settings).await.unwrap();
 
     (store, url)
 }
@@ -171,7 +175,12 @@ async fn start_container() -> (String, ContainerAsync<Postgres>) {
         .with_container_name(&name)
         .with_label("bt-test", "1")
         .with_host_config_modifier(|config| config.auto_remove = Some(true))
-        .with_cmd(["-c", "timescaledb.max_background_workers=0"])
+        .with_cmd([
+            "-c",
+            "timescaledb.max_background_workers=0",
+            "-c",
+            "timescaledb.telemetry_level=off",
+        ])
         .start()
         .await
         .unwrap();

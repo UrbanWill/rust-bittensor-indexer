@@ -6,6 +6,8 @@ services:
       POSTGRES_USER: bt
       POSTGRES_PASSWORD: bt
       POSTGRES_DB: bt
+    # TimescaleDB sends installation data to its vendor at `basic`, its default.
+    command: ["postgres", "-c", "timescaledb.telemetry_level=off"]
     ports:
       - "127.0.0.1:55432:5432"
     volumes:

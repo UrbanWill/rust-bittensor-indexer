@@ -32,7 +32,7 @@ pub use yields::refresh_stake_yields;
 
 use sqlx::migrate::{AppliedMigration, Migrate, MigrateError, Migration, Migrator};
 use sqlx::pool::PoolConnection;
-use sqlx::postgres::{PgPoolOptions, PgQueryResult};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgQueryResult};
 use sqlx::{Connection, PgConnection, PgPool, PgTransaction, Postgres};
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -50,6 +50,8 @@ pub struct PoolSettings {
     pub statement_timeout: Duration,
     /// Whether a statement may run on parallel workers.
     pub parallel_query: bool,
+    /// The `application_name` of each connection, which `pg_stat_activity` shows.
+    pub application_name: &'static str,
 }
 
 impl PoolSettings {
@@ -60,6 +62,7 @@ impl PoolSettings {
             acquire_timeout: Duration::from_secs(5),
             statement_timeout: Duration::from_secs(60),
             parallel_query: true,
+            application_name: "bt-indexer ingest",
         }
     }
 
@@ -79,6 +82,7 @@ impl PoolSettings {
             acquire_timeout: Duration::from_secs(2),
             statement_timeout: Duration::from_secs(5),
             parallel_query: false,
+            application_name: "bt-indexer serve",
         }
     }
 }
@@ -101,7 +105,9 @@ impl Store {
     /// Opens a pool that sets `statement_timeout` on every connection, and turns parallel query
     /// off on each unless `settings.parallel_query` allows it.
     pub async fn connect(url: &str, settings: PoolSettings) -> Result<Store, StoreError> {
-        let pool = pool_options(settings).connect(url).await?;
+        let pool = pool_options(settings)
+            .connect_with(connect_options(url, settings.application_name)?)
+            .await?;
 
         Ok(Store { pool })
     }
@@ -109,7 +115,8 @@ impl Store {
     /// Opens the pool of `connect` without connecting. A database that cannot be reached fails
     /// the first query instead of this call.
     pub fn connect_lazy(url: &str, settings: PoolSettings) -> Result<Store, StoreError> {
-        let pool = pool_options(settings).connect_lazy(url)?;
+        let pool = pool_options(settings)
+            .connect_lazy_with(connect_options(url, settings.application_name)?);
 
         Ok(Store { pool })
     }
@@ -176,7 +183,7 @@ impl Store {
     /// Applies the embedded migrations on one connection, not a pool.
     /// A failed run keeps its advisory lock until its connection closes, so the connection closes here.
     pub async fn migrate(url: &str) -> Result<MigrateReport, StoreError> {
-        let mut conn = PgConnection::connect(url).await?;
+        let mut conn = PgConnection::connect_with(&connect_options(url, MIGRATE)?).await?;
         let report = apply(&mut conn).await;
         let _ = conn.close().await;
 
@@ -202,6 +209,19 @@ fn wrote(table: &'static str) -> impl Fn(PgQueryResult) {
     move |done| {
         metrics::histogram!("bt_batch_rows", "table" => table).record(done.rows_affected() as f64)
     }
+}
+
+/// The `application_name` of the connection that `Store::migrate` applies the migrations on.
+const MIGRATE: &str = "bt-indexer migrate";
+
+/// The options of `url`, with `application_name` in place of any the URL names.
+pub(crate) fn connect_options(
+    url: &str,
+    application_name: &str,
+) -> Result<PgConnectOptions, StoreError> {
+    let options: PgConnectOptions = url.parse()?;
+
+    Ok(options.application_name(application_name))
 }
 
 fn pool_options(settings: PoolSettings) -> PgPoolOptions {

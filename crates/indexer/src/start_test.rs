@@ -463,3 +463,58 @@ fn every_alert_reads_documented_metrics() {
         assert!(documented.contains(metric_of(name)), "{name}");
     }
 }
+
+/// The `application_name` of each session on the database of `store` whose name starts with
+/// `bt-indexer`. The test's own pool is named `test`.
+async fn sessions(store: &Store) -> Vec<String> {
+    let mut tx = store.begin().await.unwrap();
+    sqlx::query_scalar(
+        "SELECT DISTINCT application_name FROM pg_stat_activity \
+         WHERE datname = current_database() AND application_name LIKE 'bt-indexer %' \
+         ORDER BY 1",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn ingest_and_serve_name_each_of_their_sessions() {
+    let (ingest_observer, url) = support::test_db_with_url().await;
+    let token = CancellationToken::new();
+    let source = recorded();
+    let config = ingest_config(&url, &[]);
+    let (lock, supervisor) = start_ingest(&config, &token, async |_table| anyhow::Ok(source))
+        .await
+        .unwrap();
+    let of_ingest = sessions(&ingest_observer).await;
+    token.cancel();
+    let _ = within(supervisor.run(Duration::from_secs(5))).await;
+    drop(lock);
+
+    let (serve_observer, url) = support::test_db_with_url().await;
+    let mut serve_config = None;
+    figment::Jail::expect_with(|jail| {
+        jail.set_env("BT_DATABASE__URL", &url);
+        serve_config = Some(config::load_serve().map_err(|err| *err)?);
+        Ok(())
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let token = CancellationToken::new();
+    let serving = tokio::spawn(run_serve(serve_config.unwrap(), listener, token.clone()));
+    let of_serve = within(async {
+        loop {
+            let names = sessions(&serve_observer).await;
+            if names.len() == 2 {
+                break names;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    token.cancel();
+    within(serving).await.unwrap().unwrap();
+
+    assert_eq!(of_ingest, ["bt-indexer ingest", "bt-indexer ingest lock"]);
+    assert_eq!(of_serve, ["bt-indexer serve", "bt-indexer serve ops"]);
+}

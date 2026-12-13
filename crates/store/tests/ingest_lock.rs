@@ -14,7 +14,7 @@ const LIMIT: Duration = Duration::from_secs(10);
 /// Takes the lock as soon as the session that holds it has ended.
 async fn acquire_once_free(url: &str) -> Result<IngestLock, StoreError> {
     loop {
-        match IngestLock::acquire(url).await {
+        match IngestLock::acquire(url, "bt-indexer ingest lock").await {
             Err(StoreError::IngestRunning) => time::sleep(Duration::from_millis(10)).await,
             ended => return ended,
         }
@@ -24,9 +24,13 @@ async fn acquire_once_free(url: &str) -> Result<IngestLock, StoreError> {
 #[tokio::test]
 async fn a_second_lock_fails_while_the_first_is_held_and_succeeds_after_its_connection_closes() {
     let (_store, url) = support::migrated().await;
-    let first = IngestLock::acquire(&url).await.unwrap();
+    let first = IngestLock::acquire(&url, "bt-indexer ingest lock")
+        .await
+        .unwrap();
 
-    let second = IngestLock::acquire(&url).await.map(drop);
+    let second = IngestLock::acquire(&url, "bt-indexer ingest lock")
+        .await
+        .map(drop);
     drop(first);
     let third = time::timeout(LIMIT, acquire_once_free(&url)).await;
 
@@ -49,10 +53,14 @@ async fn a_second_lock_fails_while_the_first_is_held_and_succeeds_after_its_conn
 async fn the_lock_of_one_database_leaves_its_pool_and_every_other_database_free() {
     let (store, url) = support::migrated().await;
     let (_, other_url) = support::migrated().await;
-    let _held = IngestLock::acquire(&url).await.unwrap();
+    let _held = IngestLock::acquire(&url, "bt-indexer ingest lock")
+        .await
+        .unwrap();
 
     store.ping().await.unwrap();
-    let other = IngestLock::acquire(&other_url).await.map(drop);
+    let other = IngestLock::acquire(&other_url, "bt-indexer ingest lock")
+        .await
+        .map(drop);
 
     assert!(other.is_ok(), "{other:?}");
 }

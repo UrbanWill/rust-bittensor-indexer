@@ -24,7 +24,7 @@ use bt_ingest::{
     PricesJob, ReadPlan, RunnerDeps, Supervisor, ValidatorsJob, basket_floor, load_specs,
     open_checkpoint,
 };
-use bt_store::{IngestLock, Store};
+use bt_store::{IngestLock, PoolSettings, Store};
 use clap::builder::PossibleValuesParser;
 use clap::{Parser, Subcommand};
 use std::num::NonZeroUsize;
@@ -264,7 +264,7 @@ async fn start_ingest<S: BlockSource>(
     connect_node: impl AsyncFnOnce(Arc<RwLock<VersionTable>>) -> anyhow::Result<S>,
 ) -> anyhow::Result<(IngestLock, Supervisor)> {
     let url = config.database.exposed_url();
-    let lock = IngestLock::acquire(url)
+    let lock = IngestLock::acquire(url, "bt-indexer ingest lock")
         .await
         .context("cannot take the ingest lock")?;
     tracing::info!("took the ingest lock");
@@ -465,7 +465,11 @@ async fn run_serve(
         let url = config.database.exposed_url();
         let db = Store::connect(url, config.api.pool(config.api.db_max_connections)).await?;
         db.check_version().await?;
-        let ops_db = Store::connect(url, config.api.pool(OPS_DB_CONNECTIONS)).await?;
+        let ops = PoolSettings {
+            application_name: "bt-indexer serve ops",
+            ..config.api.pool(OPS_DB_CONNECTIONS)
+        };
+        let ops_db = Store::connect(url, ops).await?;
         anyhow::Ok((db, ops_db))
     };
     let Some(stores) = unless_cancelled(&token, connecting).await else {

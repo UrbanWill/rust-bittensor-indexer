@@ -4,7 +4,9 @@
 mod support;
 
 use bt_domain::{BlockNumber, Disposition, HasDisposition, NetUid};
-use bt_store::{MigrateReport, Page, PoolSettings, Store, StoreError, refresh_stake_yields};
+use bt_store::{
+    IngestLock, MigrateReport, Page, PoolSettings, Store, StoreError, refresh_stake_yields,
+};
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::{Connection, PgConnection};
 use std::fs;
@@ -282,6 +284,85 @@ async fn the_api_pool_runs_no_parallel_workers_and_the_ingest_pool_as_many_as_th
     assert_eq!(of_the_api, "0");
     assert_ne!(of_the_server, "0");
     assert_eq!(of_ingest, of_the_server);
+}
+
+/// The `application_name` of every other session on the database of `url`, in order.
+async fn sessions(url: &str) -> Vec<String> {
+    let mut conn = PgConnection::connect(url).await.unwrap();
+    sqlx::query_scalar(
+        "SELECT application_name FROM pg_stat_activity \
+         WHERE datname = current_database() AND pid <> pg_backend_pid() ORDER BY 1",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn each_pool_and_the_ingest_lock_name_their_process_in_pg_stat_activity() {
+    let url = support::empty().await;
+    let named = format!("{url}?application_name=from_the_url");
+    let _ingest = Store::connect(&named, PoolSettings::ingest())
+        .await
+        .unwrap();
+    let _api = Store::connect(&url, PoolSettings::api(1)).await.unwrap();
+    let _lock = IngestLock::acquire(&url, "bt-indexer ingest lock")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        sessions(&url).await,
+        [
+            "bt-indexer ingest",
+            "bt-indexer ingest lock",
+            "bt-indexer serve"
+        ]
+    );
+}
+
+/// Waits until a session of the database of `url` waits for a lock, and returns its
+/// `application_name`.
+async fn waiting_for_a_lock(url: &str) -> String {
+    let mut conn = PgConnection::connect(url).await.unwrap();
+    let waiting = async {
+        loop {
+            let waiting: Option<String> = sqlx::query_scalar(
+                "SELECT application_name FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .fetch_optional(&mut conn)
+            .await
+            .unwrap();
+            if let Some(name) = waiting {
+                return name;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn migrate_names_its_session_in_pg_stat_activity() {
+    let url = support::empty().await;
+    migrate_through(&url, 19).await;
+    let mut reader = PgConnection::connect(&url).await.unwrap();
+    sqlx::raw_sql("BEGIN; LOCK TABLE epoch_dividend IN ACCESS SHARE MODE")
+        .execute(&mut reader)
+        .await
+        .unwrap();
+
+    let releasing = async {
+        let waiting = waiting_for_a_lock(&url).await;
+        sqlx::raw_sql("COMMIT").execute(&mut reader).await.unwrap();
+        waiting
+    };
+    let (migrated, waiting) = tokio::join!(Store::migrate(&url), releasing);
+
+    assert_eq!(waiting, "bt-indexer migrate");
+    migrated.unwrap();
 }
 
 #[tokio::test]

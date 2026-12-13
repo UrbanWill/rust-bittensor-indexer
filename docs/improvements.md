@@ -546,6 +546,8 @@ Both stake routes then become one indexed join. Repeat the load test with row co
 
 ### S10. Connections have no `application_name`, and TimescaleDB telemetry is on
 
+**Status.** Done. Every connection sets `application_name` from `PoolSettings::application_name`, which replaces one the URL gives: `bt-indexer ingest`, `bt-indexer ingest lock`, `bt-indexer serve`, `bt-indexer serve ops`, `bt-indexer migrate`, `bt-indexer checkpoint`, and `bt-indexer status`. `deploy/compose.yaml`, `scripts/test-db.sh` and the test containers start the server with `timescaledb.telemetry_level=off`, and [storage](design/04-storage.md#name-each-session-and-turn-telemetry-off) lists the names and gives the two statements that turn telemetry off on a server of your own.
+
 **P3, operability, measured.** `pg_stat_activity` shows the sessions of `ingest` and `serve` with an empty `application_name`, so an operator cannot tell them apart. `timescaledb.telemetry_level` is `basic`, which sends installation data to a third party.
 
 **Fix.** Set `application_name` per command. Turn telemetry off in the compose file, or record the choice.

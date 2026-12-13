@@ -1,6 +1,6 @@
 //! The session lock that keeps a database to one `ingest` process.
 
-use crate::StoreError;
+use crate::{StoreError, connect_options};
 use sqlx::{Connection, PgConnection};
 
 /// The key of the advisory lock an `ingest` process holds on its database, the bytes of
@@ -17,10 +17,12 @@ pub struct IngestLock {
 }
 
 impl IngestLock {
-    /// Takes the lock on the database of `url`. `StoreError::IngestRunning` when another session
-    /// holds it. It never waits for the lock.
-    pub async fn acquire(url: &str) -> Result<IngestLock, StoreError> {
-        let mut session = PgConnection::connect(url).await?;
+    /// Takes the lock on the database of `url`, on a session whose `application_name` is
+    /// `application_name`. `StoreError::IngestRunning` when another session holds it. It never
+    /// waits for the lock.
+    pub async fn acquire(url: &str, application_name: &str) -> Result<IngestLock, StoreError> {
+        let mut session =
+            PgConnection::connect_with(&connect_options(url, application_name)?).await?;
         let taken = sqlx::query_scalar!(
             r#"SELECT pg_try_advisory_lock($1) AS "taken!""#,
             INGEST_LOCK_KEY

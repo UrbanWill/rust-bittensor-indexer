@@ -630,6 +630,29 @@ SELECT add_continuous_aggregate_policy('candle_1m',
 
 A candle's volume is `volume_close` minus the previous candle's `volume_close`, from the `SubnetVolume` counter. A sum of stake events would miss every swap that emits no stake event. [Chain data](02-chain-data.md#volume-comes-from-subnetvolume) explains why. The API computes the difference at read time and reports 0 when the counter went down.
 
+## Name each session, and turn telemetry off
+
+Every connection sets `application_name`, so `pg_stat_activity` tells the processes apart. The name replaces one that the URL or `PGAPPNAME` gives.
+
+| `application_name` | Sessions |
+|---|---|
+| `bt-indexer ingest` | The pool of `ingest` |
+| `bt-indexer ingest lock` | The one session of `ingest` that holds the [ingest lock](03-ingestion.md#one-ingest-process-per-database) |
+| `bt-indexer serve` | The pool of the data routes |
+| `bt-indexer serve ops` | The pool of `/readyz`, `/status` and the gauges |
+| `bt-indexer migrate` | The connection of `migrate` |
+| `bt-indexer checkpoint` | The connection of a `checkpoint` command, and its ingest lock |
+| `bt-indexer status` | The connection of `status` |
+
+TimescaleDB sends installation data to its vendor while `timescaledb.telemetry_level` is `basic`, its default. `deploy/compose.yaml` and `scripts/test-db.sh` start the server with `-c timescaledb.telemetry_level=off`. On a server of your own, run this once as a superuser:
+
+```sql
+ALTER SYSTEM SET timescaledb.telemetry_level = 'off';
+SELECT pg_reload_conf();
+```
+
+`SHOW timescaledb.telemetry_level` then answers `off`.
+
 ## Run migrations as a separate step
 
 `bt-indexer migrate` applies the migrations in `crates/store/migrations/` with `sqlx::migrate!`. Neither `ingest` nor `serve` applies migrations at start. Each checks that the database is at the version it was built for and exits with an error if it is not. Two processes that both migrate at start can race. A deploy that migrates as its own step can also stop before the new code runs.

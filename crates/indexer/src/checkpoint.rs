@@ -18,9 +18,13 @@ const HEADER: [&str; 6] = [
     "LAST TIME",
 ];
 
+/// The `application_name` of the command's sessions.
+const APPLICATION_NAME: &str = "bt-indexer checkpoint";
+
 async fn connect(database_url: &str) -> anyhow::Result<Store> {
     let settings = PoolSettings {
         max_connections: 1,
+        application_name: APPLICATION_NAME,
         ..PoolSettings::ingest()
     };
     let store = Store::connect(database_url, settings).await?;
@@ -42,10 +46,12 @@ async fn stored(store: &Store, worker: &str) -> anyhow::Result<Checkpoint> {
 
 /// Takes the ingest lock, which a running `ingest` holds.
 async fn lock(database_url: &str) -> anyhow::Result<IngestLock> {
-    IngestLock::acquire(database_url).await.context(
-        "a checkpoint changes only while no `bt-indexer ingest` runs against the database. \
+    IngestLock::acquire(database_url, APPLICATION_NAME)
+        .await
+        .context(
+            "a checkpoint changes only while no `bt-indexer ingest` runs against the database. \
          Stop it first",
-    )
+        )
 }
 
 /// Every job's checkpoint row as a table. A block or a time the row does not hold yet is `-`.
@@ -243,7 +249,9 @@ mod tests {
     #[tokio::test]
     async fn reset_refuses_while_an_ingest_holds_the_lock_and_deletes_the_row_without_it() {
         let (store, url) = database().await;
-        let ingest = IngestLock::acquire(&url).await.unwrap();
+        let ingest = IngestLock::acquire(&url, "bt-indexer ingest lock")
+            .await
+            .unwrap();
 
         let under_the_lock = reset(&url, "epochs", true).await;
         let kept = workers(&store).await;
@@ -347,7 +355,9 @@ mod tests {
     #[tokio::test]
     async fn set_refuses_while_an_ingest_holds_the_lock() {
         let (store, url) = database().await;
-        let _ingest = IngestLock::acquire(&url).await.unwrap();
+        let _ingest = IngestLock::acquire(&url, "bt-indexer ingest lock")
+            .await
+            .unwrap();
 
         let refused = set(&url, "epochs", BlockNumber::new(9_400_000), true).await;
 
