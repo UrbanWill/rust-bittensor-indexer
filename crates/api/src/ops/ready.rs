@@ -5,7 +5,7 @@ use crate::error::{Problem, ProblemType, problem};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use bt_domain::{Checkpoint, Head, readiness};
+use bt_domain::{Checkpoint, Head, JobName, readiness};
 use bt_store::{SchemaUse, Store, StoreError};
 use std::time::Duration;
 use tokio::time::MissedTickBehavior;
@@ -77,7 +77,7 @@ pub async fn refresh_gauges(state: AppState, token: CancellationToken) {
 pub(super) struct Jobs {
     pub(super) head: Option<Head>,
     pub(super) checkpoints: Vec<Checkpoint>,
-    pub(super) disabled: Vec<String>,
+    pub(super) disabled: Vec<JobName>,
 }
 
 impl Jobs {

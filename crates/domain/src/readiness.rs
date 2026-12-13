@@ -31,12 +31,12 @@ impl fmt::Display for NotReady {
 /// `Checkpoint::history` reports that.
 pub fn readiness(
     jobs: &[Checkpoint],
-    disabled: &[String],
+    disabled: &[JobName],
     head: BlockNumber,
 ) -> Result<(), Vec<NotReady>> {
     let failing: Vec<NotReady> = JobName::ALL
         .into_iter()
-        .filter(|&job| !disabled.iter().any(|off| JobName::of(off) == Some(job)))
+        .filter(|job| !disabled.contains(job))
         .filter_map(|job| {
             let reason = match jobs.iter().find(|cp| cp.job() == Some(job)) {
                 Some(cp) => why_not_ready(cp, job, head)?,
@@ -217,7 +217,7 @@ mod tests {
             cp("epochs", 9_260_462, 9_450_000),
         );
         jobs.retain(|cp| cp.worker != "baskets");
-        let disabled = ["epochs".to_owned(), "baskets".to_owned()];
+        let disabled = [JobName::Epochs, JobName::Baskets];
 
         let with_both_off = readiness(&jobs, &disabled, BlockNumber::new(head));
 

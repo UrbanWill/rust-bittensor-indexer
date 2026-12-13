@@ -2,7 +2,7 @@
 
 use crate::column::{block_from_column, block_to_column};
 use crate::{Store, StoreError};
-use bt_domain::{BlockNumber, Checkpoint, Start, Timestamp};
+use bt_domain::{BlockNumber, Checkpoint, JobName, Start, Timestamp};
 use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;
 use std::cmp::Ordering;
@@ -10,6 +10,20 @@ use std::cmp::Ordering;
 const START_BLOCK: &str = "checkpoint.start_block";
 const LAST_BLOCK: &str = "checkpoint.last_block";
 const TARGET_BLOCK: &str = "checkpoint.target_block";
+
+/// The `checkpoint` rows that `$tail` selects, as `CheckpointRow`s. The macro keeps the one
+/// column list in a literal that `sqlx::query_as!` checks.
+macro_rules! select_checkpoints {
+    ($tail:tt $(, $arg:expr)* $(,)?) => {
+        sqlx::query_as!(
+            CheckpointRow,
+            "SELECT worker, start_setting, start_block, start_block_ts, last_block, \
+                 last_block_ts, target_block, blocks_per_sec, updated_at \
+             FROM checkpoint " + $tail
+            $(, $arg)*
+        )
+    };
+}
 
 /// What one commit writes to a job's checkpoint row.
 #[derive(Clone, Copy, Debug)]
@@ -204,10 +218,10 @@ impl Store {
 
     /// Records whether `ingest` runs each job, `jobs.<name>.enabled`, for the readers that do
     /// not load its settings.
-    pub async fn set_jobs_enabled(&self, jobs: &[(&str, bool)]) -> Result<(), StoreError> {
+    pub async fn set_jobs_enabled(&self, jobs: &[(JobName, bool)]) -> Result<(), StoreError> {
         let (workers, enabled): (Vec<String>, Vec<bool>) = jobs
             .iter()
-            .map(|(worker, enabled)| ((*worker).to_owned(), *enabled))
+            .map(|(job, enabled)| (job.as_str().to_owned(), *enabled))
             .unzip();
         sqlx::query!(
             "INSERT INTO job (worker, enabled) SELECT * FROM UNNEST($1::text[], $2::boolean[]) \
@@ -223,41 +237,34 @@ impl Store {
     }
 
     /// The jobs that the last start of `ingest` did not run, ordered by worker. A job that no
-    /// start has recorded is not among them.
-    pub async fn disabled_jobs(&self) -> Result<Vec<String>, StoreError> {
+    /// start has recorded is not among them, and neither is a row of a name no job of this
+    /// binary has, as a newer binary may write.
+    pub async fn disabled_jobs(&self) -> Result<Vec<JobName>, StoreError> {
         let workers =
             sqlx::query_scalar!("SELECT worker FROM job WHERE NOT enabled ORDER BY worker")
                 .fetch_all(&self.pool)
                 .await?;
 
-        Ok(workers)
+        Ok(workers
+            .iter()
+            .filter_map(|worker| JobName::of(worker))
+            .collect())
     }
 
     /// Reads the job's row. `StoreError::NotFound` when the job has never run.
     pub async fn checkpoint(&self, worker: &str) -> Result<Checkpoint, StoreError> {
-        let row = sqlx::query_as!(
-            CheckpointRow,
-            "SELECT worker, start_setting, start_block, start_block_ts, last_block, \
-                 last_block_ts, target_block, blocks_per_sec, updated_at \
-             FROM checkpoint WHERE worker = $1",
-            worker,
-        )
-        .fetch_one(&self.pool)
-        .await?;
+        let row = select_checkpoints!("WHERE worker = $1", worker)
+            .fetch_one(&mut *self.conn().await?)
+            .await?;
 
         row.try_into()
     }
 
     /// Reads every job's row, ordered by worker.
     pub async fn checkpoints(&self) -> Result<Vec<Checkpoint>, StoreError> {
-        let rows = sqlx::query_as!(
-            CheckpointRow,
-            "SELECT worker, start_setting, start_block, start_block_ts, last_block, \
-                 last_block_ts, target_block, blocks_per_sec, updated_at \
-             FROM checkpoint ORDER BY worker",
-        )
-        .fetch_all(&mut *self.conn().await?)
-        .await?;
+        let rows = select_checkpoints!("ORDER BY worker")
+            .fetch_all(&mut *self.conn().await?)
+            .await?;
 
         rows.into_iter().map(Checkpoint::try_from).collect()
     }

@@ -141,7 +141,7 @@ fn subnet_dto(row: &SubnetRow) -> SubnetDto {
         identity: row
             .identity
             .as_ref()
-            .map(|(updated, identity)| SubnetIdentityDto::new(*updated, identity)),
+            .map(|row| SubnetIdentityDto::new(row.updated_block, &row.identity)),
     }
 }
 

@@ -24,11 +24,21 @@ pub use lock::IngestLock;
 pub use prices::{PriceGaps, Scanned, insert_prices};
 pub use queries::Page;
 pub use queries::stake::Stake;
-pub use queries::subnets::{PoolRow, SubnetRow, SubnetsAtTip};
+pub use queries::subnets::{IdentityRow, PoolRow, SubnetRow, SubnetsAtTip};
 pub use queries::validators::RankedValidator;
 pub use subnets::upsert_subnets;
 pub use validators::replace_validators;
 pub use yields::refresh_stake_yields;
+
+/// The role of a connection, with a table it may write.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoleWrites {
+    /// The role, `current_user`.
+    pub role: String,
+    /// The first table of `public` the role may insert into, update, delete from or truncate.
+    /// `None` when it may write none.
+    pub table: Option<String>,
+}
 
 use bt_domain::{Timestamp, ToF64};
 use sqlx::migrate::{AppliedMigration, Migrate, MigrateError, Migration, Migrator};
@@ -176,9 +186,8 @@ impl Store {
             .transpose()
     }
 
-    /// The role of the connection, with the first table of `public` it may insert into, update,
-    /// delete from or truncate. `None` for the table when it may write none.
-    pub async fn writable_table(&self) -> Result<(String, Option<String>), StoreError> {
+    /// The role of the connection, with the first table of `public` it may write.
+    pub async fn writable_table(&self) -> Result<RoleWrites, StoreError> {
         let row = sqlx::query!(
             r#"SELECT current_user AS "role!", (
                    SELECT c.relname::text FROM pg_class c
@@ -190,7 +199,10 @@ impl Store {
         .fetch_one(&self.pool)
         .await?;
 
-        Ok((row.role, row.table))
+        Ok(RoleWrites {
+            role: row.role,
+            table: row.table,
+        })
     }
 
     /// Drops each chunk of the hypertables `tables` whose rows are all older than `chain_time`

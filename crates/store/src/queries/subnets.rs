@@ -46,9 +46,17 @@ pub struct SubnetRow {
     /// Its newest row from 26 to 24 hours before the tip that is not older than its
     /// registration.
     pub day_ago: Option<PoolRow>,
-    /// The identity its owner set, with the block at which it last changed. `None` when the
-    /// subnet has no `subnet_identity` row.
-    pub identity: Option<(BlockNumber, SubnetIdentity)>,
+    /// The identity its owner set. `None` when the subnet has no `subnet_identity` row.
+    pub identity: Option<IdentityRow>,
+}
+
+/// A subnet's `subnet_identity` row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IdentityRow {
+    /// The block at which the identity last changed.
+    pub updated_block: BlockNumber,
+    /// The identity its owner set.
+    pub identity: SubnetIdentity,
 }
 
 /// The subnets of one page, each with a pool at the newest block in `subnet_price`.
@@ -200,9 +208,9 @@ fn subnets_from(rows: Vec<SubnetRecord>) -> Result<Option<SubnetsAtTip>, StoreEr
                 _ => None,
             };
             let identity = match r.updated_block {
-                Some(updated) => Some((
-                    block_from_column(UPDATED_BLOCK, updated)?,
-                    SubnetIdentity {
+                Some(updated) => Some(IdentityRow {
+                    updated_block: block_from_column(UPDATED_BLOCK, updated)?,
+                    identity: SubnetIdentity {
                         netuid,
                         name: r.name,
                         github_repo: r.github_repo,
@@ -213,7 +221,7 @@ fn subnets_from(rows: Vec<SubnetRecord>) -> Result<Option<SubnetsAtTip>, StoreEr
                         logo_url: r.logo_url,
                         additional: r.additional,
                     },
-                )),
+                }),
                 None => None,
             };
             Ok(SubnetRow {

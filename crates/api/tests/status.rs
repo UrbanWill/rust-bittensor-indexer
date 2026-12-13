@@ -6,7 +6,7 @@ use bt_test_support::api as support;
 
 use axum::http::StatusCode;
 use bt_api::{ApiConfig, AppState, OPS_DB_CONNECTIONS, refresh_gauges, router};
-use bt_domain::{BlockNumber, Head, Timestamp};
+use bt_domain::{BlockNumber, Head, JobName, Timestamp};
 use bt_store::{PoolSettings, Store};
 use chrono::{DateTime, Utc};
 use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
@@ -109,7 +109,11 @@ async fn status_lists_every_worker() {
     )
     .await;
     store
-        .set_jobs_enabled(&[("prices", true), ("identities", false), ("baskets", false)])
+        .set_jobs_enabled(&[
+            (JobName::Prices, true),
+            (JobName::Identities, false),
+            (JobName::Baskets, false),
+        ])
         .await
         .unwrap();
 
@@ -362,7 +366,7 @@ async fn readyz_does_not_count_a_job_that_is_turned_off() {
     let (with_both_on, body) = get(store.clone(), "/readyz").await;
 
     store
-        .set_jobs_enabled(&[("epochs", false), ("baskets", false)])
+        .set_jobs_enabled(&[(JobName::Epochs, false), (JobName::Baskets, false)])
         .await
         .unwrap();
     let (with_both_off, _) = get(store.clone(), "/readyz").await;

@@ -24,7 +24,7 @@ use bt_ingest::{
     PricesJob, ReadPlan, RunnerDeps, Stopped, Supervisor, TaskFailed, ValidatorsJob, basket_floor,
     load_specs, open_checkpoint,
 };
-use bt_store::{IngestLock, PoolSettings, SchemaUse, Store};
+use bt_store::{IngestLock, PoolSettings, RoleWrites, SchemaUse, Store};
 use clap::builder::PossibleValuesParser;
 use clap::{Parser, Subcommand};
 use exit::{Exit, Step, StopCut, WrongRole};
@@ -575,12 +575,12 @@ async fn run_serve(
 /// Fails when the role of `db` may write a table, so that a bug in a handler cannot change
 /// indexed data.
 async fn refuse_a_writer(db: &Store) -> anyhow::Result<()> {
-    if let (role, Some(table)) = db.writable_table().await? {
-        return Err(WrongRole {
-            role,
-            table: table.to_string(),
-        }
-        .into());
+    if let RoleWrites {
+        role,
+        table: Some(table),
+    } = db.writable_table().await?
+    {
+        return Err(WrongRole { role, table }.into());
     }
 
     Ok(())

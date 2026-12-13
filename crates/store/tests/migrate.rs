@@ -680,7 +680,7 @@ async fn migration_0010_leaves_a_stored_row_without_a_start_setting_and_no_job_d
     let cp = store.checkpoint("prices").await.unwrap();
     assert_eq!(cp.start, None);
     assert_eq!(cp.last_block, BlockNumber::new(200));
-    assert_eq!(store.disabled_jobs().await.unwrap(), Vec::<String>::new());
+    assert_eq!(store.disabled_jobs().await.unwrap(), []);
 }
 
 /// A database from before `subnet_epoch` holds its epochs only as dividend rows. Each epoch

@@ -58,14 +58,14 @@ pub(crate) async fn run(database_url: &str, watch: bool) -> anyhow::Result<()> {
 /// row even when it has no checkpoint.
 fn render(
     checkpoints: &[Checkpoint],
-    disabled: &[String],
+    disabled: &[JobName],
     head: Option<Head>,
     now: DateTime<Utc>,
 ) -> String {
     let Some(head) = head else {
         return NO_HEAD.to_owned();
     };
-    let is_disabled = |worker: &str| disabled.iter().any(|off| off == worker);
+    let is_disabled = |worker: &str| disabled.iter().any(|off| off.as_str() == worker);
     let stored = checkpoints.iter().map(|cp| {
         let mut row = row(cp, head.number, now);
         if is_disabled(&cp.worker) {
@@ -264,7 +264,7 @@ mod tests {
             checkpoint("epochs", (9_260_462, 9_450_000), 0.0, 540),
             checkpoint("prices", (9_469_262, 9_491_343), 0.1, 4),
         ];
-        let disabled = ["baskets".to_owned(), "epochs".to_owned()];
+        let disabled = [JobName::Baskets, JobName::Epochs];
 
         let table = render(&checkpoints, &disabled, Some(head(9_491_345)), now());
 

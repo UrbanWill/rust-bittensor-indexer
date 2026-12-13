@@ -153,9 +153,6 @@ impl Baskets {
         let span = Span::covered(until, job, None);
         let windows = db.root_windows(hotkeys, span.since, anchor).await?;
 
-        Ok(Some(Baskets {
-            span,
-            windows: windows.into_iter().collect(),
-        }))
+        Ok(Some(Baskets { span, windows }))
     }
 }

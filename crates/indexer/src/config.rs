@@ -12,7 +12,7 @@ use bt_chain::{
     DEFAULT_IN_FLIGHT, DEFAULT_PER_SECOND, DEFAULT_RETRY_FOR, DEFAULT_TIMEOUT, RetryPolicy,
     RpcLimits,
 };
-use bt_domain::Start;
+use bt_domain::{JobName, Start};
 use bt_ingest::{
     BasketsJob, BatchSettings, DEFAULT_CHANNEL_CAPACITY, DEFAULT_COMMIT_RETRY_FOR,
     DEFAULT_SHUTDOWN_TIMEOUT, EpochsJob, IdentitiesJob, Job, JobModes, ModeSettings, PricesJob,
@@ -322,13 +322,13 @@ impl JobsConfig {
     }
 
     /// Each job's name with whether `ingest` runs it.
-    pub(crate) fn enabled(&self) -> [(&'static str, bool); 5] {
+    pub(crate) fn enabled(&self) -> [(JobName, bool); 5] {
         [
-            (PricesJob::NAME, self.prices.enabled),
-            (ValidatorsJob::NAME, self.validators.enabled),
-            (EpochsJob::NAME, self.epochs.enabled),
-            (BasketsJob::NAME, self.baskets.enabled),
-            (IdentitiesJob::NAME, self.identities.enabled),
+            (JobName::Prices, self.prices.enabled),
+            (JobName::Validators, self.validators.enabled),
+            (JobName::Epochs, self.epochs.enabled),
+            (JobName::Baskets, self.baskets.enabled),
+            (JobName::Identities, self.identities.enabled),
         ]
     }
 }
@@ -1432,11 +1432,11 @@ mod tests {
             assert_eq!(
                 jobs.enabled(),
                 [
-                    ("prices", true),
-                    ("validators", true),
-                    ("epochs", true),
-                    ("baskets", false),
-                    ("identities", true),
+                    (JobName::Prices, true),
+                    (JobName::Validators, true),
+                    (JobName::Epochs, true),
+                    (JobName::Baskets, false),
+                    (JobName::Identities, true),
                 ]
             );
             assert_eq!(jobs.baskets.start, started("window:31d").start);

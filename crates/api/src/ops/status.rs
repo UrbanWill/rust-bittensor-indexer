@@ -140,7 +140,7 @@ impl StatusDto {
         let workers = checkpoints
             .iter()
             .map(|cp| {
-                let enabled = !disabled.contains(&cp.worker);
+                let enabled = !disabled.iter().any(|job| job.as_str() == cp.worker);
                 WorkerDto::new(cp, enabled, head, now)
             })
             .collect();
@@ -152,7 +152,7 @@ impl StatusDto {
             }),
             ready: not_ready.is_empty(),
             not_ready,
-            disabled,
+            disabled: disabled.iter().map(|job| job.as_str().to_owned()).collect(),
             workers,
         }
     }

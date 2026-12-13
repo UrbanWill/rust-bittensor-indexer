@@ -1708,7 +1708,7 @@ async fn root_windows_read_each_hotkey_in_the_index_of_the_primary_key_on_each_o
     let anchor = store.checkpoint("baskets").await.unwrap();
 
     let windows = store.root_windows(&hotkeys, since, &anchor).await.unwrap();
-    let snapshots: Vec<u64> = windows.iter().map(|(_, window)| window.snapshots).collect();
+    let snapshots: Vec<u64> = windows.values().map(|window| window.snapshots).collect();
     assert_eq!(snapshots, [120; 8]);
 
     let keys: Vec<String> = (1..=8)

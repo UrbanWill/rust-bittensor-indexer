@@ -12,6 +12,7 @@ use bt_domain::{
     RootWindow, Span, Timestamp,
 };
 use chrono::{DateTime, Utc};
+use std::collections::HashMap;
 use std::num::NonZeroU64;
 
 const HOTKEY: &str = "validator_subnet.hotkey";
@@ -246,8 +247,7 @@ impl Store {
         rows.into_iter().map(Stake::try_from).collect()
     }
 
-    /// Sums the basket snapshots of each of `hotkeys` after `since` and up to `anchor`, in no
-    /// order. `anchor` is the `baskets` checkpoint, and `since` is where the span the job covers
+    /// Sums the basket snapshots of each of `hotkeys` after `since` and up to `anchor`. `anchor` is the `baskets` checkpoint, and `since` is where the span the job covers
     /// starts. A hotkey with no snapshot gets a window of 0 snapshots.
     ///
     /// Each hotkey's snapshots are read through the primary key and sorted by time alone. One
@@ -263,7 +263,7 @@ impl Store {
         hotkeys: &[Hotkey],
         since: Timestamp,
         anchor: &Checkpoint,
-    ) -> Result<Vec<(Hotkey, RootWindow)>, StoreError> {
+    ) -> Result<HashMap<Hotkey, RootWindow>, StoreError> {
         let hotkeys: Vec<Vec<u8>> = hotkeys.iter().map(|h| h.bytes().to_vec()).collect();
         let rows = sqlx::query!(
             r#"SELECT h.hotkey AS "hotkey!", w.snapshots AS "snapshots!", w.priced AS "priced!",

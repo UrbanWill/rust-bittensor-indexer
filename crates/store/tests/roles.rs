@@ -4,7 +4,7 @@
 
 use bt_test_support::db as support;
 
-use bt_store::{IngestLock, PoolSettings, SchemaUse, Store, StoreError};
+use bt_store::{IngestLock, PoolSettings, RoleWrites, SchemaUse, Store, StoreError};
 use sqlx::{Connection, PgConnection};
 
 const WRITER: &str = "bt_test_writer";
@@ -107,7 +107,7 @@ async fn a_role_that_only_connects_reads_what_serve_reads_and_nothing_else() {
     let mut reader = PgConnection::connect(&reader_url).await.unwrap();
 
     store.check_version(SchemaUse::Read).await.unwrap();
-    let (role, writable) = store.writable_table().await.unwrap();
+    let writes = store.writable_table().await.unwrap();
     let mut read = Vec::new();
     for table in [
         "_sqlx_migrations",
@@ -144,8 +144,13 @@ async fn a_role_that_only_connects_reads_what_serve_reads_and_nothing_else() {
         written.push(refused(&mut reader, sql).await);
     }
 
-    assert_eq!(role, READER);
-    assert_eq!(writable, None);
+    assert_eq!(
+        writes,
+        RoleWrites {
+            role: READER.to_owned(),
+            table: None,
+        }
+    );
     let denied = Some(DENIED.to_owned());
     for (table, outcome) in read {
         let expected = match table {
@@ -159,9 +164,13 @@ async fn a_role_that_only_connects_reads_what_serve_reads_and_nothing_else() {
         written,
         [denied.clone(), denied.clone(), denied.clone(), denied]
     );
-    let (owner_role, owner_writes) = admin.writable_table().await.unwrap();
-    assert_eq!(owner_role, "postgres");
-    assert_eq!(owner_writes.as_deref(), Some("_sqlx_migrations"));
+    assert_eq!(
+        admin.writable_table().await.unwrap(),
+        RoleWrites {
+            role: "postgres".to_owned(),
+            table: Some("_sqlx_migrations".to_owned()),
+        }
+    );
 }
 
 /// A database that a superuser migrated, and that `deploy/roles.sql` then gave to the writer.

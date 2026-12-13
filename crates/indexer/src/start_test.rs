@@ -5,7 +5,7 @@
 use super::*;
 use crate::support::{self, Events, within};
 use bt_chain::FixtureSource;
-use bt_domain::SpecVersion;
+use bt_domain::{JobName, SpecVersion};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -322,7 +322,10 @@ async fn a_disabled_job_does_not_start_and_is_recorded_as_off() {
         .map(|cp| cp.worker)
         .collect();
     assert_eq!(started, ["identities", "prices", "validators"]);
-    assert_eq!(store.disabled_jobs().await.unwrap(), ["baskets", "epochs"]);
+    assert_eq!(
+        store.disabled_jobs().await.unwrap(),
+        [JobName::Baskets, JobName::Epochs]
+    );
     let lines: Vec<String> = job_lines(&events)
         .iter()
         .map(|line| line.split(" interval_blocks").next().unwrap().to_owned())
@@ -351,8 +354,8 @@ async fn a_job_turned_on_again_starts_and_is_no_longer_recorded_as_off() {
 
     start_with(&url, &[]).await.unwrap();
 
-    assert_eq!(off, ["epochs"]);
-    assert_eq!(store.disabled_jobs().await.unwrap(), Vec::<String>::new());
+    assert_eq!(off, [JobName::Epochs]);
+    assert_eq!(store.disabled_jobs().await.unwrap(), []);
     assert!(store.checkpoint("epochs").await.is_ok());
 }
 

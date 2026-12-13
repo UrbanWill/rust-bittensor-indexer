@@ -4,8 +4,8 @@ use bt_test_support::db as support;
 
 use bt_domain::{
     Alpha, BlockHash, BlockNumber, BlockRef, BlockState, Checkpoint, Disposition, HasDisposition,
-    JobStart, NetUid, PricePoint, PriceSource, Prices, Rao, RaoSum, SpecAt, SpecVersion, Start,
-    Timestamp,
+    JobName, JobStart, NetUid, PricePoint, PriceSource, Prices, Rao, RaoSum, SpecAt, SpecVersion,
+    Start, Timestamp,
 };
 use bt_store::{CheckpointUpdate, Store, StoreError, insert_prices, lock_checkpoint};
 use chrono::{DateTime, TimeZone, Utc};
@@ -616,17 +616,39 @@ async fn the_disabled_jobs_are_the_ones_the_last_start_recorded_as_off() {
     let before_any_start = store.disabled_jobs().await.unwrap();
 
     store
-        .set_jobs_enabled(&[("prices", true), ("epochs", false), ("baskets", false)])
+        .set_jobs_enabled(&[
+            (JobName::Prices, true),
+            (JobName::Epochs, false),
+            (JobName::Baskets, false),
+        ])
         .await
         .unwrap();
     let first = store.disabled_jobs().await.unwrap();
     store
-        .set_jobs_enabled(&[("prices", false), ("epochs", true), ("baskets", false)])
+        .set_jobs_enabled(&[
+            (JobName::Prices, false),
+            (JobName::Epochs, true),
+            (JobName::Baskets, false),
+        ])
         .await
         .unwrap();
     let second = store.disabled_jobs().await.unwrap();
 
-    assert_eq!(before_any_start, Vec::<String>::new());
-    assert_eq!(first, ["baskets", "epochs"]);
-    assert_eq!(second, ["baskets", "prices"]);
+    assert_eq!(before_any_start, []);
+    assert_eq!(first, [JobName::Baskets, JobName::Epochs]);
+    assert_eq!(second, [JobName::Baskets, JobName::Prices]);
+}
+
+/// A newer binary may record a job that this one lacks. This binary runs no such job, so it
+/// reports none as off.
+#[tokio::test]
+async fn a_disabled_job_of_a_name_no_job_has_is_not_reported() {
+    let (store, _) = support::migrated().await;
+    support::execute(
+        &store,
+        "INSERT INTO job (worker, enabled) VALUES ('newer-job', false), ('epochs', false)",
+    )
+    .await;
+
+    assert_eq!(store.disabled_jobs().await.unwrap(), [JobName::Epochs]);
 }
