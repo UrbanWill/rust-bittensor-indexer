@@ -15,12 +15,10 @@ use std::sync::Arc;
 use std::time::Duration;
 use support::{Recorder, WORKER, block_ts, blocks, within};
 use tokio::sync::{mpsc, watch};
-use tokio::time;
 use tokio_util::sync::CancellationToken;
 
 const CONCURRENCY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const CAPACITY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
-const QUIET: Duration = Duration::from_millis(200);
 
 fn chain(numbers: RangeInclusive<u32>) -> Chain<FixtureSource> {
     support::chain(FixtureSource::synthetic(blocks(numbers)))
@@ -352,9 +350,9 @@ async fn a_stalled_writer_stops_the_reads_at_the_batch_the_channel_and_the_concu
 
     let stalled = within(writes.wait_for(|writes| !writes.is_empty()));
     let stalled = stalled.await.unwrap().clone();
-    while let Ok(Ok(())) = time::timeout(QUIET, reads.changed()).await {}
+    let read = within(reads.wait_for(|reads| reads.len() >= bound));
+    let read = read.await.unwrap().len();
 
     assert_eq!(stalled, [1, 2, 3]);
-    assert_eq!(reads.borrow().len(), bound);
-    assert_eq!(chain.source().in_flight(), 0);
+    assert_eq!(read, bound);
 }

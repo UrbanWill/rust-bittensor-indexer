@@ -65,6 +65,38 @@ async fn read_keeps_block_order() {
     );
 }
 
+/// With no one taking blocks off the channel, the stage reads until the channel is full, one
+/// block waits to be sent, and the reads that `buffered` holds have ended. Time is paused, so the
+/// hour passes only once no task can run, and the count after it is final.
+#[tokio::test(start_paused = true)]
+async fn read_stops_at_the_channel_and_the_concurrency_when_nothing_takes_blocks() {
+    let source = FixtureSource::synthetic(blocks(1..=100)).with_latency(LATENCY);
+    let chain = Arc::new(support::chain(source));
+    let job = Recorder::new(Schedule::EveryBlock);
+    let reads = job.reads.subscribe();
+    let (_heads, head) = watch::channel(support::head(100));
+    let plan = ReadPlan {
+        from: support::checkpoint_before(BlockNumber::new(1)),
+        until: None,
+    };
+    let (capacity, concurrency) = (4, NonZeroUsize::new(3).unwrap());
+    let (tx, _rx) = mpsc::channel(capacity);
+    let _stage = tokio::spawn(read_stage(
+        Arc::new(job),
+        Arc::clone(&chain),
+        head,
+        plan,
+        support::in_every_mode(concurrency, BatchSettings::LIVE),
+        tx,
+        CancellationToken::new(),
+    ));
+
+    tokio::time::sleep(Duration::from_secs(3600)).await;
+
+    assert_eq!(reads.borrow().len(), capacity + concurrency.get());
+    assert_eq!(chain.source().in_flight(), 0);
+}
+
 #[tokio::test]
 async fn read_panic_is_an_error_at_its_block() {
     let store = support::test_db().await;

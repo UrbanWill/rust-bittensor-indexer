@@ -107,30 +107,28 @@ These tests run the real runner against `FixtureSource` and a real database.
 - **A commit made again.** A writer commits a batch that the checkpoint already holds, as after a lost reply. It succeeds, and its `write` is never called.
 - **The ingest lock.** A second lock on one database fails while the first is held, and succeeds once the first connection has closed.
 - **A panic in a read.** `FixtureSource` panics on one block. The runner returns an error, not success, and the checkpoint stays before that block.
-- **Shutdown while a stage waits.** Cancel the token while the writer holds rows and the read stage waits on a slow node call. The runner returns within 1 second, and the checkpoint includes the rows the writer held.
+- **Shutdown while a stage waits.** Cancel the token while the writer holds rows in a batch that waits for more. The test knows the writer holds them once the channel has room for all of them again. The writer returns `Ok`, and the checkpoint includes the rows it held. A cancel during a read's retry wait, or a commit's, stops the stage at once.
 - **Backpressure keeps other jobs running.** See below.
 
 ### Prove that a stalled writer does not starve other jobs
 
 Two jobs share the global RPC permits. If one job's writer stalls, its reads must give their permits back, or the other job stops too. Each read runs in its own task for this reason. A read future that sits in a paused `buffered` stream, never polled, keeps its permit.
 
-The test runs on real time. A's writer calls `store.begin()` on the real test database before its `write` reaches the blocked gate, and paused tokio time auto-advances during real I/O. On paused time, a 5 s timeout around a 200 ms socket reply fires after 21 µs of wall time (`spikes/crates/runner`, `paused-time`). With 50 ms calls and a 10 s window, the test takes seconds.
+The test runs on real time. A's writer calls `store.begin()` on the real test database before its `write` reaches the blocked gate, and paused tokio time auto-advances during real I/O. On paused time, a 5 s timeout around a 200 ms socket reply fires after 21 µs of wall time (`spikes/crates/runner`, `paused-time`). So the test waits on what the code does, and never on a quiet period or a rate measured over a window. A loaded machine then makes it slower, and never makes it fail.
 
 1. Configure `chain.rpc_max_in_flight = 8`. Give job A a concurrency of 8 and a channel capacity of 8, and job B a concurrency of 4. `FixtureSource` answers every call after 50 ms.
-2. Run B alone and measure its node calls per second.
-3. Run A and B together, with A's writer blocked on a `Notify` that never fires.
-4. Over a 10 s window that starts once A's read stage has stopped sending, assert that B's rate is at least 80% of its rate when alone.
-5. Assert that `bt_rpc_in_flight{worker="A"}` reaches 0 while A's writer is blocked.
-6. Assert that A holds no permit: once B is idle, `permits.available_permits()` equals the total.
+2. Run A with its writer blocked on a `Notify` that never fires. Wait until A has read the 17 blocks it can hold (1 in the stalled batch, 8 in the channel, 1 waiting to be sent, and 7 in `buffered`) and A has no call in flight.
+3. Start B, and wait until it has committed 20 blocks.
+4. Stop B. Assert that A holds no permit: `permits.available_permits()` equals the total.
 
-Set the test's `chain.rpc_max_per_second` above B's rate alone. Under a cap at or below it, the rate check passes with broken reads. On the keyed node at a cap of 40, with 8 permits, a stalled job with unspawned reads holds 3 permits, and the other job still runs at 9.79 blocks a second against 10.51 alone. Only the free permit count, 5 of 8, shows the loss (`spikes/crates/runner-live`, `stalled-neighbour`). The rate assertion in step 4 is therefore the primary check above the cap, and step 6 catches what the rate hides under one.
+Each wait fails the test after 10 s. An earlier version compared B's call rate beside A with its rate alone, over two 2 s windows, and needed a cap above B's rate for the comparison to mean anything. A paused CI runner could fail it.
 
-B runs at 80.0 calls a second alone and at 100% of that with spawned reads (`spikes/crates/runner`, `read-starvation`, `two-jobs`). The window starts once A's read stage has stopped sending, and A's channel holds 8, because while A is still filling its channel B's measured rate sits close to the threshold.
+When you change the test, break it twice and confirm that it fails each time.
 
-When you write the test, break it twice and confirm that it fails each time.
+- **Remove the `tokio::spawn` once.** A's unpolled reads then hold 6 of the 8 permits, 2 in calls and 4 granted to semaphore waiters that no task polls (`spikes/crates/runner`, `read-starvation`). A never reaches 0 calls in flight, so step 2 fails, and step 4 would.
+- **Hold each permit across the send to the writer once.** A then holds all 8 permits, and B commits nothing, so step 3 fails.
 
-- **Remove the `tokio::spawn` once.** A's unpolled reads then hold 6 of the 8 permits, 2 in calls and 4 granted to semaphore waiters that no task polls, and B falls to 50% of its rate alone. The test fails on steps 4, 5, and 6.
-- **Hold each permit across the send to the writer once.** A then holds all 8 permits, B falls to 0%, and A's `bt_rpc_in_flight` reads 0. Step 5 passes, so steps 4 and 6 catch this version.
+A third test proves the bound on A's reads without a database. It runs the read stage alone on paused time, with a channel that nobody empties, and sleeps an hour. The hour passes only once no task can run, so the count of reads after it is final: the channel's capacity plus the concurrency.
 
 A test that checks only that each channel stays within its capacity cannot fail, because a bounded channel enforces its capacity itself.
 

@@ -7,20 +7,19 @@ use bt_chain::{Chain, FixtureError, FixtureSource, RetryPolicy, RpcLimits, Versi
 use bt_domain::{BlockNumber, Checkpoint, Schedule, Start};
 use bt_ingest::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, HEAD_POLL_INTERVAL, PricesJob, ReadPlan, RunnerDeps,
-    RunnerError, Supervisor, Task, TaskFailed, read_stage,
+    RunnerError, Supervisor, Task, TaskFailed, ToWriter, read_stage, write_stage,
 };
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
-use support::{LIMIT, Recorder, WORKER, blocks, within};
+use support::{LIMIT, Recorder, WORKER, within};
 use tokio::sync::{mpsc, watch};
 use tokio::time;
 use tokio_util::sync::CancellationToken;
 
 const CONCURRENCY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const CAPACITY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
-const SECOND: Duration = Duration::from_secs(1);
 const HOUR: Duration = Duration::from_secs(3600);
 
 const HELD: BatchSettings = BatchSettings {
@@ -71,44 +70,38 @@ async fn failed_once(chain: &Chain<FixtureSource>) {
     within(until(|| source.calls() > 0 && source.in_flight() == 0)).await;
 }
 
+/// A writer that holds blocks in a batch and waits for more commits them on a cancel. The test
+/// knows the writer holds all four once the channel has room for four again.
 #[tokio::test]
 async fn shutdown_while_waiting() {
     let store = support::test_db().await;
-    let chain = Arc::new(support::chain(FixtureSource::synthetic(blocks(1..=4))));
-    let job = Recorder::new(Schedule::EveryBlock);
-    let mut reads = job.reads.subscribe();
-    let (_heads, head) = watch::channel(support::head(4));
-    let from = support::checkpoint_at(&store, BlockNumber::new(1)).await;
+    support::checkpoint_at(&store, BlockNumber::new(1)).await;
+    let (tx, rx) = mpsc::channel(CAPACITY.get());
     let token = CancellationToken::new();
-    let mut supervisor = Supervisor::new(token.clone());
-    let deps = RunnerDeps {
-        chain: Arc::clone(&chain),
-        store: store.clone(),
-        head,
-    };
-    supervisor.spawn_job(
-        job,
-        deps,
-        follow(from),
+    let writing = tokio::spawn(write_stage(
+        Arc::new(Recorder::new(Schedule::EveryBlock)),
+        store.clone(),
+        rx,
+        watch::channel(support::head(4)).1,
         support::in_every_mode(CONCURRENCY, HELD),
-        CAPACITY,
-        RetryPolicy::default(),
-    );
-    within(reads.wait_for(|reads| reads.len() == 4))
-        .await
-        .unwrap();
+        support::commit_retry(),
+        token.clone(),
+    ));
+    for n in (1..=4).map(BlockNumber::new) {
+        tx.send(ToWriter::Rows(n, n)).await.unwrap();
+    }
+    within(until(|| tx.capacity() == CAPACITY.get())).await;
     let before = store.checkpoint(WORKER).await.unwrap().last_block;
 
     token.cancel();
-    let stopped = time::timeout(SECOND, supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT)).await;
+    let stopped = within(writing).await.unwrap();
 
     assert_eq!(before, BlockNumber::new(0));
-    assert!(matches!(stopped, Ok(Ok(()))), "{stopped:?}");
+    assert!(stopped.is_ok(), "{stopped:?}");
     assert_eq!(
         store.checkpoint(WORKER).await.unwrap().last_block,
         BlockNumber::new(4)
     );
-    assert_eq!(chain.source().in_flight(), 0);
 }
 
 #[tokio::test]
@@ -161,7 +154,7 @@ async fn shutdown_failed_job_cancels_the_rest() {
         CAPACITY,
         RetryPolicy::default(),
     );
-    let stopped = time::timeout(SECOND, supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT)).await;
+    let stopped = time::timeout(LIMIT, supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT)).await;
 
     assert!(
         matches!(

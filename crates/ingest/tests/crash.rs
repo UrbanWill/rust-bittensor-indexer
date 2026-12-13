@@ -15,12 +15,11 @@ use sqlx::PgTransaction;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
-use support::{Events, WORKER, block_ts, blocks, within};
+use support::{Events, LIMIT, WORKER, block_ts, blocks, within};
 use tokio::sync::watch;
 use tokio::time::{self, Instant};
 use tokio_util::sync::CancellationToken;
 
-const SECOND: Duration = Duration::from_secs(1);
 const HOUR: Duration = Duration::from_secs(3600);
 const INSERT_THAT_FAILS_ON_A_DUPLICATE: &str =
     "INSERT INTO crash_rows SELECT * FROM UNNEST($1::int8[])";
@@ -330,7 +329,7 @@ async fn cancel_during_commit_backoff() {
         .unwrap();
 
     token.cancel();
-    let stopped = time::timeout(SECOND, supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT)).await;
+    let stopped = time::timeout(LIMIT, supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT)).await;
 
     assert!(matches!(stopped, Ok(Ok(()))), "{stopped:?}");
     assert_eq!(*writes.borrow(), 1);

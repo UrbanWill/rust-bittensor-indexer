@@ -429,6 +429,8 @@ This explains a test that failed once and then passed 15 times, `a_failed_read_s
 
 ### C8. Some tests treat a quiet period on the wall clock as proof
 
+**Status.** Done. `shutdown_while_waiting` failed about 1 run in 90 because it cancelled once the job had read 4 blocks, which does not mean the writer held them: the writer first reads its checkpoint, and a cancel wins over the blocks still in its channel, so it committed none. The test now sends the blocks itself and cancels once the channel has room for all 4 again. The stalled-writer test waits for the exact count of reads, and a new test proves that count is final on paused time. The backpressure test no longer compares two rates over 2 s windows: B must commit 20 blocks while A is stalled with its reads ended, and A must hold no permit. The upper bounds of 1 s on a stop are now the 10 s of every other step. The race of the writer itself is C2.
+
 **P3, testing, read.** `crates/ingest/tests/runner.rs:343` treats 200 ms without a change as "stalled". `tests/backpressure.rs:141-157` compares two call rates over a real time window. A loaded CI runner can pause that long while reads still run.
 
 **Fix.** Use paused time where the code has no real I/O. Elsewhere wait on explicit signals, such as an in-flight count from `FixtureSource`.

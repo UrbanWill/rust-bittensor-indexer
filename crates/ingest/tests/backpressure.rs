@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 //! Backpressure between jobs: a job whose writer never returns gives its node permits back, so
-//! another job that shares the permits and the rate cap keeps its read rate.
+//! another job that shares the permits and the rate cap still reads.
 
 mod support;
 
@@ -13,14 +13,13 @@ use bt_ingest::{
     BatchSettings, DEFAULT_CHANNEL_CAPACITY, DEFAULT_SHUTDOWN_TIMEOUT, Job, ReadPlan, RunnerDeps,
     Supervisor,
 };
-use bt_store::StoreError;
+use bt_store::{Store, StoreError};
 use sqlx::PgTransaction;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use support::{blocks, within};
 use tokio::sync::{Notify, watch};
-use tokio::time;
 use tokio_util::sync::CancellationToken;
 
 const PERMITS: NonZeroUsize = NonZeroUsize::new(8).unwrap();
@@ -29,8 +28,7 @@ const PER_SECOND: NonZeroU32 = DEFAULT_PER_SECOND;
 const A_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(8).unwrap();
 const A_CAPACITY: NonZeroUsize = NonZeroUsize::new(8).unwrap();
 const B_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
-const WINDOW: Duration = Duration::from_secs(2);
-const KEPT: f64 = 0.8;
+const B_BLOCKS: u32 = 20;
 
 const FIRST: u32 = 4_920_350;
 const HEAD: u32 = FIRST + 4_000;
@@ -38,6 +36,7 @@ const HEAD: u32 = FIRST + 4_000;
 struct JobA {
     gate: Arc<Notify>,
     entered: Arc<Notify>,
+    reads: watch::Sender<usize>,
 }
 
 struct JobB;
@@ -59,7 +58,9 @@ impl Job for JobA {
         chain: &Chain<S>,
         at: BlockRef,
     ) -> Result<BlockNumber, ChainError> {
-        support::synthetic_number(chain, at).await
+        let read = support::synthetic_number(chain, at).await;
+        self.reads.send_modify(|reads| *reads += 1);
+        read
     }
 
     fn block_ts(rows: &BlockNumber) -> Timestamp {
@@ -136,24 +137,13 @@ async fn until(ready: impl Fn() -> bool) {
     }
 }
 
-async fn stopped_calling(node: &FixtureSource) {
-    let mut seen = node.calls();
-    let mut quiet = 0;
-    while quiet < 25 {
-        time::sleep(Duration::from_millis(10)).await;
-        let now = node.calls();
-        quiet = if now == seen { quiet + 1 } else { 0 };
-        seen = now;
-    }
+async fn committed(store: &Store, worker: &str) -> u32 {
+    store.checkpoint(worker).await.unwrap().last_block.get()
 }
 
-async fn call_rate(node: &FixtureSource) -> f64 {
-    let (before, started) = (node.calls(), Instant::now());
-    time::sleep(WINDOW).await;
-
-    (node.calls() - before) as f64 / started.elapsed().as_secs_f64()
-}
-
+/// A stalls in its first write, and its reads end once its channel is full. B then starts,
+/// and commits `B_BLOCKS` blocks only if A gave every permit back, because A reads 8 blocks at
+/// once and the two share 8 permits.
 #[tokio::test]
 async fn stalled_writer_does_not_starve_other_job() {
     let store = support::test_db().await;
@@ -169,19 +159,10 @@ async fn stalled_writer_does_not_starve_other_job() {
     let job_a = JobA {
         gate: Arc::default(),
         entered: Arc::clone(&entered),
+        reads: watch::Sender::new(0),
     };
-
-    let stop_b = CancellationToken::new();
-    let job_b = follow(
-        JobB,
-        deps(&b),
-        B_CONCURRENCY,
-        DEFAULT_CHANNEL_CAPACITY,
-        stop_b.clone(),
-    )
-    .await;
-    within(until(|| b.source().calls() > 0)).await;
-    let alone = call_rate(b.source()).await;
+    let mut a_reads = job_a.reads.subscribe();
+    let a_bound = 1 + A_CAPACITY.get() + A_CONCURRENCY.get();
 
     let _job_a = follow(
         job_a,
@@ -192,36 +173,34 @@ async fn stalled_writer_does_not_starve_other_job() {
     )
     .await;
     within(entered.notified()).await;
-    within(stopped_calling(a.source())).await;
-    let beside = call_rate(b.source()).await;
+    within(a_reads.wait_for(|&reads| reads == a_bound))
+        .await
+        .unwrap();
+    within(until(|| a.source().in_flight() == 0)).await;
+
+    let stop_b = CancellationToken::new();
+    let job_b = follow(
+        JobB,
+        deps(&b),
+        B_CONCURRENCY,
+        DEFAULT_CHANNEL_CAPACITY,
+        stop_b.clone(),
+    )
+    .await;
+    let b_from = committed(&store, JobB::NAME).await;
+    let b_moved = within(async {
+        while committed(&store, JobB::NAME).await < b_from + B_BLOCKS {
+            tokio::task::yield_now().await;
+        }
+    });
+    b_moved.await;
 
     stop_b.cancel();
     let stopped = within(job_b.run(DEFAULT_SHUTDOWN_TIMEOUT)).await;
     within(until(|| no_read_holds(&b))).await;
-    let free = limits.permits.available_permits();
-    let a_in_flight = a.source().in_flight();
 
     assert!(stopped.is_ok(), "{stopped:?}");
-    assert!(
-        alone < f64::from(PER_SECOND.get()),
-        "B alone made {alone:.1} calls a second, at the cap of {PER_SECOND}. A cap this low \
-         holds B at one rate whether or not A keeps permits."
-    );
-    let kept = beside / alone;
-    let broken: Vec<&str> = [
-        (kept >= KEPT, "B lost its call rate"),
-        (free == PERMITS.get(), "A holds a permit"),
-        (a_in_flight == 0, "A has a call in flight"),
-    ]
-    .into_iter()
-    .filter_map(|(holds, what)| (!holds).then_some(what))
-    .collect();
-    assert!(
-        broken.is_empty(),
-        "{broken:?}. B made {alone:.1} calls a second alone and {beside:.1} beside the stalled \
-         A, which is {:.0}% and must be {:.0}% or more. With B idle, {free} of {PERMITS} permits \
-         are free, and A has {a_in_flight} calls in flight.",
-        100.0 * kept,
-        100.0 * KEPT,
-    );
+    assert_eq!(*a_reads.borrow(), a_bound);
+    assert_eq!(limits.permits.available_permits(), PERMITS.get());
+    assert_eq!(a.source().in_flight(), 0);
 }
