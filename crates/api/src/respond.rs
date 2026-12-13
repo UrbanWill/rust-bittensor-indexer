@@ -170,7 +170,7 @@ where
 
     let bodies = s.cache.at(resource, &version);
     let mut encoded_here = false;
-    let json = bodies
+    let read = bodies
         .json
         .get_or_try_init(|| async {
             encoded_here = true;
@@ -180,7 +180,14 @@ where
                 .map(Bytes::from)
                 .map_err(|err| ApiError::Internal(Box::new(err)))
         })
-        .await?;
+        .await;
+    let json = match read {
+        Ok(json) => json,
+        Err(err) => {
+            s.cache.unread(resource, &bodies);
+            return Err(err);
+        }
+    };
     let gzip = if asked.gzip {
         Some(bodies.gzip.get_or_try_init(|| async { gzip(json) }).await?)
     } else {

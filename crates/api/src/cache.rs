@@ -67,6 +67,9 @@ impl ResponseCache {
 
     /// The bodies of `resource` at `version`. They are the held ones when those are of that
     /// version. Otherwise they are new and empty, and take the place of the held ones.
+    ///
+    /// New bodies count `SLOT_BYTES` at once, and push out nothing. `encoded` shrinks the cache
+    /// to its bound once they hold a body, and `unread` drops them when the read fails.
     pub(crate) fn at(&self, resource: Resource, version: &Version) -> Arc<Bodies> {
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         held.uses = held.uses.saturating_add(1);
@@ -84,7 +87,6 @@ impl ResponseCache {
             })
         });
         held.put(resource, &bodies, now);
-        held.shrink_to(self.max_bytes);
 
         bodies
     }
@@ -104,6 +106,20 @@ impl ResponseCache {
         };
         held.put(resource, bodies, used);
         held.shrink_to(self.max_bytes);
+    }
+
+    /// Drops the slot of `resource` when it holds `bodies` and they have no JSON, as after a
+    /// read that failed, such as for an unknown hotkey. The empty slot would count `SLOT_BYTES`
+    /// against the bound, and push out bodies that were encoded.
+    pub(crate) fn unread(&self, resource: Resource, bodies: &Arc<Bodies>) {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        let empty = held.slots.get(&resource).is_some_and(|slot| {
+            Arc::ptr_eq(&slot.bodies, bodies) && !slot.bodies.json.initialized()
+        });
+        if empty && let Some(dropped) = held.slots.remove(&resource) {
+            held.by_use.remove(&dropped.used);
+            held.bytes = held.bytes.saturating_sub(dropped.bytes);
+        }
     }
 
     /// The bytes the cache counts against its bound now.
@@ -183,6 +199,13 @@ mod tests {
         cache.encoded(resource, &bodies);
     }
 
+    /// Asks for `resource` at `version`, and fails to read it, as a request for an unknown
+    /// netuid or hotkey does.
+    fn fail(cache: &ResponseCache, resource: Resource, version: &Version) {
+        let bodies = cache.at(resource, version);
+        cache.unread(resource, &bodies);
+    }
+
     /// Whether the cache holds an encoded body of `resource` at `version`. It does not count as
     /// asking for the resource.
     fn holds(cache: &ResponseCache, resource: Resource, version: &Version) -> bool {
@@ -226,13 +249,17 @@ mod tests {
     }
 
     #[test]
-    fn many_distinct_hotkeys_never_take_more_than_the_bound() {
+    fn many_distinct_hotkeys_never_take_more_than_the_bound_and_failed_reads_take_none() {
         let max_bytes = 10 * (SLOT_BYTES + 100);
         let cache = ResponseCache::new(max_bytes);
 
         for hotkey in 0..=255 {
             fill(&cache, of(hotkey), &version(100), 100);
             assert!(cache.bytes() <= max_bytes, "{hotkey}: {}", cache.bytes());
+        }
+
+        for netuid in 0..1_000 {
+            fail(&cache, Resource::Subnet(NetUid::new(netuid)), &version(100));
         }
 
         assert_eq!(cache.bytes(), max_bytes);
