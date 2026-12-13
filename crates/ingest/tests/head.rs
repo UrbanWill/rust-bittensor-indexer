@@ -9,7 +9,7 @@ use bt_chain::{
     decode_metadata,
 };
 use bt_domain::{BlockNumber, BlockState, Head, SpecVersion, StoredRuntime};
-use bt_ingest::{DEFAULT_SHUTDOWN_TIMEOUT, Supervisor, TaskFailed, load_specs};
+use bt_ingest::{DEFAULT_SHUTDOWN_TIMEOUT, Stopped, Supervisor, TaskFailed, load_specs};
 use bt_store::Store;
 use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 use serde_json::json;
@@ -74,7 +74,7 @@ struct Tracker {
     table: Arc<RwLock<VersionTable>>,
     head: watch::Receiver<Option<BlockState>>,
     token: CancellationToken,
-    running: JoinHandle<Result<(), TaskFailed>>,
+    running: JoinHandle<Result<Stopped, TaskFailed>>,
 }
 
 impl Tracker {

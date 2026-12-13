@@ -948,6 +948,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "testcontainers-modules",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "tower",

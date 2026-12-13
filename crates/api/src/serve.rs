@@ -17,9 +17,18 @@ use tokio_util::sync::CancellationToken;
 /// descriptor left, before it accepts again.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
+/// How a stop of `serve` ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drained {
+    /// Every request in flight ended before the deadline.
+    All,
+    /// The deadline passed, and this many requests in flight were dropped.
+    Dropped(usize),
+}
+
 /// Serves `app` on `listener` until `shutdown` is cancelled. It then stops accepting, closes
 /// the idle connections, and waits up to `deadline` for the requests in flight. Past it, it
-/// logs how many it drops and returns.
+/// logs how many it drops and returns `Drained::Dropped`.
 ///
 /// - At most `config.max_connections` connections are open at once. The loop accepts the next
 ///   one when one closes, and until then the kernel holds it in the listen backlog.
@@ -33,7 +42,7 @@ pub fn serve(
     config: &ApiConfig,
     shutdown: CancellationToken,
     deadline: Duration,
-) -> impl Future<Output = ()> + Send + 'static {
+) -> impl Future<Output = Drained> + Send + 'static {
     let mut http = http1::Builder::new();
     http.timer(TokioTimer::new())
         .header_read_timeout(config.header_read_timeout);
@@ -47,7 +56,7 @@ pub fn serve(
             .is_ok()
         {
             tracing::info!("every request in flight ended");
-            return;
+            return Drained::All;
         }
         // Each connection that is still open holds a request: the shutdown closed the idle ones.
         let dropped = max_connections.saturating_sub(slots.available_permits());
@@ -56,6 +65,7 @@ pub fn serve(
             deadline = ?deadline,
             "the shutdown deadline passed, and {dropped} requests in flight were dropped"
         );
+        Drained::Dropped(dropped)
     }
 }
 

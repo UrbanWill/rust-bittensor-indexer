@@ -9,7 +9,7 @@ mod support;
 
 use axum::Router;
 use axum::routing::get;
-use bt_api::{ApiConfig, router, router_with, serve};
+use bt_api::{ApiConfig, Drained, router, router_with, serve};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,7 +41,11 @@ async fn serving(
     app: Router,
     config: ApiConfig,
     deadline: Duration,
-) -> (SocketAddr, CancellationToken, tokio::task::JoinHandle<()>) {
+) -> (
+    SocketAddr,
+    CancellationToken,
+    tokio::task::JoinHandle<Drained>,
+) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let token = CancellationToken::new();
@@ -186,13 +190,14 @@ async fn a_shutdown_with_a_hanging_request_ends_at_the_deadline_and_logs_what_it
 
     let cancelled = Instant::now();
     token.cancel();
-    tokio::time::timeout(PATIENCE, stopped)
+    let drained = tokio::time::timeout(PATIENCE, stopped)
         .await
         .expect("the server did not stop at its deadline")
         .unwrap();
     let took = cancelled.elapsed();
 
     assert!(took >= deadline, "{took:?}");
+    assert_eq!(drained, Drained::Dropped(1));
     assert_eq!(
         events.with("the shutdown deadline passed"),
         [
@@ -224,13 +229,14 @@ async fn a_shutdown_waits_for_a_request_that_ends_before_the_deadline() {
 
     token.cancel();
     let (sent, _) = until_closed(&mut client).await;
-    tokio::time::timeout(PATIENCE, stopped)
+    let drained = tokio::time::timeout(PATIENCE, stopped)
         .await
         .unwrap()
         .unwrap();
 
     let sent = String::from_utf8_lossy(&sent);
     assert!(sent.starts_with("HTTP/1.1 200 OK\r\n"), "{sent}");
+    assert_eq!(drained, Drained::All);
     assert_eq!(events.with("every request in flight ended").len(), 1);
     assert!(events.with("the shutdown deadline passed").is_empty());
 }

@@ -19,7 +19,7 @@ pub use read::{ReadPlan, read_stage, spawn_read};
 pub use runner::{
     DEFAULT_CHANNEL_CAPACITY, JobModes, Kept, ModeSettings, StartError, open_checkpoint, run_range,
 };
-pub use supervisor::{DEFAULT_SHUTDOWN_TIMEOUT, RunnerDeps, Supervisor};
+pub use supervisor::{DEFAULT_SHUTDOWN_TIMEOUT, RunnerDeps, Stopped, Supervisor};
 pub use writer::{
     BatchSettings, CommitRetry, DEFAULT_COMMIT_RETRY_FOR, commit_policy, write_stage,
 };

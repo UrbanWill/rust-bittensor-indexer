@@ -1719,3 +1719,27 @@ A job that `jobs.<name>.enabled` turns off makes no commit, so its table keeps t
 **Alternatives considered.**
 - *`deny_unknown_fields` and `NonZero` types on each struct.* The structs of `migrate` and `status` would refuse the sections of `ingest` in the default file, and `NonZero` does not catch a time of `90` seconds written as `90`.
 - *Warn on an unknown key and go on.* A warning in the first lines of a log that nobody reads at start keeps the silent default the finding is about.
+
+## D79. Give each kind of failure its own exit code
+
+**Decision.**
+
+| Code | Meaning |
+|---|---|
+| 0 | Done, or stopped on a signal in time |
+| 1 | Failed while it ran, such as a job whose node calls kept failing |
+| 2 | The arguments do not parse. clap sets it |
+| 3 | A stop on a signal was cut off, by the shutdown deadline or by a second signal |
+| 69 | The start failed: the database, its schema, the node, or the listen address (`EX_UNAVAILABLE`) |
+| 75 | Another `ingest` holds the lock of the database (`EX_TEMPFAIL`) |
+| 78 | The settings do not load, or contradict what the database holds (`EX_CONFIG`) |
+
+- **`Exit::of` in `crates/indexer/src/exit.rs` reads the code from the error.** A task that failed while the command ran is 1, whatever its cause. Otherwise the first mark in the chain decides: a figment error, a `jobs.<name>.start` that differs from the stored one, or a reader role that can write is 78. `StoreError::IngestRunning` is 75. A step of the start, which `Step` names, a connection to the node, a schema that does not match, or a database that does not answer is 69.
+- **`Supervisor::run` returns `Stopped::CutOff` and `serve` returns `Drained::Dropped` when the deadline cut them off.** Both were `Ok` before, and the process exited 0.
+- **`--version` prints the crate version and the commit** that `build.rs` reads from git, as `bt-indexer 0.1.0 (commit c2819a6ea27c)`. `--help` lists the layers of the settings and the codes.
+
+**Reason.** Every failure exited with 1, so a supervisor could not tell a bad config, which a restart does not fix, from a node outage, which it may (finding F7 of [improvements](improvements.md)). The codes 69, 75 and 78 are those of `sysexits.h`, which systemd and many supervisors know. A restart policy can now stop on 78, wait on 75, and retry 69 and 1.
+
+**Alternatives considered.**
+- *Exit 0 after a stop that the deadline cut off, as before.* The writes are idempotent, so nothing is lost, but a stop that keeps hitting its deadline hides a hang, and the code is the one signal a supervisor reads.
+- *A code per step of the start.* An operator reads the step from the log line, and a supervisor acts the same on each.

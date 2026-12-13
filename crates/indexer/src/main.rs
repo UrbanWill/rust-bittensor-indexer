@@ -2,6 +2,7 @@
 
 mod checkpoint;
 mod config;
+mod exit;
 mod fixture;
 mod metadata;
 mod node;
@@ -16,17 +17,18 @@ mod start_test;
 mod support;
 
 use anyhow::Context;
-use bt_api::AppState;
+use bt_api::{AppState, Drained};
 use bt_chain::{BlockSource, Chain, Decodes, Item, RetryPolicy, VersionTable, declares};
 use bt_domain::{BlockNumber, BlockRef, BlockState, JobName, mode, next_range};
 use bt_ingest::{
     BasketsJob, EpochsJob, GAP_CHECK_INTERVAL, HEAD_POLL_INTERVAL, IdentitiesJob, Job, JobModes,
-    PricesJob, ReadPlan, RunnerDeps, Supervisor, TaskFailed, ValidatorsJob, basket_floor,
+    PricesJob, ReadPlan, RunnerDeps, Stopped, Supervisor, TaskFailed, ValidatorsJob, basket_floor,
     load_specs, open_checkpoint,
 };
 use bt_store::{IngestLock, PoolSettings, SchemaUse, Store};
 use clap::builder::PossibleValuesParser;
 use clap::{Parser, Subcommand};
+use exit::{Exit, Step, StopCut, WrongRole};
 use std::num::NonZeroUsize;
 use std::process::ExitCode;
 use std::sync::{Arc, PoisonError, RwLock};
@@ -36,8 +38,45 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
-/// Indexes the Bittensor chain.
+/// The version that `--version` prints: the crate version and the commit of the build.
+const VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    " (commit ",
+    env!("BT_GIT_COMMIT"),
+    ")"
+);
+
+/// Where the settings come from, for the help of each command that reads them.
+macro_rules! settings_help {
+    () => {
+        "Settings come from four layers, each over the one before: the defaults built in, \
+         config/default.toml, the file that BT_CONFIG names, and BT_ variables, where __ \
+         separates the levels, as in BT_DATABASE__URL for database.url. The node and database \
+         URLs come only from BT_CHAIN__URLS, BT_DATABASE__URL and BT_DATABASE__READ_URL."
+    };
+}
+
+const SETTINGS: &str = settings_help!();
+
+/// The text after `bt-indexer --help`: the settings and the exit codes.
+const HELP: &str = concat!(
+    settings_help!(),
+    "\n\nExit codes:\n",
+    "   0  done, or stopped on a signal in time\n",
+    "   1  failed while it ran\n",
+    "   2  the arguments do not parse\n",
+    "   3  a stop on a signal was cut off by the shutdown deadline or a second signal\n",
+    "  69  the start failed: the database, its schema, the node, or the listen address\n",
+    "  75  another ingest holds the lock of the database\n",
+    "  78  the settings do not load, or contradict what the database holds"
+);
+
+/// Indexes the Bittensor chain into PostgreSQL and serves it over HTTP.
+///
+/// Run `migrate`, then `ingest` and `serve`. `chain`, `fixture` and `metadata` are for
+/// development.
 #[derive(Parser)]
+#[command(name = "bt-indexer", version = VERSION, after_help = HELP)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -45,39 +84,43 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Inspect the chain.
-    Chain {
-        #[command(subcommand)]
-        cmd: ChainCmd,
-    },
-    /// Record test fixtures.
-    Fixture {
-        #[command(subcommand)]
-        cmd: FixtureCmd,
-    },
-    /// Compare runtime metadata between specs.
-    Metadata {
-        #[command(subcommand)]
-        cmd: MetadataCmd,
+    /// Apply the database migrations.
+    #[command(after_help = SETTINGS)]
+    Migrate,
+    /// Follow the finalized head and run every job until interrupted.
+    #[command(after_help = SETTINGS)]
+    Ingest,
+    /// Serve the HTTP API until interrupted.
+    #[command(after_help = SETTINGS)]
+    Serve,
+    /// Show where each job is, from the database alone.
+    #[command(after_help = SETTINGS)]
+    Status {
+        /// Print the table again every 2 seconds until Ctrl-C.
+        #[arg(long)]
+        watch: bool,
     },
     /// Show a job's stored checkpoint, or change where a job goes on from.
     Checkpoint {
         #[command(subcommand)]
         cmd: CheckpointCmd,
     },
-    /// Apply the database migrations.
-    Migrate,
-    /// Follow the finalized head and run every job until interrupted.
-    Ingest,
     /// Print the OpenAPI document of the HTTP API.
     Openapi,
-    /// Serve the HTTP API until interrupted.
-    Serve,
-    /// Show where each job is, from the database alone.
-    Status {
-        /// Print the table again every 2 seconds until Ctrl-C.
-        #[arg(long)]
-        watch: bool,
+    /// For development: inspect the chain.
+    Chain {
+        #[command(subcommand)]
+        cmd: ChainCmd,
+    },
+    /// For development: record test fixtures.
+    Fixture {
+        #[command(subcommand)]
+        cmd: FixtureCmd,
+    },
+    /// For development: compare runtime metadata between specs.
+    Metadata {
+        #[command(subcommand)]
+        cmd: MetadataCmd,
     },
 }
 
@@ -199,7 +242,8 @@ async fn block_at<S: BlockSource>(
 }
 
 /// Runs `ingest` until a signal or a failure. Its error is logged before the logs stop, so the
-/// error is `Ok(ExitCode::FAILURE)`, and only an error before the logs start is an `Err`.
+/// error is `Ok` with the code of `Exit::of`, and only an error before the logs start is an
+/// `Err`.
 async fn ingest(config: config::Ingest) -> anyhow::Result<ExitCode> {
     let _telemetry = bt_telemetry::init(&config.telemetry)?;
     log_start("ingest", &config);
@@ -235,25 +279,27 @@ fn report_build() {
     .set(1.0);
 }
 
-/// Logs the error that ended `command` at `error`, with its chain, and returns the exit code.
-/// A task that failed was logged at `error` by the supervisor, with its task and worker, so its
-/// end is one `info` line and the failure stays one `error` line.
+/// Logs the error that ended `command` at `error`, with its chain, and returns the exit code of
+/// `Exit::of`. A task that failed was logged at `error` by the supervisor, with its task and
+/// worker, and a stop cut off at its deadline was logged at `warn` where it was cut, so each of
+/// those ends with one `info` line.
 fn logged(command: &str, ended: anyhow::Result<()>) -> ExitCode {
-    match ended {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(err) if err.is::<TaskFailed>() => {
-            tracing::info!(command, "{command} stopped, because a task failed");
-            ExitCode::FAILURE
-        }
-        Err(err) => {
-            tracing::error!(
-                command,
-                error = format!("{err:#}"),
-                "{command} stopped on an error"
-            );
-            ExitCode::FAILURE
-        }
+    let Err(err) = ended else {
+        return ExitCode::SUCCESS;
+    };
+    let exit = Exit::of(&err);
+    if err.is::<TaskFailed>() {
+        tracing::info!(command, "{command} stopped, because a task failed");
+    } else if exit == Exit::StopCut {
+        tracing::info!(command, error = %err, "{command} stopped before every task ended");
+    } else {
+        tracing::error!(
+            command,
+            error = format!("{err:#}"),
+            "{command} stopped on an error"
+        );
     }
+    exit.into()
 }
 
 async fn run_ingest(config: config::Ingest, token: CancellationToken) -> anyhow::Result<()> {
@@ -268,7 +314,9 @@ async fn run_ingest(config: config::Ingest, token: CancellationToken) -> anyhow:
     };
     // The lock lasts until the last commit of the run has ended.
     let (_lock, supervisor) = started?;
-    supervisor.run(config.shutdown_timeout).await?;
+    if let Stopped::CutOff { .. } = supervisor.run(config.shutdown_timeout).await? {
+        return Err(StopCut::Deadline.into());
+    }
 
     Ok(())
 }
@@ -287,40 +335,35 @@ async fn start_ingest<S: BlockSource>(
     let url = config.database.exposed_url();
     let lock = IngestLock::acquire(url, "bt-indexer ingest lock")
         .await
-        .context("cannot take the ingest lock")?;
+        .context(Step::TakeLock)?;
     tracing::info!("took the ingest lock");
     let store = Store::connect(url, config.ingest.pool())
         .await
-        .context("cannot connect to the database")?;
+        .context(Step::ConnectDatabase)?;
     store
         .check_version(SchemaUse::Write)
         .await
-        .context("cannot check the schema version")?;
+        .context(Step::CheckSchema)?;
     tracing::info!("connected to the database, whose schema version matches");
     tokio::spawn(report_pools(vec![("ingest", store.clone())], token.clone()));
     let settings = &config.jobs;
     store
         .set_jobs_enabled(&settings.enabled())
         .await
-        .context("cannot record which jobs run")?;
-    let (table, runtimes) = load_specs(&store)
-        .await
-        .context("cannot load the spec table")?;
+        .context(Step::RecordJobs)?;
+    let (table, runtimes) = load_specs(&store).await.context(Step::LoadSpecs)?;
     let (runtimes, fetched_metadata) = runtimes.report_fetched();
     let baskets_floor = basket_floor(&table);
     let table = Arc::new(RwLock::new(table));
     let source = connect_node(Arc::clone(&table))
         .await
-        .context("cannot connect to the node")?;
+        .context(Step::ConnectNode)?;
     tracing::info!("connected to the node");
     let limits = config.chain.limits();
     let node_retry_for = limits.retry.give_up_after;
     let chain = Chain::new(source, limits, token.clone()).with_runtimes(runtimes);
     let tracker = Arc::new(chain.for_worker("head"));
-    let head = tracker
-        .finalized_head()
-        .await
-        .context("cannot read the finalized head")?;
+    let head = tracker.finalized_head().await.context(Step::ReadHead)?;
     tracing::info!(
         block = head.number.get(),
         spec = head.spec.state.get(),
@@ -418,7 +461,7 @@ impl<S: BlockSource> JobStarter<S> {
         let start = settings.start;
         let from = open_checkpoint(&self.store, &chain, &job, start, self.head, spec_floor)
             .await
-            .with_context(|| format!("cannot set up {}", J::NAME))?;
+            .context(Step::SetUp(J::NAME))?;
         // The head tracker completes the table up to each head before it publishes it. Nothing
         // completes it downwards, so a job that goes on below the first row cannot run.
         if let Some(range) = next_range(&from, job.keeps(), job.schedule(), self.head.number) {
@@ -463,7 +506,7 @@ async fn serve(config: config::Serve) -> anyhow::Result<ExitCode> {
     let listen_addr = config.api.listen_addr;
     let listener = TcpListener::bind(listen_addr)
         .await
-        .with_context(|| format!("cannot listen on {listen_addr}"))?;
+        .context(Step::Listen(listen_addr))?;
     let _telemetry = bt_telemetry::init(&config.telemetry)?;
     log_start("serve", &config);
     let token = CancellationToken::new();
@@ -485,8 +528,12 @@ async fn run_serve(
     let listen_addr = config.api.listen_addr;
     let connecting = async {
         let url = config.database.exposed_read_url();
-        let db = Store::connect(url, config.api.pool(config.api.db_max_connections)).await?;
-        db.check_version(SchemaUse::Read).await?;
+        let db = Store::connect(url, config.api.pool(config.api.db_max_connections))
+            .await
+            .context(Step::ConnectDatabase)?;
+        db.check_version(SchemaUse::Read)
+            .await
+            .context(Step::CheckSchema)?;
         refuse_a_writer(&db).await?;
         let ops = PoolSettings {
             application_name: "bt-indexer serve ops",
@@ -507,7 +554,10 @@ async fn run_serve(
     tokio::spawn(bt_api::refresh_gauges(state.clone(), token.clone()));
     tracing::info!(addr = %listen_addr, "serving the API");
     let deadline = config.shutdown_timeout;
-    bt_api::serve(listener, bt_api::router(state), &api, token, deadline).await;
+    let app = bt_api::router(state);
+    if let Drained::Dropped(_) = bt_api::serve(listener, app, &api, token, deadline).await {
+        return Err(StopCut::Deadline.into());
+    }
 
     Ok(())
 }
@@ -516,10 +566,11 @@ async fn run_serve(
 /// indexed data.
 async fn refuse_a_writer(db: &Store) -> anyhow::Result<()> {
     if let (role, Some(table)) = db.writable_table().await? {
-        anyhow::bail!(
-            "database.read_url connects as role `{role}`, which can write table `{table}`. \
-             `serve` takes a role that only reads, such as the reader of deploy/roles.sql"
-        );
+        return Err(WrongRole {
+            role,
+            table: table.to_string(),
+        }
+        .into());
     }
 
     Ok(())
@@ -584,7 +635,7 @@ async fn until_stopped(
     tokio::select! {
         ended = &mut running => ended?,
         Some(()) = signals.recv() => {
-            anyhow::bail!("stopped at once on a second signal, before the tasks ended");
+            return Err(StopCut::SecondSignal.into());
         }
     }
     tracing::info!("stopped");
@@ -613,7 +664,7 @@ async fn main() -> ExitCode {
         // here came before, such as a config error, or from a command that writes no log.
         Err(err) => {
             eprintln!("Error: {err:?}");
-            ExitCode::FAILURE
+            Exit::of(&err).into()
         }
     }
 }
@@ -757,12 +808,13 @@ mod stop_test {
         token.cancelled().await;
         assert!(!stopping.is_finished());
         signals.send(()).unwrap();
-        let ended = support::within(stopping).await.unwrap();
+        let err = support::within(stopping).await.unwrap().unwrap_err();
 
         assert_eq!(
-            ended.unwrap_err().to_string(),
+            err.to_string(),
             "stopped at once on a second signal, before the tasks ended"
         );
+        assert_eq!(Exit::of(&err).code(), 3);
     }
 
     /// The supervisor has logged a task's failure at `error`, so the end of `ingest` adds no

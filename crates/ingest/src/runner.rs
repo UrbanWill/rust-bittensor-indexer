@@ -428,6 +428,7 @@ pub async fn run_range<J: Job, S: BlockSource>(
     supervisor
         .run(DEFAULT_SHUTDOWN_TIMEOUT)
         .await
+        .map(|_| ())
         .map_err(|failed| failed.error)
 }
 

@@ -18,7 +18,7 @@ mod v1;
 pub use error::ApiError;
 pub use openapi::openapi_json;
 pub use ops::refresh_gauges;
-pub use serve::serve;
+pub use serve::{Drained, serve};
 pub use state::{ApiConfig, AppState, CONNECTIONS_PER_REQUEST};
 pub use v1::{SubnetDto, subnet_dtos};
 

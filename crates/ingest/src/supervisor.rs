@@ -169,9 +169,9 @@ impl Supervisor {
     /// writer, and a later error is the cause. A panic is `RunnerError::TaskPanicked`.
     ///
     /// From the cancel on, the tasks have `shutdown_timeout` to stop. `run` then aborts the ones
-    /// still running and logs how many as a warning. An abort is not an error, because writes are
-    /// idempotent and the next run reads the same blocks again.
-    pub async fn run(self, shutdown_timeout: Duration) -> Result<(), TaskFailed> {
+    /// still running, logs how many as a warning, and returns `Stopped::CutOff`. An abort is not
+    /// an error, because writes are idempotent and the next run reads the same blocks again.
+    pub async fn run(self, shutdown_timeout: Duration) -> Result<Stopped, TaskFailed> {
         let Supervisor { token, mut tasks } = self;
         let mut failed = loop {
             let joined = tokio::select! {
@@ -179,7 +179,7 @@ impl Supervisor {
                 joined = tasks.join_next() => joined,
             };
             match joined.map(outcome) {
-                None => return Ok(()),
+                None => return Ok(Stopped::InTime),
                 Some(Ok(())) => {}
                 Some(Err(failure)) => break Some(failure),
             }
@@ -209,8 +209,10 @@ impl Supervisor {
                 }
             }
         };
+        let mut stopped = Stopped::InTime;
         if time::timeout(shutdown_timeout, stopping).await.is_err() {
             let aborted = tasks.len();
+            stopped = Stopped::CutOff { aborted };
             tasks.abort_all();
             while tasks.join_next().await.is_some() {}
             tracing::warn!(
@@ -220,8 +222,20 @@ impl Supervisor {
             );
         }
 
-        failed.map_or(Ok(()), Err)
+        failed.map_or(Ok(stopped), Err)
     }
+}
+
+/// How the tasks of a run that did not fail ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stopped {
+    /// Each task ended by itself, or within the shutdown timeout of the cancel.
+    InTime,
+    /// The shutdown timeout passed, and `aborted` tasks were aborted.
+    CutOff {
+        /// The tasks still running at the timeout.
+        aborted: usize,
+    },
 }
 
 fn outcome(
@@ -325,6 +339,23 @@ mod tests {
         fn make_writer(&'a self) -> Lines {
             self.clone()
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_task_that_does_not_stop_in_time_is_aborted_and_the_run_says_so() {
+        let token = CancellationToken::new();
+        let mut supervisor = Supervisor::new(token.clone());
+        let stop = token.clone();
+        supervisor.spawn(Task::GapCheck, async move {
+            stop.cancelled().await;
+            Ok(())
+        });
+        supervisor.spawn(Task::HeadTracker, std::future::pending());
+        token.cancel();
+
+        let stopped = supervisor.run(Duration::from_secs(5)).await.unwrap();
+
+        assert_eq!(stopped, Stopped::CutOff { aborted: 1 });
     }
 
     #[tokio::test]
