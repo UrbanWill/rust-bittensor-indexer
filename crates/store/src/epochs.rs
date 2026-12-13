@@ -1,16 +1,11 @@
 //! The `subnet_epoch` and `epoch_dividend` rows.
 
 use crate::StoreError;
-use crate::column::{alpha_to_column, block_to_column};
+use crate::column::{alpha_to_column, block_to_column, epoch_dividend, subnet_epoch};
 use crate::wrote;
 use bt_domain::Epochs;
 use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;
-
-const EPOCH_BLOCK_NUMBER: &str = "subnet_epoch.block_number";
-const BLOCK_NUMBER: &str = "epoch_dividend.block_number";
-const DIVIDEND: &str = "epoch_dividend.dividend";
-const STAKE_AT_EPOCH: &str = "epoch_dividend.stake_at_epoch";
 
 /// Writes one row per dividend of the batch in the caller's transaction. A row that already
 /// exists is kept. The caller commits.
@@ -54,7 +49,7 @@ pub async fn insert_subnet_epochs(
     let mut block_number = Vec::new();
     let mut netuid = Vec::new();
     for block in batch {
-        let number = block_to_column(EPOCH_BLOCK_NUMBER, block.state.at.number)?;
+        let number = block_to_column(subnet_epoch::BLOCK_NUMBER, block.state.at.number)?;
         for ran in block.ran_epoch.present().into_iter().flatten() {
             ts.push(block.state.ts.0);
             block_number.push(number);
@@ -91,19 +86,20 @@ fn columns(batch: &[Epochs]) -> Result<DividendCols, StoreError> {
     let mut cols = DividendCols::default();
     for block in batch {
         let number = block.state.at.number;
-        let block_number = block_to_column(BLOCK_NUMBER, number)?;
+        let block_number = block_to_column(epoch_dividend::BLOCK_NUMBER, number)?;
         for d in &block.dividends {
             let stake = d.stake_at_epoch.ok_or(StoreError::Missing {
-                column: STAKE_AT_EPOCH,
+                column: epoch_dividend::STAKE_AT_EPOCH,
                 block: number,
             })?;
             cols.ts.push(block.state.ts.0);
             cols.block_number.push(block_number);
             cols.netuid.push(i32::from(d.netuid.get()));
             cols.hotkey.push(d.hotkey.bytes().to_vec());
-            cols.dividend.push(alpha_to_column(DIVIDEND, d.dividend)?);
+            cols.dividend
+                .push(alpha_to_column(epoch_dividend::DIVIDEND, d.dividend)?);
             cols.stake_at_epoch
-                .push(alpha_to_column(STAKE_AT_EPOCH, stake)?);
+                .push(alpha_to_column(epoch_dividend::STAKE_AT_EPOCH, stake)?);
         }
     }
 

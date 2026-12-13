@@ -1,15 +1,11 @@
 //! The `checkpoint` rows.
 
-use crate::column::{block_from_column, block_to_column};
+use crate::column::{block_from_column, block_to_column, checkpoint};
 use crate::{Store, StoreError};
-use bt_domain::{BlockNumber, Checkpoint, JobName, Start, Timestamp};
+use bt_domain::{BlockNumber, Checkpoint, JobName, JobStart, Start, Timestamp};
 use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;
 use std::cmp::Ordering;
-
-const START_BLOCK: &str = "checkpoint.start_block";
-const LAST_BLOCK: &str = "checkpoint.last_block";
-const TARGET_BLOCK: &str = "checkpoint.target_block";
 
 /// The `checkpoint` rows that `$tail` selects, as `CheckpointRow`s. The macro keeps the one
 /// column list in a literal that `sqlx::query_as!` checks.
@@ -23,6 +19,22 @@ macro_rules! select_checkpoints {
             $(, $arg)*
         )
     };
+}
+
+/// The `JobStart` of a checkpoint row's `start_block` and `start_block_ts`. `None` when either
+/// is `NULL`, as `start_block_ts` is until the job's first commit.
+pub(crate) fn job_start(
+    start_block: Option<i32>,
+    start_block_ts: Option<DateTime<Utc>>,
+) -> Result<Option<JobStart>, StoreError> {
+    let (Some(block), Some(ts)) = (start_block, start_block_ts) else {
+        return Ok(None);
+    };
+
+    Ok(Some(JobStart {
+        block: block_from_column(checkpoint::START_BLOCK, block)?,
+        ts: Timestamp(ts),
+    }))
 }
 
 /// What one commit writes to a job's checkpoint row.
@@ -71,7 +83,7 @@ pub async fn lock_checkpoint(
     )
     .fetch_one(&mut **tx)
     .await?;
-    let stored = block_from_column(LAST_BLOCK, stored)?;
+    let stored = block_from_column(checkpoint::LAST_BLOCK, stored)?;
 
     match stored.cmp(&cp.last_block) {
         Ordering::Less => Ok(Some(LockedCheckpoint(cp))),
@@ -102,9 +114,9 @@ impl LockedCheckpoint {
                      ELSE COALESCE(start_block_ts, $6) END \
              WHERE worker = $1 AND last_block < $2",
             cp.worker,
-            block_to_column(LAST_BLOCK, cp.last_block)?,
+            block_to_column(checkpoint::LAST_BLOCK, cp.last_block)?,
             cp.last_block_ts.0,
-            block_to_column(TARGET_BLOCK, cp.target_block)?,
+            block_to_column(checkpoint::TARGET_BLOCK, cp.target_block)?,
             cp.blocks_per_sec,
             cp.first_block_ts.0,
         )
@@ -133,7 +145,7 @@ impl Store {
              VALUES ($1, $2, $2 - 1, NULL, NULL, 0, $3) \
              ON CONFLICT (worker) DO NOTHING",
             worker,
-            block_to_column(START_BLOCK, start_block)?,
+            block_to_column(checkpoint::START_BLOCK, start_block)?,
             start.to_string(),
         )
         .execute(&self.pool)
@@ -186,7 +198,7 @@ impl Store {
                  start_block_ts = CASE WHEN $2 < start_block THEN NULL ELSE start_block_ts END \
              WHERE worker = $1 AND $2 < last_block AND $2 >= start_block - 1",
             worker,
-            block_to_column(LAST_BLOCK, to)?,
+            block_to_column(checkpoint::LAST_BLOCK, to)?,
         )
         .execute(&self.pool)
         .await?;
@@ -208,7 +220,7 @@ impl Store {
                  target_block = NULL, start_block_ts = NULL \
              WHERE worker = $1 AND last_block < $2 - 1",
             worker,
-            block_to_column(START_BLOCK, start_block)?,
+            block_to_column(checkpoint::START_BLOCK, start_block)?,
         )
         .execute(&self.pool)
         .await?;
@@ -298,13 +310,13 @@ impl TryFrom<CheckpointRow> for Checkpoint {
         Ok(Checkpoint {
             worker: row.worker,
             start,
-            start_block: block_from_column(START_BLOCK, row.start_block)?,
+            start_block: block_from_column(checkpoint::START_BLOCK, row.start_block)?,
             start_block_ts: row.start_block_ts.map(Timestamp),
-            last_block: block_from_column(LAST_BLOCK, row.last_block)?,
+            last_block: block_from_column(checkpoint::LAST_BLOCK, row.last_block)?,
             last_block_ts: row.last_block_ts.map(Timestamp),
             target_block: row
                 .target_block
-                .map(|block| block_from_column(TARGET_BLOCK, block))
+                .map(|block| block_from_column(checkpoint::TARGET_BLOCK, block))
                 .transpose()?,
             blocks_per_sec: row.blocks_per_sec,
             updated_at: Timestamp(row.updated_at),

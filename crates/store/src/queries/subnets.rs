@@ -3,21 +3,13 @@
 
 use crate::column::{
     alpha_from_column, block_from_column, fit, rao_from_column, rao_sum_from_column,
+    subnet_identity, subnet_price,
 };
 use crate::queries::Page;
 use crate::{Store, StoreError};
 use bigdecimal::BigDecimal;
 use bt_domain::{Alpha, BlockNumber, NetUid, Rao, RaoSum, SubnetIdentity, Timestamp};
 use chrono::{DateTime, Utc};
-
-const BLOCK_NUMBER: &str = "subnet_price.block_number";
-const NETUID: &str = "subnet_price.netuid";
-const PRICE: &str = "subnet_price.price";
-const TAO_RESERVE: &str = "subnet_price.tao_reserve";
-const ALPHA_RESERVE: &str = "subnet_price.alpha_reserve";
-const ALPHA_OUT: &str = "subnet_price.alpha_out";
-const LIFETIME_VOLUME: &str = "subnet_price.lifetime_volume";
-const UPDATED_BLOCK: &str = "subnet_identity.updated_block";
 
 /// One subnet's pool at one block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,13 +169,13 @@ fn subnets_from(rows: Vec<SubnetRecord>) -> Result<Option<SubnetsAtTip>, StoreEr
     let Some(first) = rows.first() else {
         return Ok(None);
     };
-    let tip_block = block_from_column(BLOCK_NUMBER, first.tip_block)?;
+    let tip_block = block_from_column(subnet_price::BLOCK_NUMBER, first.tip_block)?;
     let tip_ts = Timestamp(first.tip_ts);
 
     let rows = rows
         .into_iter()
         .map(|r| {
-            let netuid = NetUid::new(fit(NETUID, r.netuid)?);
+            let netuid = NetUid::new(fit(subnet_price::NETUID, r.netuid)?);
             let pool = pool_row(
                 netuid,
                 tip_block,
@@ -202,14 +194,14 @@ fn subnets_from(rows: Vec<SubnetRecord>) -> Result<Option<SubnetsAtTip>, StoreEr
                 r.old_lifetime_volume,
             ) {
                 (Some(block), Some(price), Some(tao), Some(alpha), Some(out), Some(volume)) => {
-                    let block = block_from_column(BLOCK_NUMBER, block)?;
+                    let block = block_from_column(subnet_price::BLOCK_NUMBER, block)?;
                     Some(pool_row(netuid, block, price, tao, alpha, out, &volume)?)
                 }
                 _ => None,
             };
             let identity = match r.updated_block {
                 Some(updated) => Some(IdentityRow {
-                    updated_block: block_from_column(UPDATED_BLOCK, updated)?,
+                    updated_block: block_from_column(subnet_identity::UPDATED_BLOCK, updated)?,
                     identity: SubnetIdentity {
                         netuid,
                         name: r.name,
@@ -251,10 +243,10 @@ fn pool_row(
     Ok(PoolRow {
         netuid,
         block,
-        price: rao_from_column(PRICE, price)?,
-        tao_reserve: rao_from_column(TAO_RESERVE, tao_reserve)?,
-        alpha_reserve: alpha_from_column(ALPHA_RESERVE, alpha_reserve)?,
-        alpha_out: alpha_from_column(ALPHA_OUT, alpha_out)?,
-        lifetime_volume: rao_sum_from_column(LIFETIME_VOLUME, lifetime_volume)?,
+        price: rao_from_column(subnet_price::PRICE, price)?,
+        tao_reserve: rao_from_column(subnet_price::TAO_RESERVE, tao_reserve)?,
+        alpha_reserve: alpha_from_column(subnet_price::ALPHA_RESERVE, alpha_reserve)?,
+        alpha_out: alpha_from_column(subnet_price::ALPHA_OUT, alpha_out)?,
+        lifetime_volume: rao_sum_from_column(subnet_price::LIFETIME_VOLUME, lifetime_volume)?,
     })
 }

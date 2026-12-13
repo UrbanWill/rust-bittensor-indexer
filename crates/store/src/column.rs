@@ -1,8 +1,87 @@
-//! Values in `INTEGER`, `BIGINT`, `NUMERIC(39,0)`, and account `BYTEA` columns.
+//! Values in `INTEGER`, `BIGINT`, `NUMERIC(39,0)`, and account `BYTEA` columns, and the name of
+//! each column that an error about one of its values names, as `table.column`.
 
 use crate::StoreError;
 use bigdecimal::{BigDecimal, Signed, ToPrimitive};
 use bt_domain::{Alpha, BlockNumber, Rao, RaoSum, SpecVersion, Take};
+
+pub(crate) mod basket_snapshot {
+    pub(crate) const BLOCK_NUMBER: &str = "basket_snapshot.block_number";
+    pub(crate) const COUNT: &str = "basket_snapshot.count";
+    pub(crate) const HOTKEY: &str = "basket_snapshot.hotkey";
+    pub(crate) const NAV_TAO: &str = "basket_snapshot.nav_tao";
+}
+
+pub(crate) mod chain_head {
+    pub(crate) const FINALIZED_BLOCK: &str = "chain_head.finalized_block";
+}
+
+pub(crate) mod checkpoint {
+    pub(crate) const LAST_BLOCK: &str = "checkpoint.last_block";
+    pub(crate) const START_BLOCK: &str = "checkpoint.start_block";
+    pub(crate) const TARGET_BLOCK: &str = "checkpoint.target_block";
+}
+
+pub(crate) mod epoch_dividend {
+    pub(crate) const BLOCK_NUMBER: &str = "epoch_dividend.block_number";
+    pub(crate) const DIVIDEND: &str = "epoch_dividend.dividend";
+    pub(crate) const STAKE_AT_EPOCH: &str = "epoch_dividend.stake_at_epoch";
+}
+
+pub(crate) mod runtime_version {
+    pub(crate) const FIRST_BLOCK: &str = "runtime_version.first_block";
+    pub(crate) const SPEC_VERSION: &str = "runtime_version.spec_version";
+}
+
+pub(crate) mod stake_yield {
+    pub(crate) const EPOCHS: &str = "stake_yield.epochs";
+}
+
+pub(crate) mod subnet {
+    pub(crate) const REGISTERED_BLOCK: &str = "subnet.registered_block";
+    pub(crate) const SEEN_BLOCK: &str = "subnet.seen_block";
+}
+
+pub(crate) mod subnet_epoch {
+    pub(crate) const BLOCK_NUMBER: &str = "subnet_epoch.block_number";
+}
+
+pub(crate) mod subnet_identity {
+    pub(crate) const NETUID: &str = "subnet_identity.netuid";
+    pub(crate) const UPDATED_BLOCK: &str = "subnet_identity.updated_block";
+}
+
+pub(crate) mod subnet_price {
+    pub(crate) const ALPHA_OUT: &str = "subnet_price.alpha_out";
+    pub(crate) const ALPHA_RESERVE: &str = "subnet_price.alpha_reserve";
+    pub(crate) const BLOCK_NUMBER: &str = "subnet_price.block_number";
+    pub(crate) const LIFETIME_VOLUME: &str = "subnet_price.lifetime_volume";
+    pub(crate) const NETUID: &str = "subnet_price.netuid";
+    pub(crate) const PRICE: &str = "subnet_price.price";
+    pub(crate) const TAO_RESERVE: &str = "subnet_price.tao_reserve";
+}
+
+pub(crate) mod validator {
+    pub(crate) const ACTIVE_SUBNETS: &str = "validator.active_subnets";
+    pub(crate) const HOTKEY: &str = "validator.hotkey";
+    pub(crate) const NOMINATORS: &str = "validator.nominators";
+    pub(crate) const OWNER_COLDKEY: &str = "validator.owner_coldkey";
+    pub(crate) const RANK: &str = "validator.rank";
+    pub(crate) const TAKE: &str = "validator.take";
+    pub(crate) const UPDATED_BLOCK: &str = "validator.updated_block";
+    pub(crate) const WEIGHTED_STAKE: &str = "validator.weighted_stake";
+}
+
+pub(crate) mod validator_subnet {
+    pub(crate) const ALPHA_STAKE: &str = "validator_subnet.alpha_stake";
+    pub(crate) const HOTKEY: &str = "validator_subnet.hotkey";
+    pub(crate) const NETUID: &str = "validator_subnet.netuid";
+    pub(crate) const UPDATED_BLOCK: &str = "validator_subnet.updated_block";
+}
+
+pub(crate) mod yield_span {
+    pub(crate) const EPOCHS: &str = "yield_span.epochs";
+}
 
 pub(crate) fn block_to_column(column: &'static str, n: BlockNumber) -> Result<i32, StoreError> {
     fit(column, n.get())

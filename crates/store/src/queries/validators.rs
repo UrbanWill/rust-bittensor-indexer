@@ -1,20 +1,12 @@
 //! The `validator` rows of `GET /v1/validators` and `GET /v1/validators/{hotkey}`.
 
 use crate::column::{
-    account_from_column, fit, rao_sum_from_column, rao_sum_to_column, take_from_column,
+    account_from_column, fit, rao_sum_from_column, rao_sum_to_column, take_from_column, validator,
 };
 use crate::queries::Page;
 use crate::{Store, StoreError};
 use bigdecimal::BigDecimal;
 use bt_domain::{Coldkey, Hotkey, RaoSum, ValidatorRow};
-
-const HOTKEY: &str = "validator.hotkey";
-const OWNER_COLDKEY: &str = "validator.owner_coldkey";
-const TAKE: &str = "validator.take";
-const WEIGHTED_STAKE: &str = "validator.weighted_stake";
-const NOMINATORS: &str = "validator.nominators";
-const ACTIVE_SUBNETS: &str = "validator.active_subnets";
-const RANK: &str = "validator.rank";
 
 /// A validator with the rank its snapshot gave it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,19 +35,19 @@ impl TryFrom<ValidatorRecord> for RankedValidator {
     fn try_from(r: ValidatorRecord) -> Result<RankedValidator, StoreError> {
         let owner = r
             .owner_coldkey
-            .map(|owner| account_from_column(OWNER_COLDKEY, &owner).map(Coldkey::new))
+            .map(|owner| account_from_column(validator::OWNER_COLDKEY, &owner).map(Coldkey::new))
             .transpose()?;
 
         Ok(RankedValidator {
-            rank: r.rank.map(|rank| fit(RANK, rank)).transpose()?,
+            rank: r.rank.map(|rank| fit(validator::RANK, rank)).transpose()?,
             row: ValidatorRow {
-                hotkey: Hotkey::new(account_from_column(HOTKEY, &r.hotkey)?),
+                hotkey: Hotkey::new(account_from_column(validator::HOTKEY, &r.hotkey)?),
                 owner,
                 name: r.name,
-                take: take_from_column(TAKE, r.take)?,
-                weighted_stake: rao_sum_from_column(WEIGHTED_STAKE, &r.weighted_stake)?,
-                nominators: fit(NOMINATORS, r.nominators)?,
-                active_subnets: fit(ACTIVE_SUBNETS, r.active_subnets)?,
+                take: take_from_column(validator::TAKE, r.take)?,
+                weighted_stake: rao_sum_from_column(validator::WEIGHTED_STAKE, &r.weighted_stake)?,
+                nominators: fit(validator::NOMINATORS, r.nominators)?,
+                active_subnets: fit(validator::ACTIVE_SUBNETS, r.active_subnets)?,
             },
         })
     }

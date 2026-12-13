@@ -2,14 +2,12 @@
 //! the `epochs` job keeps equal to the rows of the covered span.
 
 use crate::StoreError;
-use crate::column::block_from_column;
+use crate::checkpoint::job_start;
+use crate::subnets::registered;
 use crate::wrote;
-use bt_domain::{JobName, JobStart, Registered, Span, Timestamp};
+use bt_domain::{JobName, JobStart, Span, Timestamp};
 use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;
-
-const START_BLOCK: &str = "checkpoint.start_block";
-const REGISTERED_BLOCK: &str = "subnet.registered_block";
 
 /// Brings `stake_yield` and `yield_span` up to the `epochs` checkpoint, in the caller's
 /// transaction. The caller commits, and has moved the checkpoint to the batch's last block
@@ -77,16 +75,13 @@ async fn history(tx: &mut PgTransaction<'_>) -> Result<Option<History>, StoreErr
     let Some(row) = row else {
         return Ok(None);
     };
-    let (Some(start_block_ts), Some(last_block_ts)) = (row.start_block_ts, row.last_block_ts)
-    else {
+    let start = job_start(Some(row.start_block), row.start_block_ts)?;
+    let (Some(start), Some(last_block_ts)) = (start, row.last_block_ts) else {
         return Ok(None);
     };
 
     Ok(Some(History {
-        start: JobStart {
-            block: block_from_column(START_BLOCK, row.start_block)?,
-            ts: Timestamp(start_block_ts),
-        },
+        start,
         last_block: row.last_block,
         last_block_ts: Timestamp(last_block_ts),
     }))
@@ -107,11 +102,8 @@ async fn bounds(tx: &mut PgTransaction<'_>, history: &History) -> Result<Vec<Bou
 
     rows.into_iter()
         .map(|r| {
-            let registered = Registered {
-                block: block_from_column(REGISTERED_BLOCK, r.registered_block)?,
-                seen_ts: Timestamp(r.seen_ts),
-            };
-            let span = Span::covered(history.last_block_ts, history.start, Some(registered));
+            let registered = registered(Some(r.registered_block), Some(r.seen_ts))?;
+            let span = Span::covered(history.last_block_ts, history.start, registered);
             Ok(Bounds {
                 netuid: r.netuid,
                 since: span.since.0,

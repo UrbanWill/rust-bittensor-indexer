@@ -1,14 +1,12 @@
 //! The `subnet_identity` rows: the newest identity of each subnet.
 
 use crate::StoreError;
-use crate::column::block_to_column;
+use crate::column::{block_to_column, subnet_identity};
 use crate::queries::identities::read_identities;
 use crate::wrote;
 use bt_domain::{Identities, NetUid, SubnetIdentity};
 use sqlx::PgTransaction;
 use std::collections::BTreeMap;
-
-pub(crate) const UPDATED_BLOCK: &str = "subnet_identity.updated_block";
 
 /// The writes that turn one identity set into another.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -53,7 +51,7 @@ pub async fn sync_identities(
     let Some(identities) = newest.identities.present() else {
         return Ok(IdentityChanges::default());
     };
-    let block = block_to_column(UPDATED_BLOCK, newest.state.at.number)?;
+    let block = block_to_column(subnet_identity::UPDATED_BLOCK, newest.state.at.number)?;
     let stored: Vec<SubnetIdentity> = read_identities(&mut **tx)
         .await?
         .into_iter()

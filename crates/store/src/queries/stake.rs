@@ -1,32 +1,22 @@
 //! The rows of the two stake routes: the stakes with their subnet's price and what their epoch
 //! APY is computed from, and the sums over the basket snapshots behind the root APR.
 
+use crate::checkpoint::job_start;
 use crate::column::{
-    account_from_column, alpha_from_column, block_from_column, block_to_column, fit,
-    rao_from_column, take_from_column,
+    account_from_column, alpha_from_column, basket_snapshot, block_to_column, checkpoint, fit,
+    rao_from_column, stake_yield, subnet_price, take_from_column, validator, validator_subnet,
+    yield_span,
 };
 use crate::queries::Page;
+use crate::subnets::registered;
 use crate::{Store, StoreError};
 use bt_domain::{
-    Alpha, Checkpoint, EpochSums, EpochWindow, Hotkey, JobName, JobStart, NetUid, Rao, Registered,
-    RootWindow, Span, Timestamp,
+    Alpha, Checkpoint, EpochSums, EpochWindow, Hotkey, JobName, NetUid, Rao, RootWindow, Span,
+    Timestamp,
 };
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
 use std::num::NonZeroU64;
-
-const HOTKEY: &str = "validator_subnet.hotkey";
-const NETUID: &str = "validator_subnet.netuid";
-const ALPHA_STAKE: &str = "validator_subnet.alpha_stake";
-const PRICE: &str = "subnet_price.price";
-const TAKE: &str = "validator.take";
-const SUBNET_EPOCHS: &str = "yield_span.epochs";
-const EARNING_EPOCHS: &str = "stake_yield.epochs";
-const BASKET_HOTKEY: &str = "basket_snapshot.hotkey";
-const SNAPSHOTS: &str = "basket_snapshot.count";
-const START_BLOCK: &str = "checkpoint.start_block";
-const LAST_BLOCK: &str = "checkpoint.last_block";
-const REGISTERED_BLOCK: &str = "subnet.registered_block";
 
 /// One hotkey's stake on one subnet, with what its epoch APY is computed from.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -72,26 +62,14 @@ impl TryFrom<StakeRow> for Stake {
     type Error = StoreError;
 
     fn try_from(r: StakeRow) -> Result<Stake, StoreError> {
-        let take = take_from_column(TAKE, r.take)?;
-        let job = match (r.start_block, r.start_block_ts) {
-            (Some(block), Some(ts)) => Some(JobStart {
-                block: block_from_column(START_BLOCK, block)?,
-                ts: Timestamp(ts),
-            }),
-            _ => None,
-        };
-        let registered = match (r.registered_block, r.seen_ts) {
-            (Some(block), Some(seen_ts)) => Some(Registered {
-                block: block_from_column(REGISTERED_BLOCK, block)?,
-                seen_ts: Timestamp(seen_ts),
-            }),
-            _ => None,
-        };
+        let take = take_from_column(validator::TAKE, r.take)?;
+        let job = job_start(r.start_block, r.start_block_ts)?;
+        let registered = registered(r.registered_block, r.seen_ts)?;
         let earned = match (r.earning_epochs, r.log_growth) {
             (Some(epochs), Some(log_growth)) => {
-                let epochs: u64 = fit(EARNING_EPOCHS, epochs)?;
+                let epochs: u64 = fit(stake_yield::EPOCHS, epochs)?;
                 Some(EpochSums {
-                    epochs: fit::<NonZeroU64, _>(EARNING_EPOCHS, epochs)?,
+                    epochs: fit::<NonZeroU64, _>(stake_yield::EPOCHS, epochs)?,
                     log_growth,
                     log_growth_gross: r.log_growth_gross,
                 })
@@ -102,19 +80,19 @@ impl TryFrom<StakeRow> for Stake {
             (Some(anchor), Some(job), Some(registered)) => Some(EpochWindow {
                 earned,
                 take,
-                subnet_epochs: fit(SUBNET_EPOCHS, r.subnet_epochs)?,
+                subnet_epochs: fit(yield_span::EPOCHS, r.subnet_epochs)?,
                 window_secs: Span::covered(Timestamp(anchor), job, Some(registered)).secs(),
             }),
             _ => None,
         };
 
         Ok(Stake {
-            hotkey: Hotkey::new(account_from_column(HOTKEY, &r.hotkey)?),
-            netuid: NetUid::new(fit(NETUID, r.netuid)?),
-            alpha_stake: alpha_from_column(ALPHA_STAKE, r.alpha_stake)?,
+            hotkey: Hotkey::new(account_from_column(validator_subnet::HOTKEY, &r.hotkey)?),
+            netuid: NetUid::new(fit(validator_subnet::NETUID, r.netuid)?),
+            alpha_stake: alpha_from_column(validator_subnet::ALPHA_STAKE, r.alpha_stake)?,
             price: r
                 .price
-                .map(|price| rao_from_column(PRICE, price))
+                .map(|price| rao_from_column(subnet_price::PRICE, price))
                 .transpose()?,
             epochs,
         })
@@ -125,7 +103,7 @@ impl TryFrom<StakeRow> for Stake {
 /// commits its rows with its checkpoint, so a commit after `anchor` was read adds no row to
 /// them.
 fn last_block(anchor: &Checkpoint) -> Result<i32, StoreError> {
-    block_to_column(LAST_BLOCK, anchor.last_block)
+    block_to_column(checkpoint::LAST_BLOCK, anchor.last_block)
 }
 
 impl Store {
@@ -301,13 +279,13 @@ impl Store {
         rows.into_iter()
             .map(|r| {
                 let window = RootWindow {
-                    snapshots: fit(SNAPSHOTS, r.snapshots)?,
-                    priced: fit(SNAPSHOTS, r.priced)?,
+                    snapshots: fit(basket_snapshot::COUNT, r.snapshots)?,
+                    priced: fit(basket_snapshot::COUNT, r.priced)?,
                     max_price_step: r.max_price_step,
                     window_yield: r.window_yield,
                 };
                 Ok((
-                    Hotkey::new(account_from_column(BASKET_HOTKEY, &r.hotkey)?),
+                    Hotkey::new(account_from_column(basket_snapshot::HOTKEY, &r.hotkey)?),
                     window,
                 ))
             })

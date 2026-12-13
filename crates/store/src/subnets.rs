@@ -1,16 +1,29 @@
 //! The `subnet` rows: the newest registration of each netuid.
 
 use crate::StoreError;
-use crate::column::block_to_column;
+use crate::column::{block_from_column, block_to_column, subnet};
 use crate::wrote;
-use bt_domain::{BlockNumber, Epochs, NetUid, Timestamp};
+use bt_domain::{BlockNumber, Epochs, NetUid, Registered, Timestamp};
 use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
-const REGISTERED_BLOCK: &str = "subnet.registered_block";
-const SEEN_BLOCK: &str = "subnet.seen_block";
+/// The `Registered` of a subnet row's `registered_block` and `seen_ts`. `None` when either is
+/// `NULL`, as both are for a netuid with no row.
+pub(crate) fn registered(
+    registered_block: Option<i32>,
+    seen_ts: Option<DateTime<Utc>>,
+) -> Result<Option<Registered>, StoreError> {
+    let (Some(block), Some(seen_ts)) = (registered_block, seen_ts) else {
+        return Ok(None);
+    };
+
+    Ok(Some(Registered {
+        block: block_from_column(subnet::REGISTERED_BLOCK, block)?,
+        seen_ts: Timestamp(seen_ts),
+    }))
+}
 
 /// A registration, and the block of the batch that reported it first.
 #[derive(Clone, Copy)]
@@ -48,8 +61,11 @@ pub async fn upsert_subnets(
     let mut seen_ts: Vec<DateTime<Utc>> = Vec::with_capacity(newest.len());
     for (id, seen) in &newest {
         netuid.push(i32::from(id.get()));
-        registered_block.push(block_to_column(REGISTERED_BLOCK, seen.registered_block)?);
-        seen_block.push(block_to_column(SEEN_BLOCK, seen.block)?);
+        registered_block.push(block_to_column(
+            subnet::REGISTERED_BLOCK,
+            seen.registered_block,
+        )?);
+        seen_block.push(block_to_column(subnet::SEEN_BLOCK, seen.block)?);
         seen_ts.push(seen.ts.0);
     }
 

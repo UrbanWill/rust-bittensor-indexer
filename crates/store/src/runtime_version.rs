@@ -1,11 +1,10 @@
 //! The `runtime_version` rows: the spec table, and the metadata of each spec a read has used.
 
-use crate::column::{block_from_column, block_to_column, spec_from_column, spec_to_column};
+use crate::column::{
+    block_from_column, block_to_column, runtime_version, spec_from_column, spec_to_column,
+};
 use crate::{Store, StoreError};
 use bt_domain::{BlockNumber, SpecVersion, StoredRuntime};
-
-const SPEC_VERSION: &str = "runtime_version.spec_version";
-const FIRST_BLOCK: &str = "runtime_version.first_block";
 
 impl Store {
     /// Stores each spec with its upgrade block, and no metadata. A spec that is already stored
@@ -17,8 +16,8 @@ impl Store {
         let mut specs = Vec::with_capacity(rows.len());
         let mut first_blocks = Vec::with_capacity(rows.len());
         for &(first_block, spec) in rows {
-            specs.push(spec_to_column(SPEC_VERSION, spec)?);
-            first_blocks.push(block_to_column(FIRST_BLOCK, first_block)?);
+            specs.push(spec_to_column(runtime_version::SPEC_VERSION, spec)?);
+            first_blocks.push(block_to_column(runtime_version::FIRST_BLOCK, first_block)?);
         }
         sqlx::query!(
             "INSERT INTO runtime_version (spec_version, first_block) \
@@ -43,7 +42,7 @@ impl Store {
         sqlx::query!(
             "UPDATE runtime_version SET metadata = $2, fetched_at = now() \
              WHERE spec_version = $1 AND metadata IS NULL",
-            spec_to_column(SPEC_VERSION, spec)?,
+            spec_to_column(runtime_version::SPEC_VERSION, spec)?,
             metadata,
         )
         .execute(&self.pool)
@@ -56,7 +55,7 @@ impl Store {
     pub async fn metadata_of(&self, spec: SpecVersion) -> Result<Option<Vec<u8>>, StoreError> {
         let row = sqlx::query!(
             "SELECT metadata FROM runtime_version WHERE spec_version = $1",
-            spec_to_column(SPEC_VERSION, spec)?,
+            spec_to_column(runtime_version::SPEC_VERSION, spec)?,
         )
         .fetch_optional(&self.pool)
         .await?;
@@ -73,14 +72,14 @@ impl Store {
             r#"SELECT spec_version, metadata AS "metadata!" FROM runtime_version
                WHERE spec_version < $1 AND metadata IS NOT NULL
                ORDER BY spec_version DESC LIMIT 1"#,
-            spec_to_column(SPEC_VERSION, spec)?,
+            spec_to_column(runtime_version::SPEC_VERSION, spec)?,
         )
         .fetch_optional(&self.pool)
         .await?;
 
         row.map(|row| {
             Ok((
-                spec_from_column(SPEC_VERSION, row.spec_version)?,
+                spec_from_column(runtime_version::SPEC_VERSION, row.spec_version)?,
                 row.metadata,
             ))
         })
@@ -98,8 +97,8 @@ impl Store {
         rows.into_iter()
             .map(|row| {
                 Ok((
-                    block_from_column(FIRST_BLOCK, row.first_block)?,
-                    spec_from_column(SPEC_VERSION, row.spec_version)?,
+                    block_from_column(runtime_version::FIRST_BLOCK, row.first_block)?,
+                    spec_from_column(runtime_version::SPEC_VERSION, row.spec_version)?,
                 ))
             })
             .collect()
@@ -117,8 +116,8 @@ impl Store {
         rows.into_iter()
             .map(|row| {
                 Ok(StoredRuntime {
-                    spec: spec_from_column(SPEC_VERSION, row.spec_version)?,
-                    first_block: block_from_column(FIRST_BLOCK, row.first_block)?,
+                    spec: spec_from_column(runtime_version::SPEC_VERSION, row.spec_version)?,
+                    first_block: block_from_column(runtime_version::FIRST_BLOCK, row.first_block)?,
                     metadata: row.metadata,
                 })
             })

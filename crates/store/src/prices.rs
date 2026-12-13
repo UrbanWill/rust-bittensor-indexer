@@ -2,18 +2,13 @@
 
 use crate::column::{
     alpha_to_column, block_from_column, block_to_column, fit, rao_sum_to_column, rao_to_column,
+    subnet_price,
 };
 use crate::{Store, StoreError, wrote};
 use bigdecimal::BigDecimal;
 use bt_domain::{BlockNumber, Prices, Timestamp};
 use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;
-
-const BLOCK_NUMBER: &str = "subnet_price.block_number";
-const PRICE: &str = "subnet_price.price";
-const TAO_RESERVE: &str = "subnet_price.tao_reserve";
-const ALPHA_RESERVE: &str = "subnet_price.alpha_reserve";
-const ALPHA_OUT: &str = "subnet_price.alpha_out";
 
 /// Writes one row per price point of the batch in the caller's transaction.
 /// A row that already exists is kept. The caller commits.
@@ -115,8 +110,8 @@ impl Store {
                FROM (SELECT CASE WHEN $4::boolean THEN $1::integer ELSE min(b) END AS lo FROM d) r,
                     generate_series(r.lo, $2::integer) s(b)
                WHERE NOT EXISTS (SELECT 1 FROM d WHERE d.b = s.b)"#,
-            block_to_column(BLOCK_NUMBER, from)?,
-            block_to_column(BLOCK_NUMBER, cp.last_block)?,
+            block_to_column(subnet_price::BLOCK_NUMBER, from)?,
+            block_to_column(subnet_price::BLOCK_NUMBER, cp.last_block)?,
             after.and_then(|seen| seen.ts).map(|ts| ts.0),
             after.is_some(),
         )
@@ -127,7 +122,7 @@ impl Store {
             missing: fit("missing price blocks", row.missing)?,
             first_missing: row
                 .first_missing
-                .map(|b| block_from_column(BLOCK_NUMBER, b))
+                .map(|b| block_from_column(subnet_price::BLOCK_NUMBER, b))
                 .transpose()?,
             scanned: Some(Scanned {
                 block: cp.last_block,
@@ -153,18 +148,21 @@ struct PriceCols {
 fn columns(batch: &[Prices]) -> Result<PriceCols, StoreError> {
     let mut cols = PriceCols::default();
     for block in batch {
-        let block_number = block_to_column(BLOCK_NUMBER, block.state.at.number)?;
+        let block_number = block_to_column(subnet_price::BLOCK_NUMBER, block.state.at.number)?;
         for point in &block.points {
             cols.ts.push(block.state.ts.0);
             cols.block_number.push(block_number);
             cols.netuid.push(i32::from(point.netuid.get()));
-            cols.price.push(rao_to_column(PRICE, point.price)?);
+            cols.price
+                .push(rao_to_column(subnet_price::PRICE, point.price)?);
             cols.tao_reserve
-                .push(rao_to_column(TAO_RESERVE, point.tao_reserve)?);
-            cols.alpha_reserve
-                .push(alpha_to_column(ALPHA_RESERVE, point.alpha_reserve)?);
+                .push(rao_to_column(subnet_price::TAO_RESERVE, point.tao_reserve)?);
+            cols.alpha_reserve.push(alpha_to_column(
+                subnet_price::ALPHA_RESERVE,
+                point.alpha_reserve,
+            )?);
             cols.alpha_out
-                .push(alpha_to_column(ALPHA_OUT, point.alpha_out)?);
+                .push(alpha_to_column(subnet_price::ALPHA_OUT, point.alpha_out)?);
             cols.lifetime_volume
                 .push(rao_sum_to_column(point.lifetime_volume));
         }

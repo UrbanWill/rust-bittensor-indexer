@@ -1,15 +1,12 @@
 //! The `basket_snapshot` rows.
 
 use crate::StoreError;
-use crate::column::{block_to_column, rao_to_column};
+use crate::column::{basket_snapshot, block_to_column, rao_to_column};
 use crate::wrote;
 use bigdecimal::BigDecimal;
 use bt_domain::Baskets;
 use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;
-
-const BLOCK_NUMBER: &str = "basket_snapshot.block_number";
-const NAV_TAO: &str = "basket_snapshot.nav_tao";
 
 /// Writes one row per basket of the batch in the caller's transaction. A row that already exists
 /// is kept. The caller commits.
@@ -55,7 +52,7 @@ struct BasketCols {
 fn columns(batch: &[Baskets]) -> Result<BasketCols, StoreError> {
     let mut cols = BasketCols::default();
     for block in batch {
-        let block_number = block_to_column(BLOCK_NUMBER, block.state.at.number)?;
+        let block_number = block_to_column(basket_snapshot::BLOCK_NUMBER, block.state.at.number)?;
         for basket in block.baskets.present().into_iter().flatten() {
             let Some(rate_bits) = basket.rate_bits else {
                 continue;
@@ -65,7 +62,8 @@ fn columns(batch: &[Baskets]) -> Result<BasketCols, StoreError> {
             cols.hotkey.push(basket.hotkey.bytes().to_vec());
             cols.rate_bits.push(BigDecimal::from(rate_bits));
             cols.shares.push(BigDecimal::from(basket.shares));
-            cols.nav_tao.push(rao_to_column(NAV_TAO, basket.nav_tao)?);
+            cols.nav_tao
+                .push(rao_to_column(basket_snapshot::NAV_TAO, basket.nav_tao)?);
         }
     }
 
