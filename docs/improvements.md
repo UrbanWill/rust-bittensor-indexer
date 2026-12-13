@@ -411,6 +411,8 @@ This explains a test that failed once and then passed 15 times, `a_failed_read_s
 
 ### C5. The head tracker and the startup wiring have no behavioural test
 
+**Status.** Partly done. Since B2 and A10, `tests/head.rs` drives the tracker against recorded blocks: it publishes the finalized block and stores it, finds an upgrade between two polls, goes on from the stored head after a restart, and keeps the stored head when the node is behind. Three tests now cover the start. With a lock held on `checkpoint`, so that no job can be set up, `start_ingest` still writes the head row, which shows the tracker runs before any job. On paused time, a read stage started with no head reads nothing and asks the node nothing until the first head comes. A start whose node connection fails ends with `cannot connect to the node: <cause>`, and each step of `start_ingest` now names itself in its error. `start_ingest` stays in `bt-indexer`, and no test runs the built binary (`migrate` on an empty database, `serve` on SIGTERM, a config error). Those were not in this run's scope.
+
 **P2, testing, read.** No test checks that heads are published in order, that an older head is ignored, or that a spec is learned before a head past its upgrade is published. `start_ingest` and `JobStarter` live in `crates/indexer/src/main.rs:206-300` and have no test. `main.rs`, `node.rs`, `metadata.rs`, `specs.rs`, and `fixture.rs` have 0 tests, and 89 of the binary's 114 tests belong to `compat diff`.
 
 **Fix.** Script the finalized head of `FixtureSource` (advance, jump, go back, fail) and assert the published values. Move `start_ingest` into `bt-ingest`. Add tests that run the built binary: `migrate` on an empty database, `serve` stopping on SIGTERM within its timeout, and a config error.

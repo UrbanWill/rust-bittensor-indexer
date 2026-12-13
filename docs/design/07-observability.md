@@ -34,6 +34,8 @@ A job logs once when it switches mode, as `worker=prices mode=live block=9491343
 4. `read the finalized head`, with `block` and `spec`
 5. `started a job`, once per job, with `worker`, `interval_blocks`, `start`, `start_block`, `last_block`, and `mode`. `start` is the `jobs.<name>.start` setting. A job that `jobs.<name>.enabled` turns off logs one line in its place, which says that the job is turned off and does not start
 
+A step that fails ends the start with an error that names it: `cannot take the ingest lock`, `cannot connect to the database`, `cannot check the schema version`, `cannot record which jobs run`, `cannot load the spec table`, `cannot connect to the node`, `cannot read the finalized head`, or `cannot set up <job>`, followed by the cause. `ingest` logs it as its final error.
+
 The head tracker, the gap check, and the metadata store start after step 4 and before the first job, so the head row and `bt_chain_finalized_block` appear while the jobs are set up. Setting up a job reads its checkpoint row and the retention policy of its table. On its first run it also creates the row. A `window` start then reads the node to find the first block of the window, and so does a `block:` start of a job whose table has a retention policy. A later setup of a job whose table has a retention policy reads the time of the head, and of its next block when its row holds none, to check that the job does not read blocks that retention drops. Every other setup calls the node for nothing ([ingestion](03-ingestion.md#start-each-job-where-its-setting-says), [restart](03-ingestion.md#restart)).
 
 ## Log every failure

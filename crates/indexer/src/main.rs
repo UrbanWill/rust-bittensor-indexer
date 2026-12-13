@@ -255,6 +255,8 @@ async fn run_ingest(config: config::Ingest, token: CancellationToken) -> anyhow:
 
 /// Takes the ingest lock, checks the database, connects to the node with `connect_node`, and
 /// starts the head tracker and then every job. Logs one `info` line per step, and one per job.
+/// An error names the step that failed, such as `cannot connect to the node`, or the job whose
+/// setup failed.
 /// `connect_node` gets the spec table, which the source reads the specs of a block from.
 async fn start_ingest<S: BlockSource>(
     config: &config::Ingest,
@@ -262,25 +264,42 @@ async fn start_ingest<S: BlockSource>(
     connect_node: impl AsyncFnOnce(Arc<RwLock<VersionTable>>) -> anyhow::Result<S>,
 ) -> anyhow::Result<(IngestLock, Supervisor)> {
     let url = config.database.exposed_url();
-    let lock = IngestLock::acquire(url).await?;
+    let lock = IngestLock::acquire(url)
+        .await
+        .context("cannot take the ingest lock")?;
     tracing::info!("took the ingest lock");
-    let store = Store::connect(url, config.ingest.pool()).await?;
-    store.check_version().await?;
+    let store = Store::connect(url, config.ingest.pool())
+        .await
+        .context("cannot connect to the database")?;
+    store
+        .check_version()
+        .await
+        .context("cannot check the schema version")?;
     tracing::info!("connected to the database, whose schema version matches");
     tokio::spawn(report_pools(vec![("ingest", store.clone())], token.clone()));
     let settings = &config.jobs;
-    store.set_jobs_enabled(&settings.enabled()).await?;
-    let (table, runtimes) = load_specs(&store).await?;
+    store
+        .set_jobs_enabled(&settings.enabled())
+        .await
+        .context("cannot record which jobs run")?;
+    let (table, runtimes) = load_specs(&store)
+        .await
+        .context("cannot load the spec table")?;
     let (runtimes, fetched_metadata) = runtimes.report_fetched();
     let baskets_floor = basket_floor(&table);
     let table = Arc::new(RwLock::new(table));
-    let source = connect_node(Arc::clone(&table)).await?;
+    let source = connect_node(Arc::clone(&table))
+        .await
+        .context("cannot connect to the node")?;
     tracing::info!("connected to the node");
     let limits = config.chain.limits();
     let node_retry_for = limits.retry.give_up_after;
     let chain = Chain::new(source, limits, token.clone()).with_runtimes(runtimes);
     let tracker = Arc::new(chain.for_worker("head"));
-    let head = tracker.finalized_head().await?;
+    let head = tracker
+        .finalized_head()
+        .await
+        .context("cannot read the finalized head")?;
     tracing::info!(
         block = head.number.get(),
         spec = head.spec.state.get(),
@@ -376,7 +395,9 @@ impl<S: BlockSource> JobStarter<S> {
         }
         let chain = self.chain.for_worker(J::NAME);
         let start = settings.start;
-        let from = open_checkpoint(&self.store, &chain, &job, start, self.head, spec_floor).await?;
+        let from = open_checkpoint(&self.store, &chain, &job, start, self.head, spec_floor)
+            .await
+            .with_context(|| format!("cannot set up {}", J::NAME))?;
         // The head tracker completes the table up to each head before it publishes it. Nothing
         // completes it downwards, so a job that goes on below the first row cannot run.
         if let Some(range) = next_range(&from, job.keeps(), job.schedule(), self.head.number) {

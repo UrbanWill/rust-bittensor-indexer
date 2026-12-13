@@ -97,6 +97,44 @@ async fn read_stops_at_the_channel_and_the_concurrency_when_nothing_takes_blocks
     assert_eq!(chain.source().in_flight(), 0);
 }
 
+/// `ingest` starts each job before the head tracker has published a head. The job reads
+/// nothing until the first head comes, and then reads up to it. Time is paused, so the hour
+/// passes only once no task can run.
+#[tokio::test(start_paused = true)]
+async fn read_waits_for_the_first_head() {
+    let chain = Arc::new(support::chain(FixtureSource::synthetic(blocks(1..=3))));
+    let job = Recorder::new(Schedule::EveryBlock);
+    let reads = job.reads.subscribe();
+    let (heads, head) = watch::channel(None);
+    let plan = ReadPlan {
+        from: support::checkpoint_before(BlockNumber::new(1)),
+        until: Some(BlockNumber::new(3)),
+    };
+    let (tx, mut rx) = mpsc::channel(4);
+    let stage = tokio::spawn(read_stage(
+        Arc::new(job),
+        Arc::clone(&chain),
+        head,
+        plan,
+        support::in_every_mode(NonZeroUsize::MIN, BatchSettings::LIVE),
+        tx,
+        CancellationToken::new(),
+    ));
+
+    tokio::time::sleep(Duration::from_secs(3600)).await;
+    let before_a_head = (reads.borrow().clone(), chain.source().calls());
+    heads.send_replace(support::head(3));
+    stage.await.unwrap().unwrap();
+
+    assert_eq!(before_a_head, (vec![], 0));
+    assert_eq!(*reads.borrow(), [1, 2, 3]);
+    let mut received = Vec::new();
+    while let Some(ToWriter::Rows(n, _)) = rx.recv().await {
+        received.push(n.get());
+    }
+    assert_eq!(received, [1, 2, 3]);
+}
+
 #[tokio::test]
 async fn read_panic_is_an_error_at_its_block() {
     let store = support::test_db().await;

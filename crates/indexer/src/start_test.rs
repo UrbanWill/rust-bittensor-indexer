@@ -177,13 +177,77 @@ async fn a_changed_start_setting_stops_the_start_and_keeps_the_checkpoint() {
 
     assert_eq!(
         format!("{:#}", changed.unwrap_err()),
-        "jobs.prices.start is `head`, and the checkpoint of prices was created with \
+        "cannot set up prices: jobs.prices.start is `head`, and the checkpoint of prices was \
+         created with \
          `window:2d`. A start setting takes effect only when a job first runs. To keep the \
          stored history, set jobs.prices.start back to `window:2d`. To start prices again \
          from `head`, stop ingest and run `bt-indexer checkpoint reset prices --yes`"
     );
     assert_eq!(created.start_block, BlockNumber::new(HEAD - 14_400));
     assert_eq!(store.checkpoint("prices").await.unwrap(), created);
+}
+
+#[tokio::test]
+async fn a_failed_start_names_the_step_that_failed() {
+    let (_store, url) = support::test_db_with_url().await;
+    let config = ingest_config(&url, &[]);
+    let token = CancellationToken::new();
+
+    let refused = async |_table| -> anyhow::Result<FixtureSource> {
+        anyhow::bail!("the node refused the connection")
+    };
+    let failed = start_ingest(&config, &token, refused).await;
+
+    let Err(err) = failed else {
+        panic!("a start whose node refuses it started")
+    };
+    assert_eq!(
+        format!("{err:#}"),
+        "cannot connect to the node: the node refused the connection"
+    );
+}
+
+/// The head tracker starts before any job is set up. Here every setup waits for a lock that the
+/// test holds on `checkpoint`, and the head row still appears.
+#[tokio::test]
+async fn the_head_tracker_runs_before_any_job_is_set_up() {
+    let (store, url) = support::test_db_with_url().await;
+    let config = ingest_config(&url, &[]);
+    let token = CancellationToken::new();
+    let mut held = store.begin().await.unwrap();
+    sqlx::query("LOCK TABLE checkpoint IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *held)
+        .await
+        .unwrap();
+
+    let starting = tokio::spawn({
+        let token = token.clone();
+        async move {
+            let source = recorded();
+            start_ingest(&config, &token, async |_table| anyhow::Ok(source)).await
+        }
+    });
+    let head = within(async {
+        loop {
+            if let Some(head) = store.chain_head().await.unwrap() {
+                break head;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    let set_up_while_held = starting.is_finished();
+    held.rollback().await.unwrap();
+    let (_lock, supervisor) = within(starting).await.unwrap().unwrap();
+    token.cancel();
+    let _ = within(supervisor.run(Duration::from_secs(5))).await;
+
+    assert_eq!(head.number, BlockNumber::new(HEAD));
+    assert!(
+        !set_up_while_held,
+        "a job was set up while its row was locked"
+    );
+    assert_eq!(store.checkpoints().await.unwrap().len(), 5);
 }
 
 /// The operator's way out of a changed setting: `checkpoint reset`, and then the next start
