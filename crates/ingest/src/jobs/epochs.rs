@@ -24,7 +24,7 @@ impl EpochsJob {
 impl Job for EpochsJob {
     const NAME: &'static str = JobName::Epochs.as_str();
     type Rows = Epochs;
-    const HISTORY_TABLE: Option<&'static str> = Some("epoch_dividend");
+    const HISTORY_TABLES: &'static [&'static str] = &["epoch_dividend", "subnet_epoch"];
 
     fn schedule(&self) -> Schedule {
         JobName::Epochs.schedule()

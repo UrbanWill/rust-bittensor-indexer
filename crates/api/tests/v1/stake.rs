@@ -1727,3 +1727,50 @@ async fn root_windows_read_each_hotkey_in_the_index_of_the_primary_key_on_each_o
         assert!(!plan.contains("Sort Method"), "run {run}:\n{plan}");
     }
 }
+
+/// `ingest` has stopped at `head()`, more than a year before the wall clock. Retention drops
+/// rows by the chain time of each job's checkpoint, as the next commit of each job would, and
+/// the policies no longer run on their schedule, so every window keeps its rows: the yields,
+/// their `window_seconds` and their `points` stay what they were.
+#[tokio::test]
+async fn a_stopped_ingest_keeps_the_rows_of_the_windows_it_serves() {
+    let store = seeded().await;
+    let paths = [
+        "/v1/subnets/7/stakes".to_owned(),
+        stakes_of(ROOT_FALLING_PRICE),
+    ];
+    let mut before = Vec::new();
+    for path in &paths {
+        before.push(get(store.clone(), path).await.body);
+    }
+
+    for (worker, tables) in [
+        ("epochs", &["epoch_dividend", "subnet_epoch"][..]),
+        ("baskets", &["basket_snapshot"][..]),
+    ] {
+        let anchor = store
+            .checkpoint(worker)
+            .await
+            .unwrap()
+            .last_block_ts
+            .unwrap();
+        store.drop_expired(tables, anchor).await.unwrap();
+    }
+    refresh(&store).await;
+    let mut after = Vec::new();
+    for path in &paths {
+        after.push(get(store.clone(), path).await.body);
+    }
+    let mut conn = store.begin().await.unwrap();
+    let scheduled: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM timescaledb_information.jobs \
+         WHERE proc_name = 'policy_retention' AND scheduled",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+
+    assert_eq!(after, before);
+    assert!(before[1].contains(r#""points":"#), "{}", before[1]);
+    assert_eq!(scheduled, 0, "a retention policy runs on the wall clock");
+}

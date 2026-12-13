@@ -69,6 +69,9 @@ batch_blocks = 1
 #                        head's, such as "window:31d", "window:36h", "window:90m"
 #   "full"               the first block the job can read, which is block 4,920,350 for most
 # A window start reads old state, so it needs an archive node.
+#
+# A table "keeps rows" for an age counted back from the chain time of its job's last commit, not
+# from the wall clock, so a stopped ingest drops nothing.
 
 [jobs.prices]
 enabled = true

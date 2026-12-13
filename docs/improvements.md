@@ -155,6 +155,8 @@ A client cannot detect a stopped ingest or line up two routes. `05-api.md:402` a
 
 ### A7. Retention runs on the wall clock, and the API windows are anchored on the checkpoint
 
+**Status.** Done. Migration `0022` takes the four retention policies off their schedule and keeps their age. After each commit, the writer of `prices`, `epochs`, and `baskets` drops the chunks that the age leaves behind the chain time of the commit, with `drop_chunks` and that explicit bound. A stopped `ingest` now keeps every row of the windows `serve` goes on serving, so `window_seconds` and `points` stay true. C4 had covered the restart only. The compression policies still run on the wall clock, which changes how a row is stored and not whether it is kept. [D77](decisions.md#d77-drop-old-chunks-by-the-chain-time-of-each-jobs-commits) records the rule.
+
 **P2, design, read.** `add_retention_policy(..., INTERVAL '33 days')` counts from `now()` (`crates/store/migrations/0004_epoch_dividend.sql:12`, `0005_basket_snapshot.sql:11`). The API window counts from the checkpoint's chain time (`crates/store/src/queries/stake.rs:59-66`). If `epochs` or `baskets` falls more than about 3 days behind, retention drops rows that are still inside the job's 30-day window, and the APY is computed over fewer epochs with no error. Only `subnet_price` has its retention checked against its history at start (`crates/indexer/src/main.rs:212-219`).
 
 **Fix.** Drop chunks relative to the slowest checkpoint, from a custom job or from ingest. Reporting the covered window (A1) makes the loss visible and does not prevent it.

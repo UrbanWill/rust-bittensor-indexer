@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH due AS MATERIALIZED (\n                   SELECT j.hypertable_name::text AS name,\n                       $2::timestamptz - (j.config->>'drop_after')::interval AS older_than\n                   FROM timescaledb_information.jobs j\n                   WHERE j.proc_name = 'policy_retention'\n                       AND j.hypertable_name::text = ANY($1::text[])\n                       AND EXISTS (\n                           SELECT FROM timescaledb_information.chunks c\n                           WHERE c.hypertable_name = j.hypertable_name\n                               AND c.range_end <= $2::timestamptz\n                                   - (j.config->>'drop_after')::interval\n                       )\n               )\n               SELECT count(*) AS \"dropped!\"\n               FROM due, drop_chunks(quote_ident(due.name)::regclass, older_than => due.older_than)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "dropped!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3d24c17733ec93ff4e2fafa16e66bad6ec6b82dd1eacb8cb5f7019285763e6b8"
+}

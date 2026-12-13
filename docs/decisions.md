@@ -1684,3 +1684,24 @@ Partitioning by block number would make both bounds block numbers and the keys `
 - *Partition by `block_number` now.* It costs a copy of every fact table and a function per table, for reads that are not slow.
 - *Index `block_number` on each fact table.* No read narrows by block number alone, so the index would cost writes and space for no plan that uses it. [D73](#d73-compress-epoch_dividend-after-7-days-by-subnet-and-drop-the-two-unused-time-indexes) dropped the `ts` indexes for the same reason.
 - *Bound both ends by `ts`.* The checkpoint is a block. After `checkpoint set` moves a job back, its table holds rows above the checkpoint, and a time bound would need the time of the checkpoint's block, which a row moved back does not hold. The block bound is exact.
+
+## D77. Drop old chunks by the chain time of each job's commits
+
+**Decision.**
+
+- **Migration `0022` takes the retention policies of `subnet_price`, `epoch_dividend`, `subnet_epoch`, and `basket_snapshot` off their schedule.** Each policy stays, and its `drop_after` stays the age of its table.
+- **After each commit, the writer of a job drops the chunks of its tables that the age leaves behind the chain time of the batch's last block.** `Job::HISTORY_TABLES` names the tables: `subnet_price` for `prices`, `epoch_dividend` and `subnet_epoch` for `epochs`, `basket_snapshot` for `baskets`. `Store::drop_expired` runs `drop_chunks` only on a table that has a chunk to drop, so most commits take no lock. A failure keeps the rows, logs a warning, and the next commit tries again.
+- **The start check of C1 and the skip of D69 read the shortest policy among the job's tables.** Their rules do not change.
+
+**Reason.** A policy counted its age from `now()`, and every window of the API from the chain time of the job's checkpoint (finding A7 of [improvements](improvements.md)). While `ingest` was stopped, `serve` went on serving windows anchored at the old checkpoint, and the policies dropped their oldest rows: after a stop of more than 3 days the 30-day windows held less than 30 days, and the root APR counted fewer snapshots than its `window_seconds` claimed. After 4 days `subnet_price` dropped its newest rows too, and `/v1/subnets` lost its prices. D69 covered the restart of a job and not the time it was stopped. Counting from the job's own chain time makes the 2 days of margin hold for any stop, because the window and the age move together, and only a commit moves them.
+
+The test indexes recorded blocks of 2026-11-12, more than 4 days before the wall clock of the run. The commit kept those rows and one 3 days before them, and dropped the chunk of one 10 days before them. A stake route and the root APR on rows more than a year old answered the same bodies before and after the drops that the next commit of each job would make, and no retention policy was scheduled.
+
+**Alternatives considered.**
+- *Keep the policies on the wall clock, with a margin.* No margin covers a stop of any length, and a margin of weeks keeps weeks of rows that no window reads.
+- *Clip the served window to what the policy left.* The values would be honest and shorter, and a stop of a few days would still lose history that nothing reads again.
+- *A custom TimescaleDB job that reads the slowest checkpoint.* It would run on its own schedule, apart from the commit that moves the window, and a job of the database is harder to test and to see than a call of the writer.
+- *Move the age into the code and remove the policies.* The start check of C1 and its error, which tells the operator to change the policy in a migration, read the policy today. Keeping the policy as the place of the age changes neither.
+- *Drop inside the commit's transaction.* A drop that waits for a lock would hold the checkpoint row, and a failed drop would fail the commit. A drop after the commit can fail on its own.
+
+A job that `jobs.<name>.enabled` turns off makes no commit, so its table keeps the rows it holds. It also gains none.

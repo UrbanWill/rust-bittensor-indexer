@@ -4,7 +4,9 @@
 use crate::error::stopped_by_cancel;
 use crate::{Job, JobModes, RunnerError, ToWriter};
 use bt_chain::{Retried, RetryPolicy, Retrying, retry_with_backoff};
-use bt_domain::{BlockNumber, BlockState, Checkpoint, Ewma, Keeps, Mode, Schedule, mode, progress};
+use bt_domain::{
+    BlockNumber, BlockState, Checkpoint, Ewma, Keeps, Mode, Schedule, Timestamp, mode, progress,
+};
 use bt_store::{CheckpointUpdate, Store, StoreError, lock_checkpoint};
 use std::mem;
 use std::num::NonZeroUsize;
@@ -262,6 +264,7 @@ pub async fn write_stage<J: Job>(
                 Committed::Done => {
                     let was = current.replace(committed_mode);
                     report_commit(&mut cp, schedule, first, advanced, &update, was);
+                    drop_expired::<J>(&store, last_block_ts).await;
                 }
                 Committed::Stopped => return Ok(()),
             }
@@ -269,6 +272,30 @@ pub async fn write_stage<J: Job>(
         if let Some(ended) = ended {
             return ended;
         }
+    }
+}
+
+/// Drops the chunks of the job's history that retention leaves behind `chain_time`, the time of
+/// the block it committed last. A failure keeps the rows and logs a warning, and the next commit
+/// tries again.
+async fn drop_expired<J: Job>(store: &Store, chain_time: Timestamp) {
+    if J::HISTORY_TABLES.is_empty() {
+        return;
+    }
+    match store.drop_expired(J::HISTORY_TABLES, chain_time).await {
+        Ok(0) => {}
+        Ok(chunks) => tracing::info!(
+            worker = J::NAME,
+            chunks,
+            chain_time = %chain_time.0,
+            "dropped the chunks that retention leaves behind the job's chain time"
+        ),
+        Err(err) => tracing::warn!(
+            worker = J::NAME,
+            error = ?err,
+            "cannot drop the chunks that retention leaves behind, and keeps them until the next \
+             commit"
+        ),
     }
 }
 

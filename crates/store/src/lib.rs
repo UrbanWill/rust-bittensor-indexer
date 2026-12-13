@@ -30,6 +30,7 @@ pub use subnets::upsert_subnets;
 pub use validators::replace_validators;
 pub use yields::refresh_stake_yields;
 
+use bt_domain::Timestamp;
 use sqlx::migrate::{AppliedMigration, Migrate, MigrateError, Migration, Migrator};
 use sqlx::pool::PoolConnection;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgQueryResult};
@@ -190,6 +191,43 @@ impl Store {
         .await?;
 
         Ok((row.role, row.table))
+    }
+
+    /// Drops each chunk of the hypertables `tables` whose rows are all older than `chain_time`
+    /// minus the age of the table's retention policy, and returns how many it dropped.
+    ///
+    /// The policies do not run on their schedule, because they count from the wall clock. A job
+    /// calls this with the chain time of its commit, so a stopped job keeps the rows of the
+    /// window the API serves from its checkpoint. A table with no chunk to drop is not touched,
+    /// so the call takes no lock on most commits.
+    pub async fn drop_expired(
+        &self,
+        tables: &[&str],
+        chain_time: Timestamp,
+    ) -> Result<u64, StoreError> {
+        let dropped = sqlx::query_scalar!(
+            r#"WITH due AS MATERIALIZED (
+                   SELECT j.hypertable_name::text AS name,
+                       $2::timestamptz - (j.config->>'drop_after')::interval AS older_than
+                   FROM timescaledb_information.jobs j
+                   WHERE j.proc_name = 'policy_retention'
+                       AND j.hypertable_name::text = ANY($1::text[])
+                       AND EXISTS (
+                           SELECT FROM timescaledb_information.chunks c
+                           WHERE c.hypertable_name = j.hypertable_name
+                               AND c.range_end <= $2::timestamptz
+                                   - (j.config->>'drop_after')::interval
+                       )
+               )
+               SELECT count(*) AS "dropped!"
+               FROM due, drop_chunks(quote_ident(due.name)::regclass, older_than => due.older_than)"#,
+            tables as &[&str],
+            chain_time.0,
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        Ok(u64::try_from(dropped).unwrap_or_default())
     }
 
     /// Begins a transaction. Dropping it without `commit` rolls it back.

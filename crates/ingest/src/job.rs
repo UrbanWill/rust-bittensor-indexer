@@ -13,9 +13,11 @@ pub trait Job: Send + Sync + 'static {
     /// What `read` returns for one block. `Sync`, because a writer holds `&[Rows]` across `write`.
     type Rows: Send + Sync + 'static;
 
-    /// The hypertable that holds the job's history, when the job keeps one in a table with a
-    /// retention policy. A start that reaches back further than the policy keeps is refused.
-    const HISTORY_TABLE: Option<&'static str> = None;
+    /// The hypertables that hold the job's history, each with a retention policy. A start that
+    /// reaches back further than the shortest policy keeps is refused. After each commit the
+    /// writer drops the chunks of each that its policy's age leaves behind the chain time of
+    /// the commit.
+    const HISTORY_TABLES: &'static [&'static str] = &[];
 
     /// The blocks the job reads.
     fn schedule(&self) -> Schedule;

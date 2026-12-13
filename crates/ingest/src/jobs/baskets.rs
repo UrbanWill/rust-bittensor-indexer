@@ -32,7 +32,7 @@ impl BasketsJob {
 impl Job for BasketsJob {
     const NAME: &'static str = JobName::Baskets.as_str();
     type Rows = Baskets;
-    const HISTORY_TABLE: Option<&'static str> = Some("basket_snapshot");
+    const HISTORY_TABLES: &'static [&'static str] = &["basket_snapshot"];
 
     fn schedule(&self) -> Schedule {
         JobName::Baskets.schedule()

@@ -21,7 +21,7 @@ impl PricesJob {
 impl Job for PricesJob {
     const NAME: &'static str = JobName::Prices.as_str();
     type Rows = Prices;
-    const HISTORY_TABLE: Option<&'static str> = Some("subnet_price");
+    const HISTORY_TABLES: &'static [&'static str] = &["subnet_price"];
 
     fn schedule(&self) -> Schedule {
         JobName::Prices.schedule()

@@ -361,9 +361,11 @@ The `epochs` job writes the table in the transaction that commits its dividends.
 
 Every value of a netuid counts only the rows with `block_number >= registered_block`. That holds for the sums and the epoch count that the `epochs` job stores for both stake routes ([stake yields](#stake-yields)), and for the day-ago row of `/v1/subnets`. A netuid with no `subnet` row has no rows that count, so the value is `null` and never a value of an unknown subnet. The table is as fresh as the `epochs` checkpoint. While `epochs` is behind `prices`, a registration that `epochs` has not committed yet does not bound `/v1/subnets`.
 
-### Drop old chunks with retention policies
+### Drop old chunks by the chain time of each job
 
-Each windowed table drops chunks older than its window plus 2 days. The margin keeps a full window while the job runs a little behind, and a chunk is dropped whole, so rows can outlive the policy by up to one chunk. The 4-day policy kept a row 4.50 days old, and the 33-day policy kept one 34.00 days old (`spikes/crates/store`, `retention`). The compression policy on `subnet_price` compresses only chunks that ended more than 2 days ago, and the one on `epoch_dividend` chunks that ended more than 7 days ago. A replay or a gap repair into a compressed chunk still works (`spikes/crates/store`, `compression`, `compressed-replay`).
+Each windowed table drops chunks older than its window plus 2 days. The age is counted back from the chain time of the newest block its job committed, not from the wall clock, because every window of the API is counted back from that block ([D77](../decisions.md#d77-drop-old-chunks-by-the-chain-time-of-each-jobs-commits)). After each commit, the writer of `prices`, `epochs`, and `baskets` calls `Store::drop_expired` with the chain time of the batch's last block. It runs `drop_chunks(table, older_than => chain_time − age)` for each table of the job that has a chunk to drop, and does nothing on most commits. A job that stops keeps every row of the window that `serve` goes on serving from its checkpoint, however long the stop. A failed drop keeps the rows and logs a warning, and the next commit drops them.
+
+The age is the `drop_after` of the table's retention policy, which migration `0022` keeps but takes off the schedule, so the policy never runs on the wall clock. A chunk is dropped whole, so rows can outlive the age by up to one chunk. The 4-day policy kept a row 4.50 days old, and the 33-day policy kept one 34.00 days old (`spikes/crates/store`, `retention`). The compression policy on `subnet_price` compresses only chunks that ended more than 2 days ago, and the one on `epoch_dividend` chunks that ended more than 7 days ago. Both still run on the wall clock, which changes how a row is stored and not whether it is. A replay or a gap repair into a compressed chunk still works (`spikes/crates/store`, `compression`, `compressed-replay`).
 
 Each policy is created once, in the migration that creates its hypertable, as in the DDL above. A second `add_retention_policy` for the same table fails with 42710 ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)).
 
@@ -375,7 +377,7 @@ Each policy is created once, in the migration that creates its hypertable, as in
 | `validator`, `validator_subnet`, `subnet_identity` | `head` | none. The job keeps its newest snapshot and writes the rows that changed |
 | `subnet`, `yield_span`, `stake_yield` | written by `epochs` | none. `subnet` and `yield_span` hold one row per netuid, and `stake_yield` is replaced per subnet |
 
-A start of a job that is to reach back further than its table's policy keeps needs a new migration that changes the policy first. `ingest` refuses the start until then ([ingestion](03-ingestion.md#start-each-job-where-its-setting-says)). The migration calls `remove_retention_policy`, then `add_retention_policy` with the new interval (`spikes/crates/store`, `policy-change`).
+A start of a job that is to reach back further than its table's policy keeps needs a new migration that changes the policy first. `ingest` refuses the start until then ([ingestion](03-ingestion.md#start-each-job-where-its-setting-says)). The migration calls `remove_retention_policy`, then `add_retention_policy` with the new interval (`spikes/crates/store`, `policy-change`), and then `alter_job(job_id, scheduled => false)` on the new policy, as `0022` does.
 
 ### Find gaps with a hashed DISTINCT
 

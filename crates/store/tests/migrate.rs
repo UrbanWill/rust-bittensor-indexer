@@ -47,6 +47,7 @@ async fn migrate_applies_once_then_reports_up_to_date() {
                 "0019_validator_invariants".to_owned(),
                 "0020_epoch_dividend_compression".to_owned(),
                 "0021_additive_read_grants".to_owned(),
+                "0022_retention_by_chain_time".to_owned(),
             ]
         }
     );
@@ -140,6 +141,7 @@ async fn migration_0008_gives_a_job_that_committed_before_it_the_time_of_its_ear
             "0019_validator_invariants",
             "0020_epoch_dividend_compression",
             "0021_additive_read_grants",
+            "0022_retention_by_chain_time",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -535,8 +537,7 @@ async fn migrate_stops_behind_a_long_reader_and_names_it() {
     assert_eq!(read_meanwhile, 0);
     assert_eq!(
         report.applied.first().unwrap(),
-        "0020_epoch_dividend_compression",
-        "0021_additive_read_grants",
+        "0020_epoch_dividend_compression"
     );
 }
 
@@ -666,6 +667,7 @@ async fn migration_0009_keeps_the_stored_metadata_and_lets_a_row_hold_none() {
             "0019_validator_invariants",
             "0020_epoch_dividend_compression",
             "0021_additive_read_grants",
+            "0022_retention_by_chain_time",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -715,6 +717,7 @@ async fn migration_0010_leaves_a_stored_row_without_a_start_setting_and_no_job_d
             "0019_validator_invariants",
             "0020_epoch_dividend_compression",
             "0021_additive_read_grants",
+            "0022_retention_by_chain_time",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -863,6 +866,7 @@ async fn migration_0013_ranks_the_validators_a_database_already_held() {
             "0019_validator_invariants",
             "0020_epoch_dividend_compression",
             "0021_additive_read_grants",
+            "0022_retention_by_chain_time",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -908,6 +912,7 @@ async fn migration_0014_keeps_the_snapshots_and_one_row_for_a_hotkey_at_a_time()
             "0019_validator_invariants",
             "0020_epoch_dividend_compression",
             "0021_additive_read_grants",
+            "0022_retention_by_chain_time",
         ]
     );
     let again = "INSERT INTO basket_snapshot (ts, block_number, hotkey, rate_bits, shares, nav_tao) \
@@ -954,6 +959,7 @@ async fn migration_0016_turns_the_placeholders_of_a_row_into_null() {
             "0019_validator_invariants",
             "0020_epoch_dividend_compression",
             "0021_additive_read_grants",
+            "0022_retention_by_chain_time",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -1005,6 +1011,7 @@ async fn migration_0018_keeps_the_figures_a_database_already_held() {
             "0019_validator_invariants",
             "0020_epoch_dividend_compression",
             "0021_additive_read_grants",
+            "0022_retention_by_chain_time",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -1052,6 +1059,7 @@ async fn migration_0019_deletes_the_stakes_its_constraints_refuse() {
             "0019_validator_invariants",
             "0020_epoch_dividend_compression",
             "0021_additive_read_grants",
+            "0022_retention_by_chain_time",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();

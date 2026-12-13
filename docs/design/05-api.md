@@ -497,7 +497,7 @@ An operator reads the history of each job in three places:
 | `baskets` | The same two values for the APR of a root stake |
 | `validators`, `identities` | Nothing. Each keeps only its newest snapshot |
 
-The value counts chain time, not rows. A table with a retention policy holds less than a long history says ([storage](04-storage.md#drop-old-chunks-with-retention-policies)). No route reads more than the last 30 days.
+The value counts chain time, not rows. A table with a retention policy holds no more than its window plus 2 days back from its job's checkpoint, whatever a long history says ([storage](04-storage.md#drop-old-chunks-by-the-chain-time-of-each-job)). No route reads more than the last 30 days.
 
 ## Middleware stack
 

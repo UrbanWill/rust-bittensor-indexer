@@ -182,10 +182,14 @@ pub async fn open_checkpoint<J: Job, S: BlockSource>(
     head: BlockRef,
     spec_floor: Option<BlockNumber>,
 ) -> Result<Checkpoint, StartError> {
-    let kept = match J::HISTORY_TABLE {
-        Some(table) => store.retention(table).await?.map(|kept| (table, kept)),
-        None => None,
-    };
+    let mut kept: Option<(&'static str, Duration)> = None;
+    for &table in J::HISTORY_TABLES {
+        if let Some(age) = store.retention(table).await?
+            && kept.is_none_or(|(_, shortest)| age < shortest)
+        {
+            kept = Some((table, age));
+        }
+    }
     let past_retention = |(table, kept)| StartError::PastRetention {
         worker: J::NAME,
         start,

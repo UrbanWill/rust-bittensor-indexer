@@ -169,7 +169,7 @@ A job whose schedule starts at a spec, such as `baskets` at spec 441, never star
 
 **A job that is turned off does not start.** `ingest` writes `jobs.<name>.enabled` for every job to the `job` table at each start. `serve` and `bt-indexer status` do not load the settings of `ingest`, so they read that table. A job that is off is not counted by `/readyz`, and `status` and `GET /status` show it as disabled. Its checkpoint row, if it has one, stays where the job stopped. The gap check runs only while `prices` is on.
 
-Windowed tables also have a retention policy, so rows older than the window plus 2 days are dropped. [Storage](04-storage.md#drop-old-chunks-with-retention-policies) gives the policies.
+Windowed tables also have a retention policy, so rows older than the window plus 2 days, counted back from the chain time of the job's last commit, are dropped. [Storage](04-storage.md#drop-old-chunks-by-the-chain-time-of-each-job) gives the policies.
 
 ### Change where a job goes on from
 
