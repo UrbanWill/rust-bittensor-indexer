@@ -28,7 +28,7 @@ A job logs one `info` line, `switched mode`, when it switches mode, with `worker
 
 ## Log the start
 
-`ingest` and `serve` each log one `info` line when the logs start, `ingest starting` or `serve starting`, with `version`, `command`, and `settings`, the `Debug` output of the loaded config. The node URL and the database URL are `SecretString`s, whose `Debug` output is `[REDACTED]`, so the line holds no key, host, or password.
+`ingest` and `serve` each log one `info` line when the logs start, `ingest starting` or `serve starting`, with `version`, `commit`, `command`, and `settings`, the `Debug` output of the loaded config. The node URL and the database URL are `SecretString`s, whose `Debug` output is `[REDACTED]`, so the line holds no key, host, or password.
 
 `ingest` then logs one `info` line per step, in this order:
 
@@ -98,12 +98,14 @@ These metrics carry the same numbers as the `checkpoint` and `chain_head` tables
 | Metric | Type | Labels and meaning |
 |---|---|---|
 | `bt_chain_finalized_block` | gauge | The finalized head |
+| `bt_chain_finalized_timestamp_seconds` | gauge | The chain time of the finalized head, as Unix seconds. `time()` minus it is the age of the head, which grows when the node stops finalizing or falls behind the head stored before |
 | `bt_checkpoint_block` | gauge | `worker`. The checkpoint's `last_block` |
 | `bt_start_block` | gauge | `worker`. The checkpoint's `start_block`, where the job's history starts |
 | `bt_lag_blocks` | gauge | `worker`. The newest block that the job's schedule selects at or below the finalized head, minus `last_block` |
 | `bt_worker_mode` | gauge | `worker`, `mode` (`backfill` or `live`). 1 for the current mode, 0 for the other |
 | `bt_last_commit_timestamp_seconds` | gauge | `worker`. Wall-clock time of the last commit |
-| `bt_blocks_processed_total` | counter | `worker`. Increases by the checkpoint's advance at each commit |
+| `bt_blocks_advanced_total` | counter | `worker`. The chain blocks the checkpoint moved over at each commit, whether the schedule selects them or not |
+| `bt_blocks_committed_total` | counter | `worker`. The blocks whose rows the job read and committed. A `validators` snapshot is 1 block, where it advances the checkpoint by 100 |
 | `bt_job_interval_blocks` | gauge | `worker`. The schedule interval in blocks, which is 1 for `prices` and `epochs`, 100 for `validators` and `identities`, and 500 for `baskets`. Set when the job starts |
 | `bt_job_concurrency` | gauge | `worker`. The blocks the job reads at once. Set when the job starts, and again for each range the read stage reads, so it follows the mode |
 | `bt_runtime_spec_version` | gauge | The spec of the state of the finalized head, set each time the head tracker publishes a head |
@@ -113,9 +115,15 @@ These metrics carry the same numbers as the `checkpoint` and `chain_head` tables
 
 `bt_lag_blocks` counts from the newest block the schedule selects, not from the raw head. A `validators` job that has committed block 9,491,300 at head 9,491,345 has a lag of 0, because its next block is 9,491,400. Without that rule, a 100-block job would show a lag between 0 and 99 in steady state, and `IndexerLagging` would fire every cycle.
 
-`bt_blocks_processed_total` counts chain blocks, whether the schedule selects them or not, so its rate has the same unit as the lag. ETA is lag divided by that rate.
+`bt_blocks_advanced_total` counts chain blocks, whether the schedule selects them or not, so its rate has the same unit as the lag. ETA is lag divided by that rate. `bt_blocks_committed_total` counts the blocks the job read, so its rate is the work the job does.
 
 At start, each job sets `bt_last_commit_timestamp_seconds` from its checkpoint row's `updated_at`, not from the start time. A restart therefore does not reset the age, and a process that crashes and restarts in a loop still fires `IndexerStalled`.
+
+### Build
+
+| Metric | Type | Labels and meaning |
+|---|---|---|
+| `bt_build_info` | gauge | `version`, the crate version, and `commit`, the git commit the binary was built from or `unknown`. Always 1. `ingest` and `serve` set it at their start |
 
 ### Runner
 
@@ -189,7 +197,7 @@ Grafana loads its data source and its dashboards from `deploy/grafana/provisioni
 
 One dashboard, `deploy/grafana/dashboards/indexer.json`, has five rows.
 
-1. **Progress.** One stat panel per job, described below.
+1. **Progress.** One stat panel per job, and the age of the finalized head, described below.
 2. **Runner.** The fraction of time each stage is busy, the fraction of time each read stage waits to send, and the blocks each job reads at once.
 3. **API.** Requests per second by route, errors per second by status, and p50 and p99 latency by route.
 4. **Node.** Requests per second by method and outcome, p99 latency by method, calls in flight per job, and `bt_job_retrying` with the rate of disconnects.
@@ -199,7 +207,7 @@ The test `every_dashboard_panel_queries_documented_metrics` in `crates/indexer` 
 
 ### The Progress row shows every job at a glance
 
-The Progress row has one stat panel per job. Each panel shows five values, from these expressions.
+The Progress row has one stat panel per job, and one panel with the age of the finalized head, `time() - bt_chain_finalized_timestamp_seconds`. Each job panel shows five values, from these expressions.
 
 | Value | Expression |
 |---|---|
@@ -207,7 +215,7 @@ The Progress row has one stat panel per job. Each panel shows five values, from 
 | Mode | `bt_worker_mode{worker="$w", mode="live"}`, mapped to `live` for 1 and `backfill` for 0 |
 | Lag | `bt_lag_blocks{worker="$w"}` |
 | Percent done | `100 * (bt_checkpoint_block - bt_start_block) / clamp_min(bt_checkpoint_block + bt_lag_blocks - bt_start_block, 1)` for `worker="$w"` |
-| ETA | `bt_lag_blocks / rate(bt_blocks_processed_total[5m])` for `worker="$w"` |
+| ETA | `bt_lag_blocks / rate(bt_blocks_advanced_total[5m])` for `worker="$w"` |
 
 `bt-indexer status` is the reference for percent done. It follows [D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule), which gives 100 when the divisor is not positive, as it is for a job that has committed exactly its first snapshot with no lag. The panel's expression clamps that divisor to 1 and shows 0 % in that case.
 
@@ -240,6 +248,7 @@ Prometheus loads the rules from `deploy/prometheus/alerts.yaml`, which `promethe
 | `ApiOverloaded` | `sum(rate(bt_http_requests_total{status="503", route!="/readyz"}[5m])) / sum(rate(bt_http_requests_total[5m])) > 0.01` | 10m | ticket |
 | `BlockGap` | `bt_gap_blocks > 0` | 0m | ticket |
 | `ApiLatency` | `histogram_quantile(0.99, sum by (le, route) (rate(bt_http_request_seconds_bucket[5m]))) > 1` | 10m | ticket |
+| `ChainHeadStale` | `time() - bt_chain_finalized_timestamp_seconds > 300` | 2m | ticket |
 | `PositionDriftHigh` (release 2) | `1 - sum(increase(bt_position_drift_alpha_bucket{le="1"}[1d])) / sum(increase(bt_position_drift_alpha_count[1d])) > 0.01` | 1h | ticket |
 
 - **`IndexerDown`** covers a process that has exited. Prometheus cannot scrape its metrics, so no lag or staleness rule can fire for it.
@@ -248,4 +257,5 @@ Prometheus loads the rules from `deploy/prometheus/alerts.yaml`, which `promethe
 - **`CompatReadyFalse`** fires when `/readyz` has been false for 5 minutes, or when the API process is down. [API](05-api.md#report-readiness-apart-from-history) defines readiness: the database answers, it holds the migrations of the binary and no later one but additive ones, and every job follows the head. A short history does not fire it. `bt_history_seconds` shows that, and no alert reads it, because a start at the head is a setting and not a fault.
 - **`ApiErrorRate`** counts every 5xx except 503. A 503 is the API protecting itself, by shedding load or by reporting the database unavailable, so it is not a fault in the code.
 - **`ApiOverloaded`** counts the 503 responses of every route except `/readyz`, whose 503 means not ready and belongs to `CompatReadyFalse`. Sustained shedding means the API needs more capacity, which is work for the next day and not a page. A database that is down pages through `CompatReadyFalse`.
+- **`ChainHeadStale`** fires when the finalized head is more than 5 minutes old by chain time, which is 25 blocks. The node has stopped finalizing, or it is behind the head stored before. Every live job then stops too, and `IndexerStalled` pages for it. This alert names the node as the cause.
 - **`PositionDriftHigh`** fires when more than 1% of the settles in the last day corrected a position by more than 1 alpha. The bucket `le="1"` is 1 whole alpha, because the metric divides the stored raw drift by 10^9. It checks correctness, not uptime. The 1% threshold is a starting value. Ordinary growth from emissions shows up as drift too, so set the threshold from a week of measured normal drift.

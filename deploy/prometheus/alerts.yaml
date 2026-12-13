@@ -71,3 +71,11 @@ groups:
           severity: ticket
         annotations:
           summary: "The p99 latency of {{ $labels.route }} is above 1 s."
+
+      - alert: ChainHeadStale
+        expr: time() - bt_chain_finalized_timestamp_seconds > 300
+        for: 2m
+        labels:
+          severity: ticket
+        annotations:
+          summary: The finalized head is more than 5 minutes old, so the node has stopped finalizing or fallen behind.

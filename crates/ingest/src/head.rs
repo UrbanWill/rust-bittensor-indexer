@@ -104,6 +104,8 @@ async fn poll_head<S: BlockSource>(
     };
     if store.upsert_chain_head(&stored).await? {
         metrics::gauge!("bt_chain_finalized_block").set(at.number.get());
+        let chain_time = head.ts.0.timestamp_micros() as f64 / 1e6;
+        metrics::gauge!("bt_chain_finalized_timestamp_seconds").set(chain_time);
     } else {
         tracing::warn!(
             block = at.number.get(),

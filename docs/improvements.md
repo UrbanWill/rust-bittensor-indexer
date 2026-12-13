@@ -810,6 +810,8 @@ Retries are invisible too. The 12-hour log has 0 WARN and 0 ERROR lines, while t
 
 ### F9. Three metrics mislead or are missing
 
+**Status.** Done. F1 had changed none of the three. `bt_blocks_processed_total` is renamed `bt_blocks_advanced_total`, the chain distance the checkpoint moved, and the new `bt_blocks_committed_total` counts the blocks whose rows a job read and committed, so a `validators` snapshot counts 1 there and 100 in the other. `bt_chain_finalized_timestamp_seconds` is the chain time of the finalized head, the Progress row shows its age, and the new ticket alert `ChainHeadStale` fires when it is over 5 minutes old for 2 minutes, with a `promtool` case. `bt_build_info{version, commit}` is 1 in `ingest` and `serve`, with the commit from a build script that runs `git`, or `unknown` outside a checkout, and the start line carries the commit too. A dashboard or a query that reads the old counter name must change to `bt_blocks_advanced_total`.
+
 **P3, operability, measured.** `bt_blocks_processed_total{worker="validators"}` read 3,701 for 37 snapshots, because it counts the chain distance covered. No metric shows the age of the finalized head, so a stalled node shows only as commit age. No `bt_build_info` exists.
 
 **Fix.** Rename the counter, add a counter of blocks read, export the head's timestamp, and export build information.

@@ -280,6 +280,7 @@ pub async fn write_stage<J: Job>(
                     let commit = Commit {
                         first,
                         advanced,
+                        blocks: rows.len() as u64,
                         update: &update,
                         was,
                     };
@@ -391,11 +392,12 @@ fn report_mode(worker: &'static str, current: Mode) {
     }
 }
 
-/// What one commit wrote: its first block, the blocks it moved the checkpoint on by, the row it
-/// stored, and the mode the job was in before it.
+/// What one commit wrote: its first block, the blocks it moved the checkpoint on by, the blocks
+/// it holds rows of, the row it stored, and the mode the job was in before it.
 struct Commit<'a> {
     first: BlockNumber,
     advanced: u32,
+    blocks: u64,
     update: &'a CheckpointUpdate,
     was: Option<Mode>,
 }
@@ -410,6 +412,7 @@ fn report_commit(
     let Commit {
         first,
         advanced,
+        blocks,
         update: committed,
         was,
     } = *commit;
@@ -469,8 +472,9 @@ fn report_commit(
 
     metrics::gauge!("bt_checkpoint_block", "worker" => worker).set(cp.last_block.get());
     metrics::gauge!("bt_lag_blocks", "worker" => worker).set(p.lag);
-    metrics::counter!("bt_blocks_processed_total", "worker" => worker)
+    metrics::counter!("bt_blocks_advanced_total", "worker" => worker)
         .increment(u64::from(advanced));
+    metrics::counter!("bt_blocks_committed_total", "worker" => worker).increment(blocks);
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default();
@@ -587,6 +591,7 @@ mod tests {
             let commit = Commit {
                 first: block(last),
                 advanced: last - cp.last_block.get(),
+                blocks: 1,
                 update: &update,
                 was,
             };

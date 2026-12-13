@@ -104,12 +104,12 @@ async fn a_start_logs_each_step_and_then_each_job_in_order() {
         .filter(|event| START_STEPS.iter().any(|step| event.starts_with(step)))
         .collect();
     let (settings, steps) = lines.split_first().unwrap();
-    assert!(
-        settings.starts_with(
-            "message=ingest starting version=\"0.1.0\" command=\"ingest\" settings=Ingest { "
-        ),
-        "{settings}"
+    let first = format!(
+        "message=ingest starting version=\"0.1.0\" commit={:?} command=\"ingest\" \
+         settings=Ingest {{ ",
+        crate::COMMIT
     );
+    assert!(settings.starts_with(&first), "{settings}");
     for secret in ["s3cr3t", "node.invalid", url.as_str()] {
         assert!(!settings.contains(secret), "{settings}");
     }
@@ -424,6 +424,17 @@ async fn a_short_run_exports_every_documented_metric_and_no_other() {
         "exported and not documented: {undocumented:?}"
     );
     assert!(!text.contains(" summary"), "{text}");
+    let build = format!(
+        "bt_build_info{{version=\"{}\",commit=\"{}\"}} 1",
+        env!("CARGO_PKG_VERSION"),
+        crate::COMMIT
+    );
+    assert!(text.contains(&build), "{build}\n{text}");
+    assert!(
+        crate::COMMIT.len() == 12 || crate::COMMIT == "unknown",
+        "{}",
+        crate::COMMIT
+    );
 }
 
 #[test]

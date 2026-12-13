@@ -11,6 +11,7 @@ use bt_chain::{
 use bt_domain::{BlockNumber, BlockState, Head, SpecVersion, StoredRuntime};
 use bt_ingest::{DEFAULT_SHUTDOWN_TIMEOUT, Supervisor, TaskFailed, load_specs};
 use bt_store::Store;
+use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -121,6 +122,9 @@ impl Tracker {
 
 #[tokio::test]
 async fn the_tracker_publishes_the_block_the_node_finalized_and_stores_its_number_and_time() {
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let _local = metrics::set_default_local_recorder(&recorder);
     let store = support::test_db().await;
     let mut tracker = Tracker::start(recorded(), &[row(490, 9_478_217)], &store);
     let finalized = tracker.chain.source().finalized_head().await.unwrap();
@@ -132,6 +136,19 @@ async fn the_tracker_publishes_the_block_the_node_finalized_and_stores_its_numbe
     assert_ne!(finalized.hash.0, [0; 32]);
     let stored = store.chain_head().await.unwrap().unwrap();
     assert_eq!((stored.number, stored.ts), (HEAD, published.ts));
+    let metrics = snapshotter.snapshot().into_vec();
+    let gauge = |name| match support::recorded(&metrics, name, &[]) {
+        Some(DebugValue::Gauge(value)) => Some(value.0),
+        _ => None,
+    };
+    assert_eq!(
+        gauge("bt_chain_finalized_block"),
+        Some(f64::from(HEAD.get()))
+    );
+    assert_eq!(
+        gauge("bt_chain_finalized_timestamp_seconds"),
+        Some(published.ts.0.timestamp() as f64)
+    );
 }
 
 #[tokio::test]

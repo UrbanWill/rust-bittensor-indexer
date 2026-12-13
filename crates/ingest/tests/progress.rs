@@ -54,8 +54,12 @@ async fn progress_gauges_match_progress_between_scheduled_blocks() {
     assert_eq!(gauge("bt_checkpoint_block", &worker), Some(200.0));
     assert_eq!(gauge("bt_start_block", &worker), Some(100.0));
     assert_eq!(
-        recorded(&metrics, "bt_blocks_processed_total", &worker),
+        recorded(&metrics, "bt_blocks_advanced_total", &worker),
         Some(&DebugValue::Counter(101))
+    );
+    assert_eq!(
+        recorded(&metrics, "bt_blocks_committed_total", &worker),
+        Some(&DebugValue::Counter(2))
     );
     assert_eq!(
         gauge("bt_worker_mode", &[("worker", WORKER), ("mode", "live")]),

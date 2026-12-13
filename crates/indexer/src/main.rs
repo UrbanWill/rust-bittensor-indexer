@@ -215,10 +215,24 @@ async fn ingest(config: config::Ingest) -> anyhow::Result<ExitCode> {
 fn log_start(command: &str, settings: &impl std::fmt::Debug) {
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
+        commit = COMMIT,
         command,
         settings = ?settings,
         "{command} starting"
     );
+}
+
+/// The commit the binary is built from, or `unknown` when it was built outside a git checkout.
+const COMMIT: &str = env!("BT_GIT_COMMIT");
+
+/// Sets `bt_build_info` to 1, with the version and the commit as labels.
+fn report_build() {
+    metrics::gauge!(
+        "bt_build_info",
+        "version" => env!("CARGO_PKG_VERSION"),
+        "commit" => COMMIT,
+    )
+    .set(1.0);
 }
 
 /// Logs the error that ended `command` at `error`, with its chain, and returns the exit code.
@@ -269,6 +283,7 @@ async fn start_ingest<S: BlockSource>(
     token: &CancellationToken,
     connect_node: impl AsyncFnOnce(Arc<RwLock<VersionTable>>) -> anyhow::Result<S>,
 ) -> anyhow::Result<(IngestLock, Supervisor)> {
+    report_build();
     let url = config.database.exposed_url();
     let lock = IngestLock::acquire(url, "bt-indexer ingest lock")
         .await
@@ -466,6 +481,7 @@ async fn run_serve(
     listener: TcpListener,
     token: CancellationToken,
 ) -> anyhow::Result<()> {
+    report_build();
     let listen_addr = config.api.listen_addr;
     let connecting = async {
         let url = config.database.exposed_read_url();

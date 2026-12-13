@@ -17,6 +17,7 @@ chrono.workspace = true
 clap.workspace = true
 figment.workspace = true
 humantime-serde.workspace = true
+metrics.workspace = true
 secrecy.workspace = true
 serde.workspace = true
 tokio.workspace = true
@@ -26,7 +27,6 @@ url.workspace = true
 
 [dev-dependencies]
 figment = { workspace = true, features = ["test"] }
-metrics.workspace = true
 metrics-util.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true

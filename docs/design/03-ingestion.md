@@ -348,7 +348,8 @@ The runner exports these gauges and counters per job. [Observability](07-observa
 | `bt_lag_blocks{worker}` | gauge | The lag defined above |
 | `bt_worker_mode{worker,mode}` | gauge | 1 for the current mode, 0 for the other |
 | `bt_last_commit_timestamp_seconds{worker}` | gauge | Unix time of the last commit |
-| `bt_blocks_processed_total{worker}` | counter | Blocks committed |
+| `bt_blocks_advanced_total{worker}` | counter | Chain blocks the checkpoint moved over |
+| `bt_blocks_committed_total{worker}` | counter | Blocks whose rows were read and committed |
 
 The Grafana indexer dashboard opens with a "Progress" row. The row has one stat panel per job, showing its block, mode, lag, percent done, and ETA.
 

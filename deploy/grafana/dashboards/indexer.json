@@ -92,7 +92,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "bt_lag_blocks{worker=\"prices\"} / rate(bt_blocks_processed_total{worker=\"prices\"}[5m])",
+          "expr": "bt_lag_blocks{worker=\"prices\"} / rate(bt_blocks_advanced_total{worker=\"prices\"}[5m])",
           "refId": "E",
           "legendFormat": "ETA",
           "instant": true
@@ -263,7 +263,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "bt_lag_blocks{worker=\"validators\"} / rate(bt_blocks_processed_total{worker=\"validators\"}[5m])",
+          "expr": "bt_lag_blocks{worker=\"validators\"} / rate(bt_blocks_advanced_total{worker=\"validators\"}[5m])",
           "refId": "E",
           "legendFormat": "ETA",
           "instant": true
@@ -434,7 +434,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "bt_lag_blocks{worker=\"epochs\"} / rate(bt_blocks_processed_total{worker=\"epochs\"}[5m])",
+          "expr": "bt_lag_blocks{worker=\"epochs\"} / rate(bt_blocks_advanced_total{worker=\"epochs\"}[5m])",
           "refId": "E",
           "legendFormat": "ETA",
           "instant": true
@@ -605,7 +605,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "bt_lag_blocks{worker=\"baskets\"} / rate(bt_blocks_processed_total{worker=\"baskets\"}[5m])",
+          "expr": "bt_lag_blocks{worker=\"baskets\"} / rate(bt_blocks_advanced_total{worker=\"baskets\"}[5m])",
           "refId": "E",
           "legendFormat": "ETA",
           "instant": true
@@ -726,7 +726,7 @@
       },
       "gridPos": {
         "h": 9,
-        "w": 8,
+        "w": 4,
         "x": 16,
         "y": 1
       },
@@ -776,7 +776,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "bt_lag_blocks{worker=\"identities\"} / rate(bt_blocks_processed_total{worker=\"identities\"}[5m])",
+          "expr": "bt_lag_blocks{worker=\"identities\"} / rate(bt_blocks_advanced_total{worker=\"identities\"}[5m])",
           "refId": "E",
           "legendFormat": "ETA",
           "instant": true
@@ -886,6 +886,63 @@
           }
         ]
       }
+    },
+    {
+      "id": 15,
+      "type": "stat",
+      "title": "Finalized head age",
+      "description": "Chain time since the finalized head. Above 300 s, ChainHeadStale fires.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 4,
+        "x": 20,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 300
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "time() - bt_chain_finalized_timestamp_seconds"
+        }
+      ]
     },
     {
       "id": 101,
