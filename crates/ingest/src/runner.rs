@@ -256,9 +256,7 @@ async fn past_what_is_kept<J: Job, S: BlockSource>(
     };
     let head_state = chain.block_state(head).await?;
     // A row with nothing committed, or moved back by `checkpoint set`, holds no time.
-    let stored_ts = (cp.last_block >= cp.start_block && cp.last_block_ts.0.timestamp() != 0)
-        .then_some(cp.last_block_ts);
-    let next_ts = match stored_ts {
+    let next_ts = match cp.last_block_ts {
         Some(ts) => ts,
         None => chain.timestamp(chain.block_ref(next).await?).await?.0,
     };

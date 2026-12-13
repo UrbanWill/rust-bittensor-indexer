@@ -40,8 +40,8 @@ impl Job for TableJob {
         unreachable!("the test sends the writer its rows")
     }
 
-    fn block_ts(rows: &BlockNumber) -> Timestamp {
-        block_ts(*rows)
+    fn block(rows: &BlockNumber) -> (BlockNumber, Timestamp) {
+        (*rows, block_ts(*rows))
     }
 
     async fn write(
@@ -90,7 +90,7 @@ async fn batch_commits_rows_and_checkpoint_together() {
     });
     let (tx, rx) = mpsc::channel(8);
     for n in (1..=6).map(BlockNumber::new) {
-        tx.send(ToWriter::Rows(n, n)).await.unwrap();
+        tx.send(ToWriter::Rows(n)).await.unwrap();
     }
     tx.send(ToWriter::End).await.unwrap();
     let settings = BatchSettings {
@@ -125,5 +125,5 @@ async fn batch_commits_rows_and_checkpoint_together() {
     assert_eq!(stored, [1, 2, 3]);
     let cp = store.checkpoint(WORKER).await.unwrap();
     assert_eq!(cp.last_block, BlockNumber::new(3));
-    assert_eq!(cp.last_block_ts, block_ts(BlockNumber::new(3)));
+    assert_eq!(cp.last_block_ts, Some(block_ts(BlockNumber::new(3))));
 }

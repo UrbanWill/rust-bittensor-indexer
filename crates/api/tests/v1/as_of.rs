@@ -93,7 +93,8 @@ async fn as_of_is_null_for_a_job_that_has_committed_no_block() {
     caught_up(&store).await;
     execute(
         &store,
-        "UPDATE checkpoint SET last_block = start_block - 1, last_block_ts = to_timestamp(0) \
+        "UPDATE checkpoint SET last_block = start_block - 1, last_block_ts = NULL, \
+             target_block = NULL \
          WHERE worker = 'baskets'",
     )
     .await;
@@ -119,7 +120,7 @@ async fn as_of_has_a_block_and_no_time_while_the_time_of_the_block_is_not_stored
     caught_up(&store).await;
     execute(
         &store,
-        "UPDATE checkpoint SET last_block_ts = to_timestamp(0) WHERE worker = 'validators'",
+        "UPDATE checkpoint SET last_block_ts = NULL WHERE worker = 'validators'",
     )
     .await;
 

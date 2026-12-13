@@ -120,8 +120,8 @@ mod tests {
             start: Some(Start::Head),
             start_block_ts: None,
             last_block: block(last),
-            last_block_ts: Timestamp(Default::default()),
-            target_block: block(last),
+            last_block_ts: None,
+            target_block: Some(block(last)),
             blocks_per_sec: 0.0,
             updated_at: Timestamp(Default::default()),
         }

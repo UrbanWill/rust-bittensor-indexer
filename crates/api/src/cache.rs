@@ -159,8 +159,8 @@ mod tests {
             start_block: BlockNumber::new(1),
             start_block_ts: None,
             last_block: BlockNumber::new(block),
-            last_block_ts: committed,
-            target_block: BlockNumber::new(block),
+            last_block_ts: Some(committed),
+            target_block: Some(BlockNumber::new(block)),
             blocks_per_sec: 0.0,
             updated_at: committed,
         };

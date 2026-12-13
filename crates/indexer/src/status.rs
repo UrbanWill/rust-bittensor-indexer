@@ -212,8 +212,8 @@ mod tests {
             start_block: BlockNumber::new(start),
             start_block_ts: None,
             last_block: BlockNumber::new(last),
-            last_block_ts: ts,
-            target_block: BlockNumber::new(last),
+            last_block_ts: Some(ts),
+            target_block: Some(BlockNumber::new(last)),
             blocks_per_sec,
             updated_at: Timestamp(now() - Duration::seconds(committed_secs_ago)),
         }

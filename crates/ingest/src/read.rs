@@ -132,7 +132,7 @@ pub async fn read_stage<J: Job, S: BlockSource>(
             };
             let sending = Instant::now();
             let sent = token
-                .run_until_cancelled(tx.send(ToWriter::Rows(n, rows)))
+                .run_until_cancelled(tx.send(ToWriter::Rows(rows)))
                 .await;
             send_wait.record(sending.elapsed());
             match sent {

@@ -68,9 +68,8 @@ impl Resource {
             .collect();
         let fresh_secs = rows
             .map(|(row, schedule)| {
-                row.map_or(BLOCK_SECS, |cp| {
-                    schedule.fresh_secs(cp.last_block, cp.last_block_ts, now)
-                })
+                row.and_then(|cp| Some((cp.last_block, cp.last_block_ts?)))
+                    .map_or(BLOCK_SECS, |(last, ts)| schedule.fresh_secs(last, ts, now))
             })
             .min()
             .unwrap_or(BLOCK_SECS);

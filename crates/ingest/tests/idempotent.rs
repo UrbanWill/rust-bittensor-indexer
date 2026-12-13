@@ -66,7 +66,7 @@ async fn the_first_commit_stores_the_time_of_the_jobs_first_block() {
             .unwrap();
     assert_eq!(first_run.start_block, FIRST);
     assert_eq!(first_run.start_block_ts, Some(Timestamp(first_block_ts)));
-    assert_eq!(first_run.last_block_ts, Timestamp(last_block_ts));
+    assert_eq!(first_run.last_block_ts, Some(Timestamp(last_block_ts)));
     assert_eq!(
         last_block_ts
             .signed_duration_since(first_block_ts)

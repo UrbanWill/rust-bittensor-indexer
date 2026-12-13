@@ -3,7 +3,8 @@
 use crate::Job;
 use bt_chain::{BlockSource, Chain, ChainError};
 use bt_domain::{
-    BlockRef, JobName, Keeps, Schedule, Start, Timestamp, Validators, validator_snapshot,
+    BlockNumber, BlockRef, JobName, Keeps, Schedule, Start, Timestamp, Validators,
+    validator_snapshot,
 };
 use bt_store::{StoreError, replace_validators};
 use sqlx::PgTransaction;
@@ -50,8 +51,8 @@ impl Job for ValidatorsJob {
         Ok(Validators { state, snapshot })
     }
 
-    fn block_ts(rows: &Validators) -> Timestamp {
-        rows.state.ts
+    fn block(rows: &Validators) -> (BlockNumber, Timestamp) {
+        (rows.state.at.number, rows.state.ts)
     }
 
     async fn write(

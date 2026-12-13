@@ -63,8 +63,8 @@ impl Job for JobA {
         read
     }
 
-    fn block_ts(rows: &BlockNumber) -> Timestamp {
-        support::block_ts(*rows)
+    fn block(rows: &BlockNumber) -> (BlockNumber, Timestamp) {
+        (*rows, support::block_ts(*rows))
     }
 
     async fn write(&self, _: &mut PgTransaction<'_>, _: &[BlockNumber]) -> Result<(), StoreError> {
@@ -94,8 +94,8 @@ impl Job for JobB {
         support::synthetic_number(chain, at).await
     }
 
-    fn block_ts(rows: &BlockNumber) -> Timestamp {
-        support::block_ts(*rows)
+    fn block(rows: &BlockNumber) -> (BlockNumber, Timestamp) {
+        (*rows, support::block_ts(*rows))
     }
 
     async fn write(&self, _: &mut PgTransaction<'_>, _: &[BlockNumber]) -> Result<(), StoreError> {

@@ -30,8 +30,9 @@ pub trait Job: Send + Sync + 'static {
         at: BlockRef,
     ) -> impl Future<Output = Result<Self::Rows, ChainError>> + Send;
 
-    /// The chain time of the block `rows` came from.
-    fn block_ts(rows: &Self::Rows) -> Timestamp;
+    /// The block `rows` came from, and its chain time. The writer takes both from here, so a
+    /// block's number travels once, in its rows.
+    fn block(rows: &Self::Rows) -> (BlockNumber, Timestamp);
 
     /// Writes a batch of blocks' rows in the caller's transaction. The caller commits, and has
     /// moved the job's checkpoint row to the batch's last block before the call.
@@ -44,8 +45,8 @@ pub trait Job: Send + Sync + 'static {
 
 /// What a job's read stage sends its writer.
 pub enum ToWriter<R> {
-    /// One block's number and rows. Blocks arrive in order.
-    Rows(BlockNumber, R),
+    /// One block's rows. Blocks arrive in order.
+    Rows(R),
     /// Every block of the range was sent. A channel that closes without it stopped early.
     End,
 }

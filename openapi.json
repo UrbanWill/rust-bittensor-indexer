@@ -1978,15 +1978,21 @@
             "minimum": 0
           },
           "last_block": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int32",
-            "description": "The last block committed.",
+            "description": "The last block committed. `null` before the first commit.",
             "minimum": 0
           },
           "last_block_time": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time",
-            "description": "The chain time of `last_block`."
+            "description": "The chain time of `last_block`. `null` before the first commit, and after\n`checkpoint set` until the next commit."
           },
           "last_commit_age_seconds": {
             "type": "integer",
@@ -2035,9 +2041,12 @@
             "minimum": 0
           },
           "target_block": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int32",
-            "description": "The finalized head when `last_block` was committed.",
+            "description": "The finalized head when `last_block` was committed. `null` before the first commit.",
             "minimum": 0
           },
           "worker": {

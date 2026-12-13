@@ -99,8 +99,9 @@ impl LockedCheckpoint {
 }
 
 impl Store {
-    /// Creates the job's row on its first run, with nothing committed before `start_block`, no
-    /// `start_block_ts`, and `start` as the setting that gave the block. A row that exists is
+    /// Creates the job's row on its first run, with nothing committed: `last_block` is the block
+    /// before `start_block`, and `start_block_ts`, `last_block_ts`, and `target_block` are
+    /// `NULL`. `start` is the setting that gave the block. A row that exists is
     /// kept, so a restart never moves `start_block`.
     pub async fn create_checkpoint(
         &self,
@@ -112,7 +113,7 @@ impl Store {
             "INSERT INTO checkpoint \
                  (worker, start_block, last_block, last_block_ts, target_block, \
                   blocks_per_sec, start_setting) \
-             VALUES ($1, $2, $2 - 1, to_timestamp(0), $2 - 1, 0, $3) \
+             VALUES ($1, $2, $2 - 1, NULL, NULL, 0, $3) \
              ON CONFLICT (worker) DO NOTHING",
             worker,
             block_to_column(START_BLOCK, start_block)?,
@@ -153,8 +154,8 @@ impl Store {
     /// after it. `to` is below the row's `last_block` and not below the block before its
     /// `start_block`. Returns whether the row was moved, which it is not for any other `to`.
     ///
-    /// The row loses its `last_block_ts`, as a row with nothing committed has none, because
-    /// the time of `to` is not stored. The next commit sets it.
+    /// The row loses its `last_block_ts`, which is `NULL` until the next commit, because the
+    /// time of `to` is not stored.
     pub async fn rewind_checkpoint(
         &self,
         worker: &str,
@@ -162,7 +163,7 @@ impl Store {
     ) -> Result<bool, StoreError> {
         let moved = sqlx::query!(
             "UPDATE checkpoint \
-             SET last_block = $2, last_block_ts = to_timestamp(0) \
+             SET last_block = $2, last_block_ts = NULL \
              WHERE worker = $1 AND $2 < last_block AND $2 >= start_block - 1",
             worker,
             block_to_column(LAST_BLOCK, to)?,
@@ -183,8 +184,8 @@ impl Store {
     ) -> Result<bool, StoreError> {
         let moved = sqlx::query!(
             "UPDATE checkpoint \
-             SET start_block = $2, last_block = $2 - 1, last_block_ts = to_timestamp(0), \
-                 start_block_ts = NULL \
+             SET start_block = $2, last_block = $2 - 1, last_block_ts = NULL, \
+                 target_block = NULL, start_block_ts = NULL \
              WHERE worker = $1 AND last_block < $2 - 1",
             worker,
             block_to_column(START_BLOCK, start_block)?,
@@ -262,8 +263,8 @@ struct CheckpointRow {
     start_block: i32,
     start_block_ts: Option<DateTime<Utc>>,
     last_block: i32,
-    last_block_ts: DateTime<Utc>,
-    target_block: i32,
+    last_block_ts: Option<DateTime<Utc>>,
+    target_block: Option<i32>,
     blocks_per_sec: f32,
     updated_at: DateTime<Utc>,
 }
@@ -287,8 +288,11 @@ impl TryFrom<CheckpointRow> for Checkpoint {
             start_block: block_from_column(START_BLOCK, row.start_block)?,
             start_block_ts: row.start_block_ts.map(Timestamp),
             last_block: block_from_column(LAST_BLOCK, row.last_block)?,
-            last_block_ts: Timestamp(row.last_block_ts),
-            target_block: block_from_column(TARGET_BLOCK, row.target_block)?,
+            last_block_ts: row.last_block_ts.map(Timestamp),
+            target_block: row
+                .target_block
+                .map(|block| block_from_column(TARGET_BLOCK, block))
+                .transpose()?,
             blocks_per_sec: row.blocks_per_sec,
             updated_at: Timestamp(row.updated_at),
         })

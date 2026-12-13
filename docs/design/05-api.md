@@ -448,6 +448,7 @@ Every error body is an RFC 9457 problem document. A client branches on `type`, n
 
 - **`lag_blocks`** is the distance from `last_block` to the newest block the job's schedule selects at or below the finalized head. For an every-block job that is the head itself. For `validators`, which runs at multiples of 100, a job that has committed block 9,491,300 has a lag of 0 until the head reaches 9,491,400. Without this rule a healthy 100-block job would always look up to 99 blocks behind.
 - **`percent_done`** is `(last_block − start_block) / (newest_scheduled(schedule, head) − start_block) × 100`, and 100 when that divisor is not positive. Against the raw head, a caught-up `validators` job would print 0 % and a caught-up `baskets` job 99.85 % ([D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule)).
+- **`last_block`**, **`last_block_time`**, and **`target_block`** are `null` before the job's first commit. `last_block_time` is also `null` after `bt-indexer checkpoint set`, until the next commit.
 - **`mode`** is derived from `last_block` and the head by the rule of `/readyz`: `backfill` while the job is behind, and `live` otherwise. It is `null` when `lag_blocks` is.
 - **`eta_seconds`** is `lag_blocks / blocks_per_sec` in backfill mode, and `null` in live mode.
 - **`ready`** and **`not_ready`** give the result of the readiness check below, with one line per failure. A short history is not a failure.

@@ -431,6 +431,8 @@ This explains a test that failed once and then passed 15 times, `a_failed_read_s
 
 ### C7. The checkpoint row uses sentinel values, and the runner carries one fact twice
 
+**Status.** Done. Migration `0016` makes `checkpoint.last_block_ts` and `checkpoint.target_block` nullable and turns the `to_timestamp(0)` and `start_block - 1` that rows held into `NULL`. A new row and a row that `checkpoint set` moved back hold `NULL`, and `Checkpoint` has `Option`s for both and `committed()`, which is `None` while `last_block` is below `start_block`. `GET /status` now answers `null` for `last_block`, `last_block_time`, and `target_block` before the first commit, where it answered the block before the start and `1970-01-01T00:00:00Z`, and `checkpoint show` prints `-`. The ETag freshness, `as_of`, the root APR, and the `stake_yield` refresh take a missing time as no time. `ToWriter::Rows` holds the rows alone, and the writer takes the block and its time from `Job::block`. `blocks_per_sec` stays stored, because `status` and `GET /status` read the database alone and print the rate and the ETA from it. `last_block` keeps the block before `start_block` as the cursor the reads go on after, behind `committed()`.
+
 **P3, design, read.** A new checkpoint has `last_block_ts = to_timestamp(0)` (`crates/store/src/checkpoint.rs:66`), which `status` prints as a 1970 date. `blocks_per_sec` is a metric stored as state. The block number travels in `ToWriter::Rows` and again inside the rows, and the writer never compares them.
 
 **Fix.** Make the "never committed" columns nullable. Take the block from the rows.

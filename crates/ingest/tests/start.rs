@@ -4,7 +4,7 @@
 mod support;
 
 use bt_chain::{Chain, FixtureSource, RetryPolicy};
-use bt_domain::{BlockNumber, Checkpoint, Keeps, Schedule, Start, Timestamp};
+use bt_domain::{BlockNumber, Checkpoint, Keeps, Schedule, Start};
 use bt_ingest::{
     BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, Job, PricesJob, ReadPlan, RunnerDeps, StartError,
     Supervisor, open_checkpoint, run_range,
@@ -67,8 +67,8 @@ async fn a_fresh_job_at_head_starts_at_the_head_and_a_later_run_does_not_move_th
     assert_eq!(first.start_block, block(MEASURED_HEAD));
     assert_eq!(first.start_block_ts, None);
     assert_eq!(first.last_block, block(MEASURED_HEAD - 1));
-    assert_eq!(first.target_block, block(MEASURED_HEAD - 1));
-    assert_eq!(first.last_block_ts, Timestamp(Default::default()));
+    assert_eq!(first.target_block, None);
+    assert_eq!(first.last_block_ts, None);
     assert_eq!(first.blocks_per_sec, 0.0);
     assert_eq!(a_day_later.unwrap(), first);
     assert_eq!(store.checkpoint(WORKER).await.unwrap(), first);

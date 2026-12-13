@@ -67,7 +67,8 @@ async fn history(tx: &mut PgTransaction<'_>) -> Result<Option<History>, StoreErr
     let Some(row) = row else {
         return Ok(None);
     };
-    let Some(start_block_ts) = row.start_block_ts else {
+    let (Some(start_block_ts), Some(last_block_ts)) = (row.start_block_ts, row.last_block_ts)
+    else {
         return Ok(None);
     };
 
@@ -77,7 +78,7 @@ async fn history(tx: &mut PgTransaction<'_>) -> Result<Option<History>, StoreErr
             ts: Timestamp(start_block_ts),
         },
         last_block: row.last_block,
-        last_block_ts: Timestamp(row.last_block_ts),
+        last_block_ts: Timestamp(last_block_ts),
     }))
 }
 

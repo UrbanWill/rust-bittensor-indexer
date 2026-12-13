@@ -50,8 +50,8 @@ impl Job for BasketsJob {
         chain.baskets(at).await
     }
 
-    fn block_ts(rows: &Baskets) -> Timestamp {
-        rows.state.ts
+    fn block(rows: &Baskets) -> (BlockNumber, Timestamp) {
+        (rows.state.at.number, rows.state.ts)
     }
 
     async fn write(&self, tx: &mut PgTransaction<'_>, batch: &[Baskets]) -> Result<(), StoreError> {

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE checkpoint SET last_block = $2, last_block_ts = NULL WHERE worker = $1 AND $2 < last_block AND $2 >= start_block - 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4157db8c61d2a95b033a558ae1601f2897ba31a3f89ef76305b8080803f4c7e0"
+}

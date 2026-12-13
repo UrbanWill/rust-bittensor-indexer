@@ -24,7 +24,7 @@ async fn progress_gauges_match_progress_between_scheduled_blocks() {
     let job = Arc::new(Recorder::new(schedule));
     let (tx, rx) = mpsc::channel(4);
     for n in [100, 200].map(BlockNumber::new) {
-        tx.send(ToWriter::Rows(n, n)).await.unwrap();
+        tx.send(ToWriter::Rows(n)).await.unwrap();
     }
     tx.send(ToWriter::End).await.unwrap();
     let (_heads, head) = watch::channel(support::head(250));

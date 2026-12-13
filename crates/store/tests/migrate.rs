@@ -38,6 +38,7 @@ async fn migrate_applies_once_then_reports_up_to_date() {
                 "0013_validator_rank".to_owned(),
                 "0014_basket_snapshot_covering_key".to_owned(),
                 "0015_checkpoint_mode".to_owned(),
+                "0016_checkpoint_nothing_committed".to_owned(),
             ]
         }
     );
@@ -112,6 +113,7 @@ async fn migration_0008_gives_a_job_that_committed_before_it_the_time_of_its_ear
             "0013_validator_rank",
             "0014_basket_snapshot_covering_key",
             "0015_checkpoint_mode",
+            "0016_checkpoint_nothing_committed",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -439,6 +441,7 @@ async fn migration_0009_keeps_the_stored_metadata_and_lets_a_row_hold_none() {
             "0013_validator_rank",
             "0014_basket_snapshot_covering_key",
             "0015_checkpoint_mode",
+            "0016_checkpoint_nothing_committed",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -482,6 +485,7 @@ async fn migration_0010_leaves_a_stored_row_without_a_start_setting_and_no_job_d
             "0013_validator_rank",
             "0014_basket_snapshot_covering_key",
             "0015_checkpoint_mode",
+            "0016_checkpoint_nothing_committed",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -621,7 +625,8 @@ async fn migration_0013_ranks_the_validators_a_database_already_held() {
         [
             "0013_validator_rank",
             "0014_basket_snapshot_covering_key",
-            "0015_checkpoint_mode"
+            "0015_checkpoint_mode",
+            "0016_checkpoint_nothing_committed"
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -658,7 +663,11 @@ async fn migration_0014_keeps_the_snapshots_and_one_row_for_a_hotkey_at_a_time()
 
     assert_eq!(
         report.applied,
-        ["0014_basket_snapshot_covering_key", "0015_checkpoint_mode"]
+        [
+            "0014_basket_snapshot_covering_key",
+            "0015_checkpoint_mode",
+            "0016_checkpoint_nothing_committed"
+        ]
     );
     let again = "INSERT INTO basket_snapshot (ts, block_number, hotkey, rate_bits, shares, nav_tao) \
                  VALUES (to_timestamp(6000), 500, decode(repeat('01', 32), 'hex'), 9, 1, 1)";
@@ -677,4 +686,48 @@ async fn migration_0014_keeps_the_snapshots_and_one_row_for_a_hotkey_at_a_time()
         .and_then(|error| error.code().map(|code| code.into_owned()));
     assert_eq!(code.as_deref(), Some("23505"));
     assert_eq!(rates, ["7", "8"]);
+}
+
+/// Before migration 0016 a row with nothing committed held `to_timestamp(0)` and the block
+/// before its start, and `checkpoint set` left `to_timestamp(0)`. The migration makes both
+/// `NULL`, and keeps the values of a row that committed.
+#[tokio::test]
+async fn migration_0016_turns_the_placeholders_of_a_row_into_null() {
+    let url = support::empty().await;
+    migrate_through(&url, 15).await;
+    let rows = "INSERT INTO checkpoint \
+                    (worker, start_block, last_block, last_block_ts, target_block, blocks_per_sec) \
+                VALUES ('prices', 100, 200, to_timestamp(2400), 205, 1), \
+                       ('epochs', 100, 150, to_timestamp(0), 205, 1), \
+                       ('baskets', 500, 499, to_timestamp(0), 499, 0)";
+    execute(&url, rows).await.unwrap();
+
+    let report = Store::migrate(&url).await.unwrap();
+
+    assert_eq!(report.applied, ["0016_checkpoint_nothing_committed"]);
+    let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
+    let rows: Vec<_> = store
+        .checkpoints()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|cp| {
+            let ts = cp.last_block_ts.map(|ts| ts.0.timestamp());
+            (
+                cp.worker.clone(),
+                cp.committed().map(BlockNumber::get),
+                ts,
+                cp.target_block.map(BlockNumber::get),
+            )
+        })
+        .collect();
+    let row = |worker: &str, committed, ts, target| (worker.to_owned(), committed, ts, target);
+    assert_eq!(
+        rows,
+        [
+            row("baskets", None, None, None),
+            row("epochs", Some(150), None, Some(205)),
+            row("prices", Some(200), Some(2400), Some(205)),
+        ]
+    );
 }

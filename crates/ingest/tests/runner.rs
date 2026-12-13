@@ -78,7 +78,7 @@ async fn the_first_run_starts_at_the_head_and_follows_it() {
     let cp = store.checkpoint(WORKER).await.unwrap();
     assert_eq!(cp.start_block, BlockNumber::new(100));
     assert_eq!(cp.last_block, BlockNumber::new(103));
-    assert_eq!(cp.last_block_ts, block_ts(BlockNumber::new(103)));
+    assert_eq!(cp.last_block_ts, Some(block_ts(BlockNumber::new(103))));
 }
 
 #[tokio::test]
@@ -231,16 +231,15 @@ async fn a_run_with_no_end_fails_once_the_head_sender_is_gone() {
     );
 }
 
+/// The message holds the rows alone, and the writer asks the job for their block and its time.
 #[tokio::test]
-async fn the_writer_takes_the_block_from_the_message_and_its_time_from_the_rows() {
+async fn the_writer_takes_the_block_and_its_time_from_the_rows() {
     let store = support::test_db().await;
     support::checkpoint_at(&store, BlockNumber::new(5)).await;
     let job = Arc::new(Recorder::new(Schedule::EveryBlock));
     let (tx, rx) = mpsc::channel(CAPACITY.get());
-    let rows = BlockNumber::new(50);
-    tx.send(ToWriter::Rows(BlockNumber::new(5), rows))
-        .await
-        .unwrap();
+    let rows = BlockNumber::new(5);
+    tx.send(ToWriter::Rows(rows)).await.unwrap();
     tx.send(ToWriter::End).await.unwrap();
 
     write_stage(
@@ -257,7 +256,8 @@ async fn the_writer_takes_the_block_from_the_message_and_its_time_from_the_rows(
 
     let cp = store.checkpoint(WORKER).await.unwrap();
     assert_eq!(cp.last_block, BlockNumber::new(5));
-    assert_eq!(cp.last_block_ts, block_ts(rows));
+    assert_eq!(cp.last_block_ts, Some(block_ts(rows)));
+    assert_eq!(cp.target_block, Some(BlockNumber::new(5)));
 }
 
 #[tokio::test]
@@ -267,7 +267,7 @@ async fn the_checkpoint_target_is_the_head_at_the_commit() {
     let job = Arc::new(Recorder::new(Schedule::EveryBlock));
     let (tx, rx) = mpsc::channel(CAPACITY.get());
     let n = BlockNumber::new(5);
-    tx.send(ToWriter::Rows(n, n)).await.unwrap();
+    tx.send(ToWriter::Rows(n)).await.unwrap();
     tx.send(ToWriter::End).await.unwrap();
     let (_heads, head) = watch::channel(support::head(9));
 
@@ -285,7 +285,7 @@ async fn the_checkpoint_target_is_the_head_at_the_commit() {
 
     let cp = store.checkpoint(WORKER).await.unwrap();
     assert_eq!(cp.last_block, n);
-    assert_eq!(cp.target_block, BlockNumber::new(9));
+    assert_eq!(cp.target_block, Some(BlockNumber::new(9)));
 }
 
 #[tokio::test]
@@ -295,7 +295,7 @@ async fn a_channel_that_closes_before_end_is_an_error_after_its_rows_are_committ
     let job = Arc::new(Recorder::new(Schedule::EveryBlock));
     let (tx, rx) = mpsc::channel(CAPACITY.get());
     for n in [1, 2, 3].map(BlockNumber::new) {
-        tx.send(ToWriter::Rows(n, n)).await.unwrap();
+        tx.send(ToWriter::Rows(n)).await.unwrap();
     }
     drop(tx);
 
@@ -327,7 +327,7 @@ async fn a_block_that_passes_a_scheduled_block_stops_the_writer_before_the_gap()
     let job = Arc::new(Recorder::new(Schedule::EveryBlock));
     let (tx, rx) = mpsc::channel(CAPACITY.get());
     for n in [1, 2, 4].map(BlockNumber::new) {
-        tx.send(ToWriter::Rows(n, n)).await.unwrap();
+        tx.send(ToWriter::Rows(n)).await.unwrap();
     }
     tx.send(ToWriter::End).await.unwrap();
 

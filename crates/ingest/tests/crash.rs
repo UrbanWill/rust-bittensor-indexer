@@ -58,8 +58,8 @@ impl Job for Numbers {
         support::synthetic_number(chain, at).await
     }
 
-    fn block_ts(rows: &BlockNumber) -> Timestamp {
-        block_ts(*rows)
+    fn block(rows: &BlockNumber) -> (BlockNumber, Timestamp) {
+        (*rows, block_ts(*rows))
     }
 
     async fn write(

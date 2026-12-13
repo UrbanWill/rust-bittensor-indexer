@@ -2,7 +2,7 @@
 
 use crate::Job;
 use bt_chain::{BlockSource, Chain, ChainError};
-use bt_domain::{BlockRef, Identities, JobName, Keeps, Schedule, Start, Timestamp};
+use bt_domain::{BlockNumber, BlockRef, Identities, JobName, Keeps, Schedule, Start, Timestamp};
 use bt_store::{StoreError, sync_identities};
 use sqlx::PgTransaction;
 
@@ -35,8 +35,8 @@ impl Job for IdentitiesJob {
         chain.identities(at).await
     }
 
-    fn block_ts(rows: &Identities) -> Timestamp {
-        rows.state.ts
+    fn block(rows: &Identities) -> (BlockNumber, Timestamp) {
+        (rows.state.at.number, rows.state.ts)
     }
 
     async fn write(

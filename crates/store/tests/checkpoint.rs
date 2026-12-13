@@ -51,12 +51,12 @@ fn prices(number: u32, secs: i64) -> Prices {
     }
 }
 
-fn committed(cp: &Checkpoint) -> (u32, u32, Timestamp, u32, f32) {
+fn committed(cp: &Checkpoint) -> (u32, u32, Option<Timestamp>, Option<u32>, f32) {
     (
         cp.start_block.get(),
         cp.last_block.get(),
         cp.last_block_ts,
-        cp.target_block.get(),
+        cp.target_block.map(BlockNumber::get),
         cp.blocks_per_sec,
     )
 }
@@ -96,10 +96,7 @@ async fn a_new_row_has_committed_nothing_before_its_start_block() {
 
     let cp = store.checkpoint("prices").await.unwrap();
     assert_eq!(cp.worker, "prices");
-    assert_eq!(
-        committed(&cp),
-        (9_640_000, 9_639_999, ts(0), 9_639_999, 0.0)
-    );
+    assert_eq!(committed(&cp), (9_640_000, 9_639_999, None, None, 0.0));
     assert_eq!(cp.start_block_ts, None);
     assert_eq!(cp.start(), None);
 }
@@ -186,7 +183,7 @@ async fn a_commit_advances_the_row_and_a_retry_of_it_changes_nothing() {
     assert!(matches!(retried, Ok(false)), "{retried:?}");
     assert_eq!(
         committed(&advanced),
-        (100, 103, ts(1_739_482_872), 105, 1.5)
+        (100, 103, Some(ts(1_739_482_872)), Some(105), 1.5)
     );
     assert_eq!(store.checkpoint("prices").await.unwrap(), advanced);
 }
@@ -514,13 +511,13 @@ async fn a_rewind_moves_the_row_back_inside_its_history_and_nowhere_else() {
         let cp = store.checkpoint("prices").await.unwrap();
         (moved, cp.last_block.get(), cp.last_block_ts)
     };
-    let committed_at = ts(1_739_482_836);
+    let committed_at = Some(ts(1_739_482_836));
 
     assert_eq!(rewind(151).await, (false, 150, committed_at));
     assert_eq!(rewind(150).await, (false, 150, committed_at));
     assert_eq!(rewind(98).await, (false, 150, committed_at));
-    assert_eq!(rewind(120).await, (true, 120, ts(0)));
-    assert_eq!(rewind(99).await, (true, 99, ts(0)));
+    assert_eq!(rewind(120).await, (true, 120, None));
+    assert_eq!(rewind(99).await, (true, 99, None));
     let no_row = store
         .rewind_checkpoint("epochs", BlockNumber::new(120))
         .await;
@@ -554,7 +551,7 @@ async fn a_commit_after_a_rewind_moves_the_row_forward_again() {
     assert!(moved);
     let cp = store.checkpoint("prices").await.unwrap();
     assert_eq!(cp.last_block, BlockNumber::new(125));
-    assert_eq!(cp.last_block_ts, ts(1_739_482_536));
+    assert_eq!(cp.last_block_ts, Some(ts(1_739_482_536)));
     assert_eq!(cp.start_block_ts, Some(ts(1_739_482_836)));
 }
 

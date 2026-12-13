@@ -28,7 +28,7 @@ pub trait Job: Send + Sync + 'static {
     fn schedule(&self) -> Schedule;
     fn keeps(&self) -> Keeps;
     fn read<S: BlockSource>(&self, chain: &Chain<S>, at: BlockRef) -> impl Future<Output = Result<Self::Rows, ChainError>> + Send;
-    fn block_ts(rows: &Self::Rows) -> Timestamp;
+    fn block(rows: &Self::Rows) -> (BlockNumber, Timestamp);
     fn write(&self, tx: &mut PgTransaction<'_>, batch: &[Self::Rows]) -> impl Future<Output = Result<(), StoreError>> + Send;
 }
 
@@ -68,7 +68,7 @@ flowchart LR
 
 1. **Plan.** The runner builds `stream::iter(next..=target).filter(|b| schedule.selects(b))`, where `next` is the checkpoint plus one and `target` is the finalized head. When the stream ends, the runner waits on the head `watch` channel and builds the next range.
 2. **Read.** Each selected block becomes its own task, and `.buffered(concurrency)` returns the results in block order.
-3. **Write.** One bounded `tokio::sync::mpsc` channel carries `ToWriter::Rows(block, rows)` to the writer task, and `ToWriter::End` after the last block of the range. The writer groups blocks into a batch and commits it.
+3. **Write.** One bounded `tokio::sync::mpsc` channel carries `ToWriter::Rows(rows)` to the writer task, which asks `Job::block` for the block and its time, so a block's number travels once, and `ToWriter::End` after the last block of the range. The writer groups blocks into a batch and commits it.
 
 ```rust
 pub fn spawn_read<J: Job, S: BlockSource>(job: Arc<J>, chain: Arc<Chain<S>>, n: BlockNumber)
@@ -139,7 +139,7 @@ A replay still converges. A run that restarts reads on from the stored checkpoin
 | `window:<duration>` | The first block whose chain time is at most that long before the time of the head. The duration is a whole number and one unit of `s`, `m`, `h`, or `d`, such as `31d` |
 | `full` | The first block the job can read. That is block 4,920,350, the first dTAO block, or the job's spec floor |
 
-The job stores the block as `start_block` in its `checkpoint` row, and the setting as `start_setting`. The first row holds `last_block_ts = to_timestamp(0)`, `target_block = start_block − 1`, and `blocks_per_sec = 0`, and it is inserted with `ON CONFLICT (worker) DO NOTHING` ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)).
+The job stores the block as `start_block` in its `checkpoint` row, and the setting as `start_setting`. The first row holds `last_block = start_block − 1`, the block its reads go on after, `NULL` in `last_block_ts` and `target_block`, and `blocks_per_sec = 0`, and it is inserted with `ON CONFLICT (worker) DO NOTHING` ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)).
 
 A job keeps a history or a snapshot, and `Job::keeps` says which.
 
@@ -225,7 +225,7 @@ async fn next_event<R>(rx: &mut mpsc::Receiver<ToWriter<R>>, deadline: Option<In
         _ = token.cancelled(), if !draining => Event::Cancelled,
         _ = tokio::time::sleep_until(at), if deadline.is_some() => Event::Deadline,
         msg = rx.recv() => match msg {
-            Some(ToWriter::Rows(n, rows)) => Event::Rows(n, rows),
+            Some(ToWriter::Rows(rows)) => Event::Rows(rows),
             Some(ToWriter::End) => Event::End,
             None => Event::Closed,
         },
@@ -234,8 +234,8 @@ async fn next_event<R>(rx: &mut mpsc::Receiver<ToWriter<R>>, deadline: Option<In
 
 loop {
     match next_event(&mut rx, batch.deadline, &token, draining).await {
-        Event::Rows(n, rows) => {
-            if batch.push(n, rows, &settings) {
+        Event::Rows(rows) => {
+            if batch.push(J::block(&rows).0, rows, &settings) {
                 commit(&mut batch).await?;
             }
         }
@@ -305,10 +305,10 @@ Every job writes its progress in the same transaction as its rows. "Which block 
 | `checkpoint.start_setting` | The `jobs.<name>.start` value that gave `start_block`, such as `window:31d`. `NULL` in a row from before the column, until the next start of `ingest` |
 | `checkpoint.start_block` | Where this job's history starts, fixed on its first run |
 | `checkpoint.start_block_ts` | The chain time of the first block the job committed, set by its first commit. `NULL` before it. The span of a yield starts no earlier ([analytics](08-analytics.md#the-covered-span)) |
-| `checkpoint.last_block` | The last block committed |
-| `checkpoint.last_block_ts` | The chain time of `last_block` |
-| `checkpoint.target_block` | The finalized head that the writer reads from the head `watch` when it commits. Only the read stage knows the head a batch was planned against, so the writer records the head it sees |
-| `checkpoint.blocks_per_sec` | Blocks of chain covered per second, an EWMA over the last minute |
+| `checkpoint.last_block` | The last block committed, or the block before `start_block` when nothing is. The job's reads go on after it. `Checkpoint::committed` gives `None` for a row with nothing committed |
+| `checkpoint.last_block_ts` | The chain time of `last_block`. `NULL` before the first commit, and after `checkpoint set` until the next commit |
+| `checkpoint.target_block` | The finalized head that the writer reads from the head `watch` when it commits. `NULL` before the first commit. Only the read stage knows the head a batch was planned against, so the writer records the head it sees |
+| `checkpoint.blocks_per_sec` | Blocks of chain covered per second, an EWMA over the last minute. It is stored, and not only exported, because `bt-indexer status` and `GET /status` read the database alone and print the rate and the ETA from it |
 | `checkpoint.updated_at` | When the last commit happened |
 | `chain_head.finalized_block`, `finalized_ts` | The newest finalized block and its time |
 | `job.worker`, `job.enabled` | Whether the last start of `ingest` ran the job, from `jobs.<name>.enabled` |

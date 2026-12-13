@@ -145,10 +145,12 @@ impl Baskets {
         anchor: Option<&Checkpoint>,
         hotkeys: &[Hotkey],
     ) -> Result<Option<Baskets>, StoreError> {
-        let Some((anchor, job)) = anchor.and_then(|anchor| Some((anchor, anchor.start()?))) else {
+        let Some((anchor, job, until)) =
+            anchor.and_then(|anchor| Some((anchor, anchor.start()?, anchor.last_block_ts?)))
+        else {
             return Ok(None);
         };
-        let span = Span::covered(anchor.last_block_ts, job, None);
+        let span = Span::covered(until, job, None);
         let windows = db.root_windows(hotkeys, span.since, anchor).await?;
 
         Ok(Some(Baskets {

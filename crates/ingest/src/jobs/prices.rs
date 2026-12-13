@@ -2,7 +2,7 @@
 
 use crate::Job;
 use bt_chain::{BlockSource, Chain, ChainError};
-use bt_domain::{BlockRef, JobName, Keeps, Prices, Schedule, Start, Timestamp};
+use bt_domain::{BlockNumber, BlockRef, JobName, Keeps, Prices, Schedule, Start, Timestamp};
 use bt_store::{StoreError, insert_prices};
 use sqlx::PgTransaction;
 use std::time::Duration;
@@ -39,8 +39,8 @@ impl Job for PricesJob {
         chain.prices(at).await
     }
 
-    fn block_ts(rows: &Prices) -> Timestamp {
-        rows.state.ts
+    fn block(rows: &Prices) -> (BlockNumber, Timestamp) {
+        (rows.state.at.number, rows.state.ts)
     }
 
     async fn write(&self, tx: &mut PgTransaction<'_>, batch: &[Prices]) -> Result<(), StoreError> {

@@ -55,10 +55,12 @@ pub struct Checkpoint {
     pub start_block_ts: Option<Timestamp>,
     /// The last block committed.
     pub last_block: BlockNumber,
-    /// The chain time of `last_block`. The Unix epoch before the first commit.
-    pub last_block_ts: Timestamp,
-    /// The finalized head when `last_block` was committed.
-    pub target_block: BlockNumber,
+    /// The chain time of `last_block`. `None` before the first commit, and after
+    /// `checkpoint set` until the next commit, because the time of the block it moved to is not
+    /// stored.
+    pub last_block_ts: Option<Timestamp>,
+    /// The finalized head when `last_block` was committed. `None` before the first commit.
+    pub target_block: Option<BlockNumber>,
     /// Blocks of chain covered per second.
     pub blocks_per_sec: f32,
     /// When the last commit happened.
@@ -66,6 +68,12 @@ pub struct Checkpoint {
 }
 
 impl Checkpoint {
+    /// The last block the job committed. `None` before its first commit, when `last_block` is
+    /// the block before `start_block`, from which the job's reads go on.
+    pub fn committed(&self) -> Option<BlockNumber> {
+        (self.last_block >= self.start_block).then_some(self.last_block)
+    }
+
     /// The job the row belongs to. `None` for a worker no job has.
     pub fn job(&self) -> Option<JobName> {
         JobName::of(&self.worker)
@@ -88,7 +96,7 @@ impl Checkpoint {
     /// subnet older than the job's history is the smaller of the two.
     pub fn history(&self) -> Option<Duration> {
         let first = self.start_block_ts?;
-        let secs = self.last_block_ts.0.signed_duration_since(first.0);
+        let secs = self.last_block_ts?.0.signed_duration_since(first.0);
         u64::try_from(secs.num_seconds())
             .ok()
             .map(Duration::from_secs)
@@ -188,8 +196,8 @@ mod tests {
             start_block: BlockNumber::new(start),
             start_block_ts: None,
             last_block: BlockNumber::new(last),
-            last_block_ts: ts,
-            target_block: BlockNumber::new(last),
+            last_block_ts: Some(ts),
+            target_block: Some(BlockNumber::new(last)),
             blocks_per_sec,
             updated_at: ts,
         }
@@ -225,11 +233,11 @@ mod tests {
         assert_eq!(fresh.history(), None);
     }
 
-    /// `checkpoint set` clears `last_block_ts` to the Unix epoch until the next commit.
+    /// `checkpoint set` clears `last_block_ts` until the next commit.
     #[test]
     fn a_row_moved_back_has_no_history_until_its_next_commit() {
         let moved_back = Checkpoint {
-            last_block_ts: Timestamp(Utc.timestamp_opt(0, 0).unwrap()),
+            last_block_ts: None,
             ..first_committed_at(1_739_396_436)
         };
 

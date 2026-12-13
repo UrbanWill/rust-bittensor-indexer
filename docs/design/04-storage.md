@@ -96,8 +96,8 @@ CREATE TABLE checkpoint (
     start_block     INTEGER NOT NULL,
     start_block_ts  TIMESTAMPTZ,
     last_block      INTEGER NOT NULL,
-    last_block_ts   TIMESTAMPTZ NOT NULL,
-    target_block    INTEGER NOT NULL,
+    last_block_ts   TIMESTAMPTZ,
+    target_block    INTEGER,
     blocks_per_sec  REAL NOT NULL,
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     CHECK (start_block <= last_block + 1)
@@ -121,7 +121,7 @@ CREATE TABLE job (
 
 `runtime_version` is the spec table of a run. A row is stored when its upgrade is found, with no metadata. `metadata` is set once, when a read first decodes with the spec, and `fetched_at` is then set to that time. Migration `0009` drops the `NOT NULL` of `metadata`, and migration `0015` drops `checkpoint.mode`, which follows from `last_block` and the head ([D70](../decisions.md#d70-derive-a-jobs-mode-and-use-one-rule-for-a-job-that-is-behind)). The DDL above shows the tables after both ([chain data](02-chain-data.md#keep-the-spec-table-in-the-database-and-learn-an-upgrade-from-the-head)).
 
-A job creates its `checkpoint` row on its first run. Every column but `start_setting` and `start_block_ts` is `NOT NULL`, so the row needs a value for each before any block is read, and an insert without them fails with 23502. The first row holds `last_block = start_block − 1`, `last_block_ts = to_timestamp(0)`, `target_block = start_block − 1`, and `blocks_per_sec = 0`, inserted with `ON CONFLICT (worker) DO NOTHING`. A restart then inserts nothing and leaves `start_block` unchanged ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests), `spikes/crates/store`, `P12`). No route reads those placeholder values before the first commit. [Ingestion](03-ingestion.md#see-where-every-job-is) describes every column.
+A job creates its `checkpoint` row on its first run. The first row holds `last_block = start_block − 1`, the block its reads go on after, `blocks_per_sec = 0`, and `NULL` in `start_block_ts`, `last_block_ts`, and `target_block`, which have no value before a commit. It is inserted with `ON CONFLICT (worker) DO NOTHING`. A restart then inserts nothing and leaves `start_block` unchanged ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests), `spikes/crates/store`, `P12`). `checkpoint set` sets `last_block_ts` to `NULL` too, because the time of the block it moves to is not stored. Migration `0016` turned the placeholders that rows held before it, `to_timestamp(0)` and the block before `start_block`, into `NULL`, and the DDL above shows the table after it. In Rust, `Checkpoint::committed` is `None` while `last_block` is below `start_block`, and `last_block_ts` and `target_block` are `Option`s. [Ingestion](03-ingestion.md#see-where-every-job-is) describes every column.
 
 `start_setting` is the text of the `jobs.<name>.start` value that the row was created with, such as `window:31d`. Migration `0010` adds it. A row from before the migration holds `NULL` and takes the configured value at the next start of `ingest`. `ingest` refuses to start a job whose configured value differs from the stored one ([ingestion](03-ingestion.md#start-each-job-where-its-setting-says)).
 

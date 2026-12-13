@@ -304,8 +304,8 @@ pub fn checkpoint_before(next: BlockNumber) -> Checkpoint {
         start_block: next,
         start_block_ts: None,
         last_block,
-        last_block_ts: Timestamp(Default::default()),
-        target_block: last_block,
+        last_block_ts: None,
+        target_block: None,
         blocks_per_sec: 0.0,
         updated_at: Timestamp(Default::default()),
     }
@@ -375,8 +375,8 @@ impl Job for Recorder {
         Ok(stored)
     }
 
-    fn block_ts(rows: &BlockNumber) -> Timestamp {
-        block_ts(*rows)
+    fn block(rows: &BlockNumber) -> (BlockNumber, Timestamp) {
+        (*rows, block_ts(*rows))
     }
 
     async fn write(

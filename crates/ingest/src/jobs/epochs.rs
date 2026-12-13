@@ -2,7 +2,7 @@
 
 use crate::Job;
 use bt_chain::{BlockSource, Chain, ChainError};
-use bt_domain::{BlockRef, Epochs, JobName, Keeps, Schedule, Start, Timestamp};
+use bt_domain::{BlockNumber, BlockRef, Epochs, JobName, Keeps, Schedule, Start, Timestamp};
 use bt_store::{
     StoreError, insert_epoch_dividends, insert_subnet_epochs, refresh_stake_yields, upsert_subnets,
 };
@@ -42,8 +42,8 @@ impl Job for EpochsJob {
         chain.epochs(at).await
     }
 
-    fn block_ts(rows: &Epochs) -> Timestamp {
-        rows.state.ts
+    fn block(rows: &Epochs) -> (BlockNumber, Timestamp) {
+        (rows.state.at.number, rows.state.ts)
     }
 
     async fn write(&self, tx: &mut PgTransaction<'_>, batch: &[Epochs]) -> Result<(), StoreError> {

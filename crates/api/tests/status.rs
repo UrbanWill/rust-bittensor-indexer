@@ -145,7 +145,7 @@ async fn status_lists_every_worker() {
 }
 
 #[tokio::test]
-async fn status_before_the_first_head_has_no_chain_and_no_lag() {
+async fn status_before_the_first_head_and_commit_has_no_chain_no_block_and_no_lag() {
     let (store, _) = db::migrated().await;
     store
         .create_checkpoint(
@@ -163,9 +163,14 @@ async fn status_before_the_first_head_has_no_chain_and_no_lag() {
     assert_eq!(json["chain"], Value::Null);
     let worker = &json["workers"][0];
     assert_eq!(worker["worker"], "prices");
-    assert_eq!(worker["last_block"], 9_491_344);
-    assert_eq!(worker["last_block_time"], "1970-01-01T00:00:00Z");
-    for key in ["lag_blocks", "percent_done", "eta_seconds"] {
+    for key in [
+        "last_block",
+        "last_block_time",
+        "target_block",
+        "lag_blocks",
+        "percent_done",
+        "eta_seconds",
+    ] {
         assert_eq!(worker[key], Value::Null, "{key}");
     }
 }
@@ -278,7 +283,7 @@ async fn prices_and_validators_before_their_first_commit(store: &Store) {
     for (worker, start) in [("prices", 9_491_345), ("validators", 9_491_300)] {
         let sql = format!(
             "UPDATE checkpoint SET start_block = {start}, start_block_ts = NULL, \
-                 last_block = {start} - 1, last_block_ts = to_timestamp(0) \
+                 last_block = {start} - 1, last_block_ts = NULL, target_block = NULL \
              WHERE worker = '{worker}'"
         );
         execute(store, &sql).await;

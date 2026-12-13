@@ -1,7 +1,6 @@
 //! The envelope of every data response: the rows, and the blocks they are from.
 
 use bt_domain::{BlockNumber, Checkpoint, JobName, Timestamp};
-use chrono::DateTime;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use utoipa::openapi::schema::{ObjectBuilder, OneOfBuilder, Schema, Type};
@@ -135,12 +134,9 @@ impl AsOf {
 impl Source {
     /// Where the job of `checkpoint` stands. `None` before its first commit.
     fn of(checkpoint: &Checkpoint) -> Option<Source> {
-        let committed = checkpoint.last_block >= checkpoint.start_block;
-        let stored = checkpoint.last_block_ts.0 != DateTime::UNIX_EPOCH;
-
-        committed.then(|| Source {
-            block: checkpoint.last_block,
-            time: stored.then_some(checkpoint.last_block_ts),
+        checkpoint.committed().map(|block| Source {
+            block,
+            time: checkpoint.last_block_ts,
         })
     }
 }

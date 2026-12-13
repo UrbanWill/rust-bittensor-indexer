@@ -207,7 +207,7 @@ Migrations:
 - The read-only API role is granted with `ALTER DEFAULT PRIVILEGES FOR ROLE <migrate role>`.
 
 Writes:
-- A new checkpoint row is inserted with `last_block_ts = to_timestamp(0)`, `target_block = start_block − 1`, and `blocks_per_sec = 0`, using `ON CONFLICT (worker) DO NOTHING`.
+- A new checkpoint row is inserted with `last_block = start_block − 1`, `NULL` in `last_block_ts` and `target_block`, and `blocks_per_sec = 0`, using `ON CONFLICT (worker) DO NOTHING`. Before migration `0016` the two columns held `to_timestamp(0)` and `start_block − 1` (finding C7 of [improvements](improvements.md)).
 - `identities` writes changed rows only and deletes vanished ones.
 - `sqlx::Error::Io`, `sqlx::Error::PoolTimedOut`, and SQLSTATE 40001, 40P01, 57014, 57P01, 57P02, and 57P03 are classed as `Retry`.
 - The `UNNEST` column builder asserts equal array lengths.

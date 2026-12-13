@@ -44,14 +44,13 @@ async fn read_keeps_block_order() {
     let mut received = Vec::new();
     while let Some(message) = rx.recv().await {
         received.push(match message {
-            ToWriter::Rows(n, stored) => Some((n.get(), stored.get())),
+            ToWriter::Rows(stored) => Some(stored.get()),
             ToWriter::End => None,
         });
     }
     stage.await.unwrap().unwrap();
 
-    let each_block_in_order_then_end: Vec<_> =
-        (1..=200).map(|n| Some((n, n))).chain([None]).collect();
+    let each_block_in_order_then_end: Vec<_> = (1..=200).map(Some).chain([None]).collect();
     assert_eq!(received, each_block_in_order_then_end);
     assert!(
         !ended.borrow().is_sorted(),
@@ -129,7 +128,7 @@ async fn read_waits_for_the_first_head() {
     assert_eq!(before_a_head, (vec![], 0));
     assert_eq!(*reads.borrow(), [1, 2, 3]);
     let mut received = Vec::new();
-    while let Some(ToWriter::Rows(n, _)) = rx.recv().await {
+    while let Some(ToWriter::Rows(n)) = rx.recv().await {
         received.push(n.get());
     }
     assert_eq!(received, [1, 2, 3]);
@@ -184,8 +183,8 @@ impl Job for GivenBlock {
         Ok(at)
     }
 
-    fn block_ts(rows: &BlockRef) -> Timestamp {
-        support::block_ts(rows.number)
+    fn block(rows: &BlockRef) -> (BlockNumber, Timestamp) {
+        (rows.number, support::block_ts(rows.number))
     }
 
     async fn write(&self, _: &mut PgTransaction<'_>, _: &[BlockRef]) -> Result<(), StoreError> {
@@ -217,8 +216,8 @@ async fn the_head_block_is_read_at_the_hash_the_head_carries_with_no_lookup() {
     ));
 
     let mut read_at = Vec::new();
-    while let Some(ToWriter::Rows(n, at)) = rx.recv().await {
-        read_at.push((n.get(), at.hash));
+    while let Some(ToWriter::Rows(at)) = rx.recv().await {
+        read_at.push((at.number.get(), at.hash));
     }
     stage.await.unwrap().unwrap();
 

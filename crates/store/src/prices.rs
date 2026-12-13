@@ -45,8 +45,9 @@ pub async fn insert_prices(tx: &mut PgTransaction<'_>, batch: &[Prices]) -> Resu
 pub struct Scanned {
     /// The last block looked at, the `prices` checkpoint's `last_block` at the time.
     pub block: BlockNumber,
-    /// The chain time of `block`.
-    pub ts: Timestamp,
+    /// The chain time of `block`. `None` when the checkpoint held none, as after
+    /// `checkpoint set` until the next commit.
+    pub ts: Option<Timestamp>,
 }
 
 /// What one gap check found.
@@ -104,7 +105,7 @@ impl Store {
                WHERE NOT EXISTS (SELECT 1 FROM d WHERE d.b = s.b)"#,
             block_to_column(BLOCK_NUMBER, from)?,
             block_to_column(BLOCK_NUMBER, cp.last_block)?,
-            after.map(|seen| seen.ts.0),
+            after.and_then(|seen| seen.ts).map(|ts| ts.0),
             after.is_some(),
         )
         .fetch_one(&self.pool)

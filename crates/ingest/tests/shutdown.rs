@@ -88,7 +88,7 @@ async fn shutdown_while_waiting() {
         token.clone(),
     ));
     for n in (1..=4).map(BlockNumber::new) {
-        tx.send(ToWriter::Rows(n, n)).await.unwrap();
+        tx.send(ToWriter::Rows(n)).await.unwrap();
     }
     within(until(|| tx.capacity() == CAPACITY.get())).await;
     let before = store.checkpoint(WORKER).await.unwrap().last_block;
@@ -114,7 +114,7 @@ async fn shutdown_commits_the_blocks_still_in_the_channel() {
     let batches = job.batches.subscribe();
     let (tx, rx) = mpsc::channel(CAPACITY.get());
     for n in (1..=3).map(BlockNumber::new) {
-        tx.send(ToWriter::Rows(n, n)).await.unwrap();
+        tx.send(ToWriter::Rows(n)).await.unwrap();
     }
     let token = CancellationToken::new();
     token.cancel();

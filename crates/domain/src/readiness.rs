@@ -62,7 +62,9 @@ fn why_not_ready(cp: &Checkpoint, job: JobName, head: BlockNumber) -> Option<Str
         return Some(format!("{} blocks behind", p.lag));
     }
 
-    (cp.last_block < cp.start_block).then(|| "no block committed".to_owned())
+    cp.committed()
+        .is_none()
+        .then(|| "no block committed".to_owned())
 }
 
 #[cfg(test)]
@@ -79,8 +81,8 @@ mod tests {
             start_block: BlockNumber::new(start),
             start_block_ts: None,
             last_block: BlockNumber::new(last),
-            last_block_ts: ts,
-            target_block: BlockNumber::new(last),
+            last_block_ts: Some(ts),
+            target_block: Some(BlockNumber::new(last)),
             blocks_per_sec: 0.0,
             updated_at: ts,
         }

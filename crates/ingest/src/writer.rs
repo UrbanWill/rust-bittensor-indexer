@@ -104,7 +104,7 @@ impl<R> Batch<R> {
 enum Event<R> {
     Cancelled,
     Deadline,
-    Rows(BlockNumber, R),
+    Rows(R),
     End,
     Closed,
 }
@@ -125,7 +125,7 @@ async fn next_event<R>(
             Event::Deadline
         }
         message = rx.recv() => match message {
-            Some(ToWriter::Rows(n, rows)) => Event::Rows(n, rows),
+            Some(ToWriter::Rows(rows)) => Event::Rows(rows),
             Some(ToWriter::End) => Event::End,
             None => Event::Closed,
         },
@@ -194,11 +194,16 @@ pub async fn write_stage<J: Job>(
     let mut draining = false;
     loop {
         let ended = match next_event(&mut rx, held.deadline, &token, draining).await {
-            Event::Rows(n, rows) => match skipped(keeps, schedule, taken, n) {
+            Event::Rows(rows) => match skipped(keeps, schedule, taken, J::block(&rows).0) {
                 Some(err) => Some(Err(err)),
                 None => {
+                    let (n, _) = J::block(&rows);
                     taken = taken.max(n);
-                    let now_head = head.borrow().map_or(cp.target_block, |head| head.at.number);
+                    let now_head = head
+                        .borrow()
+                        .map(|head| head.at.number)
+                        .or(cp.target_block)
+                        .unwrap_or(cp.last_block);
                     let mode_now =
                         *current.get_or_insert_with(|| mode(schedule, cp.last_block, now_head));
                     if !held.push(n, rows, &modes.settings(mode_now).batch) {
@@ -223,14 +228,16 @@ pub async fn write_stage<J: Job>(
             && let (Some(oldest), Some(newest)) = (rows.first(), rows.last())
         {
             let target_block = head.borrow().map_or(last, |head| head.at.number);
+            let (_, last_block_ts) = J::block(newest);
+            let (_, first_block_ts) = J::block(oldest);
             let advanced = last.get().saturating_sub(cp.last_block.get());
             let now = Instant::now();
             let committed_mode = mode(schedule, last, target_block);
             let update = CheckpointUpdate {
                 worker: J::NAME,
                 last_block: last,
-                last_block_ts: J::block_ts(newest),
-                first_block_ts: J::block_ts(oldest),
+                last_block_ts,
+                first_block_ts,
                 target_block,
                 blocks_per_sec: rate.record(advanced, now.duration_since(measured_from)),
             };
@@ -341,9 +348,10 @@ fn report_commit(
 ) {
     let worker = committed.worker;
     cp.last_block = cp.last_block.max(committed.last_block);
-    cp.target_block = committed.target_block;
+    cp.target_block = Some(committed.target_block);
+    cp.last_block_ts = Some(committed.last_block_ts);
     cp.blocks_per_sec = committed.blocks_per_sec;
-    let p = progress(cp, schedule, cp.target_block);
+    let p = progress(cp, schedule, committed.target_block);
     if let Some(was) = was.filter(|&was| was != p.mode) {
         tracing::info!(
             worker = %worker,
@@ -363,7 +371,7 @@ fn report_commit(
         mode = %p.mode,
         from = first.get(),
         to = committed.last_block.get(),
-        head = cp.target_block.get(),
+        head = committed.target_block.get(),
         lag = p.lag,
         rate = %format_args!("{:.1}/s", cp.blocks_per_sec),
         eta = %eta,
@@ -411,17 +419,17 @@ mod tests {
         let mut batch = Batch::default();
         let start = Instant::now();
 
-        tx.send(ToWriter::Rows(block(1), 1)).await.unwrap();
-        let Event::Rows(n, rows) = next_event(&mut rx, batch.deadline, &token, false).await else {
+        tx.send(ToWriter::Rows(1)).await.unwrap();
+        let Event::Rows(rows) = next_event(&mut rx, batch.deadline, &token, false).await else {
             panic!("block 1 did not arrive");
         };
-        assert!(!batch.push(n, rows, &s));
+        assert!(!batch.push(block(rows), rows, &s));
         time::sleep(Duration::from_secs(3)).await;
-        tx.send(ToWriter::Rows(block(2), 2)).await.unwrap();
-        let Event::Rows(n, rows) = next_event(&mut rx, batch.deadline, &token, false).await else {
+        tx.send(ToWriter::Rows(2)).await.unwrap();
+        let Event::Rows(rows) = next_event(&mut rx, batch.deadline, &token, false).await else {
             panic!("block 2 did not arrive");
         };
-        assert!(!batch.push(n, rows, &s));
+        assert!(!batch.push(block(rows), rows, &s));
 
         assert!(matches!(
             next_event(&mut rx, batch.deadline, &token, false).await,
@@ -436,17 +444,16 @@ mod tests {
         let s = BatchSettings::BACKFILL;
         let (tx, mut rx) = mpsc::channel(100);
         for n in 1..=100 {
-            tx.try_send(ToWriter::Rows(block(n), n)).unwrap();
+            tx.try_send(ToWriter::Rows(n)).unwrap();
         }
         let token = CancellationToken::new();
         let mut batch = Batch::default();
 
         for n in 1..=100 {
-            let Event::Rows(at, rows) = next_event(&mut rx, batch.deadline, &token, false).await
-            else {
+            let Event::Rows(rows) = next_event(&mut rx, batch.deadline, &token, false).await else {
                 panic!("block {n} did not arrive");
             };
-            assert!(!batch.push(at, rows, &s));
+            assert!(!batch.push(block(rows), rows, &s));
             time::advance(s.max_wait).await;
             assert!(
                 matches!(
@@ -485,7 +492,7 @@ mod tests {
         let token = CancellationToken::new();
         let mut batch = Batch::default();
         assert!(!batch.push(block(1), 1, &s));
-        tx.try_send(ToWriter::Rows(block(2), 2)).unwrap();
+        tx.try_send(ToWriter::Rows(2)).unwrap();
         time::advance(s.max_wait).await;
 
         token.cancel();

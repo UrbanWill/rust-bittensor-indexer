@@ -48,7 +48,7 @@ async fn lock(database_url: &str) -> anyhow::Result<IngestLock> {
     )
 }
 
-/// Every job's checkpoint row as a table. A time the row does not hold yet is `-`.
+/// Every job's checkpoint row as a table. A block or a time the row does not hold yet is `-`.
 pub async fn show(database_url: &str) -> anyhow::Result<String> {
     let store = connect(database_url).await?;
     let rows: Vec<_> = store.checkpoints().await?.iter().map(row).collect();
@@ -57,16 +57,14 @@ pub async fn show(database_url: &str) -> anyhow::Result<String> {
 }
 
 fn row(cp: &Checkpoint) -> [String; 6] {
-    // A row with nothing committed, or one that `set` moved back, holds the Unix epoch.
-    let has_time = cp.last_block_ts.0.timestamp() != 0;
     let or_none = |text: Option<String>| text.unwrap_or_else(|| NONE.to_owned());
     [
         cp.worker.clone(),
         or_none(cp.start.map(|start| start.to_string())),
         thousands(cp.start_block.get()),
         or_none(cp.start_block_ts.map(|ts| ts.to_string())),
-        thousands(cp.last_block.get()),
-        or_none(has_time.then(|| cp.last_block_ts.to_string())),
+        or_none(cp.committed().map(|block| thousands(block.get()))),
+        or_none(cp.last_block_ts.map(|ts| ts.to_string())),
     ]
 }
 
@@ -220,7 +218,7 @@ mod tests {
             [
                 "WORKER  START       START BLOCK  START TIME            LAST BLOCK  LAST TIME",
                 "epochs  window:31d  9,267,662    2025-10-12T13:18:24Z  9,490,003   2025-11-12T13:18:24Z",
-                "prices  head        9,490,003    -                     9,490,002   -",
+                "prices  head        9,490,003    -                     -           -",
             ]
             .join("\n")
         );

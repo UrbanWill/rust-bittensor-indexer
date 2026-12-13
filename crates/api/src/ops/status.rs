@@ -68,15 +68,16 @@ pub struct WorkerDto {
     /// block.
     #[schema(required = true)]
     pub history_seconds: Option<u64>,
-    /// The last block committed.
-    #[schema(value_type = u32)]
-    pub last_block: BlockNumber,
-    /// The chain time of `last_block`.
-    #[schema(value_type = String, format = DateTime)]
-    pub last_block_time: Timestamp,
-    /// The finalized head when `last_block` was committed.
-    #[schema(value_type = u32)]
-    pub target_block: BlockNumber,
+    /// The last block committed. `null` before the first commit.
+    #[schema(value_type = Option<u32>, required = true)]
+    pub last_block: Option<BlockNumber>,
+    /// The chain time of `last_block`. `null` before the first commit, and after
+    /// `checkpoint set` until the next commit.
+    #[schema(value_type = Option<String>, format = DateTime, required = true)]
+    pub last_block_time: Option<Timestamp>,
+    /// The finalized head when `last_block` was committed. `null` before the first commit.
+    #[schema(value_type = Option<u32>, required = true)]
+    pub target_block: Option<BlockNumber>,
     /// Blocks from `last_block` to the newest block the schedule selects at or below the head.
     /// `null` without a head, or for a worker the schedule table lacks.
     #[schema(required = true)]
@@ -169,7 +170,7 @@ impl WorkerDto {
             start: cp.start.map(|start| start.to_string()),
             start_block: cp.start_block,
             history_seconds: cp.history().map(|history| history.as_secs()),
-            last_block: cp.last_block,
+            last_block: cp.committed(),
             last_block_time: cp.last_block_ts,
             target_block: cp.target_block,
             lag_blocks: progress.map(|p| p.lag),
