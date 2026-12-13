@@ -1813,3 +1813,23 @@ A job that `jobs.<name>.enabled` turns off makes no commit, so its table keeps t
 **Alternatives considered.**
 - *Deny the four narrower cast lints.* They let a cast through when its types fit today, and a later change of a type turns it into a silent one.
 - *Deny `arithmetic_side_effects` in every crate, as in `bt-domain`.* It is a separate rule about operators, and outside this decision.
+
+## D84. Build the release for a long-running service, and check every dependency in CI
+
+**Decision.**
+
+- **`[profile.release]` sets `lto = "thin"` and `codegen-units = 1`.** The indexer runs for weeks, so it pays a slower build once for faster code. Thin LTO gives most of the gain of full LTO at a fraction of its link time.
+- **It keeps `panic = "unwind"`.** `CatchPanicLayer` turns a panic in an API handler into a 500, and the supervisor reports a panicked job task as `RunnerError::TaskPanicked` before it stops the process. Both need the unwind.
+- **It sets `debug = "line-tables-only"` and `strip = "none"`.** A backtrace and a profiler then name each function with its file and line, without the size of full debug info.
+- **The `perf` profile inherits all of it,** so a benchmark measures the code that runs in production.
+- **The workspace sets `rust-version = "1.99.1"`,** the toolchain that `rust-toolchain.toml` pins and CI builds with.
+- **`deny.toml` holds the dependency policy, and CI runs `cargo deny --locked check`.** Every RustSec advisory and every yanked version fails the check, and an ignored advisory needs a reason in the file. A licence must be on a list of permissive licences that fit `MIT OR Apache-2.0`. Every crate must come from crates.io. A duplicate version warns and does not fail.
+- **The advisory `RUSTSEC-2026-0543`, chrono unmaintained, is ignored.** sqlx 0.8 maps `TIMESTAMPTZ` to chrono's types, and no maintained release replaces it.
+
+**Reason.** `Cargo.toml` had no release profile, so a release build had 16 codegen units, no LTO, and no line tables (finding H5 of [improvements](improvements.md)). Nothing checked the graph for advisories or licences. The first run of `cargo deny` found three advisories against `serde_json` 1.0.154, one against `url` 2.5.8, and four yanked versions, which `cargo update` fixed.
+
+**Alternatives considered.**
+- *`lto = "fat"`.* It links much slower for a small gain over thin LTO, and the gain was not measured here.
+- *`panic = "abort"`.* A smaller binary, but a panic in one request would end the server.
+- *Deny duplicate versions.* The graph holds several versions of `windows-sys`, `hashbrown` and others through upstream crates. A deny would need a skip list that changes with every upstream release.
+- *`cargo audit`.* It checks advisories only. `cargo deny` also checks licences, sources and duplicates from one file.

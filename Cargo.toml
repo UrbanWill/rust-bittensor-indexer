@@ -14,6 +14,8 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+# The toolchain that rust-toolchain.toml pins, and the only one CI builds with.
+rust-version = "1.99.1"
 publish = false
 
 [workspace.dependencies]
@@ -50,8 +52,8 @@ rand = "0.9.5"
 scale-decode = { version = "0.16.2", features = ["derive"] }
 scale-info = "=2.11.6"
 secrecy = { version = "0.10.3", features = ["serde"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 soketto = "0.8.1"
 sqlx = { version = "=0.8.6", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "bigdecimal", "chrono"] }
 subxt = { version = "=0.50.3", features = ["reconnecting-rpc-client"] }
@@ -65,13 +67,29 @@ tower-http = { version = "=0.6.8", features = ["request-id", "trace", "cors", "c
 tracing = "0.1.44"
 tracing-opentelemetry = { version = "0.34.0", default-features = false }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
-url = { version = "2.5.8", features = ["serde"] }
+url = { version = "2.5.9", features = ["serde"] }
 utoipa = "=6.0.0"
 utoipa-axum = "=0.3.0"
 utoipa-swagger-ui = { version = "=10.0.2", features = ["axum", "vendored"] }
 
+# The build that runs in production. The indexer is a long-running service, so it pays a slower
+# build once for faster code (D84).
+[profile.release]
+# Inlines across crates, for most of the gain of full LTO at a fraction of its link time.
+lto = "thin"
+# Optimizes each crate as one unit, which makes the build slower and the code faster.
+codegen-units = 1
+# A panic unwinds, so the API's CatchPanicLayer turns a panic in a handler into a 500, and the
+# supervisor reports a panicked task before it stops. `abort` would end the process at once.
+panic = "unwind"
+# File and line numbers for backtraces and profiles, without the size of full debug info.
+debug = "line-tables-only"
+# Keeps the symbols, so a backtrace and a profiler name each function.
+strip = "none"
+
 # An optimized build in `target/perf`, for `cargo bench --profile perf`, apart from a release
-# build in `target/release`.
+# build in `target/release`. It inherits every setting of the release profile, so a benchmark
+# measures the code that runs in production.
 [profile.perf]
 inherits = "release"
 

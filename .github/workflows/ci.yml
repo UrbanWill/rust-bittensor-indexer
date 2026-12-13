@@ -146,6 +146,27 @@ jobs:
       - name: Build the benchmarks
         run: cargo bench --workspace --profile perf --no-run --locked
 
+  deny:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain from rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          rustc --version
+
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-deny@0.22.3
+
+      # Advisories, licences, duplicate versions, and sources, as deny.toml sets them.
+      - name: Dependency policy
+        run: cargo deny --locked check
+
   deploy:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

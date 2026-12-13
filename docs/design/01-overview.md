@@ -69,7 +69,7 @@ The [roadmap](10-roadmap.md) orders the work.
 
 Release 1 has no rate limiter. [API](05-api.md#shed-load-instead-of-queueing) explains what the API does instead ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)), and finding E7 of [improvements](../improvements.md) revisits it. The API keeps the encoded bodies of its answers in the process, with no cache server beside it ([D50](../decisions.md#d50-tag-each-answer-with-the-commits-it-was-computed-from-and-keep-its-encoded-bodies)).
 
-`Cargo.toml` pins exact versions. `axum`, `tower-http`, and `utoipa-axum` release in step, so upgrade them together.
+`Cargo.lock` is committed, and CI builds with `--locked`, so every build uses the versions it records. `Cargo.toml` pins 14 of its dependencies to an exact version with `=`, and gives the others a minimum. Among the pinned ones, `axum`, `tower`, `tower-http`, `utoipa`, `utoipa-axum` and `utoipa-swagger-ui` release in step, so upgrade them together. `deny.toml` holds the dependency policy that `cargo deny check` enforces in CI ([D84](../decisions.md#d84-build-the-release-for-a-long-running-service-and-check-every-dependency-in-ci)).
 
 ### Why we do not depend on subtensor crates
 
