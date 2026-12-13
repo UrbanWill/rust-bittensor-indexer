@@ -3,6 +3,7 @@
 
 use bt_test_support::db as support;
 
+use bt_domain::{Hotkey, NetUid};
 use bt_store::{Store, refresh_stake_yields};
 use chrono::{DateTime, TimeZone, Utc};
 
@@ -216,4 +217,43 @@ async fn a_refresh_writes_nothing_while_the_start_time_of_the_job_is_unknown() {
 
     assert_eq!(sums(&store).await, []);
     assert_eq!(spans(&store).await, []);
+}
+
+/// The gross sum divides by the take the refresh read. Between a commit of `validators` with a
+/// new take and the next commit of `epochs`, the sum does not fit the take, so neither route
+/// serves a gross value for it.
+#[tokio::test]
+async fn a_gross_sum_of_another_take_than_the_validator_s_is_not_served() {
+    let store = seeded().await;
+    refresh(&store).await;
+    execute(
+        &store,
+        "INSERT INTO validator_subnet (hotkey, netuid, alpha_stake, updated_block) \
+         VALUES (decode(repeat('01', 32), 'hex'), 1, 1000, 1)",
+    )
+    .await;
+    let hotkey = Hotkey::new([EARNER; 32]);
+    let gross = |stakes: Vec<bt_store::Stake>| -> Vec<Option<f64>> {
+        stakes
+            .iter()
+            .map(|stake| {
+                let earned = stake.epochs.and_then(|epochs| epochs.earned);
+                earned.and_then(|earned| earned.log_growth_gross)
+            })
+            .collect()
+    };
+    let before = gross(store.hotkey_stakes(hotkey).await.unwrap());
+
+    execute(&store, "UPDATE validator SET take = 13107").await;
+    let of_hotkey = gross(store.hotkey_stakes(hotkey).await.unwrap());
+    let page = bt_store::Page {
+        after: None,
+        limit: 10,
+    };
+    let of_subnet = gross(store.subnet_stakes(NetUid::new(1), page).await.unwrap());
+
+    assert_eq!(before.len(), 1);
+    assert!(before[0].is_some(), "{before:?}");
+    assert_eq!(of_hotkey, [None]);
+    assert_eq!(of_subnet, [None]);
 }

@@ -168,7 +168,7 @@ The inputs come from `subnet_epoch` and `epoch_dividend`. A subnet runs an epoch
 
 For a hotkey `h` on netuid `n ≠ 0`:
 
-- `take = validator.take / 65535`, or 0 when the hotkey has no `validator` row. Gross uses the take as of the last commit of the `epochs` job.
+- `take = validator.take / 65535`, or 0 when the hotkey has no `validator` row. Gross uses the take as of the last commit of the `epochs` job. When the validator's take has changed since then, `gross` is `null` until the next commit of `epochs`, because the stored gross sum divides by the old take.
 - `R` is `subnet.registered_block` of `n`, the block at which the subnet that holds the netuid now was registered ([storage](04-storage.md#subnets)). Only rows with `block_number ≥ R` belong to that subnet, and every set below keeps only those. With no `subnet` row for `n`, the span is unknown.
 - `E` is the set of rows for `(h, n)` with `ts > S`, `block_number ≥ R`, and `dividend > 0`. `points` is `|E|`.
 - `n` is **measurable** when `subnet_epoch` holds at least 10 of its epochs with `ts > S` and `block_number ≥ R`. An epoch that paid no hotkey counts. An epoch from before migration `0011` counts only when it paid a hotkey, because only those were stored.

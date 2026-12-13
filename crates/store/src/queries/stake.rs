@@ -41,7 +41,9 @@ pub struct Stake {
     pub price: Option<Rao>,
     /// What the epoch APY of the stake is computed from, as the last commit of the `epochs` job
     /// left it. `None` while the span is unknown: the job has no checkpoint row or no
-    /// `start_block_ts`, or the netuid has no `subnet` row, as root has none.
+    /// `start_block_ts`, or the netuid has no `subnet` row, as root has none. Its gross sum is
+    /// `None` when the sum used another take than the validator's take now, as between a commit
+    /// of `validators` with a new take and the next commit of `epochs`.
     pub epochs: Option<EpochWindow>,
 }
 
@@ -181,7 +183,7 @@ impl Store {
                    n.registered_block AS "registered_block?", n.seen_ts AS "seen_ts?",
                    COALESCE(n.epochs, 0) AS "subnet_epochs!",
                    y.epochs AS "earning_epochs?", y.log_growth AS "log_growth?",
-                   y.log_growth_gross
+                   CASE WHEN y.take = v.take THEN y.log_growth_gross END AS log_growth_gross
                FROM validator_subnet s
                CROSS JOIN of_subnet n
                JOIN validator v ON v.hotkey = s.hotkey
@@ -220,7 +222,7 @@ impl Store {
                    sn.registered_block AS "registered_block?", sn.seen_ts AS "seen_ts?",
                    COALESCE(span.epochs, 0) AS "subnet_epochs!",
                    y.epochs AS "earning_epochs?", y.log_growth AS "log_growth?",
-                   y.log_growth_gross
+                   CASE WHEN y.take = v.take THEN y.log_growth_gross END AS log_growth_gross
                FROM validator_subnet s
                LEFT JOIN tip ON true
                LEFT JOIN LATERAL (

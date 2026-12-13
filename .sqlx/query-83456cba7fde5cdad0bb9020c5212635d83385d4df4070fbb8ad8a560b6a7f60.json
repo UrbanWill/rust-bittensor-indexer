@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH tip AS (\n                   SELECT ts FROM subnet_price ORDER BY ts DESC LIMIT 1\n               )\n               SELECT s.hotkey, s.netuid, s.alpha_stake, price.price AS \"price?\",\n                   v.take,\n                   cp.start_block AS \"start_block?\", cp.start_block_ts,\n                   cp.last_block_ts AS \"last_block_ts?\",\n                   sn.registered_block AS \"registered_block?\", sn.seen_ts AS \"seen_ts?\",\n                   COALESCE(span.epochs, 0) AS \"subnet_epochs!\",\n                   y.epochs AS \"earning_epochs?\", y.log_growth AS \"log_growth?\",\n                   y.log_growth_gross\n               FROM validator_subnet s\n               LEFT JOIN tip ON true\n               LEFT JOIN LATERAL (\n                   SELECT p.price FROM subnet_price p\n                   WHERE p.netuid = s.netuid AND p.ts = tip.ts\n                   ORDER BY p.ts DESC LIMIT 1\n               ) price ON true\n               JOIN validator v ON v.hotkey = s.hotkey\n               LEFT JOIN checkpoint cp ON cp.worker = $2\n               LEFT JOIN subnet sn ON sn.netuid = s.netuid\n               LEFT JOIN yield_span span ON span.netuid = s.netuid\n               LEFT JOIN stake_yield y ON y.netuid = s.netuid AND y.hotkey = s.hotkey\n               WHERE s.hotkey = $1\n               ORDER BY s.netuid",
+  "query": "WITH tip AS (\n                   SELECT ts FROM subnet_price ORDER BY ts DESC LIMIT 1\n               )\n               SELECT s.hotkey, s.netuid, s.alpha_stake, price.price AS \"price?\",\n                   v.take,\n                   cp.start_block AS \"start_block?\", cp.start_block_ts,\n                   cp.last_block_ts AS \"last_block_ts?\",\n                   sn.registered_block AS \"registered_block?\", sn.seen_ts AS \"seen_ts?\",\n                   COALESCE(span.epochs, 0) AS \"subnet_epochs!\",\n                   y.epochs AS \"earning_epochs?\", y.log_growth AS \"log_growth?\",\n                   CASE WHEN y.take = v.take THEN y.log_growth_gross END AS log_growth_gross\n               FROM validator_subnet s\n               LEFT JOIN tip ON true\n               LEFT JOIN LATERAL (\n                   SELECT p.price FROM subnet_price p\n                   WHERE p.netuid = s.netuid AND p.ts = tip.ts\n                   ORDER BY p.ts DESC LIMIT 1\n               ) price ON true\n               JOIN validator v ON v.hotkey = s.hotkey\n               LEFT JOIN checkpoint cp ON cp.worker = $2\n               LEFT JOIN subnet sn ON sn.netuid = s.netuid\n               LEFT JOIN yield_span span ON span.netuid = s.netuid\n               LEFT JOIN stake_yield y ON y.netuid = s.netuid AND y.hotkey = s.hotkey\n               WHERE s.hotkey = $1\n               ORDER BY s.netuid",
   "describe": {
     "columns": [
       {
@@ -94,8 +94,8 @@
       null,
       false,
       false,
-      true
+      null
     ]
   },
-  "hash": "7701907970f115416139d2882db00a59d59b086d2f257859bed18ddfec48aa8f"
+  "hash": "83456cba7fde5cdad0bb9020c5212635d83385d4df4070fbb8ad8a560b6a7f60"
 }
