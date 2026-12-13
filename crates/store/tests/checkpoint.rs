@@ -563,6 +563,32 @@ async fn a_rewind_moves_the_row_back_inside_its_history_and_nowhere_else() {
     assert_eq!(cp.start, Some(Start::Block(block)));
 }
 
+/// A rewind to the block before `start_block` empties the row, which then holds no target and
+/// no start time, as a row that never committed.
+#[tokio::test]
+async fn a_rewind_to_before_the_start_block_leaves_the_row_as_a_new_one() {
+    let (store, _) = support::migrated().await;
+    let block = BlockNumber::new(100);
+    store
+        .create_checkpoint("prices", block, Start::Block(block))
+        .await
+        .unwrap();
+    let new = store.checkpoint("prices").await.unwrap();
+    commit(&store, update(150, 1_739_482_836, 150))
+        .await
+        .unwrap();
+
+    let moved = store
+        .rewind_checkpoint("prices", BlockNumber::new(99))
+        .await
+        .unwrap();
+
+    assert!(moved);
+    let cp = store.checkpoint("prices").await.unwrap();
+    assert_eq!(committed(&cp), (100, 99, None, None, 1.5));
+    assert_eq!(cp.start_block_ts, new.start_block_ts);
+}
+
 /// The next commit after a rewind sets the time that the rewind took away.
 #[tokio::test]
 async fn a_commit_after_a_rewind_moves_the_row_forward_again() {

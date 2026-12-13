@@ -158,7 +158,8 @@ impl Store {
     /// `start_block`. Returns whether the row was moved, which it is not for any other `to`.
     ///
     /// The row loses its `last_block_ts`, which is `NULL` until the next commit, because the
-    /// time of `to` is not stored.
+    /// time of `to` is not stored. A `to` below `start_block` leaves nothing committed, so the
+    /// row also loses its `target_block` and its `start_block_ts`, as a new row has none.
     pub async fn rewind_checkpoint(
         &self,
         worker: &str,
@@ -166,7 +167,9 @@ impl Store {
     ) -> Result<bool, StoreError> {
         let moved = sqlx::query!(
             "UPDATE checkpoint \
-             SET last_block = $2, last_block_ts = NULL \
+             SET last_block = $2, last_block_ts = NULL, \
+                 target_block = CASE WHEN $2 < start_block THEN NULL ELSE target_block END, \
+                 start_block_ts = CASE WHEN $2 < start_block THEN NULL ELSE start_block_ts END \
              WHERE worker = $1 AND $2 < last_block AND $2 >= start_block - 1",
             worker,
             block_to_column(LAST_BLOCK, to)?,
