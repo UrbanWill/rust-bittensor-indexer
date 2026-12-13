@@ -294,7 +294,7 @@ where E: HasDisposition + Display, F: FnMut() -> Fut, Fut: Future<Output = Resul
 
 **Decision.** The head tracker polls `chain_getFinalizedHead` every 3 s. It does not subscribe to finalized heads.
 
-**Reason.** `BlockSource` has no subscription, so a tracker that subscribes cannot run on a test source. A subscription also ends on any socket drop. The reconnecting client yields one `DisconnectedWillReconnect` item and then ends the stream, and the plain client just ends it (`spikes/crates/chain-errors`, `reconnect-subscription`). Measured over 120 s, polling reached the same last head as a subscription, 2.1 s later on average and 3.5 s at most, and never went backwards. Each poll is one call of two node requests (`spikes/crates/chain-errors`, `P24`).
+**Reason.** `BlockSource` has no subscription, so a tracker that subscribes cannot run on a test source. A subscription also ends on any socket drop. The reconnecting client yields one `DisconnectedWillReconnect` item and then ends the stream, and the plain client just ends it (`spikes/crates/chain-errors`, `reconnect-subscription`). Measured over 120 s, polling reached the same last head as a subscription, 2.1 s later on average and 3.5 s at most, and never went backwards. Each poll was one call of two node requests then (`spikes/crates/chain-errors`, `P24`). [D65](#d65-gate-each-node-request-not-each-call) counts the requests of a poll as they are now.
 
 **Alternatives considered.**
 - *Subscribe to finalized heads.* About 2 s fresher, but `BlockSource` cannot express it, and it would need its own resubscribe loop.
@@ -414,7 +414,7 @@ The client's waits:
 - `chain.rpc_max_per_second`, default `120`, sets a token bucket that every node call passes. The bucket holds at most one token, so calls start at least `1 / rpc_max_per_second` apart. A caller that finds no token takes the next free slot under the lock and sleeps until it, so callers are served in order.
 - `chain.rpc_max_in_flight` defaults to `16`, and a job's backfill `concurrency` to `8`. A call takes its permit first and its rate token last.
 - `chain.rpc_timeout` defaults to `90s` and covers the call only. The wait for a permit and a token is outside it and has no limit. `bt_rpc_permit_wait_seconds` shows that wait. D22 sets the client's own timeout above it.
-- The bucket counts `BlockSource` calls. `finalized_head` is one call and two requests.
+- The bucket counts `BlockSource` calls. `finalized_head` is one call and two requests. [D65](#d65-gate-each-node-request-not-each-call) replaces this: the bucket, the permits, and the timeout count node requests.
 - The bucket uses `tokio::time::Instant`, which advances on paused time in tests.
 - `rand::rng()` is created inside the `backoff` call and never held across an await.
 
@@ -1459,3 +1459,20 @@ D22 retries what says that the node failed and stops on what says that the reque
 - *A `DecodeError`, which stops the job.* Nothing was decoded, and a retry of a decode reads the same bytes, which is not the case here.
 - *Name the missing keys in the message.* A storage key is up to 98 hex digits, and a read asks for up to 1,000. The counts say what happened.
 
+## D65. Gate each node request, not each call
+
+**Decision.**
+
+- **The rate token, the permit, the timeout, and the metrics of D23 apply to each node request.** `SubxtSource` sends every request through `send_request`, which takes the gate of the `Chain` call that the request belongs to from a task-local value. `BlockSource::GATES_EACH_REQUEST` says that a source does this. A source that does not, such as `FixtureSource`, is gated once per call, as one request.
+- **`bt_rpc_requests_total` and `bt_rpc_request_seconds` carry the method of the request,** and `Chain::calls` counts requests.
+- **The retry stays around the call.** An attempt that fails at its third request sends all its requests again.
+- **`chain.rpc_timeout` bounds one request.** A call of four requests can take four times as long.
+
+**Reason.** One permit and one token covered one `BlockSource` method, and one method sends up to 4 requests: `finalized_head` sends 4, `block_ref` without a spec table 4, `code_hash` and `spec` 2, and a page of a paged read 2 (finding B5 of [improvements](improvements.md)). `chain.rpc_max_per_second = 120` is 60% of a provider limit of 200 requests a second (D23), so the real rate could pass the limit. The metric named only the first method of a call, so it undercounted. A test against the JSON-RPC test server with a cap of 20 a second sees 14 requests take at least 650 ms, where the call count let them through in about 100 ms.
+
+The task-local value keeps the `BlockSource` methods as they are. A method takes no extra argument, and a test that calls a source directly sends its requests with no gate.
+
+**Alternatives considered.**
+- *Take a token per call, weighted by the requests the method sends.* The count of a method varies: `block_ref` sends 1 request with a spec table and up to 6 without one.
+- *Pass the gate to every `BlockSource` method.* Every source and every test source would take an argument that only `SubxtSource` uses.
+- *Lower `rpc_max_per_second` to a quarter.* It would hold the real rate under the limit and waste three quarters of it in the steady state, where most calls send one or two requests.

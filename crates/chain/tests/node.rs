@@ -8,7 +8,7 @@
 mod jsonrpc;
 
 use bt_chain::{
-    BlockSource, Chain, ChainError, RpcLimits, RuntimeCall, StorageQuery, SubxtSource,
+    BlockSource, Chain, ChainError, RpcLimits, RuntimeCall, StorageQuery, SubxtSource, TokenBucket,
     VersionTable, connect,
 };
 use bt_domain::{
@@ -16,7 +16,9 @@ use bt_domain::{
     Timestamp,
 };
 use jsonrpc::{Node, Reply, Request};
+use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
 use serde_json::{Value, json};
+use std::num::NonZeroU32;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -926,4 +928,70 @@ async fn a_window_search_on_a_node_that_dropped_the_state_is_state_pruned_at_the
         [9_692_200, 9_692_199],
         "the first probe, a day of 12 s blocks below the head, and its parent"
     );
+}
+
+/// The `bt_rpc_requests_total` counts under `worker` with outcome `ok`, by method. A snapshot
+/// resets every counter, so it is taken once.
+fn requests_counted(snapshotter: &Snapshotter, worker: &str) -> Vec<(String, u64)> {
+    let mut counted: Vec<(String, u64)> = snapshotter
+        .snapshot()
+        .into_vec()
+        .into_iter()
+        .filter_map(|(key, _, _, value)| {
+            let key = key.key();
+            let labels: Vec<_> = key.labels().map(|l| (l.key(), l.value())).collect();
+            let wanted = [("worker", worker), ("outcome", "ok")];
+            let found =
+                key.name() == "bt_rpc_requests_total" && wanted.iter().all(|w| labels.contains(w));
+            let method = labels.iter().find(|(k, _)| *k == "method")?.1.to_owned();
+            match (found, value) {
+                (true, DebugValue::Counter(n)) => Some((method, n)),
+                _ => None,
+            }
+        })
+        .collect();
+    counted.sort();
+    counted
+}
+
+/// A call of four requests takes four tokens of the rate cap, so the cap bounds the requests a
+/// node receives, and each request is counted under its own method.
+#[tokio::test]
+async fn the_rate_cap_and_the_request_metric_count_each_request_of_a_call() {
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let _local = metrics::set_default_local_recorder(&recorder);
+    let node = node_at_head().await;
+    let per_second = 20;
+    let limits = RpcLimits {
+        rate: Arc::new(TokenBucket::new(NonZeroU32::new(per_second).unwrap())),
+        ..RpcLimits::default()
+    };
+    let chain =
+        Chain::new(source(&node).await, limits, CancellationToken::new()).for_worker("prices");
+    node.take_requests();
+    let started = std::time::Instant::now();
+
+    for _ in 0..3 {
+        chain.block_ref(HEAD).await.unwrap();
+    }
+
+    let elapsed = started.elapsed();
+    let sent = node.take_requests();
+    assert_eq!(sent.len(), 14);
+    let at_the_cap = Duration::from_secs_f64(f64::from(per_second).recip()) * 13;
+    assert!(
+        elapsed >= at_the_cap,
+        "{} requests in {elapsed:?}, faster than {per_second} a second",
+        sent.len()
+    );
+    assert_eq!(chain.calls(), 14);
+    let by_method = [
+        ("chain_getBlockHash", 3),
+        ("chain_getFinalizedHead", 1),
+        ("chain_getHeader", 4),
+        ("state_getRuntimeVersion", 6),
+    ]
+    .map(|(method, n)| (method.to_owned(), n));
+    assert_eq!(requests_counted(&snapshotter, "prices"), by_method);
 }

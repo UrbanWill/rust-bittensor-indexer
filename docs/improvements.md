@@ -276,6 +276,8 @@ The same policy covers database commits. The writer receives the node's retry po
 
 ### B5. The rate cap counts calls, and one call can send up to 4 requests
 
+**Status.** Done. Each node request of `SubxtSource` takes its own permit and rate token, runs under its own `chain.rpc_timeout`, and is counted in `bt_rpc_requests_total` and `Chain::calls` under its own method. The source reaches the gate of the `Chain` call through a task-local value, so `BlockSource` keeps its methods. Three `block_ref` calls without a spec table send 14 requests. Under a cap of 20 a second they took about 100 ms before, because the cap counted 3 calls, and take at least 650 ms now. [D65](decisions.md#d65-gate-each-node-request-not-each-call) records the change. D19 and D23 point to it.
+
 **P2, bug, read.** One permit and one token wrap one `BlockSource` method (`crates/chain/src/lib.rs:124-134`). `finalized_head` sends 4 requests, `code_hash` and `spec` send 2, and a paged read sends 2 per page. `rpc_max_per_second = 120` was chosen as 60% of a provider limit of 200 requests a second (D23), so the real rate can pass that limit. The metric label names only the first request of a call, so `bt_rpc_requests_total` undercounts. D19 and D23 still say a head poll is 2 requests.
 
 **Fix.** Take the permit and the token per raw request, and label the metric with the raw method.

@@ -26,6 +26,11 @@ const CODE_KEY: &str = "0x3a636f6465";
 
 /// Serves raw block data. `Chain` decodes what it returns.
 pub trait BlockSource: Send + Sync + 'static {
+    /// Whether the source passes each node request of a method through `send_request`, so that
+    /// the rate cap, the permits, the timeout, and the metrics count requests. A source that does
+    /// not is gated once per method call, as one request.
+    const GATES_EACH_REQUEST: bool = false;
+
     /// Returns the finalized head with both of its specs.
     fn finalized_head(&self) -> impl Future<Output = Result<BlockRef, ChainError>> + Send;
 
@@ -313,12 +318,15 @@ impl SubxtSource {
         spec: Option<SpecVersion>,
         request: impl Future<Output = Result<T, subxt::Error>>,
     ) -> Result<T, ChainError> {
-        let started = Instant::now();
-        request.await.map_err(|err| {
-            let head = self.seen_head();
-            let class = classify(err, call, spec, head, started.elapsed());
-            redacted(class, &self.url)
+        crate::send_request(call, async {
+            let started = Instant::now();
+            request.await.map_err(|err| {
+                let head = self.seen_head();
+                let class = classify(err, call, spec, head, started.elapsed());
+                redacted(class, &self.url)
+            })
         })
+        .await
     }
 
     /// Asks the node for its finalized head, and returns the head's hash, its parent's hash,
@@ -449,6 +457,8 @@ impl SubxtSource {
 }
 
 impl BlockSource for SubxtSource {
+    const GATES_EACH_REQUEST: bool = true;
+
     async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
         let (hash, parent, number) = self.read_head(None).await?;
 

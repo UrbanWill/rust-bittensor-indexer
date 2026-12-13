@@ -133,47 +133,25 @@ impl<S: BlockSource> Chain<S> {
     where
         Fut: Future<Output = Result<T, ChainError>>,
     {
-        let worker = self.worker;
-        let method = call.method;
+        let gate = Gate {
+            limits: self.limits.clone(),
+            worker: self.worker,
+            sent: Arc::clone(&self.calls),
+        };
         let retried = Retried {
             retrying: &self.retrying,
-            method,
+            method: call.method,
             block: call.block,
         };
         retry_with_backoff(&self.limits.retry, &self.token, &retried, || {
             let attempt = request();
+            let gate = gate.clone();
             async move {
-                let _permit = self
-                    .limits
-                    .admit(worker)
-                    .await
-                    .map_err(|_closed| {
-                        ChainError::unexpected(format!("{call}: the node call permits are closed"))
-                    })?;
-
-                let _in_flight = InFlight::start(worker);
-                self.calls.fetch_add(1, Ordering::Relaxed);
-                let started = Instant::now();
-                let result = match time::timeout(self.limits.timeout, attempt).await {
-                    Ok(result) => result,
-                    Err(_elapsed) => Err(ChainError::Timeout {
-                        call,
-                        after: self.limits.timeout,
-                    }),
-                };
-                metrics::histogram!("bt_rpc_request_seconds", "worker" => worker, "method" => method)
-                    .record(started.elapsed());
-                metrics::counter!(
-                    "bt_rpc_requests_total",
-                    "worker" => worker,
-                    "method" => method,
-                    "outcome" => outcome(&result),
-                )
-                .increment(1);
-                if let Err(ChainError::Disconnected { .. }) = &result {
-                    metrics::counter!("bt_rpc_disconnects_total").increment(1);
+                if S::GATES_EACH_REQUEST {
+                    GATE.scope(gate, attempt).await
+                } else {
+                    gate.send(call, attempt).await
                 }
-                result
             }
         })
         .await
@@ -283,6 +261,70 @@ impl<S: BlockSource> Chain<S> {
                 }
             }
         }
+    }
+}
+
+tokio::task_local! {
+    /// The gate of the `Chain` call that the current attempt belongs to.
+    static GATE: Gate;
+}
+
+/// What one node request passes: a permit, a rate token, the timeout, and the metrics, under
+/// the worker of the `Chain` that sends it.
+#[derive(Clone)]
+struct Gate {
+    limits: RpcLimits,
+    worker: &'static str,
+    sent: Arc<AtomicU64>,
+}
+
+impl Gate {
+    async fn send<T>(
+        &self,
+        call: Call,
+        request: impl Future<Output = Result<T, ChainError>>,
+    ) -> Result<T, ChainError> {
+        let worker = self.worker;
+        let _permit = self.limits.admit(worker).await.map_err(|_closed| {
+            ChainError::unexpected(format!("{call}: the node call permits are closed"))
+        })?;
+
+        let _in_flight = InFlight::start(worker);
+        self.sent.fetch_add(1, Ordering::Relaxed);
+        let started = Instant::now();
+        let result = match time::timeout(self.limits.timeout, request).await {
+            Ok(result) => result,
+            Err(_elapsed) => Err(ChainError::Timeout {
+                call,
+                after: self.limits.timeout,
+            }),
+        };
+        let method = call.method;
+        metrics::histogram!("bt_rpc_request_seconds", "worker" => worker, "method" => method)
+            .record(started.elapsed());
+        metrics::counter!(
+            "bt_rpc_requests_total",
+            "worker" => worker,
+            "method" => method,
+            "outcome" => outcome(&result),
+        )
+        .increment(1);
+        if let Err(ChainError::Disconnected { .. }) = &result {
+            metrics::counter!("bt_rpc_disconnects_total").increment(1);
+        }
+        result
+    }
+}
+
+/// Sends one node request of a source whose `GATES_EACH_REQUEST` is `true`, through the gate of
+/// the `Chain` call it belongs to. Outside a `Chain` call it sends the request as it is.
+pub(crate) async fn send_request<T>(
+    call: Call,
+    request: impl Future<Output = Result<T, ChainError>>,
+) -> Result<T, ChainError> {
+    match GATE.try_with(Gate::clone) {
+        Ok(gate) => gate.send(call, request).await,
+        Err(_outside_a_call) => request.await,
     }
 }
 

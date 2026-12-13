@@ -11,11 +11,12 @@
 shutdown_timeout = "30s"
 
 [chain]
-# Node calls started per second across all jobs.
+# Node requests started per second across all jobs. A call that sends several requests takes a
+# token for each.
 rpc_max_per_second = 120
-# Node calls in flight across all jobs.
+# Node requests in flight across all jobs.
 rpc_max_in_flight = 16
-# Time limit for one node call, not counting the wait for a permit and a token.
+# Time limit for one node request, not counting the wait for a permit and a token.
 rpc_timeout = "90s"
 # Time a node call that keeps failing with a retryable error is made again before it fails and
 # the process stops. The head tracker stops the process once no poll has succeeded for this time.
