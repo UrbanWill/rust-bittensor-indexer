@@ -8,6 +8,7 @@ use crate::{ChainError, DecodeError, Decodes};
 
 mod classify;
 mod connect;
+pub(crate) mod method;
 mod subxt;
 
 pub use self::subxt::SubxtSource;
@@ -68,6 +69,16 @@ pub enum StorageQuery {
         /// The page size.
         page: u32,
     },
+}
+
+impl StorageQuery {
+    /// The JSON-RPC method that serves the query.
+    pub(crate) fn method(&self) -> &'static str {
+        match self {
+            StorageQuery::Keys(_) => method::QUERY_STORAGE_AT,
+            StorageQuery::Prefix { .. } => method::GET_KEYS_PAGED,
+        }
+    }
 }
 
 /// Storage keys with their raw values.

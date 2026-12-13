@@ -13,6 +13,7 @@ use subxt::ext::codec::Encode;
 use super::calls::Calls;
 use super::{Entry, Fixture, FixtureError, Hex, Specs, metadata_path, state_path};
 use crate::runtimes::{METADATA_AT_VERSION, METADATA_VERSIONS};
+use crate::source::method;
 use crate::{BlockSource, ChainError, RuntimeCall, StoragePage, StorageQuery, VersionTable};
 
 /// A `BlockSource` that answers from recorded fixtures, with no node.
@@ -327,22 +328,19 @@ impl BlockSource for FixtureSource {
             .ok_or_else(|| ChainError::unexpected("no fixture records the finalized head"))?;
         let _call = self
             .calls
-            .begin("chain_getFinalizedHead", head.number)
+            .begin(method::GET_FINALIZED_HEAD, head.number)
             .await?;
         Ok(head)
     }
 
     async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
-        let method = "chain_getBlockHash";
+        let method = method::GET_BLOCK_HASH;
         let _call = self.calls.begin(method, n).await?;
         self.block_at(method, n)
     }
 
     async fn storage(&self, at: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
-        let method = match q {
-            StorageQuery::Keys(_) => "state_queryStorageAt",
-            StorageQuery::Prefix { .. } => "state_getKeysPaged",
-        };
+        let method = q.method();
         let _call = self.calls.begin(method, at.number).await?;
         self.check_hash(method, at)?;
         let pair = |e: &Entry| (e.key.0.clone(), e.value.as_ref().map(|v| v.0.clone()));
@@ -410,7 +408,7 @@ impl BlockSource for FixtureSource {
     }
 
     async fn runtime_api(&self, at: BlockRef, call: RuntimeCall) -> Result<Vec<u8>, ChainError> {
-        let method = "state_call";
+        let method = method::CALL;
         let _call = self.calls.begin(method, at.number).await?;
         self.check_hash(method, at)?;
         let spec = at.spec.state;
@@ -450,7 +448,7 @@ impl BlockSource for FixtureSource {
     }
 
     async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
-        let method = "state_getStorageHash";
+        let method = method::GET_STORAGE_HASH;
         let _call = self.calls.begin(method, n).await?;
         if self.specs.is_none() {
             return Err(ChainError::unexpected(format!(
@@ -463,7 +461,7 @@ impl BlockSource for FixtureSource {
     }
 
     async fn spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
-        let method = "state_getRuntimeVersion";
+        let method = method::GET_RUNTIME_VERSION;
         let _call = self.calls.begin(method, n).await?;
         self.state_spec(method, n)
     }

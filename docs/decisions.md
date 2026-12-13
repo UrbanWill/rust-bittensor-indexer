@@ -833,7 +833,7 @@ The check cannot require the update to change one row. A commit whose reply was 
 - `chain.rpc_retry_for`, default `10m`, is that time for a node call. `ingest.commit_retry_for`, default `2m`, is that time for a commit. The writer no longer takes the node's policy.
 - `chain.rpc_max_retries` is removed. A config that still sets it fails at load, and the message names `chain.rpc_retry_for`.
 - The wait starts at 200 ms and doubles with full jitter, as before. Its cap is 60 s, up from 30 s.
-- Each wait after the first logs one warning with the worker, the method, the block, the number of the attempt that failed, and the error. The first wait logs nothing.
+- Each wait after the first logs one warning with the worker, the operation, the block, the number of the attempt that failed, and the error. The first wait logs nothing.
 - `bt_job_retrying{worker}` is 1 while at least one node call or commit of the worker waits for its next attempt, and 0 otherwise. A job's `Chain` and its writer share one `Retrying` value, which counts the waits and sets the gauge under one lock.
 - The head tracker polls again at the next tick after a poll that failed with a `Retry` error, and logs a warning. It ends the run on an error of another class, or once no poll has succeeded for `chain.rpc_retry_for`.
 

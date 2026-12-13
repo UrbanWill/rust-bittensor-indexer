@@ -182,11 +182,11 @@ impl SubxtSource {
 }
 
 impl<S: BlockSource> Chain<S> {
-    async fn call<T, Fut>(&self, call: Call, mut request: impl FnMut() -> Fut) -> Result<T, ChainError>
+    async fn call<T, Fut>(&self, operation: &'static str, call: Call, mut request: impl FnMut() -> Fut) -> Result<T, ChainError>
     where
         Fut: Future<Output = Result<T, ChainError>>,
     {
-        let retried = Retried { retrying: &self.retrying, method: call.method, block: call.block };
+        let retried = Retried { retrying: &self.retrying, operation, block: call.block };
         retry_with_backoff(&self.limits.retry, &self.token, &retried, || {
             let attempt = request();
             async move {
@@ -320,7 +320,7 @@ fn is_request_timeout(err: &RpcsError) -> bool { /* in crates/chain/src/source/c
 - Anything else is `Unknown` and stops the process. That includes 4003 for a failing runtime API, and 4002 for a `state_getKeysPaged` count above 1000, each of which means the code asked for something wrong, so a retry would fail the same way. It also includes the plain client's `RestartNeeded`, after which every call fails the same way. A new subxt variant then shows up as a stop with its message in the log, never as a silent retry loop.
 - Event decoding (release 2) uses `decode_fields_unchecked_as::<T>()` and builds its `DecodeError` with `DecodeKind::Event` at the decoder, not here.
 
-One function, `retry_with_backoff(policy, token, retried, op)`, retries any operation whose error says `Retry`. Only its backoff sleep selects on the token. An attempt never does, so a commit is never dropped halfway. [Ingestion](03-ingestion.md#retry-node-requests) gives the backoff settings. The policy bounds the retries by time, not by a count of attempts. Once the operation has gone `give_up_after` without a success, the function returns the last error, and that error stops the process. The time is `chain.rpc_retry_for` for a node call and `ingest.commit_retry_for` for a commit ([D42](../decisions.md#d42-bound-a-retry-by-time-without-a-success-and-poll-the-head-again-after-a-failed-poll)). `retried` names the worker, the method, and the block in the warning that each wait after the first logs, and it holds the count behind `bt_job_retrying{worker}`.
+One function, `retry_with_backoff(policy, token, retried, op)`, retries any operation whose error says `Retry`. Only its backoff sleep selects on the token. An attempt never does, so a commit is never dropped halfway. [Ingestion](03-ingestion.md#retry-node-requests) gives the backoff settings. The policy bounds the retries by time, not by a count of attempts. Once the operation has gone `give_up_after` without a success, the function returns the last error, and that error stops the process. The time is `chain.rpc_retry_for` for a node call and `ingest.commit_retry_for` for a commit ([D42](../decisions.md#d42-bound-a-retry-by-time-without-a-success-and-poll-the-head-again-after-a-failed-poll)). `retried` names the worker, the operation, and the block in the warning that each wait after the first logs, and it holds the count behind `bt_job_retrying{worker}`.
 
 One other place repeats an operation after an error. The head tracker polls every 3 s, so a poll that fails with a `Retry` error is made again at the next tick. The tracker ends the run on an error of another class, or once no poll has succeeded for `chain.rpc_retry_for`.
 

@@ -96,8 +96,9 @@ impl Drop for Waiting<'_> {
 pub struct Retried<'a> {
     /// The worker that runs the operation, and its count of waits.
     pub retrying: &'a Retrying,
-    /// The RPC method, or `commit` for a writer's transaction.
-    pub method: &'static str,
+    /// The operation: the chain call, such as `block_ref` or `state_call`, or `commit` for a
+    /// writer's transaction.
+    pub operation: &'static str,
     /// The block the operation is for, or `None` for a read of the finalized head.
     pub block: Option<BlockNumber>,
 }
@@ -111,7 +112,7 @@ pub struct Retried<'a> {
 ///
 /// Between two attempts it waits a time that `policy` bounds. `bt_job_retrying` of the worker
 /// of `retried` is 1 during the wait. Each wait after the first logs one warning with the worker,
-/// the method, the block, the number of the attempt that failed, and its error. The first wait
+/// the operation, the block, the number of the attempt that failed, and its error. The first wait
 /// logs nothing, because a call that the node limited succeeds on its second attempt.
 ///
 /// A cancel of `token` ends the wait and returns the last error at once. An attempt that has
@@ -145,7 +146,7 @@ where
         if attempt > 1 {
             tracing::warn!(
                 worker = retried.retrying.worker,
-                method = retried.method,
+                operation = retried.operation,
                 block = retried.block.map(BlockNumber::get),
                 attempt,
                 error = %err,
@@ -202,7 +203,7 @@ mod tests {
     fn retried(retrying: &Retrying) -> Retried<'_> {
         Retried {
             retrying,
-            method: "test_call",
+            operation: "test_call",
             block: Some(BlockNumber::new(7)),
         }
     }

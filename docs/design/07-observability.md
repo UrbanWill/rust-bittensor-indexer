@@ -54,7 +54,7 @@ A failure that stops the process leaves `error` lines in the log, so the log alo
 
 - Each task that fails while the others stop logs one `warn` line with the same fields.
 - `ingest` and `serve` then log the error that ends them at `error`, as `ingest stopped on an error`, before the logs stop. When that error is the task failure the supervisor already logged, `ingest` logs `ingest stopped, because a task failed` at `info` instead, so the failure is one `error` line. A stop that the shutdown deadline or a second signal cut off ends with `ingest stopped before every task ended` or the same line of `serve`, at `info`, after the warning of the deadline. The exit code says which kind of failure ended the process ([D79](../decisions.md#d79-give-each-kind-of-failure-its-own-exit-code)). Only an error before the logs start, such as a config error, goes to stderr alone.
-- A node call or a commit that waits for its next attempt logs one `warn` line per wait after the first, with `worker`, `method`, `block` (none for the read of the finalized head), `attempt`, and `error`.
+- A node call or a commit that waits for its next attempt logs one `warn` line per wait after the first, with `worker`, `operation`, `block` (none for the read of the finalized head), `attempt`, and `error`. `operation` is `commit` for a commit. For a node call it is the `BlockSource` method (`finalized_head`, `block_ref`, `code_hash`, or `spec`) when the call can send several requests, and the JSON-RPC method of its one request otherwise (`state_queryStorageAt`, `state_getKeysPaged`, or `state_call`). Each request's own error names its JSON-RPC method.
 
 ## Name spans after the work
 
@@ -63,7 +63,7 @@ The span tree follows the runner, so a slow batch shows where it spent its time.
 ```
 batch{worker="epochs" from=9487621 to=9488120}
 ├── read{block=9487621 spec=490}
-│   └── rpc{method="state_queryStorageAt"}
+│   └── rpc{operation="state_queryStorageAt"}
 └── write_batch{rows=1830}
     ├── insert{table="epoch_dividend" rows=1830}
     └── checkpoint{worker="epochs" block=9488120}

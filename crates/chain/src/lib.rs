@@ -38,6 +38,7 @@ pub use jobs::validators::decode_total_hotkey_alpha;
 pub use rate::{DEFAULT_IN_FLIGHT, DEFAULT_PER_SECOND, DEFAULT_TIMEOUT, RpcLimits, TokenBucket};
 pub use retry::{DEFAULT_RETRY_FOR, Retried, RetryPolicy, Retrying, retry_with_backoff};
 pub use runtimes::{BoxError, Decodes, FetchedMetadata, MetadataStore, Runtimes, decode_metadata};
+use source::method;
 pub use source::{
     BlockSource, ConnectError, RuntimeCall, StoragePage, StorageQuery, SubxtSource, connect,
 };
@@ -126,9 +127,13 @@ impl<S: BlockSource> Chain<S> {
         &self.source
     }
 
-    #[tracing::instrument(level = "debug", name = "rpc", skip_all, fields(method = call.method))]
+    /// Runs `request` under the retry, which logs it as `operation`. `operation` names the
+    /// `BlockSource` method when it can send several requests, and the one request's method
+    /// otherwise.
+    #[tracing::instrument(level = "debug", name = "rpc", skip_all, fields(operation = operation))]
     async fn call<T, Fut>(
         &self,
+        operation: &'static str,
         call: Call,
         mut request: impl FnMut() -> Fut,
     ) -> Result<T, ChainError>
@@ -142,7 +147,7 @@ impl<S: BlockSource> Chain<S> {
         };
         let retried = Retried {
             retrying: &self.retrying,
-            method: call.method,
+            operation,
             block: call.block,
         };
         retry_with_backoff(&self.limits.retry, &self.token, &retried, || {
@@ -161,7 +166,7 @@ impl<S: BlockSource> Chain<S> {
 
     /// Returns block `n` with both of its specs.
     pub async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
-        self.call(Call::at("chain_getBlockHash", n), || {
+        self.call("block_ref", Call::at(method::GET_BLOCK_HASH, n), || {
             self.source.block_ref(n)
         })
         .await
@@ -169,14 +174,16 @@ impl<S: BlockSource> Chain<S> {
 
     /// Returns the finalized head with both of its specs.
     pub async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
-        self.call(Call::head("chain_getFinalizedHead"), || {
-            self.source.finalized_head()
-        })
+        self.call(
+            "finalized_head",
+            Call::head(method::GET_FINALIZED_HEAD),
+            || self.source.finalized_head(),
+        )
         .await
     }
 
     async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
-        self.call(Call::at("state_getStorageHash", n), || {
+        self.call("code_hash", Call::at(method::GET_STORAGE_HASH, n), || {
             self.source.code_hash(n)
         })
         .await
@@ -184,7 +191,7 @@ impl<S: BlockSource> Chain<S> {
 
     /// Returns the spec that the state of block `n` reports.
     pub async fn spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
-        self.call(Call::at("state_getRuntimeVersion", n), || {
+        self.call("spec", Call::at(method::GET_RUNTIME_VERSION, n), || {
             self.source.spec(n)
         })
         .await
@@ -192,11 +199,8 @@ impl<S: BlockSource> Chain<S> {
 
     /// Reads raw storage at `at`.
     pub async fn storage(&self, at: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
-        let method = match q {
-            StorageQuery::Keys(_) => "state_queryStorageAt",
-            StorageQuery::Prefix { .. } => "state_getKeysPaged",
-        };
-        self.call(Call::at(method, at.number), || {
+        let method = q.method();
+        self.call(method, Call::at(method, at.number), || {
             self.source.storage(at, q.clone())
         })
         .await
@@ -208,7 +212,7 @@ impl<S: BlockSource> Chain<S> {
         at: BlockRef,
         call: RuntimeCall,
     ) -> Result<Vec<u8>, ChainError> {
-        self.call(Call::at("state_call", at.number), || {
+        self.call(method::CALL, Call::at(method::CALL, at.number), || {
             self.source.runtime_api(at, call.clone())
         })
         .await

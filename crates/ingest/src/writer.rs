@@ -366,7 +366,7 @@ async fn commit_batch<J: Job>(
     let traced = || attempt().instrument(tracing::info_span!("write_batch", blocks = batch.len()));
     let retried = Retried {
         retrying: &retry.retrying,
-        method: "commit",
+        operation: "commit",
         block: Some(cp.last_block),
     };
     match retry_with_backoff(&retry.policy, token, &retried, traced).await {

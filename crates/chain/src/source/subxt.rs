@@ -11,7 +11,7 @@ use subxt::rpcs::{LegacyRpcMethods, RpcClient, rpc_params};
 
 use super::classify::{classify, not_found};
 use super::connect::redact;
-use super::{BlockSource, RuntimeCall, StoragePage, StorageQuery};
+use super::{BlockSource, RuntimeCall, StoragePage, StorageQuery, method};
 use crate::{Call, ChainError, VersionTable};
 
 /// The storage key of the runtime code, `:code` in hex.
@@ -162,7 +162,7 @@ impl SubxtSource {
         };
         let call = |method| Call { method, block };
         let hash = self
-            .classified(call("chain_getFinalizedHead"), None, async {
+            .classified(call(method::GET_FINALIZED_HEAD), None, async {
                 self.rpc
                     .chain_get_finalized_head()
                     .await
@@ -175,11 +175,11 @@ impl SubxtSource {
             Some(last) => (last.parent, last.number),
             None => {
                 let (parent, number) = self
-                    .parent_and_number(hash, call("chain_getHeader"))
+                    .parent_and_number(hash, call(method::GET_HEADER))
                     .await
                     .map_err(head_not_found)?
                     .ok_or(ChainError::HeadNotFound {
-                        method: "chain_getHeader",
+                        method: method::GET_HEADER,
                     })?;
                 self.set_last_head(LastHead {
                     hash,
@@ -207,7 +207,7 @@ impl SubxtSource {
             return Ok(());
         }
         let (_, _, head) = self.read_head(Some(n)).await?;
-        let method = GET_BLOCK_HASH;
+        let method = method::GET_BLOCK_HASH;
         if n <= head {
             Ok(())
         } else if self.seen_head().is_some_and(|highest| n <= highest) {
@@ -220,14 +220,14 @@ impl SubxtSource {
     /// Returns the hash of block `n`, which the node has finalized.
     async fn hash(&self, n: BlockNumber) -> Result<H256, ChainError> {
         self.finalized_at_or_past(n).await?;
-        self.classified(Call::at(GET_BLOCK_HASH, n), None, async {
+        self.classified(Call::at(method::GET_BLOCK_HASH, n), None, async {
             self.rpc
                 .chain_get_block_hash(Some(u64::from(n).into()))
                 .await
                 .map_err(subxt::Error::from)
         })
         .await?
-        .ok_or_else(|| self.not_found(GET_BLOCK_HASH, n))
+        .ok_or_else(|| self.not_found(method::GET_BLOCK_HASH, n))
     }
 
     /// Reads the header at `hash` with `call`, and returns its parent's hash and its number, or
@@ -275,7 +275,7 @@ impl SubxtSource {
         block: BlockNumber,
     ) -> Result<SpecVersion, ChainError> {
         let version = self
-            .classified(Call::at("state_getRuntimeVersion", block), None, async {
+            .classified(Call::at(method::GET_RUNTIME_VERSION, block), None, async {
                 self.rpc
                     .state_get_runtime_version(Some(hash))
                     .await
@@ -330,9 +330,9 @@ impl BlockSource for SubxtSource {
             });
         }
         let (parent, number) = self
-            .parent_and_number(hash, Call::at("chain_getHeader", n))
+            .parent_and_number(hash, Call::at(method::GET_HEADER, n))
             .await?
-            .ok_or_else(|| self.not_found("chain_getHeader", n))?;
+            .ok_or_else(|| self.not_found(method::GET_HEADER, n))?;
 
         Ok(BlockRef {
             number,
@@ -352,7 +352,7 @@ impl BlockSource for SubxtSource {
                 page,
             } => {
                 let keys = self
-                    .classified(Call::at("state_getKeysPaged", at.number), spec, async {
+                    .classified(Call::at(method::GET_KEYS_PAGED, at.number), spec, async {
                         self.rpc
                             .state_get_keys_paged(&prefix, page, start.as_deref(), Some(hash))
                             .await
@@ -368,7 +368,7 @@ impl BlockSource for SubxtSource {
         }
 
         let sets = self
-            .classified(Call::at(QUERY_STORAGE_AT, at.number), spec, async {
+            .classified(Call::at(method::QUERY_STORAGE_AT, at.number), spec, async {
                 self.rpc
                     .state_query_storage_at(keys.iter().map(Vec::as_slice), Some(hash))
                     .await
@@ -394,7 +394,7 @@ impl BlockSource for SubxtSource {
             .count();
         if missing > 0 || unasked > 0 {
             return Err(ChainError::StorageKeysMismatch {
-                method: QUERY_STORAGE_AT,
+                method: method::QUERY_STORAGE_AT,
                 block: at.number,
                 asked: asked.len(),
                 missing,
@@ -413,7 +413,7 @@ impl BlockSource for SubxtSource {
     }
 
     async fn runtime_api(&self, at: BlockRef, call: RuntimeCall) -> Result<Vec<u8>, ChainError> {
-        let call_at = Call::at("state_call", at.number);
+        let call_at = Call::at(method::CALL, at.number);
         self.classified(call_at, Some(at.spec.state), async {
             self.rpc
                 .state_call(&call.name, Some(&call.args), Some(H256(at.hash.0)))
@@ -427,14 +427,14 @@ impl BlockSource for SubxtSource {
         let hash = self.hash(n).await?;
         // `LegacyRpcMethods` has no `state_getStorageHash`.
         let code = self
-            .classified(Call::at(GET_STORAGE_HASH, n), None, async {
+            .classified(Call::at(method::GET_STORAGE_HASH, n), None, async {
                 self.client
-                    .request::<Option<H256>>(GET_STORAGE_HASH, rpc_params![CODE_KEY, hash])
+                    .request::<Option<H256>>(method::GET_STORAGE_HASH, rpc_params![CODE_KEY, hash])
                     .await
                     .map_err(subxt::Error::from)
             })
             .await?
-            .ok_or_else(|| self.not_found(GET_STORAGE_HASH, n))?;
+            .ok_or_else(|| self.not_found(method::GET_STORAGE_HASH, n))?;
         Ok(code.0)
     }
 
@@ -443,15 +443,6 @@ impl BlockSource for SubxtSource {
         self.spec_version(hash, n).await
     }
 }
-
-/// The method of the request that looks a block's hash up by its number.
-const GET_BLOCK_HASH: &str = "chain_getBlockHash";
-
-/// The method of the request that reads the values of storage keys.
-const QUERY_STORAGE_AT: &str = "state_queryStorageAt";
-
-/// The method of the request that reads the hash of the runtime code.
-const GET_STORAGE_HASH: &str = "state_getStorageHash";
 
 /// Redacts `url` from the node's text that `err` keeps.
 fn redacted(err: ChainError, url: &str) -> ChainError {

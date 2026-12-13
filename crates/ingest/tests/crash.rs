@@ -301,7 +301,7 @@ async fn a_commit_that_keeps_failing_gives_up_at_its_own_time_bound() {
     let second_attempt = &warnings[0];
     for field in [
         "worker=\"test\"",
-        "method=\"commit\"",
+        "operation=\"commit\"",
         "block=1 ",
         "attempt=2 ",
         "error=database error ",
