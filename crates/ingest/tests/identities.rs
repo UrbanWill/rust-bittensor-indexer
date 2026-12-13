@@ -5,8 +5,8 @@ mod support;
 
 use bt_chain::{Chain, FixtureSource};
 use bt_domain::{
-    BlockHash, BlockNumber, BlockRef, BlockState, Identities, NetUid, SpecAt, SpecVersion,
-    SubnetIdentity, Timestamp,
+    BlockHash, BlockNumber, BlockRef, BlockState, Declared, Identities, NetUid, SpecAt,
+    SpecVersion, SubnetIdentity, Timestamp,
 };
 use bt_ingest::{IdentitiesJob, Job, run_range};
 use bt_store::Store;
@@ -22,7 +22,13 @@ fn chain() -> Chain<FixtureSource> {
 
 async fn decoded(chain: &Chain<FixtureSource>, block: u32) -> Vec<SubnetIdentity> {
     let at = chain.block_ref(BlockNumber::new(block)).await.unwrap();
-    chain.identities(at).await.unwrap().identities
+    chain
+        .identities(at)
+        .await
+        .unwrap()
+        .identities
+        .into_present()
+        .unwrap()
 }
 
 async fn stored(store: &Store) -> Vec<(u32, SubnetIdentity)> {
@@ -78,6 +84,25 @@ async fn a_later_run_with_the_same_identities_keeps_each_updated_block() {
     assert_eq!(cp.last_block, BlockNumber::new(NEXT));
 }
 
+/// A spec that does not declare `SubnetIdentitiesV3` says nothing about the identities. It does
+/// not say that every subnet lost its identity.
+#[tokio::test]
+async fn a_block_whose_spec_does_not_declare_the_identities_keeps_the_stored_ones() {
+    const UNDECLARED: &str = "identities_before_290";
+    let undeclared = support::EditedFixtures::new("identities-undeclared");
+    undeclared.edit(UNDECLARED, |state| state["block"] = NEXT.into());
+    let want = decoded(&chain(), HEAD).await;
+    let store = support::test_db().await;
+    run(chain(), &store, HEAD).await;
+
+    run(undeclared.chain(&[UNDECLARED]), &store, NEXT).await;
+
+    assert_eq!(want.len(), 121);
+    assert_eq!(stored(&store).await, at_block(HEAD, &want));
+    let cp = store.checkpoint(IdentitiesJob::NAME).await.unwrap();
+    assert_eq!(cp.last_block, BlockNumber::new(NEXT));
+}
+
 fn block(number: u32, identities: Vec<SubnetIdentity>) -> Identities {
     Identities {
         state: BlockState {
@@ -91,7 +116,7 @@ fn block(number: u32, identities: Vec<SubnetIdentity>) -> Identities {
             },
             ts: Timestamp(DateTime::from_timestamp(1_762_000_000, 0).unwrap()),
         },
-        identities,
+        identities: Declared::Present(identities),
     }
 }
 

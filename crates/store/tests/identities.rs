@@ -4,8 +4,8 @@
 mod support;
 
 use bt_domain::{
-    BlockHash, BlockNumber, BlockRef, BlockState, Identities, NetUid, SpecAt, SpecVersion,
-    SubnetIdentity, Timestamp,
+    BlockHash, BlockNumber, BlockRef, BlockState, Declared, Identities, NetUid, SpecAt,
+    SpecVersion, SubnetIdentity, Timestamp,
 };
 use bt_store::{IdentityChanges, Store, sync_identities};
 use chrono::DateTime;
@@ -23,7 +23,7 @@ fn identities(block: u32, identities: Vec<SubnetIdentity>) -> Identities {
             },
             ts: Timestamp(DateTime::from_timestamp(1_762_000_000, 0).unwrap()),
         },
-        identities,
+        identities: Declared::Present(identities),
     }
 }
 

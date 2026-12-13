@@ -32,7 +32,8 @@ impl Seen {
 ///
 /// A row moves only forward: to a later `registered_block`, or to an earlier block that reported
 /// the same registration. A batch that is written twice, or after a newer one, changes nothing.
-/// A netuid the batch does not report keeps its row.
+/// A netuid the batch does not report keeps its row, and so does every netuid at a block whose
+/// spec does not declare the registrations.
 pub async fn upsert_subnets(
     tx: &mut PgTransaction<'_>,
     batch: &[Epochs],
@@ -84,7 +85,7 @@ pub async fn upsert_subnets(
 fn newest_registrations(batch: &[Epochs]) -> BTreeMap<NetUid, Seen> {
     let mut newest: BTreeMap<NetUid, Seen> = BTreeMap::new();
     for block in batch {
-        for registration in &block.registrations {
+        for registration in block.registrations.present().into_iter().flatten() {
             let seen = Seen {
                 registered_block: registration.registered_block,
                 block: block.state.at.number,

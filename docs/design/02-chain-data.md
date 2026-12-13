@@ -75,6 +75,8 @@ Specs through 424 key the subnet maps by a plain `u16`. From spec 432 (block 8,6
 
 An item that the metadata in use does not declare is absent, and no decoder substitutes a default for it ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)). A row that requires an absent item is not written. A row for which the item is optional is written without it. Four items are optional. Without `SubnetTaoProvided` and `SubnetAlphaInProvided`, the reserve sum has no provided term. Without `SubnetEmaTaoFlow`, `ema_tao_flow_bits` is `NULL`. [Epochs](#detect-an-epoch-from-chain-state) covers `TotalHotkeyAlphaLastEpoch` before spec 261.
 
+A job that reads a whole item, a set the item holds, tells an undeclared item from an empty one. `identities` reads `SubnetIdentitiesV3`, `baskets` reads the basket runtime API, and `epochs` reads the epoch items and `NetworkRegisteredAt` as `Declared::Absent` where the metadata does not declare them, and as `Declared::Present` with the entries otherwise. A writer skips an `Absent` read. This matters for `identities`, which replaces its table with the set it reads: an undeclared item deletes no row. The values of one `state_queryStorageAt` are looked up by their storage key, never by their place in the answer.
+
 A declared item with no stored value for a key reads as the default in its metadata. subxt's own `fetch` does this (`spikes/crates/chain-errors`, `missing-storage`). The product decodes raw bytes through `frame-decode`, so our code applies the default. Two items here have nonzero defaults, `TaoWeight` and `Delegates`, so take each default from the metadata and never assume 0.
 
 - For `Delegates`, `state_getStorage` answers null, and the metadata's default bytes decode to 11,796 (`spikes/crates/chain-decode`, `default-from-metadata`).
@@ -120,7 +122,7 @@ A netuid does not name one subnet for ever. When a subnet is removed, a later su
 
 The `epochs` job reads the item for every netuid in `NetworksAdded` except 0, at every block. The keys go into the `state_queryStorageAt` call that already reads `LastMechansimStepBlock`, so the read adds no request. The job writes the newest registration of each netuid to `subnet` ([storage](04-storage.md#subnets)), and the API bounds every read of a netuid by it ([D39](../decisions.md#d39-record-each-netuids-registration-and-bound-every-read-by-it)).
 
-An executing spec that does not declare `NetworkRegisteredAt` gives no registrations, never a registration at block 0. The job then leaves `subnet` as it is. It also reads no registration where the spec does not declare the items an epoch is read from, because it reads no netuid set there.
+An executing spec that does not declare `NetworkRegisteredAt` gives `Declared::Absent` for the registrations, never a registration at block 0. The job then leaves `subnet` as it is. It also reads no registration where the spec does not declare the items an epoch is read from, because it reads no netuid set there.
 
 ### Read baskets from the runtime API
 

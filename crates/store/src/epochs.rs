@@ -44,7 +44,8 @@ pub async fn insert_epoch_dividends(
 }
 
 /// Writes one row per epoch that a subnet ran in the batch, in the caller's transaction. A row
-/// that already exists is kept. The caller commits.
+/// that already exists is kept. A block whose spec does not declare the epochs writes none. The
+/// caller commits.
 pub async fn insert_subnet_epochs(
     tx: &mut PgTransaction<'_>,
     batch: &[Epochs],
@@ -54,7 +55,7 @@ pub async fn insert_subnet_epochs(
     let mut netuid = Vec::new();
     for block in batch {
         let number = block_to_column(EPOCH_BLOCK_NUMBER, block.state.at.number)?;
-        for ran in &block.ran_epoch {
+        for ran in block.ran_epoch.present().into_iter().flatten() {
             ts.push(block.state.ts.0);
             block_number.push(number);
             netuid.push(i32::from(ran.get()));

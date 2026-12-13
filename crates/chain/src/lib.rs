@@ -238,8 +238,10 @@ impl<S: BlockSource> Chain<S> {
     pub async fn timestamp(&self, at: BlockRef) -> Result<(Timestamp, SpecVersion), ChainError> {
         let (spec, md) = self.metadata(at, Decodes::Storage).await?;
         let key = decode::timestamp_key(&md, at)?;
-        let page = self.storage(at, StorageQuery::Keys(vec![key])).await?;
-        let ts = decode::decode_timestamp(&md, at, &mut page.values())?;
+        let page = self
+            .storage(at, StorageQuery::Keys(vec![key.clone()]))
+            .await?;
+        let ts = decode::decode_timestamp(&md, at, &page.by_key(), &key)?;
         Ok((ts, spec))
     }
 

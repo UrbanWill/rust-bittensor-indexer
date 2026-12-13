@@ -4,7 +4,7 @@
 mod support;
 
 use bt_domain::{
-    BlockHash, BlockNumber, BlockRef, BlockState, Epochs, NetUid, SpecAt, SpecVersion,
+    BlockHash, BlockNumber, BlockRef, BlockState, Declared, Epochs, NetUid, SpecAt, SpecVersion,
     SubnetRegistration, Timestamp,
 };
 use bt_store::{Store, upsert_subnets};
@@ -32,15 +32,17 @@ fn block(number: u32, registrations: &[(u16, u32)]) -> Epochs {
             },
             ts: Timestamp(secs(number)),
         },
-        ran_epoch: vec![],
+        ran_epoch: Declared::Present(vec![]),
         dividends: vec![],
-        registrations: registrations
-            .iter()
-            .map(|&(netuid, registered_block)| SubnetRegistration {
-                netuid: NetUid::new(netuid),
-                registered_block: BlockNumber::new(registered_block),
-            })
-            .collect(),
+        registrations: Declared::Present(
+            registrations
+                .iter()
+                .map(|&(netuid, registered_block)| SubnetRegistration {
+                    netuid: NetUid::new(netuid),
+                    registered_block: BlockNumber::new(registered_block),
+                })
+                .collect(),
+        ),
     }
 }
 

@@ -5,8 +5,8 @@ mod support;
 
 use bigdecimal::BigDecimal;
 use bt_domain::{
-    BasketSnapshot, Baskets, BlockHash, BlockNumber, BlockRef, BlockState, Hotkey, Rao, SpecAt,
-    SpecVersion, Timestamp,
+    BasketSnapshot, Baskets, BlockHash, BlockNumber, BlockRef, BlockState, Declared, Hotkey, Rao,
+    SpecAt, SpecVersion, Timestamp,
 };
 use bt_store::{StoreError, insert_basket_snapshots};
 use chrono::{DateTime, TimeZone, Utc};
@@ -31,7 +31,7 @@ fn block(number: u32, ts: DateTime<Utc>, baskets: Vec<BasketSnapshot>) -> Basket
             },
             ts: Timestamp(ts),
         },
-        baskets,
+        baskets: Declared::Present(baskets),
     }
 }
 
@@ -160,7 +160,10 @@ async fn writing_a_batch_twice_leaves_the_same_rows() {
 async fn a_basket_with_no_rate_bits_writes_no_row() {
     let (store, url) = support::migrated().await;
     let mut batch = batch();
-    batch[0].baskets[1].rate_bits = None;
+    let Declared::Present(baskets) = &mut batch[0].baskets else {
+        panic!("the block declares the baskets");
+    };
+    baskets[1].rate_bits = None;
 
     insert(&store, &batch).await.unwrap();
 
@@ -178,7 +181,10 @@ async fn a_nav_beyond_bigint_is_an_overflow_that_names_its_column() {
     let too_big = u64::try_from(i64::MAX).unwrap() + 1;
     let (store, url) = support::migrated().await;
     let mut bad = batch();
-    bad[2].baskets[0].nav_tao = Rao::new(too_big);
+    let Declared::Present(baskets) = &mut bad[2].baskets else {
+        panic!("the block declares the baskets");
+    };
+    baskets[0].nav_tao = Rao::new(too_big);
 
     let err = insert(&store, &bad).await.unwrap_err();
 

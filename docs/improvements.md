@@ -173,6 +173,8 @@ A client cannot detect a stopped ingest or line up two routes. `05-api.md:402` a
 
 ### A9. An item that the metadata does not declare looks like an empty set
 
+**Status.** Done. `identities`, `baskets`, and `epochs` return the new `Declared::Absent` for an item that the metadata does not declare, and `Declared::Present` with the entries otherwise. `sync_identities` and the other writers skip an `Absent` read, so a block whose spec does not declare `SubnetIdentitiesV3` deletes no identity. Every keyed read looks a value up by its storage key in `StoragePage::by_key`, and a test that answers in reverse order decodes the same rows.
+
 **P3, design, read.** The `identities`, `baskets`, and `epochs` reads return an empty list when the metadata does not declare the storage item (`crates/chain/src/jobs/identities.rs:55-63`, `baskets.rs:53-59`, `epochs.rs:28-32`). The `identities` writer replaces its table with the set it receives, so "undeclared" can become deletions. The same jobs pair values with keys by position across two functions.
 
 **Fix.** Return an `Absent` variant for an undeclared item, and have the writer skip it. Return storage values as a map keyed by storage key.

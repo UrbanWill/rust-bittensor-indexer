@@ -42,6 +42,8 @@ async fn expected(chain: &Chain<FixtureSource>, block: u32) -> Vec<Row> {
         .await
         .unwrap()
         .baskets
+        .into_present()
+        .unwrap()
         .iter()
         .map(|b| {
             (

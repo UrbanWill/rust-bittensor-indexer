@@ -43,17 +43,23 @@ pub fn identity_changes(old: &[SubnetIdentity], new: &[SubnetIdentity]) -> Ident
 /// the stored rows in that transaction, writes only the rows that changed with `updated_block` at
 /// `newest`'s block, and deletes the rows of subnets that lost their identity. An unchanged row
 /// keeps its `updated_block`. Returns the changes it wrote.
+///
+/// A block whose spec does not declare the identities changes nothing. The stored set stays, and
+/// no row is deleted for a subnet the block says nothing about.
 pub async fn sync_identities(
     tx: &mut PgTransaction<'_>,
     newest: &Identities,
 ) -> Result<IdentityChanges, StoreError> {
+    let Some(identities) = newest.identities.present() else {
+        return Ok(IdentityChanges::default());
+    };
     let block = block_to_column(UPDATED_BLOCK, newest.state.at.number)?;
     let stored: Vec<SubnetIdentity> = read_identities(&mut **tx)
         .await?
         .into_iter()
         .map(|(_, identity)| identity)
         .collect();
-    let changes = identity_changes(&stored, &newest.identities);
+    let changes = identity_changes(&stored, identities);
 
     if !changes.upserts.is_empty() {
         let cols = columns(&changes.upserts);

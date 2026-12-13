@@ -1,8 +1,8 @@
 //! The `epochs` job: the dividends of every subnet that ran an epoch at one block.
 
 use bt_domain::{
-    BlockNumber, BlockRef, BlockState, EpochDividend, Epochs, Hotkey, NetUid, SubnetRegistration,
-    epoch_netuids,
+    BlockNumber, BlockRef, BlockState, Declared, EpochDividend, Epochs, Hotkey, NetUid,
+    SubnetRegistration, epoch_netuids,
 };
 use subxt::Metadata;
 
@@ -22,11 +22,13 @@ impl<S: BlockSource> Chain<S> {
     ///
     /// A subnet ran an epoch when its `LastMechansimStepBlock` equals the block number. An
     /// executing spec that does not declare `LastMechansimStepBlock` or `AlphaDividendsPerSubnet`
-    /// gives no epoch and no dividends, never an error. One that does not declare
+    /// gives `Declared::Absent` for `ran_epoch` and no dividends, never an error and never an
+    /// empty set. One that does not declare
     /// `TotalHotkeyAlphaLastEpoch` gives `None` for `stake_at_epoch`, never 0 (D6).
     ///
     /// The same request reads `NetworkRegisteredAt` of every subnet. An executing spec that does
-    /// not declare it gives no registrations, never a registration at block 0.
+    /// not declare it, or does not declare the items of an epoch, gives `Declared::Absent`, never a
+    /// registration at block 0.
     pub async fn epochs(&self, at: BlockRef) -> Result<Epochs, ChainError> {
         let (_, md) = self.metadata(at, Decodes::Storage).await?;
         let declared = [LAST_STEP, DIVIDENDS]
@@ -37,35 +39,41 @@ impl<S: BlockSource> Chain<S> {
         } else {
             Vec::new()
         };
+        let registered = declared && declares(&md, Item::Storage(SUBTENSOR, REGISTERED_AT));
 
-        let registered: &[NetUid] = if declares(&md, Item::Storage(SUBTENSOR, REGISTERED_AT)) {
-            &netuids
-        } else {
-            &[]
+        let now = timestamp_key(&md, at)?;
+        let step_keys = netuids
+            .iter()
+            .map(|netuid| storage_key(&md, at, LAST_STEP, (netuid.get(),)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let registered_keys = match registered {
+            true => netuids
+                .iter()
+                .map(|netuid| storage_key(&md, at, REGISTERED_AT, (netuid.get(),)))
+                .collect::<Result<Vec<_>, _>>()?,
+            false => Vec::new(),
         };
-
-        let mut keys = vec![timestamp_key(&md, at)?];
-        for netuid in &netuids {
-            keys.push(storage_key(&md, at, LAST_STEP, (netuid.get(),))?);
-        }
-        for netuid in registered {
-            keys.push(storage_key(&md, at, REGISTERED_AT, (netuid.get(),))?);
-        }
+        let keys = std::iter::once(now.clone())
+            .chain(step_keys.iter().cloned())
+            .chain(registered_keys.iter().cloned())
+            .collect();
         let page = self.storage(at, StorageQuery::Keys(keys)).await?;
-        let mut values = page.values();
-        let ts = decode_timestamp(&md, at, &mut values)?;
+        let values = page.by_key();
+        let ts = decode_timestamp(&md, at, &values, &now)?;
         let last_step = netuids
             .iter()
-            .map(|&netuid| {
-                let bytes = values.next(at, LAST_STEP)?;
+            .zip(&step_keys)
+            .map(|(&netuid, key)| {
+                let bytes = values.get(at, LAST_STEP, key)?;
                 let step: u64 = decode_declared(&md, at, SUBTENSOR, LAST_STEP, bytes)?;
                 Ok((netuid, step))
             })
             .collect::<Result<Vec<_>, DecodeError>>()?;
-        let registrations = registered
+        let registrations = netuids
             .iter()
-            .map(|&netuid| {
-                let bytes = values.next(at, REGISTERED_AT)?;
+            .zip(&registered_keys)
+            .map(|(&netuid, key)| {
+                let bytes = values.get(at, REGISTERED_AT, key)?;
                 let block: u64 = decode_declared(&md, at, SUBTENSOR, REGISTERED_AT, bytes)?;
                 let registered_block = BlockNumber::try_from(block)
                     .map_err(|e| DecodeError::state(at, Decodes::Storage, REGISTERED_AT, e))?;
@@ -86,9 +94,9 @@ impl<S: BlockSource> Chain<S> {
 
         Ok(Epochs {
             state: BlockState { at, ts },
-            ran_epoch,
+            ran_epoch: Declared::when(declared, ran_epoch),
             dividends,
-            registrations,
+            registrations: Declared::when(registered, registrations),
         })
     }
 
@@ -126,11 +134,11 @@ impl<S: BlockSource> Chain<S> {
             .iter()
             .map(|d| storage_key(md, at, STAKE_AT_EPOCH, (*d.hotkey.bytes(), d.netuid.get())))
             .collect::<Result<Vec<_>, _>>()?;
-        let page = self.storage(at, StorageQuery::Keys(keys)).await?;
+        let page = self.storage(at, StorageQuery::Keys(keys.clone())).await?;
 
-        let mut values = page.values();
-        for dividend in dividends {
-            let bytes = values.next(at, STAKE_AT_EPOCH)?;
+        let values = page.by_key();
+        for (dividend, key) in dividends.iter_mut().zip(&keys) {
+            let bytes = values.get(at, STAKE_AT_EPOCH, key)?;
             dividend.stake_at_epoch =
                 Some(decode_declared(md, at, SUBTENSOR, STAKE_AT_EPOCH, bytes)?);
         }

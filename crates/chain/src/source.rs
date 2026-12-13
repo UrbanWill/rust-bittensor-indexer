@@ -83,28 +83,37 @@ pub struct StoragePage {
 }
 
 impl StoragePage {
-    pub(crate) fn values(&self) -> Values<'_> {
-        Values(self.entries.iter())
+    /// The values of the page, to look up by storage key.
+    pub(crate) fn by_key(&self) -> ByKey<'_> {
+        let values = self
+            .entries
+            .iter()
+            .map(|(key, value)| (key.as_slice(), value.as_deref()));
+        ByKey(values.collect())
     }
 }
 
-pub(crate) struct Values<'a>(std::slice::Iter<'a, (Vec<u8>, Option<Vec<u8>>)>);
+/// The values of a storage answer by their storage key. A value belongs to the key it came
+/// with, whatever its place in the answer.
+pub(crate) struct ByKey<'a>(HashMap<&'a [u8], Option<&'a [u8]>>);
 
-impl<'a> Values<'a> {
-    pub(crate) fn next(
-        &mut self,
+impl<'a> ByKey<'a> {
+    /// The value of `key`, a storage key of `entry`. `None` when the node holds no value for the
+    /// key. A key the answer does not hold is an error, never a key with no value.
+    pub(crate) fn get(
+        &self,
         at: BlockRef,
         entry: &'static str,
+        key: &[u8],
     ) -> Result<Option<&'a [u8]>, DecodeError> {
-        let (_, value) = self.0.next().ok_or_else(|| {
+        self.0.get(key).copied().ok_or_else(|| {
             DecodeError::state(
                 at,
                 Decodes::Storage,
                 entry,
-                "the node returned fewer values than keys",
+                format!("the answer holds no entry for key 0x{}", hex::encode(key)),
             )
-        })?;
-        Ok(value.as_deref())
+        })
     }
 }
 
@@ -819,7 +828,7 @@ mod tests {
     }
 
     #[test]
-    fn a_page_with_fewer_values_than_keys_fails() {
+    fn a_key_the_page_does_not_hold_fails_and_a_key_with_no_value_does_not() {
         let at = BlockRef {
             number: AT,
             hash: BlockHash([0; 32]),
@@ -831,11 +840,15 @@ mod tests {
         let page = StoragePage {
             entries: vec![(vec![1], None)],
         };
-        let mut values = page.values();
-        assert_eq!(values.next(at, "SubnetTAO").unwrap(), None);
-        let err = values.next(at, "SubnetAlphaIn").unwrap_err();
+        let values = page.by_key();
+        assert_eq!(values.get(at, "SubnetTAO", &[1]).unwrap(), None);
+        let err = values.get(at, "SubnetAlphaIn", &[2]).unwrap_err();
         assert_eq!(err.item, "SubnetAlphaIn");
         assert_eq!(err.block, AT);
+        assert_eq!(
+            err.reason.to_string(),
+            "the answer holds no entry for key 0x02"
+        );
     }
 
     #[test]

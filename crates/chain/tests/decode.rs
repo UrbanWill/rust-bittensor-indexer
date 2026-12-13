@@ -1,12 +1,12 @@
 //! Decodes recorded blocks offline, through `Chain<FixtureSource>`.
 
 use bt_chain::{
-    Chain, DecodeKind, Decodes, FixtureError, FixtureSource, RpcLimits, RuntimeCall, Subtensor,
-    VersionTable, stake_added_at,
+    BlockSource, Chain, ChainError, DecodeKind, Decodes, FixtureError, FixtureSource, RpcLimits,
+    RuntimeCall, StoragePage, StorageQuery, Subtensor, VersionTable, stake_added_at,
 };
 use bt_domain::{
-    Baskets, BlockNumber, Epochs, Hotkey, Identities, PriceSource, Prices, SpecAt, SpecVersion,
-    ValidatorInputs,
+    Baskets, BlockNumber, BlockRef, Declared, Epochs, Hotkey, Identities, PriceSource, Prices,
+    SpecAt, SpecVersion, ValidatorInputs,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -278,6 +278,8 @@ async fn epochs_without_alpha_dividends_declared() -> TestResult {
     let chain = chain_in(&dir.0, &[CASE])?;
     let at = chain.block_ref(BlockNumber::new(4_999_997)).await?;
     let epochs = chain.epochs(at).await?;
+    assert_eq!(epochs.ran_epoch, Declared::Absent);
+    assert_eq!(epochs.registrations, Declared::Absent);
     assert_eq!(epochs.dividends, []);
     Ok(())
 }
@@ -288,6 +290,8 @@ async fn epochs_report_a_netuid_registered_again_at_its_new_block() -> TestResul
     let registered_block_of_92 = |epochs: &Epochs| {
         let registered: Vec<u32> = epochs
             .registrations
+            .present()
+            .unwrap()
             .iter()
             .filter(|r| r.netuid.get() == 92)
             .map(|r| r.registered_block.get())
@@ -298,8 +302,8 @@ async fn epochs_report_a_netuid_registered_again_at_its_new_block() -> TestResul
     let before = epochs("epochs_before_432", 8_636_145).await?;
     let after = epochs("epochs_post_261", 9_260_479).await?;
 
-    assert_eq!(before.registrations.len(), 128);
-    assert_eq!(after.registrations.len(), 128);
+    assert_eq!(before.registrations.present().unwrap().len(), 128);
+    assert_eq!(after.registrations.present().unwrap().len(), 128);
     assert_eq!(registered_block_of_92(&before), [8_352_006]);
     assert_eq!(registered_block_of_92(&after), [9_247_819]);
     Ok(())
@@ -315,7 +319,7 @@ async fn epochs_without_network_registered_at_declared() -> TestResult {
 
     let epochs = chain.epochs(at).await?;
 
-    assert_eq!(epochs.registrations, []);
+    assert_eq!(epochs.registrations, Declared::Absent);
     assert_eq!(epochs.dividends, declared.dividends);
     assert_eq!(epochs.dividends.len(), 54);
     Ok(())
@@ -406,11 +410,20 @@ async fn baskets_with_weights() -> TestResult {
     expected.sort_by_key(|&(hotkey, ..)| hotkey);
     let skipped: Vec<_> = baskets
         .baskets
+        .present()
+        .unwrap()
         .iter()
         .map(|b| (b.hotkey, b.nav_tao.get(), b.shares))
         .collect();
     assert_eq!(skipped, expected);
-    assert!(baskets.baskets.iter().all(|b| b.rate_bits.is_some()));
+    assert!(
+        baskets
+            .baskets
+            .present()
+            .unwrap()
+            .iter()
+            .all(|b| b.rate_bits.is_some())
+    );
     insta::assert_debug_snapshot!(baskets);
     Ok(())
 }
@@ -418,14 +431,23 @@ async fn baskets_with_weights() -> TestResult {
 #[tokio::test]
 async fn baskets_head() -> TestResult {
     let baskets = baskets("baskets_head", 9_490_000).await?;
-    assert_eq!(baskets.baskets.len(), 191);
+    assert_eq!(baskets.baskets.present().unwrap().len(), 191);
     assert!(
         baskets
             .baskets
+            .present()
+            .unwrap()
             .windows(2)
             .all(|w| w[0].hotkey < w[1].hotkey)
     );
-    assert!(baskets.baskets.iter().all(|b| b.rate_bits.is_some()));
+    assert!(
+        baskets
+            .baskets
+            .present()
+            .unwrap()
+            .iter()
+            .all(|b| b.rate_bits.is_some())
+    );
     insta::assert_debug_snapshot!(baskets);
     Ok(())
 }
@@ -433,7 +455,7 @@ async fn baskets_head() -> TestResult {
 #[tokio::test]
 async fn baskets_before_441() -> TestResult {
     let baskets = baskets("baskets_before_441", 8_636_191).await?;
-    assert_eq!(baskets.baskets, []);
+    assert_eq!(baskets.baskets, Declared::Absent);
     insta::assert_debug_snapshot!(baskets);
     Ok(())
 }
@@ -447,7 +469,7 @@ async fn identities(case: &str, block: u32) -> Result<Identities, Box<dyn Error>
 #[tokio::test]
 async fn identities_before_290() -> TestResult {
     let identities = identities("identities_before_290", 5_947_547).await?;
-    assert_eq!(identities.identities, []);
+    assert_eq!(identities.identities, Declared::Absent);
     insta::assert_debug_snapshot!(identities);
     Ok(())
 }
@@ -455,10 +477,12 @@ async fn identities_before_290() -> TestResult {
 #[tokio::test]
 async fn identities_before_432() -> TestResult {
     let identities = identities("identities_before_432", 8_636_190).await?;
-    assert_eq!(identities.identities.len(), 125);
+    assert_eq!(identities.identities.present().unwrap().len(), 125);
     assert!(
         identities
             .identities
+            .present()
+            .unwrap()
             .windows(2)
             .all(|w| w[0].netuid < w[1].netuid)
     );
@@ -469,10 +493,12 @@ async fn identities_before_432() -> TestResult {
 #[tokio::test]
 async fn identities_head() -> TestResult {
     let identities = identities("identities_head", 9_490_000).await?;
-    assert_eq!(identities.identities.len(), 121);
+    assert_eq!(identities.identities.present().unwrap().len(), 121);
     assert!(
         identities
             .identities
+            .present()
+            .unwrap()
             .windows(2)
             .all(|w| w[0].netuid < w[1].netuid)
     );
@@ -637,5 +663,73 @@ async fn a_source_that_caps_each_page_loses_no_entry_of_a_paged_read() -> TestRe
 
     assert_eq!(delegates.len(), 400);
     assert_eq!(delegates, whole);
+    Ok(())
+}
+
+/// A source that answers a keyed read with its entries in the reverse of the order asked for.
+struct Reversed(FixtureSource);
+
+impl BlockSource for Reversed {
+    async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
+        self.0.finalized_head().await
+    }
+
+    async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
+        self.0.block_ref(n).await
+    }
+
+    async fn storage(&self, at: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
+        let keyed = matches!(q, StorageQuery::Keys(_));
+        let mut page = self.0.storage(at, q).await?;
+        if keyed {
+            page.entries.reverse();
+        }
+        Ok(page)
+    }
+
+    async fn runtime_api(&self, at: BlockRef, call: RuntimeCall) -> Result<Vec<u8>, ChainError> {
+        self.0.runtime_api(at, call).await
+    }
+
+    async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
+        self.0.code_hash(n).await
+    }
+
+    async fn spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
+        self.0.spec(n).await
+    }
+}
+
+fn reversed(case: &str) -> Result<Chain<Reversed>, FixtureError> {
+    let source = Reversed(FixtureSource::load(&fixtures(), &[case])?);
+    Ok(Chain::new(
+        source,
+        RpcLimits::default(),
+        CancellationToken::new(),
+    ))
+}
+
+/// A value belongs to the key it came with. Its place in the answer says nothing.
+#[tokio::test]
+async fn a_keyed_read_answered_in_another_order_decodes_to_the_same_rows() -> TestResult {
+    let at = |block: u32| BlockNumber::new(block);
+
+    let chain = reversed("prices_head")?;
+    let read = chain.prices(chain.block_ref(at(9_490_000)).await?).await?;
+    assert_eq!(read, prices("prices_head", 9_490_000).await?);
+
+    let chain = reversed("epochs_post_261")?;
+    let read = chain.epochs(chain.block_ref(at(9_260_479)).await?).await?;
+    assert_eq!(read, epochs("epochs_post_261", 9_260_479).await?);
+
+    let chain = reversed("baskets_head")?;
+    let read = chain.baskets(chain.block_ref(at(9_490_000)).await?).await?;
+    assert_eq!(read, baskets("baskets_head", 9_490_000).await?);
+
+    let chain = reversed("validators_head")?;
+    let read = chain
+        .validator_inputs(chain.block_ref(at(9_490_000)).await?)
+        .await?;
+    assert_eq!(read, validator_inputs("validators_head", 9_490_000).await?);
     Ok(())
 }

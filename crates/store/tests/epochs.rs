@@ -4,8 +4,8 @@
 mod support;
 
 use bt_domain::{
-    BlockHash, BlockNumber, BlockRef, BlockState, EpochDividend, Epochs, Hotkey, NetUid, SpecAt,
-    SpecVersion, Timestamp,
+    BlockHash, BlockNumber, BlockRef, BlockState, Declared, EpochDividend, Epochs, Hotkey, NetUid,
+    SpecAt, SpecVersion, Timestamp,
 };
 use bt_store::{StoreError, insert_epoch_dividends, insert_subnet_epochs};
 use chrono::{DateTime, TimeZone, Utc};
@@ -30,9 +30,9 @@ fn block(number: u32, ts: DateTime<Utc>, dividends: Vec<EpochDividend>) -> Epoch
             },
             ts: Timestamp(ts),
         },
-        ran_epoch: paid_netuids(&dividends),
+        ran_epoch: Declared::Present(paid_netuids(&dividends)),
         dividends,
-        registrations: vec![],
+        registrations: Declared::Present(vec![]),
     }
 }
 
@@ -146,7 +146,8 @@ async fn epochs(url: &str) -> Vec<(DateTime<Utc>, i32, i32)> {
 /// Subnet 5 ran an epoch at the first block and paid no hotkey.
 fn batch_with_an_unpaid_epoch() -> Vec<Epochs> {
     let mut batch = batch();
-    batch[0].ran_epoch = vec![NetUid::new(1), NetUid::new(5), NetUid::new(65_535)];
+    batch[0].ran_epoch =
+        Declared::Present(vec![NetUid::new(1), NetUid::new(5), NetUid::new(65_535)]);
     batch
 }
 

@@ -44,7 +44,7 @@ pub use plan::{BLOCK_SECS, Ewma, FIRST_DTAO_BLOCK, next_range};
 pub use price::{PricePoint, PriceSource, storage_price};
 pub use progress::{Checkpoint, Mode, Progress, UnknownMode, progress, progress_of};
 pub use readiness::{NotReady, readiness};
-pub use rows::{Baskets, BlockState, Epochs, Identities, Prices, Validators};
+pub use rows::{Baskets, BlockState, Declared, Epochs, Identities, Prices, Validators};
 pub use runtime::StoredRuntime;
 pub use schedule::{
     BASKETS, EPOCHS, IDENTITIES, Keeps, PRICES, Schedule, VALIDATORS, newest_scheduled,

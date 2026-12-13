@@ -117,13 +117,14 @@ impl<S: BlockSource> Chain<S> {
             .iter()
             .map(|(hotkey, _)| storage_key(md, at, OWNER, (*hotkey.bytes(),)))
             .collect::<Result<Vec<_>, _>>()?;
-        let page = read_keys(self, at, keys, self.page).await?;
+        let page = read_keys(self, at, keys.clone(), self.page).await?;
 
-        let mut values = page.values();
+        let values = page.by_key();
         let owners = delegates
             .iter()
-            .map(|&(hotkey, _)| {
-                let owner = decode_declared(md, at, SUBTENSOR, OWNER, values.next(at, OWNER)?)?;
+            .zip(&keys)
+            .map(|(&(hotkey, _), key)| {
+                let owner = decode_declared(md, at, SUBTENSOR, OWNER, values.get(at, OWNER, key)?)?;
                 Ok((hotkey, owner))
             })
             .collect::<Result<_, DecodeError>>()?;
@@ -141,13 +142,14 @@ impl<S: BlockSource> Chain<S> {
             .iter()
             .map(|coldkey| storage_key(md, at, IDENTITIES, (*coldkey.bytes(),)))
             .collect::<Result<Vec<_>, _>>()?;
-        let page = read_keys(self, at, keys, self.page).await?;
+        let page = read_keys(self, at, keys.clone(), self.page).await?;
 
-        let mut values = page.values();
+        let values = page.by_key();
         let names = coldkeys
             .into_iter()
-            .map(|coldkey| {
-                let name = match values.next(at, IDENTITIES)? {
+            .zip(&keys)
+            .map(|(coldkey, key)| {
+                let name = match values.get(at, IDENTITIES, key)? {
                     Some(bytes) => {
                         let identity: ChainIdentity =
                             decode_declared(md, at, SUBTENSOR, IDENTITIES, Some(bytes))?;
@@ -167,19 +169,29 @@ impl<S: BlockSource> Chain<S> {
         md: &Metadata,
     ) -> Result<(Vec<(NetUid, i128)>, u64), ChainError> {
         let netuids = self.netuids(at, md).await?;
-        let mut keys = vec![storage_key(md, at, TAO_WEIGHT, ())?];
-        for netuid in &netuids {
-            keys.push(storage_key(md, at, MOVING_PRICE, (netuid.get(),))?);
-        }
+        let weight_key = storage_key(md, at, TAO_WEIGHT, ())?;
+        let price_keys = netuids
+            .iter()
+            .map(|netuid| storage_key(md, at, MOVING_PRICE, (netuid.get(),)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let keys = std::iter::once(weight_key.clone())
+            .chain(price_keys.iter().cloned())
+            .collect();
         let page = read_keys(self, at, keys, self.page).await?;
 
-        let mut values = page.values();
-        let tao_weight =
-            decode_declared(md, at, SUBTENSOR, TAO_WEIGHT, values.next(at, TAO_WEIGHT)?)?;
+        let values = page.by_key();
+        let tao_weight = decode_declared(
+            md,
+            at,
+            SUBTENSOR,
+            TAO_WEIGHT,
+            values.get(at, TAO_WEIGHT, &weight_key)?,
+        )?;
         let bits = netuids
             .into_iter()
-            .map(|netuid| {
-                let bytes = values.next(at, MOVING_PRICE)?;
+            .zip(&price_keys)
+            .map(|(netuid, key)| {
+                let bytes = values.get(at, MOVING_PRICE, key)?;
                 Ok((
                     netuid,
                     decode_declared(md, at, SUBTENSOR, MOVING_PRICE, bytes)?,

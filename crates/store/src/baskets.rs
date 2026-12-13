@@ -15,7 +15,7 @@ const NAV_TAO: &str = "basket_snapshot.nav_tao";
 /// is kept. The caller commits.
 ///
 /// A basket with no `rate_bits` writes no row, because its block's executing spec does not
-/// declare `BasketRate`.
+/// declare `BasketRate`. A block whose spec does not declare the baskets writes none.
 pub async fn insert_basket_snapshots(
     tx: &mut PgTransaction<'_>,
     batch: &[Baskets],
@@ -56,7 +56,7 @@ fn columns(batch: &[Baskets]) -> Result<BasketCols, StoreError> {
     let mut cols = BasketCols::default();
     for block in batch {
         let block_number = block_to_column(BLOCK_NUMBER, block.state.at.number)?;
-        for basket in &block.baskets {
+        for basket in block.baskets.present().into_iter().flatten() {
             let Some(rate_bits) = basket.rate_bits else {
                 continue;
             };

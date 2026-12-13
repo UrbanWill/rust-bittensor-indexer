@@ -120,8 +120,10 @@ impl<S: BlockSource> Chain<S> {
         let (_, md) = self.metadata(at, Decodes::Storage).await?;
         let key = encode_storage_key("System", EVENTS, (), &*md, md.types())
             .map_err(|e| DecodeError::state(at, Decodes::Storage, EVENTS, e))?;
-        let page = self.storage(at, StorageQuery::Keys(vec![key])).await?;
-        let value = page.values().next(at, EVENTS)?;
+        let page = self
+            .storage(at, StorageQuery::Keys(vec![key.clone()]))
+            .await?;
+        let value = page.by_key().get(at, EVENTS, &key)?;
         Ok(value.map(<[u8]>::to_vec).unwrap_or_default())
     }
 }

@@ -10,7 +10,7 @@ use subxt::ext::scale_decode::IntoVisitor;
 use crate::decode::{decode_declared, decode_timestamp, storage_key, timestamp_key};
 use crate::items::SUBTENSOR;
 use crate::runtime_api::{decode_call, encode_call};
-use crate::source::Values;
+use crate::source::ByKey;
 use crate::{BlockSource, Chain, ChainError, DecodeError, Decodes, Item, StorageQuery, declares};
 
 const TAO: &str = "SubnetTAO";
@@ -138,7 +138,8 @@ impl<S: BlockSource> Chain<S> {
             self.netuids(at, &md).await?
         };
 
-        let mut keys = vec![timestamp_key(&md, at)?];
+        let now = timestamp_key(&md, at)?;
+        let mut keys = vec![now.clone()];
         for netuid in &netuids {
             for &entry in items {
                 keys.push(storage_key(&md, at, entry, (netuid.get(),))?);
@@ -146,11 +147,11 @@ impl<S: BlockSource> Chain<S> {
         }
         let page = self.storage(at, StorageQuery::Keys(keys)).await?;
 
-        let mut values = page.values();
-        let ts = decode_timestamp(&md, at, &mut values)?;
+        let values = page.by_key();
+        let ts = decode_timestamp(&md, at, &values, &now)?;
         let reserves = netuids
             .into_iter()
-            .map(|netuid| read_reserves(&md, at, netuid, items, &mut values))
+            .map(|netuid| read_reserves(&md, at, netuid, items, &values))
             .collect::<Result<_, _>>()?;
         Ok((ts, reserves))
     }
@@ -161,11 +162,14 @@ fn read_reserves(
     at: BlockRef,
     netuid: NetUid,
     items: &[&'static str],
-    values: &mut Values<'_>,
+    values: &ByKey<'_>,
 ) -> Result<Reserves, DecodeError> {
     let read = items
         .iter()
-        .map(|&entry| Ok((entry, values.next(at, entry)?)))
+        .map(|&entry| {
+            let key = storage_key(md, at, entry, (netuid.get(),))?;
+            Ok((entry, values.get(at, entry, &key)?))
+        })
         .collect::<Result<Vec<_>, DecodeError>>()?;
 
     let reserves = Reserves {
