@@ -4,7 +4,10 @@
 
 mod support;
 
-use bt_chain::{BlockSource, Chain, Decodes, FixtureSource, VersionTable};
+use bt_chain::{
+    BlockSource, Chain, Decodes, EVENTS, FixtureSource, Item, READS, VersionTable, changes,
+    decode_metadata,
+};
 use bt_domain::{BlockNumber, BlockState, Head, SpecVersion, StoredRuntime};
 use bt_ingest::{DEFAULT_SHUTDOWN_TIMEOUT, Supervisor, TaskFailed, load_specs};
 use bt_store::Store;
@@ -360,4 +363,59 @@ async fn metadata_that_a_read_fetches_is_stored_and_the_next_run_does_not_fetch_
         [(HEAD.prev().unwrap(), SpecVersion::new(490))]
     );
     assert_eq!(next_chain.source().served(), []);
+}
+
+/// A runtime that a read fetches is compared with the stored runtime below it. Spec 459 returns
+/// baskets with `weights` and spec 490 without, so the two differ in items the jobs read.
+#[tokio::test]
+async fn a_fetched_runtime_counts_each_item_whose_shape_changed_since_the_spec_below() {
+    let recorder = metrics_util::debugging::DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let _local = metrics::set_default_local_recorder(&recorder);
+    let store = support::test_db().await;
+    let (_, runtimes) = load_specs(&store).await.unwrap();
+    let older = fs::read(fixtures().join("metadata/459.scale")).unwrap();
+    store
+        .save_metadata(SpecVersion::new(459), &older)
+        .await
+        .unwrap();
+    let (runtimes, fetched) = runtimes.report_fetched();
+    let chain = support::chain(recorded()).with_runtimes(runtimes);
+    let at = chain.block_ref(HEAD).await.unwrap();
+    let token = CancellationToken::new();
+    let mut supervisor = Supervisor::new(token.clone());
+    supervisor.spawn_metadata_store(fetched, store.clone());
+    let running = tokio::spawn(supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT));
+
+    chain.metadata(at, Decodes::Storage).await.unwrap();
+    within(async {
+        while store.runtimes().await.unwrap().len() < 2 {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await;
+    token.cancel();
+    within(running).await.unwrap().unwrap();
+
+    let newer = fs::read(fixtures().join("metadata/490.scale")).unwrap();
+    let items: Vec<Item> = READS.iter().chain(EVENTS).copied().collect();
+    let expected = changes(
+        &decode_metadata(&older).unwrap(),
+        &decode_metadata(&newer).unwrap(),
+        &items,
+    );
+    let counted = snapshotter
+        .snapshot()
+        .into_vec()
+        .into_iter()
+        .find_map(|(key, _, _, value)| {
+            (key.key().name() == "bt_runtime_shape_changes_total").then_some(value)
+        });
+    assert!(!expected.is_empty());
+    assert_eq!(
+        counted,
+        Some(metrics_util::debugging::DebugValue::Counter(
+            expected.len() as u64
+        ))
+    );
 }

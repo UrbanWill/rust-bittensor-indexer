@@ -255,6 +255,8 @@ A job that goes on from its checkpoint finds its specs in the table, because eve
 
 A row of `runtime_version` holds a spec and its upgrade block. Its `metadata` is `NULL` until a read first decodes with the spec. `Chain::metadata` then fetches the metadata at the block that read is for: at the block itself for a runtime API, and at its parent for storage. The node has the state of both, because the read needs it too. The metadata of a new spec is therefore fetched at the head, and never at the spec's upgrade block once that block is old.
 
+When `ingest` stores a fetched metadata, it compares it with the stored metadata of the highest spec below it, for every item of `READS` and `EVENTS`, as `metadata diff` does for the seed specs. Each item whose shape changed logs a warning that names the two specs, the item, and the change, and adds 1 to `bt_runtime_shape_changes_total`. The jobs go on decoding. A field that keeps its name and changes its unit still decodes, and the warning is what shows it.
+
 `Runtimes::report_fetched` hands each fetched metadata to a channel, once per spec, and a task of `ingest` stores it in the spec's row. Reads that miss the same spec at the same time fetch it once. At the start, `load_specs` puts every stored metadata into the cache, so a spec is fetched once per database. A write that fails with a retryable error only logs a warning, and the next run fetches that spec again.
 
 ### What still needs the state of old blocks

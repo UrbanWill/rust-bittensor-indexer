@@ -2,7 +2,10 @@
 
 use crate::RunnerError;
 use crate::error::stopped_by_cancel;
-use bt_chain::{BlockSource, Chain, FetchedMetadata, Runtimes, VersionTable};
+use bt_chain::{
+    BlockSource, Chain, EVENTS, FetchedMetadata, Item, READS, Runtimes, VersionTable, changes,
+    decode_metadata,
+};
 use bt_domain::{BlockNumber, BlockRef, BlockState, Disposition, HasDisposition, Head};
 use bt_store::Store;
 use std::future::Future;
@@ -152,15 +155,25 @@ async fn learn_upgrades<S: BlockSource>(
 /// Stores each metadata that a read fetched from the node, until `token` is cancelled or every
 /// sender of `fetched` is gone. A write that fails with a retryable error logs a warning, and
 /// the next run fetches that spec again. Any other error ends the task with it.
+///
+/// Each stored metadata is compared with the stored one of the spec below it, for the items
+/// the jobs read and the events they decode. Each item whose shape changed logs a warning and
+/// adds 1 to `bt_runtime_shape_changes_total`.
 pub(crate) async fn store_fetched_metadata(
     mut fetched: mpsc::UnboundedReceiver<FetchedMetadata>,
     store: Store,
     token: CancellationToken,
 ) -> Result<(), RunnerError> {
+    metrics::counter!("bt_runtime_shape_changes_total").increment(0);
     while let Some(Some(runtime)) = token.run_until_cancelled(fetched.recv()).await {
         let spec = runtime.spec;
         match store.save_metadata(spec, &runtime.metadata).await {
-            Ok(()) => tracing::info!(%spec, "stored the metadata of a runtime"),
+            Ok(()) => {
+                tracing::info!(%spec, "stored the metadata of a runtime");
+                if let Err(err) = report_shape_changes(&store, &runtime).await {
+                    tracing::warn!(%spec, error = %err, "the shapes of a runtime were not compared");
+                }
+            }
             Err(err) if err.disposition() == Disposition::Retry => {
                 tracing::warn!(%spec, error = %err, "the metadata of a runtime was not stored");
             }
@@ -168,6 +181,29 @@ pub(crate) async fn store_fetched_metadata(
         }
     }
 
+    Ok(())
+}
+
+/// Compares `runtime` with the stored metadata of the spec below it, and reports each item
+/// that changed. A spec with nothing stored below it has nothing to compare with.
+async fn report_shape_changes(store: &Store, runtime: &FetchedMetadata) -> Result<(), RunnerError> {
+    let spec = runtime.spec;
+    let Some((previous, old)) = store.metadata_before(spec).await? else {
+        return Ok(());
+    };
+    let (old, new) = match (decode_metadata(&old), decode_metadata(&runtime.metadata)) {
+        (Ok(old), Ok(new)) => (old, new),
+        (Err(e), _) | (_, Err(e)) => {
+            tracing::warn!(%spec, %previous, error = %e, "a metadata did not decode, so no shapes were compared");
+            return Ok(());
+        }
+    };
+    let items: Vec<Item> = READS.iter().chain(EVENTS).copied().collect();
+    let found = changes(&old, &new, &items);
+    for (item, change) in &found {
+        tracing::warn!(%spec, %previous, %item, %change, "an item the jobs read changed shape");
+    }
+    metrics::counter!("bt_runtime_shape_changes_total").increment(found.len() as u64);
     Ok(())
 }
 

@@ -314,6 +314,8 @@ The metadata in `fixtures/metadata/490.scale` declares `DelegateInfoRuntimeApi.g
 
 ### B8. Nothing checks the shape of a runtime that the indexer learns while running
 
+**Status.** Done. When `ingest` stores the metadata that a read fetched, it compares it with the stored metadata of the highest spec below it, for every item of `READS` and `EVENTS`. Each item that changed logs a warning with both specs and the change, and adds 1 to the new `bt_runtime_shape_changes_total`. A test stores spec 459, lets a read fetch spec 490, and sees the counter at the one change between them, the basket API's output. The jobs go on decoding, and `metadata diff` still walks the seed specs only.
+
 **P2, operability, read.** `metadata diff` walks only the seed specs (`crates/indexer/src/metadata.rs:21`). Specs 499 to 502, which the live run decodes with, have never been compared. A field that keeps its name and changes its unit still decodes, and passes into stored data.
 
 **Fix.** When `learn_specs` stores a new runtime, compare its metadata with the previous one for the items the jobs read. Log each change at WARN and export a counter.

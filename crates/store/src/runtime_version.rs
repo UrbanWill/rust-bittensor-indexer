@@ -52,6 +52,29 @@ impl Store {
         Ok(())
     }
 
+    /// Reads the highest spec below `spec` whose metadata is stored, with that metadata.
+    pub async fn metadata_before(
+        &self,
+        spec: SpecVersion,
+    ) -> Result<Option<(SpecVersion, Vec<u8>)>, StoreError> {
+        let row = sqlx::query!(
+            r#"SELECT spec_version, metadata AS "metadata!" FROM runtime_version
+               WHERE spec_version < $1 AND metadata IS NOT NULL
+               ORDER BY spec_version DESC LIMIT 1"#,
+            spec_to_column(SPEC_VERSION, spec)?,
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.map(|row| {
+            Ok((
+                spec_from_column(SPEC_VERSION, row.spec_version)?,
+                row.metadata,
+            ))
+        })
+        .transpose()
+    }
+
     /// Reads the spec table: every spec with its upgrade block, in block order.
     pub async fn specs(&self) -> Result<Vec<(BlockNumber, SpecVersion)>, StoreError> {
         let rows = sqlx::query!(

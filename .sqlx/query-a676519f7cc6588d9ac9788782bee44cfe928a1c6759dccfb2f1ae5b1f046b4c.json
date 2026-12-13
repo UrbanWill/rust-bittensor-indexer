@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT spec_version, metadata AS \"metadata!\" FROM runtime_version\n               WHERE spec_version < $1 AND metadata IS NOT NULL\n               ORDER BY spec_version DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "spec_version",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "metadata!",
+        "type_info": "Bytea"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "a676519f7cc6588d9ac9788782bee44cfe928a1c6759dccfb2f1ae5b1f046b4c"
+}

@@ -105,6 +105,7 @@ These metrics carry the same numbers as the `checkpoint` and `chain_head` tables
 | `bt_job_interval_blocks` | gauge | `worker`. The schedule interval in blocks, which is 1 for `prices` and `epochs`, 100 for `validators` and `identities`, and 500 for `baskets`. Set when the job starts |
 | `bt_job_concurrency` | gauge | `worker`. The blocks the job reads at once. Set when the job starts, and again for each range the read stage reads, so it follows the mode |
 | `bt_runtime_spec_version` | gauge | The spec of the state of the finalized head, set each time the head tracker publishes a head |
+| `bt_runtime_shape_changes_total` | counter | Items the jobs read or decode whose shape differs between a newly stored metadata and the stored one of the spec below it. Each also logs a warning |
 | `bt_gap_blocks` | gauge | `worker`. Missing blocks the hourly gap check found below the checkpoint. It should always be 0 |
 | `bt_job_retrying` | gauge | `worker`, a job's name or `head`. 1 while at least one node call or commit of the worker waits for its next attempt after a retryable error, and 0 otherwise |
 
