@@ -3,8 +3,9 @@
 mod support;
 
 use bt_domain::{
-    BlockHash, BlockNumber, BlockRef, BlockState, Checkpoint, Disposition, HasDisposition,
-    JobStart, NetUid, PricePoint, PriceSource, Prices, Rao, SpecAt, SpecVersion, Start, Timestamp,
+    Alpha, BlockHash, BlockNumber, BlockRef, BlockState, Checkpoint, Disposition, HasDisposition,
+    JobStart, NetUid, PricePoint, PriceSource, Prices, Rao, RaoSum, SpecAt, SpecVersion, Start,
+    Timestamp,
 };
 use bt_store::{CheckpointUpdate, Store, StoreError, insert_prices, lock_checkpoint};
 use chrono::{DateTime, TimeZone, Utc};
@@ -44,9 +45,9 @@ fn prices(number: u32, secs: i64) -> Prices {
             netuid: NetUid::new(1),
             price: Rao::new(1),
             tao_reserve: Rao::new(2),
-            alpha_reserve: 3,
-            alpha_out: 4,
-            lifetime_volume: 5,
+            alpha_reserve: Alpha::new(3),
+            alpha_out: Alpha::new(4),
+            lifetime_volume: RaoSum::new(5),
         }],
     }
 }

@@ -1,6 +1,8 @@
 //! The `subnet_price` rows.
 
-use crate::column::{amount_to_column, block_from_column, block_to_column, fit};
+use crate::column::{
+    alpha_to_column, block_from_column, block_to_column, fit, rao_sum_to_column, rao_to_column,
+};
 use crate::{Store, StoreError, wrote};
 use bigdecimal::BigDecimal;
 use bt_domain::{BlockNumber, Prices, Timestamp};
@@ -146,15 +148,15 @@ fn columns(batch: &[Prices]) -> Result<PriceCols, StoreError> {
             cols.ts.push(block.state.ts.0);
             cols.block_number.push(block_number);
             cols.netuid.push(i32::from(point.netuid.get()));
-            cols.price.push(amount_to_column(PRICE, point.price.get())?);
+            cols.price.push(rao_to_column(PRICE, point.price)?);
             cols.tao_reserve
-                .push(amount_to_column(TAO_RESERVE, point.tao_reserve.get())?);
+                .push(rao_to_column(TAO_RESERVE, point.tao_reserve)?);
             cols.alpha_reserve
-                .push(amount_to_column(ALPHA_RESERVE, point.alpha_reserve)?);
+                .push(alpha_to_column(ALPHA_RESERVE, point.alpha_reserve)?);
             cols.alpha_out
-                .push(amount_to_column(ALPHA_OUT, point.alpha_out)?);
+                .push(alpha_to_column(ALPHA_OUT, point.alpha_out)?);
             cols.lifetime_volume
-                .push(BigDecimal::from(point.lifetime_volume));
+                .push(rao_sum_to_column(point.lifetime_volume));
         }
     }
 

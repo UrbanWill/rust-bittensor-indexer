@@ -1,8 +1,8 @@
 //! The `validator` and `validator_subnet` rows: the newest validator snapshot.
 
 use crate::column::{
-    account_from_column, amount_from_column, amount_to_column, block_from_column, block_to_column,
-    fit, u128_from_column,
+    account_from_column, alpha_from_column, alpha_to_column, block_from_column, block_to_column,
+    fit, rao_sum_from_column, rao_sum_to_column, take_from_column, take_to_column,
 };
 use crate::{Store, StoreError, wrote};
 use bigdecimal::BigDecimal;
@@ -138,9 +138,9 @@ fn validator_columns(rows: &[ValidatorRow]) -> Result<ValidatorCols, StoreError>
         cols.owner_coldkey
             .push(row.owner.map(|owner| owner.bytes().to_vec()));
         cols.name.push(row.name.clone());
-        cols.take.push(i32::from(row.take));
+        cols.take.push(take_to_column(row.take));
         cols.weighted_stake
-            .push(BigDecimal::from(row.weighted_stake));
+            .push(rao_sum_to_column(row.weighted_stake));
         cols.nominators.push(fit(NOMINATORS, row.nominators)?);
         cols.active_subnets
             .push(fit(ACTIVE_SUBNETS, row.active_subnets)?);
@@ -178,7 +178,7 @@ fn subnet_columns(rows: &[ValidatorSubnetRow]) -> Result<SubnetCols, StoreError>
         cols.hotkey.push(row.hotkey.bytes().to_vec());
         cols.netuid.push(i32::from(row.netuid.get()));
         cols.alpha_stake
-            .push(amount_to_column(ALPHA_STAKE, row.alpha_stake)?);
+            .push(alpha_to_column(ALPHA_STAKE, row.alpha_stake)?);
     }
 
     let len = cols.hotkey.len();
@@ -213,8 +213,8 @@ impl Store {
                     hotkey: Hotkey::new(account_from_column(HOTKEY, &r.hotkey)?),
                     owner,
                     name: r.name,
-                    take: fit(TAKE, r.take)?,
-                    weighted_stake: u128_from_column(WEIGHTED_STAKE, &r.weighted_stake)?,
+                    take: take_from_column(TAKE, r.take)?,
+                    weighted_stake: rao_sum_from_column(WEIGHTED_STAKE, &r.weighted_stake)?,
                     nominators: fit(NOMINATORS, r.nominators)?,
                     active_subnets: fit(ACTIVE_SUBNETS, r.active_subnets)?,
                 };
@@ -240,7 +240,7 @@ impl Store {
                 let row = ValidatorSubnetRow {
                     hotkey: Hotkey::new(account_from_column(SUBNET_HOTKEY, &r.hotkey)?),
                     netuid: NetUid::new(fit(NETUID, r.netuid)?),
-                    alpha_stake: amount_from_column(ALPHA_STAKE, r.alpha_stake)?,
+                    alpha_stake: alpha_from_column(ALPHA_STAKE, r.alpha_stake)?,
                 };
                 Ok((
                     block_from_column(SUBNET_UPDATED_BLOCK, r.updated_block)?,

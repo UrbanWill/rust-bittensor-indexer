@@ -1,7 +1,7 @@
 //! The `basket_snapshot` rows.
 
 use crate::StoreError;
-use crate::column::{amount_to_column, block_to_column};
+use crate::column::{block_to_column, rao_to_column};
 use crate::wrote;
 use bigdecimal::BigDecimal;
 use bt_domain::Baskets;
@@ -65,8 +65,7 @@ fn columns(batch: &[Baskets]) -> Result<BasketCols, StoreError> {
             cols.hotkey.push(basket.hotkey.bytes().to_vec());
             cols.rate_bits.push(BigDecimal::from(rate_bits));
             cols.shares.push(BigDecimal::from(basket.shares));
-            cols.nav_tao
-                .push(amount_to_column(NAV_TAO, basket.nav_tao.get())?);
+            cols.nav_tao.push(rao_to_column(NAV_TAO, basket.nav_tao)?);
         }
     }
 

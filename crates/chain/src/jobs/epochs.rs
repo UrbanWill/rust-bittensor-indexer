@@ -1,7 +1,7 @@
 //! The `epochs` job: the dividends of every subnet that ran an epoch at one block.
 
 use bt_domain::{
-    BlockNumber, BlockRef, BlockState, Declared, EpochDividend, Epochs, Hotkey, NetUid,
+    Alpha, BlockNumber, BlockRef, BlockState, Declared, EpochDividend, Epochs, Hotkey, NetUid,
     SubnetRegistration, epoch_netuids,
 };
 use subxt::Metadata;
@@ -114,7 +114,7 @@ impl<S: BlockSource> Chain<S> {
             .map(|((id, hotkey), dividend)| EpochDividend {
                 netuid: NetUid::new(id),
                 hotkey,
-                dividend,
+                dividend: Alpha::new(dividend),
                 stake_at_epoch: None,
             })
             .collect();
@@ -139,8 +139,13 @@ impl<S: BlockSource> Chain<S> {
         let values = page.by_key();
         for (dividend, key) in dividends.iter_mut().zip(&keys) {
             let bytes = values.get(at, STAKE_AT_EPOCH, key)?;
-            dividend.stake_at_epoch =
-                Some(decode_declared(md, at, SUBTENSOR, STAKE_AT_EPOCH, bytes)?);
+            dividend.stake_at_epoch = Some(Alpha::new(decode_declared(
+                md,
+                at,
+                SUBTENSOR,
+                STAKE_AT_EPOCH,
+                bytes,
+            )?));
         }
         Ok(())
     }

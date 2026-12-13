@@ -1,7 +1,7 @@
 //! The `subnet_epoch` and `epoch_dividend` rows.
 
 use crate::StoreError;
-use crate::column::{amount_to_column, block_to_column};
+use crate::column::{alpha_to_column, block_to_column};
 use crate::wrote;
 use bt_domain::Epochs;
 use chrono::{DateTime, Utc};
@@ -101,9 +101,9 @@ fn columns(batch: &[Epochs]) -> Result<DividendCols, StoreError> {
             cols.block_number.push(block_number);
             cols.netuid.push(i32::from(d.netuid.get()));
             cols.hotkey.push(d.hotkey.bytes().to_vec());
-            cols.dividend.push(amount_to_column(DIVIDEND, d.dividend)?);
+            cols.dividend.push(alpha_to_column(DIVIDEND, d.dividend)?);
             cols.stake_at_epoch
-                .push(amount_to_column(STAKE_AT_EPOCH, stake)?);
+                .push(alpha_to_column(STAKE_AT_EPOCH, stake)?);
         }
     }
 

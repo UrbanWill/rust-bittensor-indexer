@@ -5,8 +5,8 @@ use bt_chain::{
     RuntimeCall, StoragePage, StorageQuery, Subtensor, VersionTable, stake_added_at,
 };
 use bt_domain::{
-    Baskets, BlockNumber, BlockRef, Declared, Epochs, Hotkey, Identities, PriceSource, Prices,
-    SpecAt, SpecVersion, ValidatorInputs,
+    Alpha, Baskets, BlockNumber, BlockRef, Declared, Epochs, Hotkey, Identities, PriceSource,
+    Prices, SpecAt, SpecVersion, Take, ValidatorInputs,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -266,7 +266,7 @@ async fn own_metadata_rejects_upgrade_block() -> TestResult {
 async fn epochs_pre_261() -> TestResult {
     let epochs = epochs("epochs_pre_261", 4_999_997).await?;
     assert!(!epochs.dividends.is_empty());
-    assert!(epochs.dividends.iter().all(|d| d.dividend != 0));
+    assert!(epochs.dividends.iter().all(|d| d.dividend != Alpha::ZERO));
     assert!(epochs.dividends.iter().all(|d| d.stake_at_epoch.is_none()));
     insta::assert_debug_snapshot!(epochs);
     Ok(())
@@ -338,7 +338,7 @@ async fn epochs_upgrade_block_4920350() -> TestResult {
 async fn epochs_before_432() -> TestResult {
     let epochs = epochs("epochs_before_432", 8_636_145).await?;
     assert!(!epochs.dividends.is_empty());
-    assert!(epochs.dividends.iter().all(|d| d.dividend != 0));
+    assert!(epochs.dividends.iter().all(|d| d.dividend != Alpha::ZERO));
     assert!(epochs.dividends.iter().all(|d| d.stake_at_epoch.is_some()));
     insta::assert_debug_snapshot!(epochs);
     Ok(())
@@ -348,7 +348,7 @@ async fn epochs_before_432() -> TestResult {
 async fn epochs_post_261() -> TestResult {
     let epochs = epochs("epochs_post_261", 9_260_479).await?;
     assert!(!epochs.dividends.is_empty());
-    assert!(epochs.dividends.iter().all(|d| d.dividend != 0));
+    assert!(epochs.dividends.iter().all(|d| d.dividend != Alpha::ZERO));
     assert!(epochs.dividends.iter().all(|d| d.stake_at_epoch.is_some()));
     insta::assert_debug_snapshot!(epochs);
     Ok(())
@@ -594,17 +594,17 @@ async fn tao_weight_with_no_stored_value_reads_its_metadata_default() -> TestRes
 async fn read_delegates(
     case: &str,
     block: u32,
-) -> Result<(SpecAt, Vec<(Hotkey, u16)>, Vec<(BlockNumber, SpecVersion)>), Box<dyn Error>> {
+) -> Result<(SpecAt, Vec<(Hotkey, Take)>, Vec<(BlockNumber, SpecVersion)>), Box<dyn Error>> {
     let chain = chain(&[case])?;
     let at = chain.block_ref(BlockNumber::new(block)).await?;
     let delegates = chain.delegates(at).await?;
     Ok((at.spec, delegates, chain.source().served()))
 }
 
-fn take_counts(delegates: &[(Hotkey, u16)]) -> BTreeMap<u16, usize> {
+fn take_counts(delegates: &[(Hotkey, Take)]) -> BTreeMap<u16, usize> {
     let mut counts = BTreeMap::new();
     for &(_, take) in delegates {
-        *counts.entry(take).or_default() += 1;
+        *counts.entry(take.get()).or_default() += 1;
     }
     counts
 }

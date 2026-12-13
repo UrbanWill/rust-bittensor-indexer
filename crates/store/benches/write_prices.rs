@@ -5,8 +5,8 @@
 mod support;
 
 use bt_domain::{
-    BlockHash, BlockNumber, BlockRef, BlockState, NetUid, PricePoint, PriceSource, Prices, Rao,
-    SpecAt, SpecVersion, Timestamp,
+    Alpha, BlockHash, BlockNumber, BlockRef, BlockState, NetUid, PricePoint, PriceSource, Prices,
+    Rao, RaoSum, SpecAt, SpecVersion, Timestamp,
 };
 use bt_store::insert_prices;
 use chrono::{TimeZone, Utc};
@@ -30,9 +30,9 @@ fn batch() -> Vec<Prices> {
                         netuid: NetUid::new(netuid),
                         price: Rao::new(3_000_000 + n),
                         tao_reserve: Rao::new(40_000_000_000_000 + n),
-                        alpha_reserve: 1_500_000_000_000_000 + n,
-                        alpha_out: 2_100_000_000_000_000 + n,
-                        lifetime_volume: 900_000_000_000_000_000 + u128::from(n),
+                        alpha_reserve: Alpha::new(1_500_000_000_000_000 + n),
+                        alpha_out: Alpha::new(2_100_000_000_000_000 + n),
+                        lifetime_volume: RaoSum::new(900_000_000_000_000_000 + u128::from(n)),
                     }
                 })
                 .collect();

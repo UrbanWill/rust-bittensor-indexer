@@ -3,7 +3,7 @@
 
 mod support;
 
-use bt_domain::{BlockNumber, Disposition, HasDisposition, NetUid};
+use bt_domain::{BlockNumber, Disposition, HasDisposition, NetUid, RaoSum, Take};
 use bt_store::{
     IngestLock, MigrateReport, Page, PoolSettings, SchemaUse, Store, StoreError,
     refresh_stake_yields,
@@ -870,7 +870,10 @@ async fn migration_0013_ranks_the_validators_a_database_already_held() {
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
-    let listed = store.staked_validators(Page::first(10), 0).await.unwrap();
+    let listed = store
+        .staked_validators(Page::first(10), RaoSum::new(0))
+        .await
+        .unwrap();
     let ranked: Vec<(u8, Option<u32>)> = listed
         .iter()
         .map(|validator| (validator.row.hotkey.bytes()[0], validator.rank))
@@ -1028,7 +1031,13 @@ async fn migration_0018_keeps_the_figures_a_database_already_held() {
             held.row.active_subnets,
             held.rank
         ),
-        (11_796, 123_456_789_012_345_678_901_234, 42, 3, Some(1))
+        (
+            Take::new(11_796),
+            RaoSum::new(123_456_789_012_345_678_901_234),
+            42,
+            3,
+            Some(1)
+        )
     );
 }
 
@@ -1068,7 +1077,7 @@ async fn migration_0019_deletes_the_stakes_its_constraints_refuse() {
         .await
         .unwrap()
         .into_iter()
-        .map(|(_, s)| (s.hotkey.bytes()[0], s.netuid.get(), s.alpha_stake))
+        .map(|(_, s)| (s.hotkey.bytes()[0], s.netuid.get(), s.alpha_stake.get()))
         .collect();
     assert_eq!(kept, [(0x11, 1, 5), (0x22, 0, 3)]);
 }

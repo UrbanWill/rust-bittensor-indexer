@@ -110,15 +110,15 @@ impl<S: BlockSource> BlockSource for Counted<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bt_domain::Hotkey;
+    use bt_domain::{Hotkey, RaoSum, Take};
 
     fn row(hotkey: u8, weighted_stake: u128) -> ValidatorRow {
         ValidatorRow {
             hotkey: Hotkey::new([hotkey; 32]),
             owner: None,
             name: None,
-            take: 0,
-            weighted_stake,
+            take: Take::ZERO,
+            weighted_stake: RaoSum::new(weighted_stake),
             nominators: 0,
             active_subnets: 0,
         }
@@ -132,7 +132,7 @@ mod tests {
 
         let ranked: Vec<(u8, u128)> = largest(rows)
             .iter()
-            .map(|r| (r.hotkey.bytes()[0], r.weighted_stake))
+            .map(|r| (r.hotkey.bytes()[0], r.weighted_stake.get()))
             .collect();
 
         assert_eq!(ranked.len(), LARGEST);

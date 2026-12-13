@@ -1,6 +1,6 @@
 //! Epoch detection and the rows an epoch yields.
 
-use crate::{BlockNumber, Hotkey, NetUid};
+use crate::{Alpha, BlockNumber, Hotkey, NetUid};
 
 /// One hotkey's dividend at a subnet's epoch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10,9 +10,9 @@ pub struct EpochDividend {
     /// The hotkey that earned the dividend.
     pub hotkey: Hotkey,
     /// The dividend, nonzero.
-    pub dividend: u64,
+    pub dividend: Alpha,
     /// The hotkey's alpha at the epoch. `None` when the executing spec does not declare the item.
-    pub stake_at_epoch: Option<u64>,
+    pub stake_at_epoch: Option<Alpha>,
 }
 
 /// Returns the subnets that ran an epoch at block `at`, sorted by netuid.

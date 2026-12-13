@@ -2,7 +2,7 @@
 //! Builds the `GET /v1/subnets` body for 128 subnets, with no database and no HTTP.
 
 use bt_api::subnet_dtos;
-use bt_domain::{BlockNumber, NetUid};
+use bt_domain::{Alpha, BlockNumber, NetUid, Rao, RaoSum};
 use bt_store::{PoolRow, SubnetRow};
 use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
@@ -14,13 +14,13 @@ fn row(netuid: u16, block: u32, drift: u64) -> PoolRow {
     PoolRow {
         netuid: NetUid::new(netuid),
         block: BlockNumber::new(block),
-        price: 3_000_000 + n * 917_331 + drift,
-        tao_reserve: 40_000_000_000_000 + n * 1_234_567_891 + drift,
-        alpha_reserve: 1_500_000_000_000_000 + n * 9_876_543_211,
-        alpha_out: 2_100_000_000_000_000 + n * 7_654_321_099,
-        lifetime_volume: 900_000_000_000_000_000
-            + u128::from(n) * 31_415_926_535
-            + u128::from(drift),
+        price: Rao::new(3_000_000 + n * 917_331 + drift),
+        tao_reserve: Rao::new(40_000_000_000_000 + n * 1_234_567_891 + drift),
+        alpha_reserve: Alpha::new(1_500_000_000_000_000 + n * 9_876_543_211),
+        alpha_out: Alpha::new(2_100_000_000_000_000 + n * 7_654_321_099),
+        lifetime_volume: RaoSum::new(
+            900_000_000_000_000_000 + u128::from(n) * 31_415_926_535 + u128::from(drift),
+        ),
     }
 }
 

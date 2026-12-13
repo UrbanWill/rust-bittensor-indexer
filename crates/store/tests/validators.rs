@@ -4,8 +4,8 @@
 mod support;
 
 use bt_domain::{
-    BlockHash, BlockNumber, BlockRef, BlockState, Coldkey, Hotkey, NetUid, SpecAt, SpecVersion,
-    Timestamp, ValidatorRow, ValidatorSnapshot, ValidatorSubnetRow, Validators,
+    Alpha, BlockHash, BlockNumber, BlockRef, BlockState, Coldkey, Hotkey, NetUid, RaoSum, SpecAt,
+    SpecVersion, Take, Timestamp, ValidatorRow, ValidatorSnapshot, ValidatorSubnetRow, Validators,
 };
 use bt_store::{Page, Store, StoreError, replace_validators};
 use chrono::DateTime;
@@ -33,8 +33,8 @@ fn row(hotkey: u8, n: u32) -> ValidatorRow {
         hotkey: Hotkey::new([hotkey; 32]),
         owner: Some(Coldkey::new([hotkey + 100; 32])),
         name: Some(format!("validator {hotkey}")),
-        take: u16::try_from(n + 1).unwrap(),
-        weighted_stake: u128::from(n + 2),
+        take: Take::new(u16::try_from(n + 1).unwrap()),
+        weighted_stake: RaoSum::new(u128::from(n + 2)),
         nominators: n + 3,
         active_subnets: n + 4,
     }
@@ -44,7 +44,7 @@ fn subnet(hotkey: u8, netuid: u16, alpha_stake: u64) -> ValidatorSubnetRow {
     ValidatorSubnetRow {
         hotkey: Hotkey::new([hotkey; 32]),
         netuid: NetUid::new(netuid),
-        alpha_stake,
+        alpha_stake: Alpha::new(alpha_stake),
     }
 }
 
@@ -54,8 +54,8 @@ fn edges() -> Validators {
             hotkey: Hotkey::new([1; 32]),
             owner: Some(Coldkey::new([2; 32])),
             name: Some("Ωmega ✓ 検証者".to_owned()),
-            take: u16::MAX,
-            weighted_stake: u128::MAX,
+            take: Take::new(u16::MAX),
+            weighted_stake: RaoSum::new(u128::MAX),
             nominators: u32::try_from(i32::MAX).unwrap(),
             active_subnets: 65_536,
         },
@@ -63,8 +63,8 @@ fn edges() -> Validators {
             hotkey: Hotkey::new([3; 32]),
             owner: None,
             name: None,
-            take: 0,
-            weighted_stake: 0,
+            take: Take::ZERO,
+            weighted_stake: RaoSum::ZERO,
             nominators: 0,
             active_subnets: 1,
         },
@@ -72,8 +72,8 @@ fn edges() -> Validators {
             hotkey: Hotkey::new([4; 32]),
             owner: Some(Coldkey::new([5; 32])),
             name: None,
-            take: 11_796,
-            weighted_stake: u128::from(u64::MAX) + 1,
+            take: Take::new(11_796),
+            weighted_stake: RaoSum::new(u128::from(u64::MAX) + 1),
             nominators: 7,
             active_subnets: 8,
         },
@@ -107,7 +107,7 @@ async fn stored(store: &Store) -> (Vec<BlockNumber>, ValidatorSnapshot) {
 /// A validator with `stake` and no other value.
 fn staked(hotkey: u8, stake: u128) -> ValidatorRow {
     ValidatorRow {
-        weighted_stake: stake,
+        weighted_stake: RaoSum::new(stake),
         ..row(hotkey, 0)
     }
 }
@@ -226,7 +226,7 @@ async fn a_snapshot_writes_only_the_rows_that_changed() {
         vec![
             row(1, 10),
             ValidatorRow {
-                take: 7,
+                take: Take::new(7),
                 ..row(2, 20)
             },
             row(3, 30),
@@ -305,18 +305,24 @@ async fn the_list_reads_the_validators_of_a_page_by_rank_and_by_stake() {
             .collect()
     };
 
-    let all = store.staked_validators(Page::first(10), 0).await.unwrap();
+    let all = store
+        .staked_validators(Page::first(10), RaoSum::new(0))
+        .await
+        .unwrap();
     let after_1 = store
         .staked_validators(
             Page {
                 after: Some(1),
                 limit: 1,
             },
-            0,
+            RaoSum::ZERO,
         )
         .await
         .unwrap();
-    let at_8 = store.staked_validators(Page::first(10), 8).await.unwrap();
+    let at_8 = store
+        .staked_validators(Page::first(10), RaoSum::new(8))
+        .await
+        .unwrap();
     let one = store.validator(Hotkey::new([1; 32])).await.unwrap();
     let unknown = store.validator(Hotkey::new([77; 32])).await.unwrap();
 
@@ -443,7 +449,7 @@ async fn a_value_beyond_its_column_is_an_overflow_that_names_the_column() {
     type Setter = fn(&mut Validators) -> i128;
     let cases: [(&str, Setter); 3] = [
         ("validator_subnet.alpha_stake", |v| {
-            v.snapshot.subnets[1].alpha_stake = u64::MAX;
+            v.snapshot.subnets[1].alpha_stake = Alpha::new(u64::MAX);
             i128::from(u64::MAX)
         }),
         ("validator.nominators", |v| {

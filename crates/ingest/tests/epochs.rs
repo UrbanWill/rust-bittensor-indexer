@@ -49,8 +49,8 @@ async fn expected(chain: &Chain<FixtureSource>, block: u32) -> Vec<Row> {
                 i32::try_from(block).unwrap(),
                 i32::from(d.netuid.get()),
                 d.hotkey.bytes().to_vec(),
-                i64::try_from(d.dividend).unwrap(),
-                i64::try_from(d.stake_at_epoch.unwrap()).unwrap(),
+                i64::try_from(d.dividend.get()).unwrap(),
+                i64::try_from(d.stake_at_epoch.unwrap().get()).unwrap(),
             )
         })
         .collect()

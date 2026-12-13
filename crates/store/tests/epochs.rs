@@ -4,8 +4,8 @@
 mod support;
 
 use bt_domain::{
-    BlockHash, BlockNumber, BlockRef, BlockState, Declared, EpochDividend, Epochs, Hotkey, NetUid,
-    SpecAt, SpecVersion, Timestamp,
+    Alpha, BlockHash, BlockNumber, BlockRef, BlockState, Declared, EpochDividend, Epochs, Hotkey,
+    NetUid, SpecAt, SpecVersion, Timestamp,
 };
 use bt_store::{StoreError, insert_epoch_dividends, insert_subnet_epochs};
 use chrono::{DateTime, TimeZone, Utc};
@@ -46,8 +46,8 @@ fn dividend(netuid: u16, hotkey: u8, dividend: u64, stake_at_epoch: u64) -> Epoc
     EpochDividend {
         netuid: NetUid::new(netuid),
         hotkey: Hotkey::new([hotkey; 32]),
-        dividend,
-        stake_at_epoch: Some(stake_at_epoch),
+        dividend: Alpha::new(dividend),
+        stake_at_epoch: Some(Alpha::new(stake_at_epoch)),
     }
 }
 
@@ -252,9 +252,9 @@ async fn an_amount_beyond_bigint_is_an_overflow_that_names_its_column() {
     let too_big = u64::try_from(i64::MAX).unwrap() + 1;
     type Setter = fn(&mut EpochDividend, u64);
     let cases: [(&str, Setter); 2] = [
-        ("epoch_dividend.dividend", |d, v| d.dividend = v),
+        ("epoch_dividend.dividend", |d, v| d.dividend = Alpha::new(v)),
         ("epoch_dividend.stake_at_epoch", |d, v| {
-            d.stake_at_epoch = Some(v);
+            d.stake_at_epoch = Some(Alpha::new(v));
         }),
     ];
     let (store, url) = support::migrated().await;
@@ -279,7 +279,7 @@ async fn an_amount_beyond_bigint_is_an_overflow_that_names_its_column() {
 async fn the_table_rejects_a_zero_dividend() {
     let (store, url) = support::migrated().await;
     let mut bad = batch();
-    bad[0].dividends[0].dividend = 0;
+    bad[0].dividends[0].dividend = Alpha::ZERO;
     let mut tx = store.begin().await.unwrap();
 
     let err = insert_epoch_dividends(&mut tx, &bad).await.unwrap_err();

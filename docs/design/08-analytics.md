@@ -40,7 +40,7 @@ These numbers feed the routes in [API](05-api.md#the-data-routes). Each one is d
 | `volume_1d_rao` | rao, integer | `lifetime_volume(current) − lifetime_volume(day-ago)`. It is `null` when there is no day-ago row, and when the counter went down |
 | `day_ago_block` | | The `block_number` of the day-ago row, a JSON integer. It is `null` when there is no day-ago row |
 
-**The value of alpha.** `alpha_value(price, alpha)` is `price × alpha / 10^9`, floored, in rao. `price` is in rao per whole alpha and `alpha` in raw alpha, of which 10^9 make one alpha. Both are `u64`, so the product fits `u128`. The market cap is the value of all the subnet's alpha, `alpha_reserve + alpha_out`, summed in Rust as `u64`. Each is below 2^63, so the sum fits. The same function gives a stake its `stake_value_rao`.
+**The value of alpha.** `alpha_value(price, alpha)` is `price × alpha / 10^9`, floored, in rao. `price` is a `Rao`, the rao one whole alpha costs, and `alpha` an `Alpha`, in raw alpha, of which 10^9 make one alpha. Both hold a `u64`, so the product fits the `u128` of the `RaoSum` it returns. The market cap is the value of all the subnet's alpha, `alpha_reserve + alpha_out`, summed with `Alpha::strict_add`. Each is below 2^63, so the sum fits. The same function gives a stake its `stake_value_rao`.
 
 **Price change.** Let `cur` be the current price and `old` the day-ago price, both integers in rao per alpha.
 
@@ -63,9 +63,9 @@ A subnet registered less than about 24 hours ago, or one with no row in the 24 t
 **Rust helpers.** `bt-domain` denies `clippy::arithmetic_side_effects` with `#![deny(clippy::arithmetic_side_effects)]` at the top of `crates/domain/src/lib.rs` ([error handling](06-error-handling.md)), so the bodies use only operations that lint accepts ([D27](../decisions.md#d27-hold-amounts-in-u128-and-write-the-format-helpers-lint-clean)). The lint covers integer arithmetic, and the one `f64` division of the price change is outside it. The signatures are these.
 
 ```rust
-pub fn alpha_value(price: u64, alpha: u64) -> u128;
-pub fn price_change_1d(cur: u64, old: Option<u64>) -> Option<f64>;
-pub fn volume_1d(cur: u128, old: Option<u128>) -> Result<Option<u128>, VolumeWentDown>;
+pub fn alpha_value(price: Rao, alpha: Alpha) -> RaoSum;
+pub fn price_change_1d(cur: Rao, old: Option<Rao>) -> Option<f64>;
+pub fn volume_1d(cur: RaoSum, old: Option<RaoSum>) -> Result<Option<RaoSum>, VolumeWentDown>;
 ```
 
 The lint rejects a plain `/` by an integer that could be 0, the `u128` product in `alpha_value`, and `cur - old` in `volume_1d` (`spikes/crates/api`, `P33`). Each body uses an operation the lint accepts instead.
@@ -74,7 +74,7 @@ The lint rejects a plain `/` by an integer that could be 0, the `u128` product i
 - `price_change_1d` drops an `old` of 0, divides `cur.abs_diff(old) as f64` by `old as f64`, and negates the result when `cur < old`.
 - `volume_1d` is `Ok(None)` with no `old`, `Ok(Some(cur − old))` from `checked_sub`, and `Err(VolumeWentDown { cur, old })` when the subtraction underflows. The caller decides what a counter that went down becomes, and `/v1/subnets` serves `null` and logs.
 
-The unit tests in `crates/domain/src/format.rs` pin each case above.
+The unit tests in `crates/domain/src/pool.rs` pin each case above.
 
 <a id="validators"></a>
 
@@ -117,7 +117,7 @@ Both routes read `validator_subnet`, which the same `validators` job writes. A r
 |---|---|---|
 | `hotkey` or `netuid` | string or number | The other half of the key |
 | `stake_alpha_raw` | string | `TotalHotkeyAlpha(hotkey, netuid)`, raw, as an integer string. At netuid 0 it is root TAO in rao |
-| `stake_value_rao` | string or null | For `netuid ≠ 0`, `alpha_value(price, alpha_stake)`, where `price` is the subnet's `subnet_price` row at the newest `ts` of that table. It is the pool price, which `/v1/subnets` serves as `price_rao`, and not the moving price. `null` when the subnet has no row there. For netuid 0, `alpha_stake` itself, because root stake is TAO |
+| `stake_value_rao` | string or null | For `netuid ≠ 0`, `alpha_value(price, alpha_stake)`, where `price` is the subnet's `subnet_price` row at the newest `ts` of that table. It is the pool price, which `/v1/subnets` serves as `price_rao`, and not the moving price. `null` when the subnet has no row there. For netuid 0, `alpha_stake` itself through `Alpha::root_tao`, because root stake is TAO |
 | `yield` | object | [The yield object](#the-yield-object). For `netuid ≠ 0` it holds the [epoch APY](#epoch-apy). For netuid 0 it holds the [root APR](#root-apr) |
 
 ### The yield object

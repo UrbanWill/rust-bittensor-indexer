@@ -3,6 +3,7 @@
 use crate::support::{Events, no_database, one_connection, prepared_plan};
 use crate::{db, get};
 use axum::http::StatusCode;
+use bt_domain::Rao;
 use bt_store::{Page, Store};
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use serde_json::json;
@@ -419,7 +420,7 @@ async fn subnets_reads_each_day_ago_row_through_the_primary_key() {
         .unwrap();
     assert_eq!(subnets.rows.len(), 128);
     let day_ago = subnets.rows.first().unwrap().day_ago;
-    assert_eq!(day_ago.unwrap().price, 1000 + 7200);
+    assert_eq!(day_ago.unwrap().price, Rao::new(1000 + 7200));
 
     let plan = prepared_plan(&store, "%LEFT JOIN LATERAL%", "(-1, 1000)").await;
 
@@ -535,7 +536,12 @@ async fn subnets_reads_no_chunk_the_policy_compressed() {
     let prices: Vec<(u64, Option<u64>)> = subnets
         .rows
         .iter()
-        .map(|row| (row.pool.price, row.day_ago.map(|day_ago| day_ago.price)))
+        .map(|row| {
+            (
+                row.pool.price.get(),
+                row.day_ago.map(|day_ago| day_ago.price.get()),
+            )
+        })
         .collect();
     assert_eq!(prices, [(5, Some(4)), (6, None)]);
 

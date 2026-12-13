@@ -11,7 +11,7 @@ use crate::respond::{Asked, answer};
 use crate::{ApiError, AppState};
 use axum::extract::State;
 use axum::response::Response;
-use bt_domain::Hotkey;
+use bt_domain::{Hotkey, RaoSum};
 use bt_store::{Page, RankedValidator};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -53,7 +53,7 @@ impl From<RankedValidator> for ValidatorDto {
         ValidatorDto {
             hotkey: row.hotkey,
             name: row.name,
-            weighted_stake_rao: AmountString(row.weighted_stake),
+            weighted_stake_rao: row.weighted_stake.into(),
             nominators: row.nominators,
             active_subnets: row.active_subnets,
             rank: validator.rank,
@@ -107,13 +107,13 @@ pub(super) async fn list(
         _ => None,
     })?;
     let min_stake = match query.min_stake_rao.as_deref() {
-        Some(digits) => digits.parse::<u128>().map_err(|_| {
+        Some(digits) => digits.parse::<u128>().map(RaoSum::new).map_err(|_| {
             ApiError::invalid(
                 "min_stake_rao",
                 "min_stake_rao must be a whole number of rao",
             )
         })?,
-        None => 0,
+        None => RaoSum::ZERO,
     };
     let page = Page { after, limit };
     let resource = Resource::Validators { page, min_stake };

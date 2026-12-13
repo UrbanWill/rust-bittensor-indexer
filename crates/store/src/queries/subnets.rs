@@ -1,11 +1,13 @@
 //! The rows of `GET /v1/subnets`: each subnet's pool at the tip block and a day before it, from
 //! `subnet_price`, with the subnet's identity, from `subnet_identity`.
 
-use crate::column::{amount_from_column, block_from_column, fit, u128_from_column};
+use crate::column::{
+    alpha_from_column, block_from_column, fit, rao_from_column, rao_sum_from_column,
+};
 use crate::queries::Page;
 use crate::{Store, StoreError};
 use bigdecimal::BigDecimal;
-use bt_domain::{BlockNumber, NetUid, SubnetIdentity, Timestamp};
+use bt_domain::{Alpha, BlockNumber, NetUid, Rao, RaoSum, SubnetIdentity, Timestamp};
 use chrono::{DateTime, Utc};
 
 const BLOCK_NUMBER: &str = "subnet_price.block_number";
@@ -24,16 +26,16 @@ pub struct PoolRow {
     pub netuid: NetUid,
     /// The block of the row.
     pub block: BlockNumber,
-    /// Rao per whole alpha.
-    pub price: u64,
-    /// The TAO reserve, in rao.
-    pub tao_reserve: u64,
-    /// The alpha reserve, in the smallest alpha unit.
-    pub alpha_reserve: u64,
+    /// The rao one whole alpha costs.
+    pub price: Rao,
+    /// The TAO reserve.
+    pub tao_reserve: Rao,
+    /// The alpha reserve.
+    pub alpha_reserve: Alpha,
     /// The alpha held outside the pool.
-    pub alpha_out: u64,
-    /// The TAO that has traded through the subnet over its life, in rao.
-    pub lifetime_volume: u128,
+    pub alpha_out: Alpha,
+    /// The TAO that has traded through the subnet over its life.
+    pub lifetime_volume: RaoSum,
 }
 
 /// One subnet with a pool at the tip block.
@@ -241,10 +243,10 @@ fn pool_row(
     Ok(PoolRow {
         netuid,
         block,
-        price: amount_from_column(PRICE, price)?,
-        tao_reserve: amount_from_column(TAO_RESERVE, tao_reserve)?,
-        alpha_reserve: amount_from_column(ALPHA_RESERVE, alpha_reserve)?,
-        alpha_out: amount_from_column(ALPHA_OUT, alpha_out)?,
-        lifetime_volume: u128_from_column(LIFETIME_VOLUME, lifetime_volume)?,
+        price: rao_from_column(PRICE, price)?,
+        tao_reserve: rao_from_column(TAO_RESERVE, tao_reserve)?,
+        alpha_reserve: alpha_from_column(ALPHA_RESERVE, alpha_reserve)?,
+        alpha_out: alpha_from_column(ALPHA_OUT, alpha_out)?,
+        lifetime_volume: rao_sum_from_column(LIFETIME_VOLUME, lifetime_volume)?,
     })
 }

@@ -1759,3 +1759,26 @@ A job that `jobs.<name>.enabled` turns off makes no commit, so its table keeps t
 **Alternatives considered.**
 - *Keep the JavaScript set.* It differs from Unicode in two code points, and its only reason was the squid.
 - *Read baskets every 100 blocks, as `validators` does.* Five times the node time for a rate that changes little in 100 minutes.
+
+## D81. Give each unit its own type, from the decode to the JSON field
+
+**Decision.**
+
+| Type | Holds | Where |
+|---|---|---|
+| `Rao` | A `u64` of rao: a price, a reserve of TAO, a NAV, a stake event's TAO | Every balance of TAO the chain stores |
+| `RaoSum` | A `u128` of rao | `lifetime_volume`, `weighted_stake`, a market cap, a stake's value, `min_stake_rao` |
+| `Alpha` | A `u64` of raw alpha | A reserve or an outstanding amount of alpha, a stake, a dividend |
+| `Take` | A `u16` out of 65,535 | `Delegates`, `validator.take`, the epoch APY's gross |
+
+- **The chain jobs wrap each integer they decode in its type,** and the store reads and writes each column through one function per type, such as `alpha_from_column` and `rao_sum_to_column`.
+- **The types have no operators.** `RaoSum` has `checked_add` and `checked_sub`, and `Alpha` has `strict_add`. A sum of a `Rao` and an `Alpha`, or a comparison of the two, does not compile, and a doc test in `crates/domain/src/amount.rs` shows it.
+- **A conversion is a named function:** `alpha_value(price, alpha)` gives the `RaoSum` of an amount of alpha at a price, `Alpha::root_tao` the TAO of a stake at netuid 0, `RaoSum::from(Rao)` widens, and `Take::fraction` gives the take as a fraction of 1.
+- **`AmountString` takes only a typed amount,** through `From<Rao>`, `From<RaoSum>` and `From<Alpha>`. Its field is private. The served JSON and the OpenAPI document do not change.
+- **A price stays a `Rao`,** the rao one whole alpha costs. `TaoWeight` and the `I96F32` bits of a moving price stay plain integers, because each is read in one function that states its scale.
+
+**Reason.** Only `Rao` had a type, so two alpha amounts, or an alpha amount and a count, could be swapped without a compile error, and the take was a `u16` in one type and an `f64` in another (finding G3 of [improvements](improvements.md)).
+
+**Alternatives considered.**
+- *A generic `Amount<Unit>` with a marker type.* One type with one parameter reads the same at each use and adds trait bounds to every helper.
+- *A separate JSON type per unit.* The field name already carries the unit, and the OpenAPI document would gain a schema per unit for one rule, digits in a string.

@@ -1,7 +1,7 @@
 //! The epoch APY and the root APR of a validator's stake, and the span of chain time each is
 //! measured over.
 
-use crate::{BlockNumber, Timestamp};
+use crate::{Alpha, BlockNumber, Rao, Take, Timestamp};
 use chrono::{DateTime, TimeDelta, Utc};
 use std::num::NonZeroU64;
 
@@ -134,10 +134,10 @@ impl Yield {
 /// One hotkey's dividend at one epoch of a subnet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EpochYield {
-    /// The dividend, in raw alpha.
-    pub dividend: u64,
+    /// The dividend.
+    pub dividend: Alpha,
     /// The hotkey's alpha at the epoch.
-    pub stake_at_epoch: u64,
+    pub stake_at_epoch: Alpha,
 }
 
 /// The sums over one hotkey's earning epochs on one subnet in the covered span. An epoch earns
@@ -157,9 +157,10 @@ pub struct EpochSums {
 
 impl EpochSums {
     /// Sums `epochs` as the store's SQL does, for a test that has the rows. `take` is the
-    /// validator's take as a fraction of 1. `None` when no epoch earned.
-    pub fn of(epochs: &[EpochYield], take: f64) -> Option<EpochSums> {
-        let earned = epochs.iter().filter(|epoch| epoch.dividend > 0);
+    /// validator's take. `None` when no epoch earned.
+    pub fn of(epochs: &[EpochYield], take: Take) -> Option<EpochSums> {
+        let take = take.fraction();
+        let earned = epochs.iter().filter(|epoch| epoch.dividend > Alpha::ZERO);
         let log_growth = |kept: f64| -> f64 {
             earned
                 .clone()
@@ -180,8 +181,8 @@ impl EpochSums {
 pub struct EpochWindow {
     /// The sums over the hotkey's earning epochs, or `None` when it has none.
     pub earned: Option<EpochSums>,
-    /// The validator's take as a fraction of 1, or 0 when the hotkey has no validator row.
-    pub take: f64,
+    /// The validator's take, or 0 when the hotkey has no validator row.
+    pub take: Take,
     /// The epochs the subnet ran in the covered span. An epoch that paid no hotkey counts. The
     /// subnet is measurable from 10 of them.
     pub subnet_epochs: u64,
@@ -206,7 +207,7 @@ pub fn epoch_apy(w: &EpochWindow) -> Yield {
         net: covered
             .then(|| annualized(w, |earned| Some(earned.log_growth)))
             .flatten(),
-        gross: (covered && w.take < 1.0)
+        gross: (covered && w.take.fraction() < 1.0)
             .then(|| annualized(w, |earned| earned.log_growth_gross))
             .flatten(),
         window_secs: w.window_secs,
@@ -231,10 +232,10 @@ fn annualized(w: &EpochWindow, log_growth: impl FnOnce(&EpochSums) -> Option<f64
 }
 
 fn epoch_yield(epoch: &EpochYield) -> f64 {
-    if epoch.stake_at_epoch == 0 {
+    if epoch.stake_at_epoch == Alpha::ZERO {
         0.0
     } else {
-        epoch.dividend as f64 / epoch.stake_at_epoch as f64
+        epoch.dividend.get() as f64 / epoch.stake_at_epoch.get() as f64
     }
 }
 
@@ -243,8 +244,8 @@ fn epoch_yield(epoch: &EpochYield) -> f64 {
 pub struct BasketPoint {
     /// The time of the snapshot's block.
     pub ts: Timestamp,
-    /// The basket's net asset value, in rao.
-    pub nav_tao: u64,
+    /// The basket's net asset value.
+    pub nav_tao: Rao,
     /// The shares root stakers own.
     pub shares: u64,
     /// The raw bits of the `I96F32` `BasketRate`.
@@ -304,7 +305,8 @@ impl RootWindow {
 }
 
 fn share_price(point: &BasketPoint) -> Option<f64> {
-    (point.shares > 0 && point.nav_tao > 0).then(|| point.nav_tao as f64 / point.shares as f64)
+    (point.shares > 0 && point.nav_tao > Rao::new(0))
+        .then(|| point.nav_tao.get() as f64 / point.shares as f64)
 }
 
 /// Returns the simple annual rate a validator's root stakers earned over the covered span of
@@ -346,19 +348,19 @@ mod tests {
 
     /// A dividend of 0.1%: 1 on a stake of 1,000.
     const EARNED: EpochYield = EpochYield {
-        dividend: 1,
-        stake_at_epoch: 1_000,
+        dividend: Alpha::new(1),
+        stake_at_epoch: Alpha::new(1_000),
     };
 
     fn at(secs: i64) -> Timestamp {
         Timestamp(DateTime::from_timestamp(secs, 0).unwrap())
     }
 
-    fn take(raw: u16) -> f64 {
-        f64::from(raw) / 65_535.0
+    fn take(raw: u16) -> Take {
+        Take::new(raw)
     }
 
-    fn apy_of(yields: &[EpochYield], take: f64, measurable: bool, window_secs: u64) -> Yield {
+    fn apy_of(yields: &[EpochYield], take: Take, measurable: bool, window_secs: u64) -> Yield {
         epoch_apy(&EpochWindow {
             earned: EpochSums::of(yields, take),
             take,
@@ -393,8 +395,8 @@ mod tests {
             .zip((9_000_000_000..).step_by(250_000_000))
             .take(10)
             .map(|(dividend, stake_at_epoch)| EpochYield {
-                dividend,
-                stake_at_epoch,
+                dividend: Alpha::new(dividend),
+                stake_at_epoch: Alpha::new(stake_at_epoch),
             })
             .collect()
     }
@@ -429,7 +431,7 @@ mod tests {
             .zip(rows)
             .map(|(secs, (nav_tao, shares, rate_bits))| BasketPoint {
                 ts: at(secs),
-                nav_tao,
+                nav_tao: Rao::new(nav_tao),
                 shares,
                 rate_bits,
             })
@@ -492,7 +494,7 @@ mod tests {
         let earner = [EARNED; 12];
         let (measurable, young) = (true, false);
 
-        let ten_or_more = apy_of(&earner, 0.0, measurable, WEEK_SECS);
+        let ten_or_more = apy_of(&earner, Take::ZERO, measurable, WEEK_SECS);
         assert_close(ten_or_more.net, EARNER_NET);
         assert_close(ten_or_more.gross, EARNER_NET);
         assert_eq!(ten_or_more.kind, YieldKind::Apy);
@@ -507,14 +509,17 @@ mod tests {
         let thirty_days = apy_of(&mixed, take(11_796), young, THIRTY_DAYS_SECS);
         assert_close(thirty_days.net, 0.016_558_169_267_574_68);
         assert_close(thirty_days.gross, 0.020_229_013_617_652_98);
-        let seven_days = apy_of(&mixed, 0.0, young, WEEK_SECS);
+        let seven_days = apy_of(&mixed, Take::ZERO, young, WEEK_SECS);
         assert_close(seven_days.net, 0.072_918_467_292_416_39);
 
         let no_stake = [EpochYield {
-            dividend: 5,
-            stake_at_epoch: 0,
+            dividend: Alpha::new(5),
+            stake_at_epoch: Alpha::new(0),
         }; 10];
-        assert_eq!(values(apy_of(&no_stake, 0.0, young, WEEK_SECS)), ZERO);
+        assert_eq!(
+            values(apy_of(&no_stake, Take::ZERO, young, WEEK_SECS)),
+            ZERO
+        );
 
         let earner_at_full_take = apy_of(&earner, take(65_535), measurable, WEEK_SECS);
         assert_close(earner_at_full_take.net, EARNER_NET);
@@ -522,11 +527,11 @@ mod tests {
         let idle_at_full_take = apy_of(&[], take(65_535), measurable, WEEK_SECS);
         assert_eq!(values(idle_at_full_take), (Some(0.0), None));
 
-        let idle = apy_of(&[], 0.0, measurable, WEEK_SECS);
+        let idle = apy_of(&[], Take::ZERO, measurable, WEEK_SECS);
         assert_eq!(values(idle), ZERO);
         assert_eq!((idle.window_secs, idle.points), (604_800, 0));
 
-        let sparse = apy_of(&[EARNED; 3], 0.0, measurable, WEEK_SECS);
+        let sparse = apy_of(&[EARNED; 3], Take::ZERO, measurable, WEEK_SECS);
         assert_eq!(values(sparse), NULL);
         assert_eq!((sparse.window_secs, sparse.points), (604_800, 3));
     }
@@ -539,34 +544,41 @@ mod tests {
         for n in 1..=9 {
             let few = vec![EARNED; n];
             assert_eq!(
-                values(apy_of(&few, 0.0, measurable, WEEK_SECS)),
+                values(apy_of(&few, Take::ZERO, measurable, WEEK_SECS)),
                 NULL,
                 "{n}"
             );
-            assert_eq!(values(apy_of(&few, 0.0, young, WEEK_SECS)), NULL, "{n}");
+            assert_eq!(
+                values(apy_of(&few, Take::ZERO, young, WEEK_SECS)),
+                NULL,
+                "{n}"
+            );
         }
 
-        let idle_on_young_subnet = apy_of(&[], 0.0, young, WEEK_SECS);
+        let idle_on_young_subnet = apy_of(&[], Take::ZERO, young, WEEK_SECS);
         assert_eq!(values(idle_on_young_subnet), NULL);
 
         let unpaid = EpochYield {
-            dividend: 0,
-            stake_at_epoch: 1_000,
+            dividend: Alpha::new(0),
+            stake_at_epoch: Alpha::new(1_000),
         };
         let mut nine_paid = vec![EARNED; 9];
         nine_paid.extend([unpaid; 3]);
-        assert_eq!(values(apy_of(&nine_paid, 0.0, measurable, WEEK_SECS)), NULL);
         assert_eq!(
-            values(apy_of(&[unpaid; 12], 0.0, measurable, WEEK_SECS)),
+            values(apy_of(&nine_paid, Take::ZERO, measurable, WEEK_SECS)),
+            NULL
+        );
+        assert_eq!(
+            values(apy_of(&[unpaid; 12], Take::ZERO, measurable, WEEK_SECS)),
             ZERO
         );
 
         let overflowing = [EpochYield {
-            dividend: u64::MAX,
-            stake_at_epoch: 1,
+            dividend: Alpha::new(u64::MAX),
+            stake_at_epoch: Alpha::new(1),
         }; 10];
         assert_eq!(
-            values(apy_of(&overflowing, 0.0, measurable, WEEK_SECS)),
+            values(apy_of(&overflowing, Take::ZERO, measurable, WEEK_SECS)),
             NULL
         );
 
@@ -583,10 +595,10 @@ mod tests {
         let earner = [EARNED; 12];
         let measurable = true;
 
-        let half_a_day = apy_of(&earner, 0.0, measurable, 43_200);
-        let a_second_short = apy_of(&earner, 0.0, measurable, MIN_SPAN_SECS - 1);
-        let idle = apy_of(&[], 0.0, measurable, MIN_SPAN_SECS - 1);
-        let no_span = apy_of(&earner, 0.0, measurable, 0);
+        let half_a_day = apy_of(&earner, Take::ZERO, measurable, 43_200);
+        let a_second_short = apy_of(&earner, Take::ZERO, measurable, MIN_SPAN_SECS - 1);
+        let idle = apy_of(&[], Take::ZERO, measurable, MIN_SPAN_SECS - 1);
+        let no_span = apy_of(&earner, Take::ZERO, measurable, 0);
 
         assert_eq!(values(half_a_day), NULL);
         assert_eq!((half_a_day.window_secs, half_a_day.points), (43_200, 12));
@@ -595,7 +607,7 @@ mod tests {
         assert_eq!(values(idle), NULL);
         assert_eq!(values(no_span), NULL);
         assert_close(
-            apy_of(&earner, 0.0, measurable, MIN_SPAN_SECS).net,
+            apy_of(&earner, Take::ZERO, measurable, MIN_SPAN_SECS).net,
             EARNER_NET,
         );
     }
@@ -629,7 +641,7 @@ mod tests {
         assert_eq!(span.secs(), 2_592_000);
         assert_eq!(covered_secs(job_started(THIRTY_DAYS_SECS), None), 2_592_000);
         assert_close(
-            apy_of(&[EARNED; 12], 0.0, true, span.secs()).net,
+            apy_of(&[EARNED; 12], Take::ZERO, true, span.secs()).net,
             EARNER_NET_OVER_30_DAYS,
         );
     }
@@ -671,7 +683,7 @@ mod tests {
         assert_eq!(span.since, before_anchor(TEN_DAYS_SECS));
         assert_eq!(span.secs(), 864_000);
         assert_close(
-            apy_of(&[EARNED; 12], 0.0, true, span.secs()).net,
+            apy_of(&[EARNED; 12], Take::ZERO, true, span.secs()).net,
             EARNER_NET_OVER_10_DAYS,
         );
 
@@ -772,7 +784,7 @@ mod tests {
 
         let mut emptied_mid_window = daily_fund(falling_prices());
         emptied_mid_window[5].shares = 0;
-        emptied_mid_window[5].nav_tao = 0;
+        emptied_mid_window[5].nav_tao = Rao::new(0);
         assert_eq!(apr_of(&emptied_mid_window), None);
 
         let mut zero_nav_mid_window = falling_prices();
@@ -786,18 +798,22 @@ mod tests {
 
         for i in [0, 5, 101] {
             assert_eq!(apr_of(&with(i, |p| p.shares = 0)), None, "row {i}");
-            assert_eq!(apr_of(&with(i, |p| p.nav_tao = 0)), None, "row {i}");
+            assert_eq!(
+                apr_of(&with(i, |p| p.nav_tao = Rao::new(0))),
+                None,
+                "row {i}"
+            );
         }
 
-        let price_triples = with(5, |p| p.nav_tao *= 3);
+        let price_triples = with(5, |p| p.nav_tao = Rao::new(p.nav_tao.get() * 3));
         assert_eq!(apr_of(&price_triples), None);
         let price_drops_to_a_third = with(5, |p| p.shares *= 3);
         assert_eq!(apr_of(&price_drops_to_a_third), None);
-        let price_just_over_doubles = with(101, |p| p.nav_tao = p.nav_tao * 2 + 1);
+        let price_just_over_doubles = with(101, |p| p.nav_tao = Rao::new(p.nav_tao.get() * 2 + 1));
         assert_eq!(apr_of(&price_just_over_doubles), None);
         // The last interval is then valued at 2.5, so the yield is `(100 × 1.25 + 2.5) / 101`
         // of the steady one.
-        let price_doubles = with(101, |p| p.nav_tao *= 2);
+        let price_doubles = with(101, |p| p.nav_tao = Rao::new(p.nav_tao.get() * 2));
         assert_ten_places(apr_of(&price_doubles), STEADY_APR * 127.5 / 126.25);
 
         let rate_delta_overflows = with(5, |p| p.rate_bits = i128::MIN);
@@ -814,7 +830,7 @@ mod tests {
         ) {
             let yields: Vec<EpochYield> = yields
                 .into_iter()
-                .map(|(dividend, stake_at_epoch)| EpochYield { dividend, stake_at_epoch })
+                .map(|(dividend, stake_at_epoch)| EpochYield { dividend: Alpha::new(dividend), stake_at_epoch: Alpha::new(stake_at_epoch) })
                 .collect();
             let apy = apy_of(&yields, take(raw_take), measurable, window_secs);
             prop_assert!(apy.net.is_none_or(f64::is_finite), "{apy:?}");
@@ -837,7 +853,7 @@ mod tests {
                 .into_iter()
                 .map(|(gap, nav_tao, rate_bits)| {
                     secs = secs.saturating_add(gap);
-                    BasketPoint { ts: at(secs), nav_tao, shares: ALPHA, rate_bits }
+                    BasketPoint { ts: at(secs), nav_tao: Rao::new(nav_tao), shares: ALPHA, rate_bits }
                 })
                 .collect();
             let apr = apr_over(&points, window_secs);

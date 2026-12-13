@@ -5,8 +5,8 @@ use crate::support::{one_connection, prepared_plan};
 use crate::{db, get, support};
 use axum::http::StatusCode;
 use bt_domain::{
-    BasketPoint, BlockNumber, EpochSums, EpochWindow, EpochYield, Hotkey, NetUid, RootWindow,
-    Timestamp, Yield, epoch_apy, root_apr,
+    Alpha, BasketPoint, BlockNumber, EpochSums, EpochWindow, EpochYield, Hotkey, NetUid, Rao,
+    RootWindow, Take, Timestamp, Yield, epoch_apy, root_apr,
 };
 use bt_store::{Page, Store, refresh_stake_yields};
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
@@ -1307,8 +1307,8 @@ async fn epochs_in_the_30_days_to(store: &Store, hotkey: Hotkey, hours: i32) -> 
 
     rows.into_iter()
         .map(|(dividend, stake_at_epoch)| EpochYield {
-            dividend: dividend.try_into().unwrap(),
-            stake_at_epoch: stake_at_epoch.try_into().unwrap(),
+            dividend: Alpha::new(dividend.try_into().unwrap()),
+            stake_at_epoch: Alpha::new(stake_at_epoch.try_into().unwrap()),
         })
         .collect()
 }
@@ -1329,7 +1329,7 @@ async fn snapshots_in_the_window(store: &Store, fund: Hotkey) -> Vec<BasketPoint
     rows.into_iter()
         .map(|(ts, nav_tao, shares, rate_bits)| BasketPoint {
             ts: Timestamp(ts),
-            nav_tao: nav_tao.try_into().unwrap(),
+            nav_tao: Rao::new(nav_tao.try_into().unwrap()),
             shares: shares.parse().unwrap(),
             rate_bits: rate_bits.parse().unwrap(),
         })
@@ -1375,7 +1375,7 @@ async fn stake_apys_equal_the_domain_values_of_the_same_rows() {
 
     let on_subnet = rows::<String>(&get(store.clone(), "/v1/subnets/7/stakes").await.body);
     for (hotkey, take, is_the_case) in cases {
-        let take = f64::from(take) / 65_535.0;
+        let take = Take::new(u16::try_from(take).unwrap());
         let epochs = epochs_in_the_window(&store, hotkey).await;
         let want = epoch_apy(&EpochWindow {
             earned: EpochSums::of(&epochs, take),
@@ -1398,7 +1398,7 @@ async fn stake_apys_equal_the_domain_values_of_the_same_rows() {
     assert!(
         stakeless_epoch
             .iter()
-            .any(|epoch| epoch.stake_at_epoch == 0)
+            .any(|epoch| epoch.stake_at_epoch == Alpha::ZERO)
     );
 
     let on_root = rows::<String>(&get(store.clone(), "/v1/subnets/0/stakes").await.body);
@@ -1460,7 +1460,7 @@ async fn seeded_with_40_epochs() -> Store {
 #[tokio::test]
 async fn stake_yields_follow_the_window_as_old_epochs_leave_it() {
     let store = seeded_with_40_epochs().await;
-    let take = f64::from(PARTIAL_TAKE_RAW) / 65_535.0;
+    let take = Take::new(u16::try_from(PARTIAL_TAKE_RAW).unwrap());
 
     // 30 days are 720 hours, so the epoch 40 hours before the head leaves at hour 680.
     for (hours, epochs_left) in [
@@ -1557,7 +1557,7 @@ async fn stake_gross_yields_follow_a_take_that_changed() {
     tx.commit().await.unwrap();
     refresh(&store).await;
 
-    let take = f64::from(2 * PARTIAL_TAKE_RAW) / 65_535.0;
+    let take = Take::new(u16::try_from(2 * PARTIAL_TAKE_RAW).unwrap());
     let epochs = epochs_in_the_window(&store, PARTIAL_TAKE_EARNER).await;
     let want = epoch_apy(&EpochWindow {
         earned: EpochSums::of(&epochs, take),
@@ -1634,7 +1634,7 @@ async fn subnet_stakes_read_what_the_subnet_shares_once_on_each_of_seven_runs() 
         .await
         .unwrap();
     assert_eq!(stakes.len(), 64);
-    assert_eq!(stakes.first().unwrap().price, Some(2_000_000_000));
+    assert_eq!(stakes.first().unwrap().price, Some(Rao::new(2_000_000_000)));
 
     let arguments = "(1, 'epochs', 9223372036854775807, '\\x', 1000)";
     for run in 1..=7 {

@@ -62,12 +62,12 @@ impl From<Yield> for YieldDto {
 /// stake at its subnet's price on every other subnet. `None` when the subnet has no price.
 pub(super) fn stake_value(stake: &Stake) -> Option<AmountString> {
     if stake.netuid == NetUid::ROOT {
-        return Some(stake.alpha_stake.into());
+        return Some(stake.alpha_stake.root_tao().into());
     }
 
     stake
         .price
-        .map(|price| AmountString(alpha_value(price, stake.alpha_stake)))
+        .map(|price| alpha_value(price, stake.alpha_stake).into())
 }
 
 /// What the root APRs of one answer's stake rows are computed from. The epoch APY of a subnet

@@ -5,8 +5,9 @@ mod support;
 
 use bt_chain::{Chain, FixtureSource};
 use bt_domain::{
-    BlockHash, BlockNumber, BlockRef, BlockState, Coldkey, Hotkey, NetUid, SpecAt, SpecVersion,
-    Start, ValidatorRow, ValidatorSnapshot, ValidatorSubnetRow, Validators, validator_snapshot,
+    Alpha, BlockHash, BlockNumber, BlockRef, BlockState, Coldkey, Hotkey, NetUid, RaoSum, SpecAt,
+    SpecVersion, Start, Take, ValidatorRow, ValidatorSnapshot, ValidatorSubnetRow, Validators,
+    validator_snapshot,
 };
 use bt_ingest::{
     DEFAULT_SHUTDOWN_TIMEOUT, Job, JobModes, ReadPlan, RunnerDeps, RunnerError, Supervisor, Task,
@@ -112,10 +113,10 @@ async fn the_job_stores_the_snapshot_of_its_block() {
     assert_eq!((rows.rows.len(), rows.subnets.len()), (1, 1));
     let (row, subnet) = (&rows.rows[0], &rows.subnets[0]);
     assert_eq!(format!("{:?}", row.hotkey), DELEGATE_AT_HEAD);
-    assert_eq!((row.take, row.name.as_deref()), (11_796, None));
+    assert_eq!((row.take, row.name.as_deref()), (Take::new(11_796), None));
     assert_eq!(
         (subnet.hotkey, subnet.netuid, subnet.alpha_stake),
-        (row.hotkey, NetUid::new(62), 9_803_252_087)
+        (row.hotkey, NetUid::new(62), Alpha::new(9_803_252_087))
     );
     let cp = store.checkpoint(ValidatorsJob::NAME).await.unwrap();
     assert_eq!(cp.last_block, BlockNumber::new(9_490_000));
@@ -226,15 +227,15 @@ fn snapshot_at(block: u32, hotkey: u8, stake: u128) -> Validators {
                 hotkey: Hotkey::new([hotkey; 32]),
                 owner: Some(Coldkey::new([hotkey + 1; 32])),
                 name: None,
-                take: 11_796,
-                weighted_stake: stake,
+                take: Take::new(11_796),
+                weighted_stake: RaoSum::new(stake),
                 nominators: 1,
                 active_subnets: 1,
             }],
             subnets: vec![ValidatorSubnetRow {
                 hotkey: Hotkey::new([hotkey; 32]),
                 netuid: NetUid::new(1),
-                alpha_stake: 5,
+                alpha_stake: Alpha::new(5),
             }],
         },
     }

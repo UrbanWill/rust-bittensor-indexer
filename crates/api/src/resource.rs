@@ -1,7 +1,9 @@
 //! What each data route answers with, and which jobs' rows it is computed from.
 
 use crate::envelope::AsOf;
-use bt_domain::{BLOCK_SECS, BlockNumber, Checkpoint, Hotkey, JobName, NetUid, Timestamp};
+use bt_domain::{
+    Alpha, BLOCK_SECS, BlockNumber, Checkpoint, Hotkey, JobName, NetUid, RaoSum, Timestamp,
+};
 use bt_store::Page;
 
 /// One answer of a data route: the route, with the parameters that select its rows, which are
@@ -18,12 +20,12 @@ pub(crate) enum Resource {
         /// The page, by rank.
         page: Page<u32>,
         /// The `min_stake_rao` of the request, and 0 without one.
-        min_stake: u128,
+        min_stake: RaoSum,
     },
     /// One validator.
     Validator(Hotkey),
     /// A page of the stakes on one subnet, by stake and then by hotkey.
-    SubnetStakes(NetUid, Page<(u64, Hotkey)>),
+    SubnetStakes(NetUid, Page<(Alpha, Hotkey)>),
     /// The stakes of one hotkey.
     HotkeyStakes(Hotkey),
 }

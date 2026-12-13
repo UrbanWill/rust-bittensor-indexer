@@ -135,8 +135,8 @@ fn subnet_dto(row: &SubnetRow) -> SubnetDto {
         tao_reserve_rao: cur.tao_reserve.into(),
         alpha_reserve_alpha_raw: cur.alpha_reserve.into(),
         alpha_out_alpha_raw: cur.alpha_out.into(),
-        market_cap_rao: AmountString(alpha_value(cur.price, total_alpha)),
-        volume_1d_rao: volume.map(AmountString),
+        market_cap_rao: alpha_value(cur.price, total_alpha).into(),
+        volume_1d_rao: volume.map(AmountString::from),
         day_ago_block: day_ago.map(|row| row.block),
         identity: row
             .identity

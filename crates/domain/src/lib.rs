@@ -27,7 +27,7 @@ mod time;
 mod validators;
 
 pub use account::{Coldkey, Hotkey};
-pub use amount::Rao;
+pub use amount::{Alpha, Rao, RaoSum, Take};
 pub use apy::{
     BasketPoint, EpochSums, EpochWindow, EpochYield, JobStart, MIN_SPAN_SECS, Registered,
     RootWindow, Span, Yield, YieldKind, epoch_apy, root_apr,

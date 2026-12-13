@@ -13,7 +13,7 @@ use crate::respond::{Asked, Reading, answer};
 use crate::{ApiError, AppState};
 use axum::extract::State;
 use axum::response::Response;
-use bt_domain::{Hotkey, NetUid};
+use bt_domain::{Alpha, Hotkey, NetUid};
 use bt_store::{Page, Store};
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -92,7 +92,7 @@ async fn rows(
     db: &Store,
     reading: Reading,
     netuid: NetUid,
-    page: Page<(u64, Hotkey)>,
+    page: Page<(Alpha, Hotkey)>,
 ) -> Result<List<SubnetStakeDto>, ApiError> {
     let one_more = Page {
         after: page.after,

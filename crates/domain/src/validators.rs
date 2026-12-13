@@ -3,16 +3,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU64, NonZeroU128};
 
-use crate::{Coldkey, Hotkey, NetUid};
+use crate::{Alpha, Coldkey, Hotkey, NetUid, RaoSum, Take};
 
 /// Every chain value the validator snapshot is computed from, at one block. Each list is sorted
 /// by its key, so the same block always gives the same value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ValidatorInputs {
-    /// Each delegate with its take, from `Delegates`. The take is out of 65,535.
-    pub delegates: Vec<(Hotkey, u16)>,
+    /// Each delegate with its take, from `Delegates`.
+    pub delegates: Vec<(Hotkey, Take)>,
     /// Each hotkey's total alpha on each subnet, from `TotalHotkeyAlpha`.
-    pub alpha: Vec<(Hotkey, NetUid, u64)>,
+    pub alpha: Vec<(Hotkey, NetUid, Alpha)>,
     /// Each coldkey with the hotkeys it stakes to, from `StakingHotkeys`. Each hotkey list keeps
     /// the chain's order.
     pub staking: Vec<(Coldkey, Vec<Hotkey>)>,
@@ -26,7 +26,7 @@ pub struct ValidatorInputs {
     /// `TaoWeight`, out of `u64::MAX`.
     pub tao_weight: u64,
     /// Every `AlphaDividendsPerSubnet` entry, zeros included.
-    pub dividends: Vec<(NetUid, Hotkey, u64)>,
+    pub dividends: Vec<(NetUid, Hotkey, Alpha)>,
 }
 
 /// One `validator` row: a delegate with stake, and three figures computed from the chain at the
@@ -39,11 +39,11 @@ pub struct ValidatorRow {
     pub owner: Option<Coldkey>,
     /// The owner's identity name.
     pub name: Option<String>,
-    /// The raw `Delegates` take, out of 65,535.
-    pub take: u16,
+    /// The `Delegates` take.
+    pub take: Take,
     /// The sum over the hotkey's subnets of each stake's TAO value in rao, each term floored: the
     /// alpha times `SubnetMovingPrice` on a subnet, and the stake times `TaoWeight` at root.
-    pub weighted_stake: u128,
+    pub weighted_stake: RaoSum,
     /// The number of coldkeys whose `StakingHotkeys` list holds the hotkey.
     pub nominators: u32,
     /// The number of added subnets, root included, where the hotkey's dividends are nonzero.
@@ -58,7 +58,7 @@ pub struct ValidatorSubnetRow {
     /// The subnet.
     pub netuid: NetUid,
     /// `TotalHotkeyAlpha` of the hotkey on the subnet. At root it is TAO in rao.
-    pub alpha_stake: u64,
+    pub alpha_stake: Alpha,
 }
 
 /// The `validator` and `validator_subnet` rows of one block.
@@ -93,7 +93,7 @@ pub enum MathError {
 /// A subnet counts toward `active_subnets` when it is root or has a `SubnetMovingPrice` entry,
 /// because the inputs hold a moving price for every added subnet but root.
 pub fn validator_snapshot(i: &ValidatorInputs) -> Result<ValidatorSnapshot, MathError> {
-    let takes: BTreeMap<Hotkey, u16> = i.delegates.iter().copied().collect();
+    let takes: BTreeMap<Hotkey, Take> = i.delegates.iter().copied().collect();
     let owners: BTreeMap<Hotkey, Coldkey> = i.owners.iter().copied().collect();
     let names: BTreeMap<Coldkey, &Option<String>> = i
         .names
@@ -102,17 +102,17 @@ pub fn validator_snapshot(i: &ValidatorInputs) -> Result<ValidatorSnapshot, Math
         .collect();
     let prices: BTreeMap<NetUid, i128> = i.moving_price_bits.iter().copied().collect();
 
-    let mut stakes: BTreeMap<Hotkey, (u16, u128)> = BTreeMap::new();
+    let mut stakes: BTreeMap<Hotkey, (Take, RaoSum)> = BTreeMap::new();
     let mut subnets = Vec::new();
     for &(hotkey, netuid, alpha) in &i.alpha {
         let Some(&take) = takes.get(&hotkey) else {
             continue;
         };
-        if alpha == 0 {
+        if alpha == Alpha::ZERO {
             continue;
         }
         let term = weighted_term(alpha, netuid, prices.get(&netuid).copied(), i.tao_weight)?;
-        let (_, sum) = stakes.entry(hotkey).or_insert((take, 0));
+        let (_, sum) = stakes.entry(hotkey).or_insert((take, RaoSum::ZERO));
         *sum = sum.checked_add(term).ok_or(MathError::Overflow {
             what: "weighted_stake",
         })?;
@@ -135,7 +135,7 @@ pub fn validator_snapshot(i: &ValidatorInputs) -> Result<ValidatorSnapshot, Math
         .dividends
         .iter()
         .filter(|&&(netuid, _, dividend)| {
-            dividend != 0 && (netuid == NetUid::ROOT || prices.contains_key(&netuid))
+            dividend != Alpha::ZERO && (netuid == NetUid::ROOT || prices.contains_key(&netuid))
         })
         .map(|&(netuid, hotkey, _)| (hotkey, netuid))
         .collect();
@@ -168,31 +168,32 @@ pub fn validator_snapshot(i: &ValidatorInputs) -> Result<ValidatorSnapshot, Math
 /// `alpha × moving_price_bits / 2^32`, and 0 when the subnet has no moving price. A product
 /// that does not fit `u128` is an error.
 fn weighted_term(
-    alpha: u64,
+    alpha: Alpha,
     netuid: NetUid,
     moving_price_bits: Option<i128>,
     tao_weight: u64,
-) -> Result<u128, MathError> {
+) -> Result<RaoSum, MathError> {
+    let alpha = u128::from(alpha.get());
     if netuid == NetUid::ROOT {
-        let product = u128::from(alpha)
+        let product = alpha
             .checked_mul(u128::from(tao_weight))
             .ok_or(MathError::Overflow {
                 what: "root alpha times TaoWeight",
             })?;
-        return Ok(product / NonZeroU128::from(NonZeroU64::MAX));
+        return Ok(RaoSum::new(product / NonZeroU128::from(NonZeroU64::MAX)));
     }
     let Some(bits) = moving_price_bits else {
-        return Ok(0);
+        return Ok(RaoSum::ZERO);
     };
     let bits = u128::try_from(bits).map_err(|_| MathError::Negative {
         what: "SubnetMovingPrice",
     })?;
-    let product = u128::from(alpha)
-        .checked_mul(bits)
-        .ok_or(MathError::Overflow {
-            what: "alpha times SubnetMovingPrice",
-        })?;
-    Ok(product / const { NonZeroU128::new(1 << 32).unwrap() })
+    let product = alpha.checked_mul(bits).ok_or(MathError::Overflow {
+        what: "alpha times SubnetMovingPrice",
+    })?;
+    Ok(RaoSum::new(
+        product / const { NonZeroU128::new(1 << 32).unwrap() },
+    ))
 }
 
 fn count_per_hotkey(
@@ -244,12 +245,12 @@ mod tests {
     #[test]
     fn weighted_stake_matches_a_hand_computed_case() {
         let i = ValidatorInputs {
-            delegates: vec![(hk(1), 11_796)],
+            delegates: vec![(hk(1), Take::new(11_796))],
             alpha: vec![
-                (hk(1), net(0), 1_000_000_005),
-                (hk(1), net(1), 1_000_000_003),
-                (hk(1), net(2), 5_000_000_000),
-                (hk(1), net(3), 1_000_000_001),
+                (hk(1), net(0), Alpha::new(1_000_000_005)),
+                (hk(1), net(1), Alpha::new(1_000_000_003)),
+                (hk(1), net(2), Alpha::new(5_000_000_000)),
+                (hk(1), net(3), Alpha::new(1_000_000_001)),
             ],
             moving_price_bits: vec![(net(1), 5 << 31), (net(3), 3 << 30)],
             tao_weight: u64::MAX / 5,
@@ -264,15 +265,15 @@ mod tests {
         let at_0_75_tao = 1_000_000_001 * 3 / 4;
         assert_eq!(
             row(&snapshot, hk(1)).weighted_stake,
-            root + at_2_5_tao + no_moving_price + at_0_75_tao,
+            RaoSum::new(root + at_2_5_tao + no_moving_price + at_0_75_tao),
         );
     }
 
     #[test]
     fn weighted_stake_is_an_error_for_a_negative_moving_price() {
         let i = ValidatorInputs {
-            delegates: vec![(hk(1), 0)],
-            alpha: vec![(hk(1), net(1), 1)],
+            delegates: vec![(hk(1), Take::new(0))],
+            alpha: vec![(hk(1), net(1), Alpha::new(1))],
             moving_price_bits: vec![(net(1), -1)],
             ..inputs()
         };
@@ -288,8 +289,8 @@ mod tests {
     #[test]
     fn weighted_stake_names_an_overflowing_product() {
         let i = ValidatorInputs {
-            delegates: vec![(hk(1), 0)],
-            alpha: vec![(hk(1), net(1), u64::MAX)],
+            delegates: vec![(hk(1), Take::new(0))],
+            alpha: vec![(hk(1), net(1), Alpha::new(u64::MAX))],
             moving_price_bits: vec![(net(1), i128::MAX)],
             ..inputs()
         };
@@ -305,12 +306,16 @@ mod tests {
     #[test]
     fn a_row_exists_only_for_a_delegate_with_nonzero_alpha() {
         let i = ValidatorInputs {
-            delegates: vec![(hk(1), 0), (hk(2), 0), (hk(3), 0)],
+            delegates: vec![
+                (hk(1), Take::new(0)),
+                (hk(2), Take::new(0)),
+                (hk(3), Take::new(0)),
+            ],
             alpha: vec![
-                (hk(1), net(0), 0),
-                (hk(1), net(1), 0),
-                (hk(3), net(1), 7),
-                (hk(4), net(1), 9),
+                (hk(1), net(0), Alpha::new(0)),
+                (hk(1), net(1), Alpha::new(0)),
+                (hk(3), net(1), Alpha::new(7)),
+                (hk(4), net(1), Alpha::new(9)),
             ],
             moving_price_bits: vec![(net(1), 1 << 32)],
             ..inputs()
@@ -325,7 +330,7 @@ mod tests {
             [ValidatorSubnetRow {
                 hotkey: hk(3),
                 netuid: net(1),
-                alpha_stake: 7
+                alpha_stake: Alpha::new(7)
             }],
         );
     }
@@ -333,8 +338,11 @@ mod tests {
     #[test]
     fn nominators_counts_each_coldkey_once() {
         let i = ValidatorInputs {
-            delegates: vec![(hk(1), 0), (hk(2), 0)],
-            alpha: vec![(hk(1), net(0), 1), (hk(2), net(0), 1)],
+            delegates: vec![(hk(1), Take::new(0)), (hk(2), Take::new(0))],
+            alpha: vec![
+                (hk(1), net(0), Alpha::new(1)),
+                (hk(2), net(0), Alpha::new(1)),
+            ],
             staking: vec![
                 (ck(1), vec![hk(1), hk(2), hk(1)]),
                 (ck(2), vec![hk(1)]),
@@ -354,15 +362,15 @@ mod tests {
     #[test]
     fn active_subnets_counts_added_subnets_with_nonzero_dividends() {
         let i = ValidatorInputs {
-            delegates: vec![(hk(1), 0)],
-            alpha: vec![(hk(1), net(1), 1)],
+            delegates: vec![(hk(1), Take::new(0))],
+            alpha: vec![(hk(1), net(1), Alpha::new(1))],
             moving_price_bits: vec![(net(1), 0), (net(2), 0), (net(3), 0)],
             dividends: vec![
-                (net(0), hk(1), 4),
-                (net(1), hk(1), 1),
-                (net(2), hk(1), 0),
-                (net(3), hk(2), 5),
-                (net(9), hk(1), 6),
+                (net(0), hk(1), Alpha::new(4)),
+                (net(1), hk(1), Alpha::new(1)),
+                (net(2), hk(1), Alpha::new(0)),
+                (net(3), hk(2), Alpha::new(5)),
+                (net(9), hk(1), Alpha::new(6)),
             ],
             ..inputs()
         };
@@ -375,8 +383,11 @@ mod tests {
     #[test]
     fn a_row_carries_the_take_owner_and_owner_name() {
         let i = ValidatorInputs {
-            delegates: vec![(hk(1), 11_796), (hk(2), 0)],
-            alpha: vec![(hk(1), net(0), 1), (hk(2), net(0), 1)],
+            delegates: vec![(hk(1), Take::new(11_796)), (hk(2), Take::new(0))],
+            alpha: vec![
+                (hk(1), net(0), Alpha::new(1)),
+                (hk(2), net(0), Alpha::new(1)),
+            ],
             owners: vec![(hk(1), ck(7))],
             names: vec![(ck(7), Some("Seven".to_owned()))],
             ..inputs()
@@ -387,7 +398,7 @@ mod tests {
         let one = row(&snapshot, hk(1));
         assert_eq!(
             (one.take, one.owner, one.name.as_deref()),
-            (11_796, Some(ck(7)), Some("Seven")),
+            (Take::new(11_796), Some(ck(7)), Some("Seven")),
         );
         let two = row(&snapshot, hk(2));
         assert_eq!((two.owner, two.name.as_deref()), (None, None));
@@ -396,13 +407,17 @@ mod tests {
     #[test]
     fn rows_sort_by_hotkey_and_subnets_by_hotkey_then_netuid() {
         let i = ValidatorInputs {
-            delegates: vec![(hk(1), 0), (hk(2), 0), (hk(3), 0)],
+            delegates: vec![
+                (hk(1), Take::new(0)),
+                (hk(2), Take::new(0)),
+                (hk(3), Take::new(0)),
+            ],
             alpha: vec![
-                (hk(3), net(2), 1),
-                (hk(1), net(5), 1),
-                (hk(2), net(0), 1),
-                (hk(1), net(0), 1),
-                (hk(3), net(1), 1),
+                (hk(3), net(2), Alpha::new(1)),
+                (hk(1), net(5), Alpha::new(1)),
+                (hk(2), net(0), Alpha::new(1)),
+                (hk(1), net(0), Alpha::new(1)),
+                (hk(3), net(1), Alpha::new(1)),
             ],
             ..inputs()
         };
@@ -504,8 +519,8 @@ mod tests {
             tao_weight in any::<u64>(),
         ) {
             let i = ValidatorInputs {
-                delegates: vec![(hk(1), 0)],
-                alpha: stakes.iter().map(|(&n, &(alpha, _))| (hk(1), net(n), alpha)).collect(),
+                delegates: vec![(hk(1), Take::new(0))],
+                alpha: stakes.iter().map(|(&n, &(alpha, _))| (hk(1), net(n), Alpha::new(alpha))).collect(),
                 moving_price_bits: stakes
                     .iter()
                     .filter_map(|(&n, &(_, bits))| Some((net(n), bits?)))
@@ -517,7 +532,7 @@ mod tests {
             let got = validator_snapshot(&i).map(|s| s.rows[0].weighted_stake);
 
             match wide_sum(&stakes, tao_weight) {
-                Expected::Stake(stake) => prop_assert_eq!(got, Ok(stake)),
+                Expected::Stake(stake) => prop_assert_eq!(got, Ok(RaoSum::new(stake))),
                 Expected::Negative => prop_assert_eq!(
                     got,
                     Err(MathError::Negative { what: "SubnetMovingPrice" })

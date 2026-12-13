@@ -1,6 +1,6 @@
 //! The `validators` job's read: every chain value the validator snapshot is computed from.
 
-use bt_domain::{BlockRef, Coldkey, Hotkey, NetUid, ValidatorInputs, chain_text};
+use bt_domain::{Alpha, BlockRef, Coldkey, Hotkey, NetUid, Take, ValidatorInputs, chain_text};
 use scale_decode::DecodeAsType;
 use std::collections::BTreeSet;
 use subxt::Metadata;
@@ -33,10 +33,10 @@ pub fn decode_total_hotkey_alpha(
     md: &Metadata,
     at: BlockRef,
     entries: &[(Vec<u8>, Vec<u8>)],
-) -> Result<Vec<(Hotkey, NetUid, u64)>, DecodeError> {
+) -> Result<Vec<(Hotkey, NetUid, Alpha)>, DecodeError> {
     let alpha = decode_map::<(Hotkey, u16), u64>(md, at, ALPHA, entries)?
         .into_iter()
-        .map(|((hotkey, netuid), alpha)| (hotkey, NetUid::new(netuid), alpha))
+        .map(|((hotkey, netuid), alpha)| (hotkey, NetUid::new(netuid), Alpha::new(alpha)))
         .collect();
     Ok(alpha)
 }
@@ -46,12 +46,12 @@ impl<S: BlockSource> Chain<S> {
     ///
     /// The take decodes as `u16` in every era. Specs through 424 store a `u16`, and from 432 a
     /// `PerU16`, which wraps the same two bytes.
-    pub async fn delegates(&self, at: BlockRef) -> Result<Vec<(Hotkey, u16)>, ChainError> {
+    pub async fn delegates(&self, at: BlockRef) -> Result<Vec<(Hotkey, Take)>, ChainError> {
         let (_, md) = self.metadata(at, Decodes::Storage).await?;
         let mut delegates: Vec<_> = read_map::<_, _, (Hotkey,), u16>(self, at, &md, DELEGATES, ())
             .await?
             .into_iter()
-            .map(|((hotkey,), take)| (hotkey, take))
+            .map(|((hotkey,), take)| (hotkey, Take::new(take)))
             .collect();
         delegates.sort_unstable();
         Ok(delegates)
@@ -97,7 +97,9 @@ impl<S: BlockSource> Chain<S> {
                 read_map::<_, _, (u16, Hotkey), u64>(self, at, &md, DIVIDENDS, ())
                     .await?
                     .into_iter()
-                    .map(|((netuid, hotkey), dividend)| (NetUid::new(netuid), hotkey, dividend))
+                    .map(|((netuid, hotkey), dividend)| {
+                        (NetUid::new(netuid), hotkey, Alpha::new(dividend))
+                    })
                     .collect();
             dividends.sort_unstable();
             Ok(dividends)
@@ -132,7 +134,7 @@ impl<S: BlockSource> Chain<S> {
         &self,
         at: BlockRef,
         md: &Metadata,
-        delegates: &[(Hotkey, u16)],
+        delegates: &[(Hotkey, Take)],
     ) -> Result<Vec<(Hotkey, Coldkey)>, ChainError> {
         let keys = delegates
             .iter()

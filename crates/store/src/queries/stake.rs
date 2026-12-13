@@ -2,13 +2,14 @@
 //! APY is computed from, and the sums over the basket snapshots behind the root APR.
 
 use crate::column::{
-    account_from_column, amount_from_column, block_from_column, block_to_column, fit,
+    account_from_column, alpha_from_column, block_from_column, block_to_column, fit,
+    rao_from_column, take_from_column,
 };
 use crate::queries::Page;
 use crate::{Store, StoreError};
 use bt_domain::{
-    Checkpoint, EpochSums, EpochWindow, Hotkey, JobName, JobStart, NetUid, Registered, RootWindow,
-    Span, Timestamp,
+    Alpha, Checkpoint, EpochSums, EpochWindow, Hotkey, JobName, JobStart, NetUid, Rao, Registered,
+    RootWindow, Span, Timestamp,
 };
 use chrono::{DateTime, Utc};
 use std::num::NonZeroU64;
@@ -33,11 +34,11 @@ pub struct Stake {
     pub hotkey: Hotkey,
     /// The subnet the stake is on.
     pub netuid: NetUid,
-    /// The stake in raw alpha. On the root subnet it is rao of TAO.
-    pub alpha_stake: u64,
-    /// The subnet's price at the newest block in `subnet_price`, in rao per whole alpha. `None`
-    /// when the subnet has no row at that block, as root never has.
-    pub price: Option<u64>,
+    /// The stake. On the root subnet it is TAO, which `Alpha::root_tao` gives.
+    pub alpha_stake: Alpha,
+    /// The subnet's price at the newest block in `subnet_price`, the rao one whole alpha costs.
+    /// `None` when the subnet has no row at that block, as root never has.
+    pub price: Option<Rao>,
     /// What the epoch APY of the stake is computed from, as the last commit of the `epochs` job
     /// left it. `None` while the span is unknown: the job has no checkpoint row or no
     /// `start_block_ts`, or the netuid has no `subnet` row, as root has none.
@@ -68,7 +69,7 @@ impl TryFrom<StakeRow> for Stake {
     type Error = StoreError;
 
     fn try_from(r: StakeRow) -> Result<Stake, StoreError> {
-        let take: u16 = fit(TAKE, r.take)?;
+        let take = take_from_column(TAKE, r.take)?;
         let job = match (r.start_block, r.start_block_ts) {
             (Some(block), Some(ts)) => Some(JobStart {
                 block: block_from_column(START_BLOCK, block)?,
@@ -97,7 +98,7 @@ impl TryFrom<StakeRow> for Stake {
         let epochs = match (r.last_block_ts, job, registered) {
             (Some(anchor), Some(job), Some(registered)) => Some(EpochWindow {
                 earned,
-                take: f64::from(take) / f64::from(u16::MAX),
+                take,
                 subnet_epochs: fit(SUBNET_EPOCHS, r.subnet_epochs)?,
                 window_secs: Span::covered(Timestamp(anchor), job, Some(registered)).secs(),
             }),
@@ -107,10 +108,10 @@ impl TryFrom<StakeRow> for Stake {
         Ok(Stake {
             hotkey: Hotkey::new(account_from_column(HOTKEY, &r.hotkey)?),
             netuid: NetUid::new(fit(NETUID, r.netuid)?),
-            alpha_stake: amount_from_column(ALPHA_STAKE, r.alpha_stake)?,
+            alpha_stake: alpha_from_column(ALPHA_STAKE, r.alpha_stake)?,
             price: r
                 .price
-                .map(|price| amount_from_column(PRICE, price))
+                .map(|price| rao_from_column(PRICE, price))
                 .transpose()?,
             epochs,
         })
@@ -144,11 +145,11 @@ impl Store {
     pub async fn subnet_stakes(
         &self,
         netuid: NetUid,
-        page: Page<(u64, Hotkey)>,
+        page: Page<(Alpha, Hotkey)>,
     ) -> Result<Vec<Stake>, StoreError> {
         let (after_stake, after_hotkey) = match page.after {
             Some((stake, hotkey)) => (
-                i64::try_from(stake).unwrap_or(i64::MAX),
+                i64::try_from(stake.get()).unwrap_or(i64::MAX),
                 hotkey.bytes().to_vec(),
             ),
             None => (i64::MAX, Vec::new()),

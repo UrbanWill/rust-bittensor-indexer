@@ -1,10 +1,12 @@
 //! The `validator` rows of `GET /v1/validators` and `GET /v1/validators/{hotkey}`.
 
-use crate::column::{account_from_column, fit, u128_from_column};
+use crate::column::{
+    account_from_column, fit, rao_sum_from_column, rao_sum_to_column, take_from_column,
+};
 use crate::queries::Page;
 use crate::{Store, StoreError};
 use bigdecimal::BigDecimal;
-use bt_domain::{Coldkey, Hotkey, ValidatorRow};
+use bt_domain::{Coldkey, Hotkey, RaoSum, ValidatorRow};
 
 const HOTKEY: &str = "validator.hotkey";
 const OWNER_COLDKEY: &str = "validator.owner_coldkey";
@@ -50,8 +52,8 @@ impl TryFrom<ValidatorRecord> for RankedValidator {
                 hotkey: Hotkey::new(account_from_column(HOTKEY, &r.hotkey)?),
                 owner,
                 name: r.name,
-                take: fit(TAKE, r.take)?,
-                weighted_stake: u128_from_column(WEIGHTED_STAKE, &r.weighted_stake)?,
+                take: take_from_column(TAKE, r.take)?,
+                weighted_stake: rao_sum_from_column(WEIGHTED_STAKE, &r.weighted_stake)?,
                 nominators: fit(NOMINATORS, r.nominators)?,
                 active_subnets: fit(ACTIVE_SUBNETS, r.active_subnets)?,
             },
@@ -69,7 +71,7 @@ impl Store {
     pub async fn staked_validators(
         &self,
         page: Page<u32>,
-        min_stake: u128,
+        min_stake: RaoSum,
     ) -> Result<Vec<RankedValidator>, StoreError> {
         let after = page
             .after
@@ -81,7 +83,7 @@ impl Store {
              FROM validator WHERE rank > $1 AND weighted_stake >= $2 \
              ORDER BY rank LIMIT $3",
             after,
-            BigDecimal::from(min_stake),
+            rao_sum_to_column(min_stake),
             i64::from(page.limit),
         )
         .fetch_all(&mut *self.conn().await?)

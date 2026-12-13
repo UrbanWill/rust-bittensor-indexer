@@ -1,7 +1,7 @@
 //! The `limit` and the `cursor` of a list request.
 
 use crate::ApiError;
-use bt_domain::{Hotkey, NetUid};
+use bt_domain::{Alpha, Hotkey, NetUid};
 use serde::Deserialize;
 use utoipa::IntoParams;
 
@@ -50,8 +50,8 @@ pub(crate) enum Cursor {
     Subnet(NetUid),
     /// `GET /v1/validators`: the rank.
     Validator(u32),
-    /// `GET /v1/subnets/{netuid}/stakes`: the stake in raw alpha, and the hotkey.
-    SubnetStake(u64, Hotkey),
+    /// `GET /v1/subnets/{netuid}/stakes`: the stake, and the hotkey.
+    SubnetStake(Alpha, Hotkey),
 }
 
 impl Cursor {
@@ -69,7 +69,7 @@ impl Cursor {
             }
             Cursor::SubnetStake(stake, hotkey) => {
                 bytes.push(3);
-                bytes.extend(stake.to_be_bytes());
+                bytes.extend(stake.get().to_be_bytes());
                 bytes.extend(hotkey.bytes());
             }
         }
@@ -94,7 +94,7 @@ impl Cursor {
             3 => {
                 let (stake, hotkey) = key.split_at_checked(8)?;
                 Some(Cursor::SubnetStake(
-                    u64::from_be_bytes(stake.try_into().ok()?),
+                    Alpha::new(u64::from_be_bytes(stake.try_into().ok()?)),
                     Hotkey::new(hotkey.try_into().ok()?),
                 ))
             }
@@ -158,7 +158,7 @@ mod tests {
             Cursor::Subnet(NetUid::new(u16::MAX)),
             Cursor::Validator(1),
             Cursor::Validator(u32::MAX),
-            Cursor::SubnetStake(u64::MAX, Hotkey::new([7; 32])),
+            Cursor::SubnetStake(Alpha::new(u64::MAX), Hotkey::new([7; 32])),
         ] {
             assert_eq!(Cursor::decode(&cursor.encode()), Some(cursor));
         }

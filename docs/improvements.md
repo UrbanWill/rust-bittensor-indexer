@@ -864,6 +864,8 @@ The binary also reaches into `bt-api` through `#[doc(hidden)] pub` items, and co
 
 ### G3. Amounts are typed in some places and bare integers in others
 
+**Status.** Done. `bt-domain` has `Alpha`, `RaoSum`, and `Take` beside `Rao`, and every amount from the chain jobs through the row types, the store columns, and the API rows uses them. The types have no operators, so a sum or a comparison of two units does not compile, which a doc test shows. The conversions are named functions with tests: `alpha_value`, `Alpha::root_tao`, `RaoSum::from(Rao)`, and `Take::fraction`, which replaces the two divisions by 65,535 in Rust. `AmountString` is made only from a typed amount. The served JSON and `openapi.json` do not change, and the debug snapshots of the decode tests now show the type names. [D81](decisions.md#d81-give-each-unit-its-own-type-from-the-decode-to-the-json-field) records the types.
+
 **P2, design, read.** `nav_tao` is `Rao` in `basket.rs:11` and `u64` in `apy.rs:189`. Alpha amounts are `u64`. The take is `u16` in one type and `f64` in another. Only `Rao` is a newtype, so two alpha amounts, or an alpha amount and a count, can be swapped without a compile error.
 
 **Fix.** Add `Alpha`, a wide sum type, and `Take` with a `fraction()` method. Use them in the row types and the format helpers.
