@@ -1,6 +1,7 @@
 //! The `limit` and the `cursor` of a list request.
 
 use crate::ApiError;
+use crate::extract::whole_number;
 use bt_domain::{Alpha, Hotkey, NetUid};
 use serde::Deserialize;
 use utoipa::IntoParams;
@@ -30,8 +31,7 @@ pub(crate) fn limit(text: Option<&str>) -> Result<u32, ApiError> {
         return Ok(DEFAULT_LIMIT);
     };
 
-    text.parse()
-        .ok()
+    whole_number(text)
         .filter(|limit| (1..=MAX_LIMIT).contains(limit))
         .ok_or_else(|| {
             ApiError::invalid(
@@ -186,7 +186,17 @@ mod tests {
         assert_eq!(limit(None).unwrap(), 100);
         assert_eq!(limit(Some("1")).unwrap(), 1);
         assert_eq!(limit(Some("1000")).unwrap(), 1_000);
-        for text in ["0", "1001", "-1", "1.5", "ten", "", "4294967296"] {
+        for text in [
+            "0",
+            "1001",
+            "-1",
+            "+5",
+            " 5",
+            "1.5",
+            "ten",
+            "",
+            "4294967296",
+        ] {
             assert!(limit(Some(text)).is_err(), "{text:?}");
         }
     }

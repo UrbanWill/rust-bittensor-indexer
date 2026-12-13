@@ -4,7 +4,7 @@
 use crate::amount::AmountString;
 use crate::envelope::{Item, List};
 use crate::error::Problem;
-use crate::extract::{ApiQuery, HotkeyPath, NoQuery, Ss58Address};
+use crate::extract::{ApiQuery, HotkeyPath, NoQuery, Ss58Address, whole_number};
 use crate::page::{self, Cursor};
 use crate::resource::Resource;
 use crate::respond::{Asked, answer};
@@ -107,7 +107,7 @@ pub(super) async fn list(
         _ => None,
     })?;
     let min_stake = match query.min_stake_rao.as_deref() {
-        Some(digits) => digits.parse::<u128>().map(RaoSum::new).map_err(|_| {
+        Some(digits) => whole_number(digits).map(RaoSum::new).ok_or_else(|| {
             ApiError::invalid(
                 "min_stake_rao",
                 "min_stake_rao must be a whole number of rao",

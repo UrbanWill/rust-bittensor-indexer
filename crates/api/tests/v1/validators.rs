@@ -219,7 +219,7 @@ async fn validators_serves_100_rows_by_default_and_1000_at_most() {
     assert_eq!(cursor(&most.body), json!("02000003e8"));
     assert_eq!(ranks(&last.body), [1_001]);
     assert_eq!(cursor(&last.body), Value::Null);
-    for limit in ["1001", "0", "-1", "ten", ""] {
+    for limit in ["1001", "0", "-1", "ten", "", "%2B5", "+5", "%205"] {
         let answer = get(store.clone(), &format!("/v1/validators?limit={limit}")).await;
 
         assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{limit}");
@@ -256,6 +256,10 @@ async fn validators_answers_400_for_a_cursor_or_a_filter_it_cannot_read() {
         ),
         (
             "min_stake_rao=lots",
+            "min_stake_rao must be a whole number of rao",
+        ),
+        (
+            "min_stake_rao=%2B1",
             "min_stake_rao must be a whole number of rao",
         ),
     ] {

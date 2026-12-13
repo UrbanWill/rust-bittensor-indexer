@@ -345,7 +345,7 @@ Router tests in `crates/api/tests/v1/` pin each route's body on seeded rows. [Qu
 
 Handlers receive domain types, not strings. Extractors in `extract.rs` parse and validate the path and the query before the handler runs, and answer 400 with a problem body for anything they cannot read ([D55](../decisions.md#d55-refuse-input-a-route-cannot-read-and-answer-404-for-a-list-whose-parent-does-not-exist)).
 
-- `NetuidPath` accepts the decimal digits of a number from 0 to 65,535, so `+7`, `0x7`, `-1`, and `70000` answer 400. The netuid is stored as `INTEGER`, so no value in that range can overflow a column.
+- `NetuidPath` accepts the decimal digits of a number from 0 to 65,535, so `+7`, `0x7`, `-1`, and `70000` answer 400. `limit` and `min_stake_rao` take only decimal digits by the same rule, so `limit=%2B5` and `min_stake_rao=%2B1` answer 400. Rust's `str::parse` alone takes a leading `+`. The netuid is stored as `INTEGER`, so no value in that range can overflow a column.
 - `HotkeyPath` accepts an SS58 address with prefix 42. Any other value answers 400, so a typo, which the SS58 checksum catches, does not look like a hotkey with no stake.
 - `ApiQuery<T>` takes the names of the query parameters from `T`'s `IntoParams`, which also documents them in `openapi.json`. A name that `T` does not document answers 400, and so does a name given twice. A route that takes no parameter reads `ApiQuery<NoQuery>`, which documents none. Axum's `Query` ignores both cases, so a typo such as `min_stake=1` would answer the whole list without the filter.
 - Each value is then parsed by the handler, which writes the detail: `limit`, `cursor`, and `min_stake_rao` ([pages](#pages-cursors-and-filters)).

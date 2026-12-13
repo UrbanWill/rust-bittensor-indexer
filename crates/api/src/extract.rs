@@ -7,6 +7,7 @@ use bt_domain::{Hotkey, NetUid};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::collections::BTreeSet;
+use std::str::FromStr;
 use url::form_urlencoded;
 use utoipa::IntoParams;
 use utoipa::openapi::path::ParameterIn;
@@ -88,15 +89,21 @@ impl<S: Send + Sync> FromRequestParts<S> for NetuidPath {
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
         let text = path_text(parts, state, "netuid").await?;
 
-        text.bytes()
-            .all(|byte| byte.is_ascii_digit())
-            .then(|| text.parse::<u16>().ok())
-            .flatten()
+        whole_number(&text)
             .map(|netuid| NetuidPath(NetUid::new(netuid)))
             .ok_or_else(|| {
                 ApiError::invalid("netuid", "the netuid is not a whole number from 0 to 65535")
             })
     }
+}
+
+/// `text` as a number, when it is only decimal digits. `str::parse` also takes a leading `+`,
+/// which the documented pattern `^[0-9]+$` does not.
+pub(crate) fn whole_number<T: FromStr>(text: &str) -> Option<T> {
+    text.bytes()
+        .all(|byte| byte.is_ascii_digit())
+        .then(|| text.parse().ok())
+        .flatten()
 }
 
 /// The schema of a hotkey: an SS58 address with prefix 42, which is 48 base58 characters
