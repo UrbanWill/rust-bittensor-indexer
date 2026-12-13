@@ -780,6 +780,8 @@ Retries are invisible too. The 12-hour log has 0 WARN and 0 ERROR lines, while t
 
 ### F6. Config accepts unknown keys and some zero values
 
+**Status.** Done. `KEYS` in `crates/indexer/src/config.rs` lists all 41 keys, and every command checks the merged file and `BT_` variables against it before it reads its sections. An unknown key fails with the file or the variable it came from and the nearest key, such as `ingest.chanel_capacity, from the variable BT_INGEST__CHANEL_CAPACITY, is not a setting. Did you mean ingest.channel_capacity?`. Each of the 24 counts and times has a range, and a value outside it, a 0 or a number with no unit among them, fails with the key and the range. The four removed keys keep their errors. A table-driven test sets every key at both ends of its range and just outside them, and checks that `KEYS` holds exactly the keys of `config/default.toml` and the secrets. The zero checks that `ApiConfig::validate` made are gone, because the ranges cover them. [D78](decisions.md#d78-refuse-a-key-the-binary-does-not-read-and-a-count-or-a-time-outside-its-range) records the rule.
+
 **P2, operability, read.** No config struct has `deny_unknown_fields`. A misspelt `BT_` variable or section falls back to the default without a message. `ApiConfig` uses plain integers, so 0 loads.
 
 **Fix.** Add `deny_unknown_fields`, use `NonZero` types, and validate durations at load.

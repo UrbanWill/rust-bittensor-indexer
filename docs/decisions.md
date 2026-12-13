@@ -1705,3 +1705,17 @@ The test indexes recorded blocks of 2026-11-12, more than 4 days before the wall
 - *Drop inside the commit's transaction.* A drop that waits for a lock would hold the checkpoint row, and a failed drop would fail the commit. A drop after the commit can fail on its own.
 
 A job that `jobs.<name>.enabled` turns off makes no commit, so its table keeps the rows it holds. It also gains none.
+
+## D78. Refuse a key the binary does not read, and a count or a time outside its range
+
+**Decision.**
+
+- **`KEYS` in `crates/indexer/src/config.rs` lists every key of every command, with what it takes.** A count takes a whole number between two bounds, a time a duration between two bounds, and every other key leaves the check to its own type, such as an address, a URL, or a start.
+- **The load checks the merged layers against `KEYS` before it reads a command's sections.** A key that is not listed fails the load, from a file or from a `BT_` variable, and the error names the file or the variable and the nearest listed key. A count or a time outside its bounds fails with the key and the bounds. The removed keys of B4, C1, and E2 keep their own errors, which come first.
+- **Every command checks every key, also the keys of sections it does not read.** `migrate` fails on a misspelt `api` key, so a typo shows the first time any command runs.
+
+**Reason.** No config struct refused an unknown field, so a misspelt section or variable fell back to the default with no message (finding F6 of [improvements](improvements.md)). `deny_unknown_fields` on each struct cannot do it, because each command reads only its own sections from one shared file. A plain integer also loaded 0 where 0 serves nothing, as `api.max_connections` did. The bounds are wide. They catch a slip, such as a missing unit or a 0, and leave the tuning to the operator.
+
+**Alternatives considered.**
+- *`deny_unknown_fields` and `NonZero` types on each struct.* The structs of `migrate` and `status` would refuse the sections of `ingest` in the default file, and `NonZero` does not catch a time of `90` seconds written as `90`.
+- *Warn on an unknown key and go on.* A warning in the first lines of a log that nobody reads at start keeps the silent default the finding is about.

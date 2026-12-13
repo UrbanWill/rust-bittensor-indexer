@@ -1,6 +1,9 @@
 # The defaults of every key, which the binary embeds. A file named by BT_CONFIG and BT_ variables
 # override them. A test fails when a value here differs from the default compiled into the code.
 #
+# Every command refuses a key that is not in this file, and names the key it is nearest to. It
+# also refuses a count or a time outside its range, such as a 0, and names the key and the range.
+#
 # BT_CHAIN__URLS (chain.urls), BT_DATABASE__URL (database.url) and BT_DATABASE__READ_URL
 # (database.read_url) have no default. They carry secrets, so set them only in the environment.
 # chain.urls takes exactly one URL. A second URL is an error at start, because the indexer has no

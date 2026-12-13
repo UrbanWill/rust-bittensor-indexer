@@ -82,26 +82,9 @@ impl ApiConfig {
     }
 
     /// Checks that the pool can serve every request the server admits, so that requests do not
-    /// queue on the pool, that no limit is 0, and that a request times out only after its waits
+    /// queue on the pool, and that a request times out only after its waits
     /// for the pool and for a statement. The error names the keys.
     pub fn validate(&self) -> Result<(), String> {
-        if self.header_read_timeout.is_zero() {
-            return Err(
-                "api.header_read_timeout is 0, which closes every connection before its \
-                 first request. Set a time such as `10s`"
-                    .to_owned(),
-            );
-        }
-        for (key, count) in [
-            ("max_connections", self.max_connections),
-            ("max_concurrent_requests", self.max_concurrent_requests),
-        ] {
-            if count == 0 {
-                return Err(format!(
-                    "api.{key} is 0, which serves nothing. Set it to 1 or more"
-                ));
-            }
-        }
         let waits = [
             ("statement_timeout", self.statement_timeout),
             ("acquire_timeout", self.acquire_timeout),

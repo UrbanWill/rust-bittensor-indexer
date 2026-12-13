@@ -31,6 +31,7 @@ const START_STEPS: [&str; 6] = [
 fn ingest_config(database_url: &str, vars: &[(&str, &str)]) -> config::Ingest {
     let mut loaded = None;
     figment::Jail::expect_with(|jail| {
+        jail.clear_env();
         jail.set_env("BT_CHAIN__URLS", "wss://node.invalid/s3cr3t");
         jail.set_env("BT_DATABASE__URL", database_url);
         for (name, value) in vars {
@@ -479,6 +480,7 @@ fn every_alert_reads_documented_metrics() {
 fn serve_config(read_url: &str) -> config::Serve {
     let mut loaded = None;
     figment::Jail::expect_with(|jail| {
+        jail.clear_env();
         jail.set_env("BT_DATABASE__READ_URL", read_url);
         loaded = Some(config::load_serve().map_err(|err| *err)?);
         Ok(())
