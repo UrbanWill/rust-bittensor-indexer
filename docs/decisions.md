@@ -1835,3 +1835,19 @@ A job that `jobs.<name>.enabled` turns off makes no commit, so its table keeps t
 - *`panic = "abort"`.* A smaller binary, but a panic in one request would end the server.
 - *Deny duplicate versions.* The graph holds several versions of `windows-sys`, `hashbrown` and others through upstream crates. A deny would need a skip list that changes with every upstream release.
 - *`cargo audit`.* It checks advisories only. `cargo deny` also checks licences, sources and duplicates from one file.
+
+## D85. Check a spec's metadata against the spec before it is used or stored
+
+**Decision.**
+
+- **`ingest` sets up no job before the head tracker has published its first head.** The tracker completes the spec table through each head before it publishes it. A job's setup reads blocks by number, and the source labels each with the specs of that table.
+- **A fetched metadata is checked against its spec.** After the fetch, `Chain::metadata` reads the spec in the state of the block it fetched at. When the spec is not the one the table gave the block, the read fails with `SpecMismatch`, and nothing is cached or stored.
+- **A stored metadata is checked when it is decoded.** It declares its spec in the `spec_version` of its `System` `Version` constant. When that is not the spec of its row, the read fails with `StoredMetadataMismatch`, and the operator clears the row.
+
+**Reason.** The seed spec table could end below an upgrade inside a job's window. Before the head tracker added the upgrade, a job's setup read a block past it with the old spec as its label. The metadata fetched there was the new spec's, and it was cached and stored under the old spec. Later reads of the old spec's blocks then decoded with the wrong metadata, in that run and in every later one (finding RB1 of the final review). Waiting for the first head closes the cause, and the two checks stop any other path that labels a block wrongly from storing or using the wrong metadata.
+
+**Alternatives considered.**
+- *Check every stored metadata at start.* It decodes the metadata of every stored spec, about 0.45 MB each, on every start, including the specs that the run never reads. The check at decode time costs nothing more, and it runs before any value decodes with the metadata.
+- *Check a stored row against the node at start.* It needs node requests per stored spec on every start.
+- *Check fetched metadata by its `System` `Version` constant instead of a node request.* It saves two requests per fetch. The test fixtures serve real metadata under a made-up spec 0, so every test that decodes a made-up block would need new fixtures.
+- *Replace a wrong stored row by itself.* The rows that the wrong metadata decoded stay wrong, so the operator has to act anyway, and a stop makes sure the operator sees it.

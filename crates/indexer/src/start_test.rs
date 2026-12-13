@@ -251,6 +251,41 @@ async fn the_head_tracker_runs_before_any_job_is_set_up() {
     assert_eq!(store.checkpoints().await.unwrap().len(), 5);
 }
 
+/// A job's setup reads blocks with the specs of the shared table, which is complete only up to
+/// a head the tracker published. Here the tracker cannot publish, because the test holds a lock
+/// on `chain_head`, and no job is set up until it can.
+#[tokio::test]
+async fn no_job_is_set_up_before_the_head_tracker_publishes_a_head() {
+    let (store, url) = support::test_db_with_url().await;
+    let config = ingest_config(&url, &[]);
+    let token = CancellationToken::new();
+    let mut held = store.begin().await.unwrap();
+    sqlx::query("LOCK TABLE chain_head IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *held)
+        .await
+        .unwrap();
+
+    let starting = tokio::spawn({
+        let token = token.clone();
+        async move {
+            let source = recorded();
+            start_ingest(&config, &token, async |_table| anyhow::Ok(source)).await
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let set_up_while_held = starting.is_finished();
+    held.rollback().await.unwrap();
+    let (_lock, supervisor) = within(starting).await.unwrap().unwrap();
+    token.cancel();
+    let _ = within(supervisor.run(Duration::from_secs(5))).await;
+
+    assert!(
+        !set_up_while_held,
+        "the jobs were set up before the tracker published a head"
+    );
+    assert_eq!(store.checkpoints().await.unwrap().len(), 5);
+}
+
 /// The operator's way out of a changed setting: `checkpoint reset`, and then the next start
 /// takes the new setting.
 #[tokio::test]

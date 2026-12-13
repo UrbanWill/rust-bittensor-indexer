@@ -38,6 +38,10 @@ pub enum ChainError {
     StatePruned { method: &'static str, block: BlockNumber, code: i32 },
     #[error("no metadata for spec {0}")]
     MetadataMissing(SpecVersion),
+    #[error("the metadata of spec {expected} was to be fetched at block {block}, whose state runs spec {found}")]
+    SpecMismatch { block: BlockNumber, expected: SpecVersion, found: SpecVersion },
+    #[error("runtime_version stores metadata for spec {expected} that declares {found}. Clear it as docs/operations.md says, and the next run fetches it again")]
+    StoredMetadataMismatch { expected: SpecVersion, found: Option<SpecVersion> },
     #[error(transparent)]
     Decode(#[from] DecodeError),
     #[error(transparent)]
@@ -128,9 +132,12 @@ impl ChainError {
             Self::Decode(DecodeError { kind: DecodeKind::State, .. }) => Disposition::StopJob,
             Self::Decode(DecodeError { kind: DecodeKind::Event, .. }) => Disposition::StopProcess,
             Self::StatePruned { .. } | Self::BlockPastHead { .. } => Disposition::StopProcess,
-            Self::MetadataMissing(_) | Self::Math(_) | Self::Unknown { .. } | Self::Unexpected(_) => {
-                Disposition::StopProcess
-            }
+            Self::MetadataMissing(_)
+            | Self::SpecMismatch { .. }
+            | Self::StoredMetadataMismatch { .. }
+            | Self::Math(_)
+            | Self::Unknown { .. }
+            | Self::Unexpected(_) => Disposition::StopProcess,
         }
     }
 }
@@ -308,6 +315,7 @@ fn is_request_timeout(err: &RpcsError) -> bool { /* in crates/chain/src/source.r
 - `-32603` and `-32000` are `ServerError`, which retries. They say that the node failed, not that the request is wrong.
 - `StorageKeysMismatch` does not come from `classify`. `SubxtSource::storage` returns it when the key set of a `state_queryStorageAt` answer is not the key set of the request: a key is left out, or a key was not asked for. A node answers every key, with `null` for a key that has no value, and the decoder reads that `null` as the item's metadata default, such as a take of 11,796 for `Delegates`. A key the answer leaves out is not such a `null`. The error retries, because the request is right and the answer is not whole, so the same request can get a whole answer. `chain.rpc_retry_for` bounds the retries ([D64](../decisions.md#d64-fail-a-storage-answer-whose-keys-are-not-the-keys-asked-for-and-retry-it)).
 - `MetadataMissing` comes from the subxt error that means it. `MetadataNotFound` comes only from `OfflineClient::at_block`, which returns it for a spec with no metadata registered. `OnlineClient` fetches missing metadata from the node instead.
+- `SpecMismatch` and `StoredMetadataMismatch` do not come from `classify`. `Chain::metadata` returns them when the metadata it would use for a spec belongs to another spec ([D85](../decisions.md#d85-check-a-specs-metadata-against-the-spec-before-it-is-used-or-stored)). Both stop the process, because a retry finds the same metadata.
 - Codec and storage-decode errors are `Decode`. A retry would decode the same bytes again.
 - Anything else is `Unknown` and stops the process. That includes 4003 for a failing runtime API, and 4002 for a `state_getKeysPaged` count above 1000, each of which means the code asked for something wrong, so a retry would fail the same way. It also includes the plain client's `RestartNeeded`, after which every call fails the same way. A new subxt variant then shows up as a stop with its message in the log, never as a silent retry loop.
 - Event decoding (release 2) uses `decode_fields_unchecked_as::<T>()` and builds its `DecodeError` with `DecodeKind::Event` at the decoder, not here.
@@ -344,6 +352,7 @@ The client has its own timeout too, 60 s by default, which is below `chain.rpc_t
 | Decode error on a storage value or runtime API response | Any job read | `StopJob` | In release 1, stop the process. In release 2, stop only the job when no release 1 route reads it |
 | Decode error on an indexed event | `events` job (release 2) | `StopProcess` | Stop the process |
 | `Unknown` node error or `MetadataMissing` | Any job read | `StopProcess` | Stop the process |
+| `SpecMismatch` or `StoredMetadataMismatch`: the metadata for a spec belongs to another spec | Any job read | `StopProcess` | Stop the process. For a stored row, [clear it](../operations.md#clear-metadata-stored-under-the-wrong-spec) |
 | Lost connection (`Io`, `57P01` to `57P03`), pool timeout, serialization failure, deadlock, or statement timeout | Any writer | `Retry` | Roll back the transaction. Retry the whole batch. After `ingest.commit_retry_for` without a success, stop the process |
 | A `Retry` error from a node call or from the write to `chain_head` | Head tracker | `Retry` | Log a warning and poll again at the next tick. After `chain.rpc_retry_for` with no poll that succeeded, stop the process |
 | Constraint violation or `Overflow` | Any writer | `StopProcess` | Stop the process |

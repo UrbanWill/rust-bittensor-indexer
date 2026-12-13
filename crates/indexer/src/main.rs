@@ -385,6 +385,20 @@ async fn start_ingest<S: BlockSource>(
     }
     supervisor.spawn_metadata_store(fetched_metadata, store.clone());
 
+    // A job's setup reads blocks by number, and the source labels them with the specs of
+    // `table`, which the tracker completes up to each head before it publishes it.
+    let published = heads
+        .clone()
+        .wait_for(Option::is_some)
+        .await
+        .map(|head| *head);
+    let Ok(Some(BlockState { at: head, .. })) = published else {
+        return Err(match supervisor.run(config.shutdown_timeout).await {
+            Err(failed) => failed.into(),
+            Ok(_) => anyhow::anyhow!("the head tracker stopped before it published a head"),
+        });
+    };
+
     let jobs = JobStarter {
         head,
         store,

@@ -8,8 +8,8 @@
 mod jsonrpc;
 
 use bt_chain::{
-    BlockSource, Chain, ChainError, RpcLimits, RuntimeCall, StorageQuery, SubxtSource, TokenBucket,
-    VersionTable, connect,
+    BlockSource, Chain, ChainError, Decodes, RpcLimits, RuntimeCall, Runtimes, StorageQuery,
+    SubxtSource, TokenBucket, VersionTable, connect,
 };
 use bt_domain::{
     BlockHash, BlockNumber, BlockRef, BlockState, Disposition, HasDisposition, SpecAt, SpecVersion,
@@ -1035,4 +1035,41 @@ async fn a_poll_that_finds_the_same_finalized_hash_sends_one_request() {
             "state_getRuntimeVersion",
         ]
     );
+}
+
+/// A spec table that lacks the head's upgrade labels the head with the spec before it. The
+/// node's state at the head runs the new spec, so its metadata must not be filed under the old
+/// one, in the cache or in what the run stores.
+#[tokio::test]
+async fn metadata_at_a_block_the_table_labels_with_an_older_spec_is_refused() {
+    use subxt::ext::codec::Encode;
+    let node = node_at_head().await;
+    let metadata = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/metadata/490.scale"),
+    )
+    .unwrap();
+    let call_result = |bytes: Vec<u8>| Reply::Result(json!(format!("0x{}", hex::encode(bytes))));
+    node.script(
+        "state_call",
+        [
+            call_result(vec![14_u32, 15].encode()),
+            call_result(Some(metadata).encode()),
+        ],
+    );
+    let table = Arc::new(RwLock::new(table_at_501()));
+    let source = source_at_head(&node).await.with_specs(table);
+    let (runtimes, mut fetched) = Runtimes::default().report_fetched();
+    let chain = chain(source).with_runtimes(runtimes.clone());
+    let at = chain.block_ref(HEAD).await.unwrap();
+
+    let refused = chain.metadata(at, Decodes::RuntimeApi).await.unwrap_err();
+
+    assert_eq!(at.spec.state, SpecVersion::new(501));
+    assert_eq!(
+        refused.to_string(),
+        "the metadata of spec 501 was to be fetched at block 9699400, whose state runs spec 502"
+    );
+    assert_eq!(refused.disposition(), Disposition::StopProcess);
+    assert_eq!(runtimes.decoded(), []);
+    assert!(fetched.try_recv().is_err(), "no metadata goes to the store");
 }

@@ -748,7 +748,7 @@ async fn a_second_job_at_a_block_reads_no_networks_added() -> TestResult {
     let read_second = second.prices(at).await?;
 
     assert_eq!(read_first, read_second);
-    assert_eq!(first.calls(), 7);
+    assert_eq!(first.calls(), 8);
     assert_eq!(second.calls(), 2);
     Ok(())
 }

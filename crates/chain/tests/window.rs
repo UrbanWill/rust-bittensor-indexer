@@ -109,7 +109,7 @@ async fn a_window_on_a_chain_that_misses_slots_starts_at_the_first_block_inside_
 }
 
 #[tokio::test]
-async fn the_first_probe_with_a_spec_that_is_not_cached_fetches_its_metadata_in_three_calls() {
+async fn the_first_probe_with_a_spec_that_is_not_cached_fetches_its_metadata_in_four_calls() {
     let chain = chain(source(steady), &[490]);
     let head = head(&chain, steady).await;
     let (calls, _) = (chain.calls(), asked(&chain));
@@ -117,11 +117,12 @@ async fn the_first_probe_with_a_spec_that_is_not_cached_fetches_its_metadata_in_
     let first = chain.first_block_of_window(head, TWO_DAYS, FLOOR).await;
 
     assert_eq!(first.unwrap(), BlockNumber::new(HEAD - 14_400));
-    assert_eq!(chain.calls() - calls, 7);
+    assert_eq!(chain.calls() - calls, 8);
     assert_eq!(
         asked(&chain),
         [
             HEAD - 14_400,
+            HEAD - 14_401,
             HEAD - 14_401,
             HEAD - 14_401,
             HEAD - 14_401,

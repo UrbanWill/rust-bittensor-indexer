@@ -206,3 +206,30 @@ fn the_event_decoder_sees_a_spec_added_to_the_table_after_it_was_built() -> Test
     assert_eq!((before, after), (Some((488, 1)), Some((490, 1))));
     Ok(())
 }
+
+/// An earlier run could store a spec's metadata under the spec before it. The metadata declares
+/// its own spec, so a read refuses it before it decodes anything with it.
+#[tokio::test]
+async fn stored_metadata_that_declares_another_spec_is_refused() -> TestResult {
+    let stored = StoredRuntime {
+        spec: SpecVersion::new(488),
+        first_block: BlockNumber::new(9_442_681),
+        metadata: metadata_file(490)?,
+    };
+    let runtimes = Runtimes::from_stored(vec![stored]);
+    let chain = chain(FixtureSource::load(&fixtures(), &[CASE])?, runtimes.clone());
+
+    let refused = chain.metadata(block_of(488), Decodes::Storage).await;
+
+    let Err(err) = refused else {
+        panic!("metadata of spec 490 was used as that of spec 488")
+    };
+    assert_eq!(
+        err.to_string(),
+        "runtime_version stores metadata for spec 488 that declares spec 490. Clear it as \
+         docs/operations.md says, and the next run fetches it again"
+    );
+    assert_eq!(runtimes.decoded(), []);
+    assert_eq!(chain.source().served(), []);
+    Ok(())
+}

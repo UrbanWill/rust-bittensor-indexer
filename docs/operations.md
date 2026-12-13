@@ -191,6 +191,37 @@ When the gap check finds a missing block, `ingest` logs one `error` line with `w
 
 `checkpoint set` only moves a job back, and only inside its history. To start a job at a later block, set `jobs.<name>.start` to `block:<number>` and run `checkpoint reset`.
 
+## Clear metadata stored under the wrong spec
+
+An earlier version of `ingest` could store the metadata of a new spec under the spec before it. That happened when a job's setup read a block past a runtime upgrade that the spec table did not hold yet. `ingest` now checks each stored metadata when a read first decodes with its spec, and stops with an error that names the row:
+
+```text
+runtime_version stores metadata for spec 488 that declares spec 490. Clear it as docs/operations.md says, and the next run fetches it again
+```
+
+1. Stop `ingest`.
+2. Clear the metadata of the spec that the message names. The row and its upgrade block stay.
+
+   ```sql
+   UPDATE runtime_version SET metadata = NULL WHERE spec_version = 488;
+   ```
+
+   To check every row at once, clear the metadata of every spec. `ingest` fetches a spec again the first time a read needs it, with 5 node requests and up to 0.45 MB.
+
+   ```sql
+   UPDATE runtime_version SET metadata = NULL;
+   ```
+
+3. List the blocks that the wrong metadata decoded. They run from the spec's `first_block` to the `first_block` of the spec after it.
+
+   ```sql
+   SELECT spec_version, first_block, lead(first_block) OVER (ORDER BY first_block) AS next_first_block
+   FROM runtime_version ORDER BY first_block;
+   ```
+
+   A job whose history holds those blocks can hold wrong values for them. Run `bt-indexer checkpoint show`. For each job whose `START BLOCK` is at or below the spec's `next_first_block` and whose `LAST BLOCK` is at or past its `first_block`, move the checkpoint back as in [Repair a gap](#repair-a-gap), to the block before the later of `first_block` and `START BLOCK`. The job reads every block after it again.
+4. Start `ingest`.
+
 ## Move to a new node URL
 
 `chain.urls` takes exactly one URL. The indexer has no failover between nodes.

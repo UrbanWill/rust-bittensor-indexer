@@ -156,6 +156,33 @@ pub enum ChainError {
     /// The node served no metadata for this spec.
     #[error("no metadata for spec {0}")]
     MetadataMissing(SpecVersion),
+    /// The block a spec's metadata was to be fetched at runs another spec, so the spec table
+    /// that labelled the block is wrong, and the metadata is neither used nor stored.
+    #[error(
+        "the metadata of spec {expected} was to be fetched at block {block}, whose state runs \
+         spec {found}"
+    )]
+    SpecMismatch {
+        /// The block.
+        block: BlockNumber,
+        /// The spec the table gave the block.
+        expected: SpecVersion,
+        /// The spec the node reports for the block.
+        found: SpecVersion,
+    },
+    /// The metadata that `runtime_version` stores for a spec declares another spec, or none, in
+    /// its `System` `Version` constant. An earlier run stored it under the wrong spec.
+    #[error(
+        "runtime_version stores metadata for spec {expected} that declares {}. Clear it as \
+         docs/operations.md says, and the next run fetches it again",
+        found.map_or_else(|| "no spec".to_owned(), |spec| format!("spec {spec}"))
+    )]
+    StoredMetadataMismatch {
+        /// The spec the row is stored under.
+        expected: SpecVersion,
+        /// The spec the metadata declares.
+        found: Option<SpecVersion>,
+    },
     /// A value did not decode with the metadata picked for it.
     #[error(transparent)]
     Decode(#[from] DecodeError),
@@ -216,6 +243,8 @@ impl HasDisposition for ChainError {
             // `chain.urls`, or the block number, and starts again.
             Self::StatePruned { .. } | Self::BlockPastHead { .. } => Disposition::StopProcess,
             Self::MetadataMissing(_)
+            | Self::SpecMismatch { .. }
+            | Self::StoredMetadataMismatch { .. }
             | Self::Math(_)
             | Self::Unknown { .. }
             | Self::Unexpected(_) => Disposition::StopProcess,

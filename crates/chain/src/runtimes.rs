@@ -20,6 +20,15 @@ pub fn decode_metadata(bytes: &[u8]) -> Result<Metadata, subxt::ext::codec::Erro
     Metadata::decode(&mut &*bytes)
 }
 
+/// The spec that `md` declares in the `spec_version` of its `System` `Version` constant, which
+/// is the runtime's `RuntimeVersion`, or `None` when it has no such constant.
+fn declared_spec(md: &Metadata) -> Option<SpecVersion> {
+    let version = md.pallet_by_name("System")?.constant_by_name("Version")?;
+    let (_name, _impl_name, _authoring, spec) =
+        <(String, String, u32, u32)>::decode(&mut version.value()).ok()?;
+    Some(SpecVersion::new(spec))
+}
+
 /// The default of the decoded metadata a `Runtimes` keeps. A run decodes with the spec of its
 /// newest blocks, and a backfill across an upgrade with one or two more.
 pub(crate) const DEFAULT_DECODED: usize = 4;
@@ -212,6 +221,13 @@ impl<S: BlockSource> Chain<S> {
                 .runtimes
                 .decode(&bytes)
                 .map_err(|e| DecodeError::state(at, of, "runtime_version.metadata", e))?;
+            let found = declared_spec(&md);
+            if found != Some(spec) {
+                return Err(ChainError::StoredMetadataMismatch {
+                    expected: spec,
+                    found,
+                });
+            }
             self.runtimes.insert(spec, md.clone());
             return Ok((spec, md));
         }
@@ -228,6 +244,16 @@ impl<S: BlockSource> Chain<S> {
         };
 
         let (metadata, md) = self.fetch_metadata(fetch_at).await?;
+        // The specs of `fetch_at` come from the spec table. A table that lacks an upgrade would
+        // file the metadata of the new spec under the old one, here and in `runtime_version`.
+        let found = self.spec(fetch_at.number).await?;
+        if found != spec {
+            return Err(ChainError::SpecMismatch {
+                block: fetch_at.number,
+                expected: spec,
+                found,
+            });
+        }
         self.runtimes.insert(spec, md.clone());
         if let Some(fetched) = &self.runtimes.fetched {
             // A receiver that is gone stores nothing, and the next run fetches the spec again.
