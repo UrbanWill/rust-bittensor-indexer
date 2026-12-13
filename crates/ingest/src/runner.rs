@@ -170,6 +170,10 @@ impl fmt::Display for Kept {
 /// `StartError::Changed` when `start` is not the setting the row was created with. A row from
 /// before the setting was stored takes `start` and logs that it did.
 ///
+/// A later run of a job whose table has a retention policy, and whose next block is older than
+/// its window, skips to the first block of the window, as `past_what_is_kept` says. That costs
+/// the time of the head, the time of the next block when nothing is committed, and the search.
+///
 /// A start that reaches back further than the job's table keeps rows fails on every run. Sets
 /// the job's progress metrics from the row, so the age of its last commit carries over a
 /// restart.
@@ -196,7 +200,17 @@ pub async fn open_checkpoint<J: Job, S: BlockSource>(
     }
 
     let cp = match store.checkpoint(J::NAME).await {
-        Ok(cp) => stored_start::<J>(store, cp, start).await?,
+        Ok(cp) => {
+            let cp = stored_start::<J>(store, cp, start).await?;
+            match kept {
+                Some((table, kept)) => {
+                    let kept = Kept(kept);
+                    past_what_is_kept(store, chain, job, cp, (table, kept), head, spec_floor)
+                        .await?
+                }
+                None => cp,
+            }
+        }
         Err(StoreError::NotFound) => {
             let block = resolve(chain, job, start, head, spec_floor).await?;
             if let (Start::Block(_), Some(policy)) = (start, kept)
@@ -215,6 +229,69 @@ pub async fn open_checkpoint<J: Job, S: BlockSource>(
     report_start(J::NAME, &cp);
 
     Ok(cp)
+}
+
+/// The stored row `cp` of a job whose `table` drops rows older than `kept`, after a skip past
+/// the blocks whose rows the table would drop.
+///
+/// When the next block the job reads is older than the job's window, or than `kept` for a start
+/// that is no window, the job would write rows that retention drops at its next run. The row
+/// then moves to the first block of that window at `head`: its `start_block` is that block, it
+/// holds nothing committed, and a `warn` line says how far it moved. The rows below stay, as
+/// after `checkpoint reset`. Otherwise `cp` is returned as it is.
+async fn past_what_is_kept<J: Job, S: BlockSource>(
+    store: &Store,
+    chain: &Chain<S>,
+    job: &J,
+    cp: Checkpoint,
+    (table, kept): (&'static str, Kept),
+    head: BlockRef,
+    spec_floor: Option<BlockNumber>,
+) -> Result<Checkpoint, StartError> {
+    let Some(next) = cp.last_block.next().filter(|&next| next < head.number) else {
+        return Ok(cp);
+    };
+    let window = match cp.start {
+        Some(Start::Window(window)) => window.min(kept.0),
+        _ => kept.0,
+    };
+    let head_state = chain.block_state(head).await?;
+    // A row with nothing committed, or moved back by `checkpoint set`, holds no time.
+    let stored_ts = (cp.last_block >= cp.start_block && cp.last_block_ts.0.timestamp() != 0)
+        .then_some(cp.last_block_ts);
+    let next_ts = match stored_ts {
+        Some(ts) => ts,
+        None => chain.timestamp(chain.block_ref(next).await?).await?.0,
+    };
+    let behind = head_state
+        .ts
+        .0
+        .signed_duration_since(next_ts.0)
+        .to_std()
+        .unwrap_or_default();
+    if behind <= window {
+        return Ok(cp);
+    }
+    let first = chain
+        .first_block_of_window(head_state, window, first_readable(spec_floor))
+        .await?;
+    let moved_to = start_block(first, job.schedule(), spec_floor);
+    if moved_to <= next {
+        return Ok(cp);
+    }
+    store.skip_to(J::NAME, moved_to).await?;
+    tracing::warn!(
+        worker = J::NAME,
+        from = next.get(),
+        to = moved_to.get(),
+        table,
+        kept = %kept,
+        "the job stopped longer than its window, and skips to the window's first block, \
+         because retention would drop the rows of the blocks before it. Its history starts \
+         there now"
+    );
+
+    Ok(store.checkpoint(J::NAME).await?)
 }
 
 /// The stored row `cp` when it was created with `start`, or once it has adopted `start`.

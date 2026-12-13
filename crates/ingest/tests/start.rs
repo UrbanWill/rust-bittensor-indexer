@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 //! Where a job starts on its first run, what a later run does with a changed start setting, and
 //! which blocks a snapshot job reads.
 mod support;
@@ -347,6 +348,111 @@ async fn a_stored_row_does_not_let_a_start_past_the_retention_through() {
         "{err:?}"
     );
     assert_eq!(store.checkpoint("prices").await.unwrap().start, None);
+}
+
+const BLOCKS_A_DAY: u32 = 7_200;
+
+/// Gives `prices` a commit at block `n`, as a run that reached it would leave the row.
+async fn committed_at(store: &Store, n: u32) {
+    let mut tx = store.begin().await.unwrap();
+    sqlx::query(
+        "UPDATE checkpoint SET last_block = $1, last_block_ts = $2 WHERE worker = 'prices'",
+    )
+    .bind(i32::try_from(n).unwrap())
+    .bind(support::block_ts(block(n)).0)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// `prices` keeps a window of 2 days in a table that keeps 4. After a stop of 10 days it goes on
+/// at the first block of the window, and not at blocks whose rows retention would drop.
+#[tokio::test]
+async fn a_windowed_job_back_after_a_stop_longer_than_its_window_skips_to_the_window() {
+    let (events, _recording) = Events::record();
+    let store = support::test_db().await;
+    let window = Start::Window(DAY * 2);
+    open(&store, &PricesJob, window, MEASURED_HEAD, None)
+        .await
+        .unwrap();
+    committed_at(&store, MEASURED_HEAD).await;
+    let back = MEASURED_HEAD + 10 * BLOCKS_A_DAY;
+
+    let resumed = open(&store, &PricesJob, window, back, None).await.unwrap();
+
+    let first = back - 2 * BLOCKS_A_DAY;
+    assert_eq!(resumed.start, Some(window));
+    assert_eq!(resumed.start_block, block(first));
+    assert_eq!(resumed.last_block, block(first - 1));
+    assert_eq!(resumed.start_block_ts, None);
+    assert_eq!(store.checkpoint("prices").await.unwrap(), resumed);
+    assert_eq!(
+        events.with("skips to the window's first block").len(),
+        1,
+        "{:?}",
+        events.all()
+    );
+}
+
+/// A start that is no window is bounded by what the table keeps, 4 days for `prices`, also
+/// when the job never committed a block.
+#[tokio::test]
+async fn a_job_with_no_window_back_after_a_long_stop_skips_to_what_its_table_keeps() {
+    let store = support::test_db().await;
+    open(&store, &PricesJob, Start::Head, MEASURED_HEAD, None)
+        .await
+        .unwrap();
+    let back = MEASURED_HEAD + 10 * BLOCKS_A_DAY;
+
+    let resumed = open(&store, &PricesJob, Start::Head, back, None)
+        .await
+        .unwrap();
+
+    assert_eq!(resumed.start_block, block(back - 4 * BLOCKS_A_DAY));
+    assert_eq!(resumed.last_block, block(back - 4 * BLOCKS_A_DAY - 1));
+}
+
+/// `checkpoint set` moves a row back with no time, and the start reads the time of the next
+/// block from the node instead of taking the row for one that is 56 years old.
+#[tokio::test]
+async fn a_row_moved_back_inside_the_window_goes_on_from_where_it_was_moved() {
+    let store = support::test_db().await;
+    let window = Start::Window(DAY * 2);
+    let created = open(&store, &PricesJob, window, MEASURED_HEAD, None)
+        .await
+        .unwrap();
+    committed_at(&store, MEASURED_HEAD).await;
+    let gap = created.start_block.get() + 100;
+    assert!(store.rewind_checkpoint("prices", block(gap)).await.unwrap());
+
+    let resumed = open(&store, &PricesJob, window, MEASURED_HEAD + 10, None).await;
+
+    let resumed = resumed.unwrap();
+    assert_eq!(resumed.start_block, created.start_block);
+    assert_eq!(resumed.last_block, block(gap));
+}
+
+#[tokio::test]
+async fn a_job_back_inside_its_window_goes_on_from_its_checkpoint() {
+    let store = support::test_db().await;
+    let window = Start::Window(DAY * 2);
+    open(&store, &PricesJob, window, MEASURED_HEAD, None)
+        .await
+        .unwrap();
+    committed_at(&store, MEASURED_HEAD).await;
+    let before = store.checkpoint("prices").await.unwrap();
+
+    let resumed = open(
+        &store,
+        &PricesJob,
+        window,
+        MEASURED_HEAD + BLOCKS_A_DAY,
+        None,
+    )
+    .await;
+
+    assert_eq!(resumed.unwrap(), before);
 }
 
 #[tokio::test]

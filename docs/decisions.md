@@ -1522,3 +1522,14 @@ The task-local value keeps the `BlockSource` methods as they are. A method takes
 **Alternatives considered.**
 - *Keep the bytes of every stored runtime in memory and decode on a miss.* About 50 MB at 115 specs, for bytes the database already holds.
 - *A cap in the config.* No run is known to need more than 4, and a miss costs one database read and one decode, not a node request.
+
+## D69. Skip a job that was down longer than its window to the window
+
+**Decision.** At each start, a job whose table has a retention policy compares the chain time of its next block with the time of the head. When the gap is longer than its bound, the job moves its `start_block` to the first block of the bound at the head, with nothing committed, and logs a warning. The bound is the job's window for a `window:` start, and the policy's age for every other start. The rows below the new `start_block` stay.
+
+**Reason.** A windowed job went on from its checkpoint however old it was (finding C4 of [improvements](improvements.md)). After a stop of two months, `epochs` would read about 430,000 blocks, and retention would drop the rows of about 194,000 of them at its next run. C1 already refuses a first start that reaches past the policy. This closes the same hole for a resume. The window and not the policy is the bound of a `window:` start, because the blocks between the two are read only to be dropped two days later. A row with no time for its last block, as `checkpoint set` leaves it, has the time of its next block read from the node, so a repair below the window is not taken for a long stop.
+
+**Alternatives considered.**
+- *Keep the checkpoint and only log.* The job then spends hours on rows that retention drops, and its history has a hole at the start.
+- *Fail the start and ask for `checkpoint reset`.* That is the same move done by hand, after the operator reads a message. A restart after an outage should not need a person.
+- *Bound by the policy for every start.* Simpler, and a `window:31d` job would read 2 days of blocks whose rows live 2 days at most.

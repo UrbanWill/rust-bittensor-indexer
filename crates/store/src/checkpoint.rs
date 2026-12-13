@@ -179,6 +179,29 @@ impl Store {
         Ok(moved.rows_affected() > 0)
     }
 
+    /// Moves the job's history to start at `start_block`, which is above its next block, with
+    /// nothing committed and no `start_block_ts`. The start setting stays. The rows the job
+    /// stored stay too, below the new `start_block`. Returns whether the row moved.
+    pub async fn skip_to(
+        &self,
+        worker: &str,
+        start_block: BlockNumber,
+    ) -> Result<bool, StoreError> {
+        let moved = sqlx::query!(
+            "UPDATE checkpoint \
+             SET start_block = $2, last_block = $2 - 1, last_block_ts = to_timestamp(0), \
+                 start_block_ts = NULL, mode = $3 \
+             WHERE worker = $1 AND last_block < $2 - 1",
+            worker,
+            block_to_column(START_BLOCK, start_block)?,
+            Mode::Backfill.as_str(),
+        )
+        .execute(&self.pool)
+        .await?;
+
+        Ok(moved.rows_affected() > 0)
+    }
+
     /// Records whether `ingest` runs each job, `jobs.<name>.enabled`, for the readers that do
     /// not load its settings.
     pub async fn set_jobs_enabled(&self, jobs: &[(&str, bool)]) -> Result<(), StoreError> {

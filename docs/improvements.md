@@ -401,6 +401,8 @@ This explains a test that failed once and then passed 15 times, `a_failed_read_s
 
 ### C4. A windowed job that was down longer than its window reads blocks that retention then drops
 
+**Status.** Done. At each start, a job whose table has a retention policy reads the time of the head, and of its next block when its row holds none. When that block is older than the job's window, or than the policy for a start that is no window, the job moves its `start_block` to the first block of the window at the head, with nothing committed, and logs a warning. The rows below stay, as after `checkpoint reset`. A row that `checkpoint set` moved back, which holds no time, is not taken for a long stop. C1's `StartError::PastRetention` already covered a first start. [D69](decisions.md#d69-skip-a-job-that-was-down-longer-than-its-window-to-the-window) records the rule.
+
 **P2, performance, read.** `next_range` continues from the checkpoint for a windowed job, however old it is (`crates/domain/src/plan.rs:68-71`). `docs/design/03-ingestion.md:310` records it as deliberate. After a two-month stop, `epochs` would read about 430,000 blocks, and retention deletes the rows of about 194,000 of them at its next run.
 
 **Fix.** For a windowed job, start the range at the later of the checkpoint and the window start, move `start_block` to match, and log the skip. A `Latest` job already skips this way.
