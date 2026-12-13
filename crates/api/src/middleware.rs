@@ -6,6 +6,7 @@ use axum::BoxError;
 use axum::error_handling::HandleErrorLayer;
 use axum::extract::{MatchedPath, Request};
 use axum::http::Method;
+use axum::http::header::HeaderName;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::Route;
@@ -60,6 +61,7 @@ pub(crate) fn common() -> impl Layer<
 + 'static {
     ServiceBuilder::new()
         .map_response(IntoResponse::into_response)
+        .map_request(plain_request_id)
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
         .layer(
             TraceLayer::new_for_http()
@@ -77,6 +79,33 @@ pub(crate) fn common() -> impl Layer<
         )
         .layer(CatchPanicLayer::custom(panic_response))
         .layer(CompressionLayer::new())
+}
+
+const X_REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
+
+/// The longest `x-request-id` of a client that the server keeps.
+const MAX_REQUEST_ID: usize = 64;
+
+/// Removes the client's `x-request-id` unless it is one value of 1 to `MAX_REQUEST_ID` bytes of
+/// ASCII letters, digits, `.`, `_` and `-`, so that `SetRequestIdLayer` gives the request a
+/// UUID. The id goes into every log line of the request.
+fn plain_request_id(mut req: Request) -> Request {
+    let mut ids = req.headers().get_all(X_REQUEST_ID).iter();
+    let plain = match (ids.next(), ids.next()) {
+        (None, _) => true,
+        (Some(id), None) => {
+            let id = id.as_bytes();
+            (1..=MAX_REQUEST_ID).contains(&id.len())
+                && id
+                    .iter()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(byte))
+        }
+        (Some(_), Some(_)) => false,
+    };
+    if !plain {
+        req.headers_mut().remove(X_REQUEST_ID);
+    }
+    req
 }
 
 /// The `info` span of a request. A line that the request logs carries its `method`, its

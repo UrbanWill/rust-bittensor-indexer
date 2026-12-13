@@ -66,7 +66,8 @@ fn share(doc: &mut utoipa::openapi::OpenApi) {
     for (name, description) in [
         (
             "x-request-id",
-            "The id of the request: the client's `x-request-id`, or a UUID when it sent none",
+            "The id of the request. It is the client's `x-request-id` when that is one value of 1 \
+             to 64 bytes of ASCII letters, digits, `.`, `_` and `-`, and a new UUID otherwise",
         ),
         (
             "ETag",

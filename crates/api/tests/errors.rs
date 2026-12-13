@@ -508,6 +508,43 @@ async fn a_request_without_an_id_gets_a_uuid() {
     );
 }
 
+/// A client id goes into every log line of its request, so the server keeps it only when it is
+/// at most 64 bytes of letters, digits, `.`, `_` and `-`, and gives a UUID otherwise.
+#[tokio::test]
+async fn a_client_request_id_is_kept_only_when_it_is_short_and_plain() {
+    let app = Failing::new(no_database(), 64);
+    let longest = "a".repeat(64);
+    let too_long = "a".repeat(65);
+    let id_of = async |ids: &[&str]| {
+        let mut request = Request::get("/nope");
+        for id in ids {
+            request = request.header("x-request-id", *id);
+        }
+        let request = request.body(Body::empty()).unwrap();
+        let answer = Answer::of(app.router.clone().oneshot(request).await.unwrap()).await;
+        answer.header("x-request-id").unwrap().to_owned()
+    };
+    let is_uuid = |id: &str| {
+        id.split('-').map(str::len).eq([8, 4, 4, 4, 12])
+            && id.chars().all(|c| c == '-' || c.is_ascii_hexdigit())
+    };
+
+    for kept in ["from-the-client", "Trace_1.2-x", longest.as_str()] {
+        assert_eq!(id_of(&[kept]).await, kept);
+    }
+    for replaced in [
+        &[too_long.as_str()][..],
+        &["two words"],
+        &["a\"quote"],
+        &["line\tbreak"],
+        &[""],
+        &["first", "second"],
+    ] {
+        let id = id_of(replaced).await;
+        assert!(is_uuid(&id), "{replaced:?} gave {id}");
+    }
+}
+
 /// A browser on any origin may read the API with `GET` and `HEAD`, and a preflight for any
 /// other method names only those two.
 #[tokio::test]

@@ -75,7 +75,7 @@ At backfill rates, one span per block is too many. Create `read` and `rpc` spans
 
 ### Trace a request
 
-The API's `TraceLayer` creates one `info` span per request, `request`, with `method`, `route` (the route template, or `unmatched`), and `request_id`, the `x-request-id` the response carries. A line that the request logs carries those fields in its `span` object.
+The API's `TraceLayer` creates one `info` span per request, `request`, with `method`, `route` (the route template, or `unmatched`), and `request_id`, the `x-request-id` the response carries. That is the client's id when it is one value of at most 64 bytes of ASCII letters, digits, `.`, `_` and `-`, and a UUID otherwise. A line that the request logs carries those fields in its `span` object.
 
 ```rust
 TraceLayer::new_for_http().make_span_with(request_span).on_failure(())

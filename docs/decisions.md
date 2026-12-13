@@ -1901,3 +1901,13 @@ A build outside git, such as from a source archive, reports `unknown`. Two such 
 **Alternatives considered.**
 - *A key that each process draws at its start.* D50 rejects it: no tag would match at another replica.
 - *Mark a dirty tree in the commit.* A release is built from a clean checkout, and a test build changes with every edit for no gain.
+
+## D90. Keep a client request id only when it is short and plain
+
+**Decision.** `serve` keeps the client's `x-request-id` when the request has one value of 1 to 64 bytes, each an ASCII letter, a digit, `.`, `_` or `-`. Otherwise it removes it, and `SetRequestIdLayer` gives the request a UUID. The response carries the id that the logs carry.
+
+**Reason.** The id goes into the span of the request, and so into every log line it writes. A client could send any length and any text there (finding RA7 of the final review). 64 bytes hold a UUID, a W3C trace id of 32 hex digits, and the ids that proxies such as nginx's `$request_id` make. The characters cover them, and none of them can break a log line or a log query. A client whose id is replaced still gets the id the logs carry, so it can quote it in a report.
+
+**Alternatives considered.**
+- *Always generate the id.* A proxy or a client that sets its own id could then not follow a request across the two logs.
+- *Cut a long id to 64 bytes.* Two ids that start alike would read as one request.

@@ -507,7 +507,8 @@ The common part, from the outside in:
 
 | Layer | Crate | Setting |
 |---|---|---|
-| `SetRequestIdLayer::x_request_id(MakeRequestUuid)` | `tower-http` | Sets `x-request-id` to a UUID if the client sent none, and keeps the client's value otherwise |
+| `map_request(plain_request_id)` | our middleware | Removes the client's `x-request-id` unless it is one value of 1 to 64 bytes of ASCII letters, digits, `.`, `_` and `-` ([D90](../decisions.md#d90-keep-a-client-request-id-only-when-it-is-short-and-plain)). The id goes into every log line of the request, so a client cannot write anything else there |
+| `SetRequestIdLayer::x_request_id(MakeRequestUuid)` | `tower-http` | Sets `x-request-id` to a UUID if the request has none, and keeps the client's value otherwise |
 | `TraceLayer::new_for_http()` | `tower-http` | One span per request. See [observability](07-observability.md) |
 | HTTP metrics, `axum::middleware::from_fn(http_metrics)` | our middleware | Records the request count and latency by `MatchedPath`, and `route="unmatched"` when no route matched |
 | `PropagateRequestIdLayer::x_request_id()` | `tower-http` | Copies `x-request-id` to the response |
