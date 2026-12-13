@@ -139,6 +139,41 @@ async fn the_first_commit_sets_the_start_time_and_no_later_commit_moves_it() {
     assert_eq!(after_the_rest.last_block, BlockNumber::new(106));
 }
 
+/// Migration 0008 leaves `start_block_ts` empty for a job that committed blocks but kept no row
+/// at or after its start block. Its next commit gives it the time of that commit's first block,
+/// which is later than the true start, so a span from it is never too long.
+#[tokio::test]
+async fn a_commit_sets_the_start_time_that_a_row_with_committed_blocks_lacks() {
+    let (store, url) = support::migrated().await;
+    store
+        .create_checkpoint(
+            "prices",
+            BlockNumber::new(100),
+            Start::Block(BlockNumber::new(100)),
+        )
+        .await
+        .unwrap();
+    commit(&store, update(103, 1_739_482_872, 200))
+        .await
+        .unwrap();
+    execute(
+        &url,
+        "UPDATE checkpoint SET start_block_ts = NULL WHERE worker = 'prices'",
+    )
+    .await
+    .unwrap();
+    let next_batch = CheckpointUpdate {
+        first_block_ts: ts(1_739_482_884),
+        ..update(106, 1_739_482_908, 200)
+    };
+
+    commit(&store, next_batch).await.unwrap();
+
+    let cp = store.checkpoint("prices").await.unwrap();
+    assert_eq!(cp.start_block_ts, Some(ts(1_739_482_884)));
+    assert_eq!(cp.last_block, BlockNumber::new(106));
+}
+
 #[tokio::test]
 async fn creating_a_row_again_keeps_the_first_one() {
     let (store, _) = support::migrated().await;

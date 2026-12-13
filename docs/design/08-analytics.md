@@ -152,7 +152,7 @@ A subnet registered at or before the job's `start_block` is older than the job's
 
 **The minimum.** A value is null when `W < 604,800`, which is 7 days. `bt-domain` names the constant `MIN_SPAN_SECS`. A database that started at the head therefore serves null for its first 7 days and reports how far it is in `window_seconds`. A subnet registered 3 days ago does the same.
 
-**An unknown span.** `W` and `points` are 0, and both values are null, in three cases: the job has committed no block, the checkpoint row has no `start_block_ts`, or the netuid has no `subnet` row. A checkpoint row from before the column existed took its `start_block_ts` from the earliest row its job stored ([storage](04-storage.md#pipeline-state)).
+**An unknown span.** `W` and `points` are 0, and both values are null, in three cases: the job has committed no block, the checkpoint row has no `start_block_ts`, or the netuid has no `subnet` row. A checkpoint row from before the column existed took its `start_block_ts` from the earliest row its job stored, or, with no such row, from the next commit of its job ([storage](04-storage.md#pipeline-state)).
 
 The rule tells a new subnet from a young database, which the time of the first stored row cannot do ([D40](../decisions.md#d40-annualize-a-yield-over-the-span-the-indexer-covers)).
 
