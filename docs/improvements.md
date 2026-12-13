@@ -800,6 +800,8 @@ Retries are invisible too. The 12-hour log has 0 WARN and 0 ERROR lines, while t
 
 ### F8. No document tells an operator how to run the indexer
 
+**Status.** Done. `docs/operations.md`, linked from `README.md`, is a how-to guide with one section per task: a first start from an empty database (roles, `migrate`, `ingest`, `serve`, and the checks), choosing `jobs.<name>.start`, an upgrade across an additive or a contract migration, what each of the nine alerts means and what to do, a gap repaired with `checkpoint set`, a move to a new node URL, a backup and a restore with the TimescaleDB calls around `pg_restore`, and the exit codes. The file is named `operations.md` and not `operate.md`. The five facts of the finding are in it or in the errors that F6 and F7 added: the start at the head, the archive node, `/readyz`, the listen address, and a node that lags. Each command ran against a scratch compose project with its own ports and volumes, which was removed after. No command ran against a node, so `ingest` ran only to its node connection, and the checkpoint row that `checkpoint set` moved was written by hand.
+
 **P2, docs, read.** `README.md` has sections for tests, measurements, and benchmarks. It names `ingest` and `status` in one sentence and shows no command to run, no setting, and no port. The real run met five facts that no operator text states:
 
 - No setting starts a job at the head (C1).

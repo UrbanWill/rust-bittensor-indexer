@@ -8,6 +8,9 @@ missed ([chain data](docs/design/02-chain-data.md#what-still-needs-the-state-of-
 `bt-indexer status` shows where each job is. The design is in [docs/design](docs/design)
 and the build plan in [docs/plan](docs/plan/README.md).
 
+To run the indexer, follow [docs/operations.md](docs/operations.md). It gives the steps for a
+first start, an upgrade, each alert, a gap, a new node, a backup, and the exit codes.
+
 ## Set up the database
 
 The indexer connects as two roles. The writer owns the database and runs `migrate`, `ingest`
