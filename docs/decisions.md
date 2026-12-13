@@ -1712,7 +1712,7 @@ A job that `jobs.<name>.enabled` turns off makes no commit, so its table keeps t
 
 **Decision.**
 
-- **`KEYS` in `crates/indexer/src/config.rs` lists every key of every command, with what it takes.** A count takes a whole number between two bounds, a time a duration between two bounds, and every other key leaves the check to its own type, such as an address, a URL, or a start.
+- **`KEYS` in `crates/indexer/src/config/keys.rs` lists every key of every command, with what it takes.** A count takes a whole number between two bounds, a time a duration between two bounds, and every other key leaves the check to its own type, such as an address, a URL, or a start.
 - **The load checks the merged layers against `KEYS` before it reads a command's sections.** A key that is not listed fails the load, from a file or from a `BT_` variable, and the error names the file or the variable and the nearest listed key. A count or a time outside its bounds fails with the key and the bounds. The removed keys of B4, C1, and E2 keep their own errors, which come first.
 - **Every command checks every key, also the keys of sections it does not read.** `migrate` fails on a misspelt `api` key, so a typo shows the first time any command runs.
 
