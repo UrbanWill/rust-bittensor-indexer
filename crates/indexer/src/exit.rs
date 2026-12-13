@@ -1,6 +1,7 @@
 //! The exit codes of `bt-indexer`, one per kind of failure that a supervisor treats apart, and
 //! the errors that mark each kind.
 
+use crate::config::ConfigError;
 use bt_chain::ConnectError;
 use bt_domain::{Disposition, HasDisposition};
 use bt_ingest::{StartError, TaskFailed};
@@ -26,6 +27,29 @@ pub enum Exit {
 }
 
 impl Exit {
+    /// Every code `bt-indexer` exits with, with what it means, as `--help` lists them.
+    pub const CODES: [(u8, &str); 7] = [
+        (0, "done, or stopped on a signal in time"),
+        (Exit::Failed.code(), "failed while it ran"),
+        (2, "the arguments do not parse"),
+        (
+            Exit::StopCut.code(),
+            "a stop on a signal was cut off by the shutdown deadline or a second signal",
+        ),
+        (
+            Exit::StartFailed.code(),
+            "the start failed: the database, its schema, the node, or the listen address",
+        ),
+        (
+            Exit::Locked.code(),
+            "another ingest holds the lock of the database",
+        ),
+        (
+            Exit::Config.code(),
+            "the settings do not load, or contradict what the database holds",
+        ),
+    ];
+
     /// The kind of failure `err` is. A task that failed while the command ran wins over any
     /// cause in its chain, and a failure with no mark is `Failed`.
     pub fn of(err: &anyhow::Error) -> Exit {
@@ -36,8 +60,7 @@ impl Exit {
             return Exit::StopCut;
         }
         for cause in err.chain() {
-            if cause.is::<figment::Error>()
-                || cause.is::<Box<figment::Error>>()
+            if cause.is::<ConfigError>()
                 || cause.is::<WrongRole>()
                 || matches!(
                     cause.downcast_ref::<StartError>(),
@@ -65,7 +88,7 @@ impl Exit {
     }
 
     /// The process exit code.
-    pub fn code(self) -> u8 {
+    pub const fn code(self) -> u8 {
         match self {
             Exit::Failed => 1,
             Exit::StopCut => 3,

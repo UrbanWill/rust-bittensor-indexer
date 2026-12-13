@@ -29,6 +29,9 @@ use std::env;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
+/// Why the settings do not load. It names the key, and never shows a secret.
+pub(crate) type ConfigError = Box<figment::Error>;
+
 const DEFAULT_FILE: &str = include_str!("../../../../config/default.toml");
 
 const SERVE_METRICS_ADDR: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9101);
@@ -97,13 +100,13 @@ pub(crate) struct Serve {
 
 /// Loads the sections `T` reads, and fails with the key's name for a missing or invalid value.
 /// A secret in a file is an error, because secrets come only from the environment.
-pub(crate) fn load<T: DeserializeOwned>() -> Result<T, Box<figment::Error>> {
+pub(crate) fn load<T: DeserializeOwned>() -> Result<T, ConfigError> {
     extract(Figment::new(), DEFAULT_FILE)
 }
 
 /// Loads `Serve`, whose default for `telemetry.metrics_addr` is 9101. Fails when
 /// `api.max_concurrent_requests` admits more requests than `api.db_max_connections` serves.
-pub(crate) fn load_serve() -> Result<Serve, Box<figment::Error>> {
+pub(crate) fn load_serve() -> Result<Serve, ConfigError> {
     let defaults = Figment::from(Serialized::default(
         "telemetry.metrics_addr",
         SERVE_METRICS_ADDR,
@@ -124,7 +127,7 @@ const NOT_SETTINGS: &[&str] = &["config", "test_database_url", "test_db_name"];
 fn extract<T: DeserializeOwned>(
     command_defaults: Figment,
     default_file: &str,
-) -> Result<T, Box<figment::Error>> {
+) -> Result<T, ConfigError> {
     let mut layers = Figment::from(Toml::string(default_file)).merge(command_defaults);
     if let Some(path) = env::var_os("BT_CONFIG") {
         if !std::path::Path::new(&path).is_file() {

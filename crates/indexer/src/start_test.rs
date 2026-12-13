@@ -3,12 +3,20 @@
 //! checkpoints it creates, and the starts it refuses.
 
 use super::*;
+use crate::ingest::start_ingest;
+use crate::lifecycle::log_start;
+use crate::serve::run_serve;
 use crate::support::{self, Events, within};
+use bt_api::AppState;
 use bt_chain::FixtureSource;
-use bt_domain::{JobName, SpecVersion};
+use bt_chain::VersionTable;
+use bt_domain::{BlockNumber, JobName, SpecVersion};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
+use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 
 const CASES: [&str; 3] = [

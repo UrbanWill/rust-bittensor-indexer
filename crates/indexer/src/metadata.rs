@@ -1,6 +1,6 @@
 //! `metadata diff`: list each spec where an item we read or decode changed type.
 
-use crate::config::Node;
+use crate::config::{ConfigError, Node};
 use crate::node;
 use anyhow::{Context, anyhow, bail};
 use bt_chain::{Chain, EVENTS, READS, SubxtSource, VersionTable, changes, decode_metadata};
@@ -15,7 +15,7 @@ const CACHE: &str = ".cache/metadata";
 /// Prints, as a Markdown table, each item of `READS` and `EVENTS` whose shape differs between
 /// consecutive rows of `fixtures/specs.csv`. It uses `node` only for a spec whose metadata is not
 /// in the cache yet, so an error that loading it gave is reported only then.
-pub(crate) async fn diff(node: &Result<Node, Box<figment::Error>>) -> anyhow::Result<()> {
+pub(crate) async fn diff(node: &Result<Node, ConfigError>) -> anyhow::Result<()> {
     let chain = OnceCell::new();
     let mut specs = Vec::new();
     for (first_block, spec) in VersionTable::seed()?.rows() {
@@ -50,7 +50,7 @@ pub(crate) async fn diff(node: &Result<Node, Box<figment::Error>>) -> anyhow::Re
 
 async fn metadata_bytes(
     chain: &OnceCell<Chain<SubxtSource>>,
-    node: &Result<Node, Box<figment::Error>>,
+    node: &Result<Node, ConfigError>,
     first_block: BlockNumber,
     spec: SpecVersion,
 ) -> anyhow::Result<Vec<u8>> {
