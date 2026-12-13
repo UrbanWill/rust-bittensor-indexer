@@ -498,6 +498,8 @@ Both stake routes then become one indexed join. Repeat the load test with row co
 
 ### S5. The validator tables keep no history and rewrite every row every 100 blocks
 
+**Status.** Done. The `validators` job writes only the rows that differ from the stored ones and deletes those that left the snapshot, in one transaction behind the A3 guard, and keeps no history. `snapshot_block` is now `updated_block`, and the unique index on `rank` is a deferred unique constraint, so two validators can swap ranks in one write. On the live snapshot of block 9,711,100 written over by that of 9,711,200, a write took 5,367 rows, 5.95 MB of WAL, and 5,367 dead tuples, where the delete and insert took 34,998 rows, 11.08 MB, and 17,499. With 3% of the stakes changed it took 812 rows, 3.88 MB, and 812. The moving prices change 80% of the weighted stakes in 100 blocks, so `validator` still rewrites most of its rows. [D71](decisions.md#d71-write-only-the-validator-rows-that-changed) records the measurements and the cost of the rank.
+
 **P2, schema, measured.** In 12 hours the two tables deleted 645,000 tuples to hold 17,461 live rows (`pg_stat_user_tables`). `replace_validators` deletes everything and inserts the whole set. Readers see a consistent set, because the swap is one transaction. The cost is that stake history is thrown away and unchanged rows produce WAL and vacuum work.
 
 **Fix.** Decide whether stake history is wanted. If it is, use a snapshot hypertable keyed by `(snapshot_block, hotkey, netuid)` with a pointer to the current snapshot. If it is not, write only the rows that changed, as `sync_identities` does.
@@ -996,7 +998,7 @@ The audit also found practices that work and should survive the changes above.
 - Does any endpoint in use cap `state_getKeysPaged` below 1,000 keys? The answer decides whether A4 is a trap or a live defect.
 - Does `DelegateInfoRuntimeApi.get_delegates` return what the validator snapshot needs (B7)?
 - What were the retried node calls in the run? Nothing logged them (F2).
-- Is stake history wanted (S5)?
+- Is stake history wanted (S5)? Not in release 1 ([D71](decisions.md#d71-write-only-the-validator-rows-that-changed)).
 - Will the API face clients directly, or sit behind a gateway that caches and limits rates? The answer changes the weight of E3, E4, and E7.
 - Should the gross yield use the take at each epoch, and not the current take (S1)?
 - Has a netuid been reused on mainnet inside a 30-day window? The answer decides how soon A11 shows.

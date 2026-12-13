@@ -66,8 +66,8 @@ impl Store {
     /// Reads the ranked validators of `page` whose `global_weighted_stake` is `min_stake` or
     /// more, by rank. `page.after` is the rank the page comes after.
     ///
-    /// The `validators` job replaces the whole set in one transaction, and one statement reads
-    /// the page through `validator_rank_idx`, so the rows all come from one snapshot. A rank
+    /// The `validators` job writes a snapshot in one transaction, and one statement reads the
+    /// page through the index of `validator_rank_key`, so the rows all come from one snapshot. A rank
     /// follows the stake, so the rows that pass `min_stake` are the first ranks.
     pub async fn staked_validators(
         &self,

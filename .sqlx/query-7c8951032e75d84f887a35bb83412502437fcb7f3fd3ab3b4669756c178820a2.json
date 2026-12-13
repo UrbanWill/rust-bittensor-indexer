@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT hotkey, netuid, alpha_stake, snapshot_block FROM validator_subnet ORDER BY hotkey, netuid",
+  "query": "SELECT hotkey, netuid, alpha_stake, updated_block FROM validator_subnet ORDER BY hotkey, netuid",
   "describe": {
     "columns": [
       {
@@ -20,7 +20,7 @@
       },
       {
         "ordinal": 3,
-        "name": "snapshot_block",
+        "name": "updated_block",
         "type_info": "Int4"
       }
     ],
@@ -34,5 +34,5 @@
       false
     ]
   },
-  "hash": "d04d990b13ac19ea533e83403ab0578ad2132bfc131b9e4bd8227de5648e9942"
+  "hash": "7c8951032e75d84f887a35bb83412502437fcb7f3fd3ab3b4669756c178820a2"
 }

@@ -64,7 +64,7 @@ async fn insert(store: &Store, rows: &[ValidatorRow]) {
         sqlx::query(
             "INSERT INTO validator \
                  (hotkey, name, take, global_weighted_stake, global_nominators, active_subnets, \
-                  snapshot_block, rank) \
+                  updated_block, rank) \
              VALUES ($1, $2, 0, $3::numeric, $4, $5, 1, $6)",
         )
         .bind(hotkey.as_slice())
@@ -190,7 +190,7 @@ async fn validators_serves_100_rows_by_default_and_1000_at_most() {
     sqlx::query(
         "INSERT INTO validator \
              (hotkey, take, global_weighted_stake, global_nominators, active_subnets, \
-              snapshot_block, rank) \
+              updated_block, rank) \
          SELECT sha256(i::text::bytea), 0, 2000 - i, 0, 0, 1, i FROM generate_series(1, 1001) i",
     )
     .execute(&mut *tx)

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM validator_subnet s WHERE NOT EXISTS ( SELECT FROM UNNEST($1::bytea[], $2::integer[]) AS u(hotkey, netuid) WHERE u.hotkey = s.hotkey AND u.netuid = s.netuid)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "ByteaArray",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3c34bf678e5617c2efecc80a5db37174e6758922519e9562beabd6d4240baad3"
+}

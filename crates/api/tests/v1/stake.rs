@@ -275,7 +275,7 @@ async fn checkpoints(tx: &mut PgTransaction<'_>) {
 async fn validator(tx: &mut PgTransaction<'_>, hotkey: Hotkey, take: i32) {
     sqlx::query(
         "INSERT INTO validator \
-             (hotkey, take, global_weighted_stake, global_nominators, active_subnets, snapshot_block) \
+             (hotkey, take, global_weighted_stake, global_nominators, active_subnets, updated_block) \
          VALUES ($1, $2, 0, 0, 0, 1)",
     )
     .bind(hotkey.bytes().as_slice())
@@ -287,7 +287,7 @@ async fn validator(tx: &mut PgTransaction<'_>, hotkey: Hotkey, take: i32) {
 
 async fn stake(tx: &mut PgTransaction<'_>, hotkey: Hotkey, netuid: i32, alpha_stake: i64) {
     sqlx::query(
-        "INSERT INTO validator_subnet (hotkey, netuid, alpha_stake, snapshot_block) \
+        "INSERT INTO validator_subnet (hotkey, netuid, alpha_stake, updated_block) \
          VALUES ($1, $2, $3, 1)",
     )
     .bind(hotkey.bytes().as_slice())
@@ -1601,7 +1601,7 @@ async fn subnet_stakes_read_what_the_subnet_shares_once_on_each_of_seven_runs() 
         price(&mut tx, 1, blocks_before_tip, 2_000_000_000).await;
     }
     sqlx::query(
-        "INSERT INTO validator_subnet (hotkey, netuid, alpha_stake, snapshot_block) \
+        "INSERT INTO validator_subnet (hotkey, netuid, alpha_stake, updated_block) \
          SELECT decode(lpad(to_hex(h), 64, '0'), 'hex'), n, 1000 + h, 1 \
          FROM generate_series(1, 64) h, generate_series(1, 8) n",
     )

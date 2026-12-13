@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT hotkey, owner_coldkey, name, take, global_weighted_stake, global_nominators, active_subnets, snapshot_block FROM validator ORDER BY hotkey",
+  "query": "SELECT hotkey, owner_coldkey, name, take, global_weighted_stake, global_nominators, active_subnets, updated_block FROM validator ORDER BY hotkey",
   "describe": {
     "columns": [
       {
@@ -40,7 +40,7 @@
       },
       {
         "ordinal": 7,
-        "name": "snapshot_block",
+        "name": "updated_block",
         "type_info": "Int4"
       }
     ],
@@ -58,5 +58,5 @@
       false
     ]
   },
-  "hash": "9f5d355f617a3b7749e2996a68b7528c15fa88c11fc405f98c1670b30d0a25d3"
+  "hash": "9e255082bf5f5aae9907c0fa5aec5fd468934b869be5e4c32b1e9115aba95173"
 }

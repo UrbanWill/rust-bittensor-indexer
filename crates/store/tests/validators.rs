@@ -169,6 +169,129 @@ async fn the_next_snapshot_ranks_its_own_validators_from_1() {
     assert_eq!(ranks(&store).await, [(3, Some(2)), (4, Some(1)), (6, None)]);
 }
 
+/// The first and the last validator change places, and each takes the rank the other held in
+/// one write.
+#[tokio::test]
+async fn validators_that_pass_each_other_swap_ranks() {
+    let (store, _) = support::migrated().await;
+    let first = vec![staked(2, 9), staked(3, 5), staked(4, 1)];
+    replace(&store, &validators(100, first, Vec::new()))
+        .await
+        .unwrap();
+
+    let next = vec![staked(2, 1), staked(3, 5), staked(4, 9)];
+    replace(&store, &validators(200, next, Vec::new()))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        ranks(&store).await,
+        [(2, Some(3)), (3, Some(2)), (4, Some(1))]
+    );
+}
+
+/// The rows each table inserted, updated, and deleted in the transaction so far, for each table
+/// that wrote one.
+async fn written(tx: &mut sqlx::PgConnection) -> Vec<(String, i64)> {
+    sqlx::query_as(
+        "SELECT relname::text, n_tup_ins + n_tup_upd + n_tup_del FROM pg_stat_xact_user_tables \
+         WHERE relname IN ('validator', 'validator_subnet') \
+             AND n_tup_ins + n_tup_upd + n_tup_del > 0 \
+         ORDER BY relname",
+    )
+    .fetch_all(tx)
+    .await
+    .unwrap()
+}
+
+/// The next snapshot changes the take of one validator, the stake of another, removes a third
+/// with its stake, and adds a fourth. Only those rows are written, and every other row keeps the
+/// block it was written at.
+#[tokio::test]
+async fn a_snapshot_writes_only_the_rows_that_changed() {
+    let (store, _) = support::migrated().await;
+    let old = validators(
+        9_490_000,
+        vec![row(1, 10), row(2, 20), row(3, 30), row(4, 40)],
+        vec![
+            subnet(1, 1, 100),
+            subnet(2, 1, 200),
+            subnet(3, 1, 300),
+            subnet(4, 2, 400),
+        ],
+    );
+    replace(&store, &old).await.unwrap();
+    let new = validators(
+        9_490_100,
+        vec![
+            row(1, 10),
+            ValidatorRow {
+                take: 7,
+                ..row(2, 20)
+            },
+            row(3, 30),
+            row(5, 50),
+        ],
+        vec![
+            subnet(1, 1, 100),
+            subnet(2, 1, 200),
+            subnet(3, 1, 301),
+            subnet(5, 1, 500),
+        ],
+    );
+
+    let mut tx = store.begin().await.unwrap();
+    replace_validators(&mut tx, &new).await.unwrap();
+    let counts = written(&mut tx).await;
+    tx.commit().await.unwrap();
+
+    let (old_block, new_block) = (BlockNumber::new(9_490_000), BlockNumber::new(9_490_100));
+    assert_eq!(
+        counts,
+        [
+            ("validator".to_owned(), 3),
+            ("validator_subnet".to_owned(), 3)
+        ]
+    );
+    assert_eq!(
+        store.validators().await.unwrap(),
+        [
+            (old_block, row(1, 10)),
+            (new_block, new.snapshot.rows[1].clone()),
+            (old_block, row(3, 30)),
+            (new_block, row(5, 50)),
+        ]
+    );
+    assert_eq!(
+        store.validator_subnets().await.unwrap(),
+        [
+            (old_block, subnet(1, 1, 100)),
+            (old_block, subnet(2, 1, 200)),
+            (new_block, subnet(3, 1, 301)),
+            (new_block, subnet(5, 1, 500)),
+        ]
+    );
+}
+
+/// A second write of the same snapshot writes no row.
+#[tokio::test]
+async fn the_same_snapshot_again_writes_nothing() {
+    let (store, _) = support::migrated().await;
+    let v = edges();
+    replace(&store, &v).await.unwrap();
+
+    let mut tx = store.begin().await.unwrap();
+    replace_validators(&mut tx, &v).await.unwrap();
+    let counts = written(&mut tx).await;
+    tx.commit().await.unwrap();
+
+    assert_eq!(counts, []);
+    assert_eq!(
+        stored(&store).await,
+        (vec![BlockNumber::new(4_294_967)], v.snapshot)
+    );
+}
+
 #[tokio::test]
 async fn the_list_reads_the_validators_of_a_page_by_rank_and_by_stake() {
     let (store, _) = support::migrated().await;
@@ -326,7 +449,7 @@ async fn a_stored_stake_beyond_u128_is_an_overflow_on_the_way_out() {
     let mut conn = PgConnection::connect(&url).await.unwrap();
     sqlx::query(
         "INSERT INTO validator (hotkey, take, global_weighted_stake, global_nominators, \
-             active_subnets, snapshot_block) \
+             active_subnets, updated_block) \
          VALUES ($1, 0, 10::numeric ^ 39 - 1, 0, 0, 9490000)",
     )
     .bind(vec![1_u8; 32])

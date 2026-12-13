@@ -172,24 +172,28 @@ CREATE TABLE validator (
     global_weighted_stake  NUMERIC(39,0) NOT NULL CHECK (global_weighted_stake >= 0),
     global_nominators      INTEGER NOT NULL CHECK (global_nominators >= 0),
     active_subnets         INTEGER NOT NULL CHECK (active_subnets >= 0),
-    snapshot_block         INTEGER NOT NULL,
-    rank                   INTEGER CHECK (rank > 0)
+    updated_block          INTEGER NOT NULL,
+    rank                   INTEGER CHECK (rank > 0),
+    CONSTRAINT validator_rank_key UNIQUE (rank) DEFERRABLE INITIALLY DEFERRED
 );
-CREATE UNIQUE INDEX validator_rank_idx ON validator (rank);
 
 CREATE TABLE validator_subnet (
     hotkey          BYTEA NOT NULL CHECK (length(hotkey) = 32),
     netuid          INTEGER NOT NULL CHECK (netuid BETWEEN 0 AND 65535),
     alpha_stake     BIGINT NOT NULL CHECK (alpha_stake >= 0),
-    snapshot_block  INTEGER NOT NULL,
+    updated_block   INTEGER NOT NULL,
     PRIMARY KEY (hotkey, netuid)
 );
 CREATE INDEX ON validator_subnet (netuid, alpha_stake DESC, hotkey);
 ```
 
-`rank` is the validator's position from 1 among those with a `global_weighted_stake` above 0, the largest first, and equal ones by hotkey. It is NULL for a stake of 0. The `validators` job writes it in the statement that inserts the snapshot, and migration `0013` ranked the rows a database already held. `GET /v1/validators` reads a page as one range of `validator_rank_idx`, so a page carries its ranks without a read of the whole set. Migration `0013` also drops the `(global_weighted_stake DESC, hotkey)` index of migration `0003`, which only that list read.
+`rank` is the validator's position from 1 among those with a `global_weighted_stake` above 0, the largest first, and equal ones by hotkey. It is NULL for a stake of 0. The `validators` job computes it over the whole snapshot in the statement that writes the validators, and migration `0013` ranked the rows a database already held. `GET /v1/validators` reads a page as one range of the index of `validator_rank_key`, so a page carries its ranks without a read of the whole set. Migration `0013` also drops the `(global_weighted_stake DESC, hotkey)` index of migration `0003`, which only that list read.
 
-`take` is the raw `Delegates` value. `global_weighted_stake` is a display figure in rao, not the chain's stake weight. It is kept from the old goal, and finding S6 of [improvements](../improvements.md) stores the chain values it derives from. [Analytics](08-analytics.md#validators) defines it. The `validators` job replaces both tables in one transaction, so a reader never sees half of a snapshot.
+`take` is the raw `Delegates` value. `global_weighted_stake` is a display figure in rao, not the chain's stake weight. It is kept from the old goal, and finding S6 of [improvements](../improvements.md) stores the chain values it derives from. [Analytics](08-analytics.md#validators) defines it.
+
+The `validators` job makes both tables equal to its newest snapshot in one transaction, so a reader never sees half of a snapshot. It writes only the rows that differ ([D71](../decisions.md#d71-write-only-the-validator-rows-that-changed)). A row that is new or changed is upserted, and the row of a validator or a stake that left the snapshot is deleted. `updated_block` is the block of the row's last change, and an unchanged row keeps it. The block of the snapshot is the `last_block` of the `validators` checkpoint. The rank is compared like any other column, so a row whose rank moved is written even when its stake did not. One write can give two validators each other's rank, and a unique index checks each row as it is written, so `validator_rank_key` is checked at the commit instead. Migration `0017` renamed `snapshot_block` to `updated_block` and replaced the unique index of migration `0013` with that constraint.
+
+No history of the snapshots is kept in release 1. On the snapshot of block 9,711,100 and the next one, the write took the WAL and the dead tuples of the rows that changed instead of those of every row. [D71](../decisions.md#d71-write-only-the-validator-rows-that-changed) gives the measurements.
 
 ### Subnet epochs
 
@@ -337,7 +341,7 @@ Each policy is created once, in the migration that creates its hypertable, as in
 | `subnet_price` | `window:2d` | 4 days. None in release 2, where the job starts at `full` |
 | `epoch_dividend`, `subnet_epoch` | `window:31d` | 33 days |
 | `basket_snapshot` | `window:31d` | 33 days |
-| `validator`, `validator_subnet`, `subnet_identity` | `head` | none. The job keeps its newest snapshot and replaces the rows |
+| `validator`, `validator_subnet`, `subnet_identity` | `head` | none. The job keeps its newest snapshot and writes the rows that changed |
 | `subnet`, `yield_span`, `stake_yield` | written by `epochs` | none. `subnet` and `yield_span` hold one row per netuid, and `stake_yield` is replaced per subnet |
 
 A start of a job that is to reach back further than its table's policy keeps needs a new migration that changes the policy first. `ingest` refuses the start until then ([ingestion](03-ingestion.md#start-each-job-where-its-setting-says)). The migration calls `remove_retention_policy`, then `add_retention_policy` with the new interval (`spikes/crates/store`, `policy-change`).

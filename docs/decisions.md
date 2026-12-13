@@ -1549,3 +1549,31 @@ The task-local value keeps the `BlockSource` methods as they are. A method takes
 - *Keep the stored mode and refresh it from the head tracker.* A second writer of the checkpoint row, for a value any reader can compute.
 - *Give `Checkpoint` a `JobName`.* Every test job would need a variant, and a row of an unknown worker could not be read.
 
+## D71. Write only the validator rows that changed
+
+**Decision.**
+
+- **`replace_validators` makes `validator` and `validator_subnet` equal to the newest snapshot by writing only the rows that differ.** It deletes the rows of the validators and the stakes that left the snapshot, and upserts the rows that are new or have another value. The comparison runs in SQL against the stored rows, in the transaction that commits the checkpoint, so a reader still sees one whole snapshot. No history of the snapshots is kept.
+- **`snapshot_block` becomes `updated_block`,** the block of a row's last change, as on `subnet_identity`. The block of the snapshot is the `last_block` of the `validators` checkpoint, which `as_of` already serves.
+- **The rank is compared like any other column.** It is computed over the whole snapshot, and a row is written when its rank moved, even with the same stake.
+- **The unique index on `rank` becomes the constraint `validator_rank_key`, `DEFERRABLE INITIALLY DEFERRED`.** One write gives two validators each other's rank when they pass each other, and a unique index fails on the first of the two rows.
+
+**Reason.** The job deleted every row and inserted the whole set every 100 blocks (finding S5 of [improvements](improvements.md)). The writes were measured on a scratch server with the snapshot that the live indexer stored at block 9,711,100, 3,876 validators and 13,623 stakes, written over by two next snapshots. The two tables were vacuumed and a `CHECKPOINT` ran before each write, as one does in the 20 minutes between two snapshots at the default `checkpoint_timeout` of 5 minutes.
+
+| Next snapshot | Method | Rows written | WAL | Dead tuples |
+|---|---|---|---|---|
+| The live snapshot of block 9,711,200 | delete and insert | 34,998 | 11.08 MB | 17,499 |
+| The live snapshot of block 9,711,200 | changed rows | 5,367 | 5.95 MB | 5,367 |
+| 3% of the stakes changed | delete and insert | 34,998 | 11.03 MB | 17,499 |
+| 3% of the stakes changed | changed rows | 812 | 3.88 MB | 812 |
+
+On the chain, 3,109 of the 3,876 weighted stakes changed in 100 blocks, because `SubnetMovingPrice` moves at every block, and 2,233 of the 13,623 stakes changed. The rows that changed lie on most pages of both tables, so most of the WAL is the first image of each page after the checkpoint. Without a checkpoint before the write, the changed rows took 2.62 MB of WAL on the live snapshot and 0.39 MB on the 3%, where the delete and insert took 7.4 MB. The script is not in the repository. It wrote the same SQL as `replace_validators` from staging tables.
+
+Writing the rank only when it differs costs the rows whose rank moves while their values do not. On the live snapshot that was 25 rows, and on the 3% it was 183. A validator that enters or leaves the ranked set high in the list moves every rank below it, so one such change writes up to every ranked row, as the old write did every time.
+
+**Alternatives considered.**
+- *A snapshot hypertable keyed by `(snapshot_block, hotkey, netuid)`, with a pointer to the current snapshot.* It keeps the history that release 1 does not need, and writes every row of every snapshot.
+- *Compare in Rust after reading the stored rows,* as `sync_identities` does. It sends 17,499 rows to the process at every snapshot to find the few that changed, where SQL compares them in place.
+- *`ON CONFLICT DO UPDATE ... WHERE` the row differs.* PostgreSQL locks each conflicting row before it evaluates the condition, and the lock writes WAL for every unchanged row.
+- *A `fillfactor` of 50 on `validator`.* No index covers the weighted stake, so its updates could stay on their page. It cut the WAL of the live snapshot from 5.95 MB to 5.05 MB. It was left out, because the stakes of `validator_subnet` are in an index and cannot take that path, and the gain is small next to the first page images.
+- *Store no rank and number a page with a window function.* [D54](#d54-page-the-lists-by-a-cursor-on-the-sort-key-and-store-the-rank-with-the-snapshot) rejected it, because the window reads every row above the page.

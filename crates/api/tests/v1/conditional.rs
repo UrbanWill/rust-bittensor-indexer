@@ -37,7 +37,7 @@ async fn seeded_at() -> (Store, String) {
     validator(&store, 2, "1000").await;
     execute(
         &store,
-        "INSERT INTO validator_subnet (hotkey, netuid, alpha_stake, snapshot_block) \
+        "INSERT INTO validator_subnet (hotkey, netuid, alpha_stake, updated_block) \
          VALUES (decode(repeat('02', 32), 'hex'), 7, 500, 9491300)",
     )
     .await;
@@ -60,7 +60,7 @@ async fn validator(store: &Store, byte: u8, stake: &str) {
         &format!(
             "INSERT INTO validator \
                  (hotkey, take, global_weighted_stake, global_nominators, active_subnets, \
-                  snapshot_block, rank) \
+                  updated_block, rank) \
              VALUES (decode(repeat('{byte:02x}', 32), 'hex'), 0, {stake}, 0, 0, 9491300, {byte}) \
              ON CONFLICT (hotkey) DO UPDATE \
              SET global_weighted_stake = EXCLUDED.global_weighted_stake"
