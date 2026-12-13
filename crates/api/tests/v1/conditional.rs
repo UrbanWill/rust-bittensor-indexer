@@ -323,6 +323,29 @@ async fn a_tag_of_another_server_process_of_the_same_release_matches() {
     assert_eq!(tag(&another), tag(&one_replica));
 }
 
+/// A deploy that changes how a value is computed changes no checkpoint, so only the commit of
+/// the build tells the old bodies from the new ones.
+#[tokio::test]
+async fn the_tag_changes_with_the_commit_of_the_build_and_not_between_its_processes() {
+    let store = seeded().await;
+    let built_from =
+        |commit| router(support::state(store.clone(), ApiConfig::default()).built_from(commit));
+    let answer = |commit| support::get(built_from(commit), "/v1/validators");
+    let first = answer("3f428fe1a2b3").await;
+
+    let held = [("if-none-match", tag(&first))];
+    let same_build = support::get_with(built_from("3f428fe1a2b3"), "/v1/validators", &held).await;
+    let next_build = support::get_with(built_from("6df59d9c0d1e"), "/v1/validators", &held).await;
+    let outside_git = answer("unknown").await;
+
+    assert_eq!(same_build.status, StatusCode::NOT_MODIFIED);
+    assert_eq!(next_build.status, StatusCode::OK);
+    assert_ne!(tag(&next_build), tag(&first));
+    assert_eq!(validator_stakes(&next_build), ["1000"]);
+    let default = support::get(serving(&store).await, "/v1/validators").await;
+    assert_eq!(tag(&outside_git), tag(&default));
+}
+
 #[tokio::test]
 async fn an_error_carries_no_tag_and_no_cache_control() {
     let store = seeded().await;

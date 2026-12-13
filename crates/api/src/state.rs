@@ -1,6 +1,7 @@
 //! What every handler can read.
 
 use crate::cache::ResponseCache;
+use crate::respond;
 use bt_store::{PoolSettings, Store};
 use humantime_serde::re::humantime::format_duration;
 use serde::Deserialize;
@@ -122,6 +123,8 @@ pub struct AppState {
     pub(crate) ops_db: Store,
     pub(crate) config: Arc<ApiConfig>,
     pub(crate) cache: Arc<ResponseCache>,
+    /// What the `ETag` of every answer hashes for the build. See `respond::build`.
+    pub(crate) build: u64,
 }
 
 impl AppState {
@@ -134,6 +137,20 @@ impl AppState {
             ops_db,
             cache: Arc::new(ResponseCache::new(config.response_cache_bytes)),
             config: Arc::new(config),
+            build: respond::build(UNKNOWN_COMMIT),
+        }
+    }
+
+    /// This state, for a binary built from `commit`. Every `ETag` changes with it, so a deploy
+    /// that changes how a value is computed gives new tags, though no job has committed since.
+    /// Without it the commit is `unknown`, as for a build outside git.
+    pub fn built_from(self, commit: &str) -> AppState {
+        AppState {
+            build: respond::build(commit),
+            ..self
         }
     }
 }
+
+/// The commit of a binary built outside a git checkout, as `bt-indexer`'s build script names it.
+const UNKNOWN_COMMIT: &str = "unknown";

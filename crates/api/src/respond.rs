@@ -20,7 +20,6 @@ use serde::Serialize;
 use std::convert::Infallible;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
-use std::sync::LazyLock;
 
 /// What the request says about the answer the client holds and the encodings it reads.
 pub(crate) struct Asked {
@@ -103,21 +102,24 @@ fn thousandths(parameter: &str) -> Option<u16> {
 /// it current, so it names the encoding without a build script.
 const API_DOCUMENT: &str = include_str!("../../../openapi.json");
 
-/// The `ETag` of `resource` at `version`. It is weak, because the same tag goes with the JSON
-/// and with its gzip.
+/// What every `ETag` of a build hashes for the build: the crate version, the API document, and
+/// `commit`, the commit the binary was built from.
 ///
-/// The hash has a fixed key, and takes the crate version and the API document. Every process
-/// of one build gives the same tag for the same rows, so a client that revalidates at another
-/// replica, or after a restart, gets its 304. A build that changes the shape of a body gives
-/// other tags, so no client keeps a body of the old shape.
-fn tag(resource: Resource, version: &Version) -> String {
-    static BUILD: LazyLock<u64> = LazyLock::new(|| {
-        let mut hasher = DefaultHasher::new();
-        (env!("CARGO_PKG_VERSION"), API_DOCUMENT).hash(&mut hasher);
-        hasher.finish()
-    });
+/// The hash has a fixed key, so every process of one build gives the same tag for the same
+/// rows, and a client that revalidates at another replica, or after a restart, gets its 304. A
+/// build that changes the shape of a body, or how a value is computed, gives other tags, so no
+/// client keeps a body of the old build.
+pub(crate) fn build(commit: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
-    (*BUILD, resource, version).hash(&mut hasher);
+    (env!("CARGO_PKG_VERSION"), API_DOCUMENT, commit).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The `ETag` of `resource` at `version`, from a process of `build`. It is weak, because the
+/// same tag goes with the JSON and with its gzip.
+fn tag(build: u64, resource: Resource, version: &Version) -> String {
+    let mut hasher = DefaultHasher::new();
+    (build, resource, version).hash(&mut hasher);
 
     format!("W/\"{:016x}\"", hasher.finish())
 }
@@ -155,7 +157,7 @@ where
 {
     let checkpoints = s.db.checkpoints().await?;
     let (version, fresh_secs) = resource.freshness(&checkpoints, Timestamp(Utc::now()));
-    let tag = tag(resource, &version);
+    let tag = tag(s.build, resource, &version);
     let validators = [
         (ETAG, tag.clone()),
         (CACHE_CONTROL, format!("public, max-age={fresh_secs}")),

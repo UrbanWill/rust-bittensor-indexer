@@ -1127,7 +1127,7 @@ The root APR is now computed at the `baskets` checkpoint of that first read, whi
 
 *A weak tag.* The JSON and its gzip are two byte sequences. A strong tag promises equal bytes, so each encoding would need a tag of its own. A weak tag promises the same answer, which is what `If-None-Match` compares, and no route serves a byte range.
 
-*The build in the tag.* The tag hashes the rows' version, not the body. A new build can encode the same rows into another body, as findings E5, A5, and A6 will. With a tag that only named the rows, a client that holds the old body would get 304 until the next commit, which is 20 minutes on `/validators` and without end while `ingest` is stopped. So the hash also takes the crate version and the text of `openapi.json`, which a test keeps equal to what the code serves. A build that changes the shape of a body gives other tags. Two server processes of one build behind a load balancer give the same tag, so a client that moves between them still gets its 304.
+*The build in the tag.* The tag hashes the rows' version, not the body. A new build can encode the same rows into another body, as findings E5, A5, and A6 will. With a tag that only named the rows, a client that holds the old body would get 304 until the next commit, which is 20 minutes on `/validators` and without end while `ingest` is stopped. So the hash also takes the crate version and the text of `openapi.json`, which a test keeps equal to what the code serves. A build that changes the shape of a body gives other tags. Two server processes of one build behind a load balancer give the same tag, so a client that moves between them still gets its 304. [D89](#d89-hash-the-build-commit-into-every-etag) adds the commit of the build to the hash.
 
 *`max-age`.* A fixed 1,200 seconds on `/validators` would let a client serve a snapshot for up to 20 minutes after the next one landed. The value counts down to the block at which the job reads next, so the worst case stays near one block time, as it was with `max-age=12`. The job commits a block some seconds after its chain time, when the block is finalized and read. In that gap the value is 12, and a client asks again and gets a 304. The server's clock enters this value and no other. The lower and upper bound keep a wrong clock from giving 0 or a value past the interval.
 
@@ -1889,3 +1889,15 @@ A job that `jobs.<name>.enabled` turns off makes no commit, so its table keeps t
 - *Answer `/readyz` from the result that `refresh_gauges` computes every 10 seconds.* That check reads through the same pool, so a flood of `/status` would starve it too. `/readyz` would also be up to 10 seconds old, and it would need an answer for the time before the first result.
 - *Put `/status` under the limit of the data routes.* A full data pool would then shed it, which D49 avoids, so an operator could not see where the jobs are while the API is busy.
 - *A limit on `/readyz` too.* A shed probe reads as not ready, which is the failure this decision removes. A probe is cheap, and the orchestrator sends few.
+
+## D89. Hash the build commit into every `ETag`
+
+**Decision.** The hash behind every `ETag` also takes the commit the binary was built from, the `BT_GIT_COMMIT` that `crates/indexer/build.rs` sets. `bt-indexer serve` passes it with `AppState::built_from`. A state made without it, as the tests make, has the commit `unknown`, the value of a build outside git.
+
+**Reason.** The hash took the crate version and the API document ([D50](#d50-tag-each-answer-with-the-commits-it-was-computed-from-and-keep-its-encoded-bodies)). A deploy that fixes how a value is computed changes neither, so clients got 304 for the old bodies until a job that feeds the route committed (finding RA5 of the final review). That is 20 minutes on `/v1/validators`, and without end while `ingest` is stopped. Every replica of one build has the same commit, so a client that moves between them still gets its 304, and a test checks both.
+
+A build outside git, such as from a source archive, reports `unknown`. Two such builds of one crate version and one API document give the same tags, as before this decision. Build a release from a git checkout so that a fix reaches clients at once.
+
+**Alternatives considered.**
+- *A key that each process draws at its start.* D50 rejects it: no tag would match at another replica.
+- *Mark a dirty tree in the commit.* A release is built from a clean checkout, and a test build changes with every edit for no gain.

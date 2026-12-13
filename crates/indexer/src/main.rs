@@ -560,7 +560,7 @@ async fn run_serve(
     tokio::spawn(report_pools(pools, token.clone()));
 
     let api = config.api.clone();
-    let state = AppState::new(db, ops_db, config.api);
+    let state = AppState::new(db, ops_db, config.api).built_from(COMMIT);
     tokio::spawn(bt_api::refresh_gauges(state.clone(), token.clone()));
     tracing::info!(addr = %listen_addr, "serving the API");
     let deadline = config.shutdown_timeout;
