@@ -15,6 +15,37 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+/// Every migration, in the order `Store::migrate` applies them.
+const MIGRATIONS: [&str; 22] = [
+    "0001_pipeline_state",
+    "0002_subnet_price",
+    "0003_validators",
+    "0004_epoch_dividend",
+    "0005_basket_snapshot",
+    "0006_subnet_identity",
+    "0007_subnet",
+    "0008_checkpoint_start_ts",
+    "0009_runtime_version_metadata_optional",
+    "0010_job_start",
+    "0011_subnet_epoch",
+    "0012_stake_yield",
+    "0013_validator_rank",
+    "0014_basket_snapshot_covering_key",
+    "0015_checkpoint_mode",
+    "0016_checkpoint_nothing_committed",
+    "0017_validator_changed_rows",
+    "0018_validator_figure_names",
+    "0019_validator_invariants",
+    "0020_epoch_dividend_compression",
+    "0021_additive_read_grants",
+    "0022_retention_by_chain_time",
+];
+
+/// The migrations from version `first` on.
+fn applied_from(first: usize) -> &'static [&'static str] {
+    MIGRATIONS.get(first - 1..).unwrap()
+}
+
 #[tokio::test]
 async fn migrate_applies_once_then_reports_up_to_date() {
     let url = support::empty().await;
@@ -25,30 +56,7 @@ async fn migrate_applies_once_then_reports_up_to_date() {
     assert_eq!(
         first,
         MigrateReport {
-            applied: vec![
-                "0001_pipeline_state".to_owned(),
-                "0002_subnet_price".to_owned(),
-                "0003_validators".to_owned(),
-                "0004_epoch_dividend".to_owned(),
-                "0005_basket_snapshot".to_owned(),
-                "0006_subnet_identity".to_owned(),
-                "0007_subnet".to_owned(),
-                "0008_checkpoint_start_ts".to_owned(),
-                "0009_runtime_version_metadata_optional".to_owned(),
-                "0010_job_start".to_owned(),
-                "0011_subnet_epoch".to_owned(),
-                "0012_stake_yield".to_owned(),
-                "0013_validator_rank".to_owned(),
-                "0014_basket_snapshot_covering_key".to_owned(),
-                "0015_checkpoint_mode".to_owned(),
-                "0016_checkpoint_nothing_committed".to_owned(),
-                "0017_validator_changed_rows".to_owned(),
-                "0018_validator_figure_names".to_owned(),
-                "0019_validator_invariants".to_owned(),
-                "0020_epoch_dividend_compression".to_owned(),
-                "0021_additive_read_grants".to_owned(),
-                "0022_retention_by_chain_time".to_owned(),
-            ]
+            applied: MIGRATIONS.map(str::to_owned).to_vec()
         }
     );
     assert_eq!(second, MigrateReport { applied: vec![] });
@@ -124,26 +132,7 @@ async fn migration_0008_gives_a_job_that_committed_before_it_the_time_of_its_ear
 
     let report = Store::migrate(&url).await.unwrap();
 
-    assert_eq!(
-        report.applied,
-        [
-            "0008_checkpoint_start_ts",
-            "0009_runtime_version_metadata_optional",
-            "0010_job_start",
-            "0011_subnet_epoch",
-            "0012_stake_yield",
-            "0013_validator_rank",
-            "0014_basket_snapshot_covering_key",
-            "0015_checkpoint_mode",
-            "0016_checkpoint_nothing_committed",
-            "0017_validator_changed_rows",
-            "0018_validator_figure_names",
-            "0019_validator_invariants",
-            "0020_epoch_dividend_compression",
-            "0021_additive_read_grants",
-            "0022_retention_by_chain_time",
-        ]
-    );
+    assert_eq!(report.applied, applied_from(8));
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
     let starts: Vec<(String, Option<i64>)> = store
         .checkpoints()
@@ -535,10 +524,7 @@ async fn migrate_stops_behind_a_long_reader_and_names_it() {
     assert_eq!(blocked.disposition(), Disposition::StopProcess);
     assert!(waited < Duration::from_secs(15), "{waited:?}");
     assert_eq!(read_meanwhile, 0);
-    assert_eq!(
-        report.applied.first().unwrap(),
-        "0020_epoch_dividend_compression"
-    );
+    assert_eq!(report.applied.first().unwrap(), applied_from(20)[0]);
 }
 
 #[tokio::test]
@@ -651,25 +637,7 @@ async fn migration_0009_keeps_the_stored_metadata_and_lets_a_row_hold_none() {
     execute(&url, without_metadata).await.unwrap();
 
     assert!(refused_before.is_err(), "{refused_before:?}");
-    assert_eq!(
-        report.applied,
-        [
-            "0009_runtime_version_metadata_optional",
-            "0010_job_start",
-            "0011_subnet_epoch",
-            "0012_stake_yield",
-            "0013_validator_rank",
-            "0014_basket_snapshot_covering_key",
-            "0015_checkpoint_mode",
-            "0016_checkpoint_nothing_committed",
-            "0017_validator_changed_rows",
-            "0018_validator_figure_names",
-            "0019_validator_invariants",
-            "0020_epoch_dividend_compression",
-            "0021_additive_read_grants",
-            "0022_retention_by_chain_time",
-        ]
-    );
+    assert_eq!(report.applied, applied_from(9));
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
     let specs: Vec<(u32, u32)> = store
         .specs()
@@ -702,24 +670,7 @@ async fn migration_0010_leaves_a_stored_row_without_a_start_setting_and_no_job_d
 
     let report = Store::migrate(&url).await.unwrap();
 
-    assert_eq!(
-        report.applied,
-        [
-            "0010_job_start",
-            "0011_subnet_epoch",
-            "0012_stake_yield",
-            "0013_validator_rank",
-            "0014_basket_snapshot_covering_key",
-            "0015_checkpoint_mode",
-            "0016_checkpoint_nothing_committed",
-            "0017_validator_changed_rows",
-            "0018_validator_figure_names",
-            "0019_validator_invariants",
-            "0020_epoch_dividend_compression",
-            "0021_additive_read_grants",
-            "0022_retention_by_chain_time",
-        ]
-    );
+    assert_eq!(report.applied, applied_from(10));
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
     let cp = store.checkpoint("prices").await.unwrap();
     assert_eq!(cp.start, None);
@@ -854,21 +805,7 @@ async fn migration_0013_ranks_the_validators_a_database_already_held() {
 
     let report = Store::migrate(&url).await.unwrap();
 
-    assert_eq!(
-        report.applied,
-        [
-            "0013_validator_rank",
-            "0014_basket_snapshot_covering_key",
-            "0015_checkpoint_mode",
-            "0016_checkpoint_nothing_committed",
-            "0017_validator_changed_rows",
-            "0018_validator_figure_names",
-            "0019_validator_invariants",
-            "0020_epoch_dividend_compression",
-            "0021_additive_read_grants",
-            "0022_retention_by_chain_time",
-        ]
-    );
+    assert_eq!(report.applied, applied_from(13));
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
     let listed = store
         .staked_validators(Page::first(10), RaoSum::new(0))
@@ -904,20 +841,7 @@ async fn migration_0014_keeps_the_snapshots_and_one_row_for_a_hotkey_at_a_time()
 
     let report = Store::migrate(&url).await.unwrap();
 
-    assert_eq!(
-        report.applied,
-        [
-            "0014_basket_snapshot_covering_key",
-            "0015_checkpoint_mode",
-            "0016_checkpoint_nothing_committed",
-            "0017_validator_changed_rows",
-            "0018_validator_figure_names",
-            "0019_validator_invariants",
-            "0020_epoch_dividend_compression",
-            "0021_additive_read_grants",
-            "0022_retention_by_chain_time",
-        ]
-    );
+    assert_eq!(report.applied, applied_from(14));
     let again = "INSERT INTO basket_snapshot (ts, block_number, hotkey, rate_bits, shares, nav_tao) \
                  VALUES (to_timestamp(6000), 500, decode(repeat('01', 32), 'hex'), 9, 1, 1)";
     let refused = execute(&url, again).await;
@@ -953,18 +877,7 @@ async fn migration_0016_turns_the_placeholders_of_a_row_into_null() {
 
     let report = Store::migrate(&url).await.unwrap();
 
-    assert_eq!(
-        report.applied,
-        [
-            "0016_checkpoint_nothing_committed",
-            "0017_validator_changed_rows",
-            "0018_validator_figure_names",
-            "0019_validator_invariants",
-            "0020_epoch_dividend_compression",
-            "0021_additive_read_grants",
-            "0022_retention_by_chain_time",
-        ]
-    );
+    assert_eq!(report.applied, applied_from(16));
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
     let rows: Vec<_> = store
         .checkpoints()
@@ -1007,16 +920,7 @@ async fn migration_0018_keeps_the_figures_a_database_already_held() {
 
     let report = Store::migrate(&url).await.unwrap();
 
-    assert_eq!(
-        report.applied,
-        [
-            "0018_validator_figure_names",
-            "0019_validator_invariants",
-            "0020_epoch_dividend_compression",
-            "0021_additive_read_grants",
-            "0022_retention_by_chain_time",
-        ]
-    );
+    assert_eq!(report.applied, applied_from(18));
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
     let held = store
         .validator(bt_domain::Hotkey::new([7; 32]))
@@ -1062,15 +966,7 @@ async fn migration_0019_deletes_the_stakes_its_constraints_refuse() {
 
     let report = Store::migrate(&url).await.unwrap();
 
-    assert_eq!(
-        report.applied,
-        [
-            "0019_validator_invariants",
-            "0020_epoch_dividend_compression",
-            "0021_additive_read_grants",
-            "0022_retention_by_chain_time",
-        ]
-    );
+    assert_eq!(report.applied, applied_from(19));
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
     let kept: Vec<(u8, u16, u64)> = store
         .validator_subnets()
