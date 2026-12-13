@@ -916,6 +916,8 @@ The binary also reaches into `bt-api` through `#[doc(hidden)] pub` items, and co
 
 ### H3. The deployment files ship default credentials
 
+**Status.** Done. `deploy/compose.yaml` reads `DB_SUPERUSER_PASSWORD`, `DB_WRITER_PASSWORD`, `DB_READER_PASSWORD` and `GRAFANA_ADMIN_PASSWORD` with `${VAR:?message}`, so an empty or unset one stops `docker compose` before any container starts, with a message that names it and points at `.env.example`. `.env.example` lists the four names with no value, and its two database URLs take the role passwords from them. `scripts/load.sh` reads the same variables. `deploy/roles.sql` never held a password. `scripts/test-db.sh` keeps fixed passwords for its throwaway test server, which publishes a random loopback port and is removed after the run. The passwords take effect only on the first start of a volume, so a stack started from the old file keeps `bt`, `bt_writer`, `bt_reader` and `admin` until its operator changes them. `docs/operations.md` gives the steps: an `.env` with the old passwords, `ALTER ROLE` and `grafana cli admin reset-admin-password`, then the new URLs. They were run on a scratch stack started from the old file.
+
 **P2, security, measured.** Grafana accepts `admin` and `admin`. The database user and password are `bt` and `bt` in `deploy/compose.yaml` and `.env.example`. Compose publishes every port on `127.0.0.1` only, which limits the exposure on a development machine.
 
 **Fix.** Read both passwords from `.env` with `${VAR:?}`, so that an unset value stops the start.

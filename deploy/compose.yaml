@@ -4,12 +4,14 @@ services:
     image: timescale/timescaledb:2.31.0-pg17@sha256:b56a3f51991df1f79d0c1a0841cad5c5fa8058fdd6a3ee6886394a6d4c174538
     # POSTGRES_USER is the superuser, used only by the setup of deploy/roles.sql. The indexer
     # connects as bt_writer (ingest, migrate, checkpoint) and bt_reader (serve, status).
+    # The passwords come from the environment or from .env, which .env.example lists. They take
+    # effect only on the first start of the volume db-data.
     environment:
       POSTGRES_USER: bt
-      POSTGRES_PASSWORD: bt
+      POSTGRES_PASSWORD: ${DB_SUPERUSER_PASSWORD:?set DB_SUPERUSER_PASSWORD in .env, as .env.example shows}
       POSTGRES_DB: bt
-      BT_WRITER_PASSWORD: bt_writer
-      BT_READER_PASSWORD: bt_reader
+      BT_WRITER_PASSWORD: ${DB_WRITER_PASSWORD:?set DB_WRITER_PASSWORD in .env, as .env.example shows}
+      BT_READER_PASSWORD: ${DB_READER_PASSWORD:?set DB_READER_PASSWORD in .env, as .env.example shows}
     # TimescaleDB sends installation data to its vendor at `basic`, its default.
     command: ["postgres", "-c", "timescaledb.telemetry_level=off"]
     ports:
@@ -37,6 +39,10 @@ services:
     image: grafana/grafana:12.2.1@sha256:35c41e0fd0295f5d0ee5db7e780cf33506abfaf47686196f825364889dee878b
     depends_on:
       - prometheus
+    # Grafana reads the admin password only on the first start of the volume grafana-data.
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env, as .env.example shows}
     ports:
       - "127.0.0.1:3000:3000"
     volumes:

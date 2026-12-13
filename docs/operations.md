@@ -247,6 +247,56 @@ Restore into a new database as a superuser:
 
 5. Point `BT_DATABASE__URL` and `BT_DATABASE__READ_URL` at the restored database, and start `ingest` and `serve`. Each job goes on from the checkpoint in the dump.
 
+## Run the bundled database and dashboards
+
+`deploy/compose.yaml` runs TimescaleDB, Prometheus and Grafana for a development machine or a small deployment. It holds no password.
+
+1. Copy `.env.example` to `.env` and set the four passwords. `openssl rand -hex 24` makes one that needs no escaping in a URL.
+
+   ```sh
+   cp .env.example .env
+   ```
+
+2. Start the stack from the repository root.
+
+   ```sh
+   docker compose --env-file .env -f deploy/compose.yaml up -d --wait
+   ```
+
+   An empty password stops the start before any container runs. The error names one of the empty ones:
+
+   ```console
+   $ docker compose --env-file .env -f deploy/compose.yaml up -d
+   error while interpolating services.db.environment.BT_WRITER_PASSWORD: required variable DB_WRITER_PASSWORD is missing a value: set DB_WRITER_PASSWORD in .env, as .env.example shows
+   ```
+
+The database reads its three passwords, and Grafana its admin password, only on the first start of their volumes. A later change to `.env` changes nothing in a running stack.
+
+### Update a stack that ran an older compose file
+
+Before this release, `deploy/compose.yaml` set the passwords itself: `bt` for the superuser, `bt_writer` and `bt_reader` for the two roles, and `admin` for Grafana. The new file refuses to start without `.env`. The volumes keep the old passwords.
+
+1. Create `.env` with the passwords that the volumes hold, so that the next `up` works:
+
+   ```sh
+   DB_SUPERUSER_PASSWORD=bt
+   DB_WRITER_PASSWORD=bt_writer
+   DB_READER_PASSWORD=bt_reader
+   GRAFANA_ADMIN_PASSWORD=admin
+   ```
+
+2. Change each password in the database and in Grafana. Replace each `...` with a new password.
+
+   ```sh
+   docker compose --env-file .env -f deploy/compose.yaml exec db psql -U bt -d postgres \
+     -c "ALTER ROLE bt PASSWORD '...'" \
+     -c "ALTER ROLE bt_writer PASSWORD '...'" \
+     -c "ALTER ROLE bt_reader PASSWORD '...'"
+   docker compose --env-file .env -f deploy/compose.yaml exec grafana grafana cli admin reset-admin-password '...'
+   ```
+
+3. Put the new passwords in `.env`, and restart `ingest` and `serve` with the new `BT_DATABASE__URL` and `BT_DATABASE__READ_URL`. A running process keeps its open connections until it reconnects.
+
 ## Read an exit code
 
 `bt-indexer --help` lists the codes too.

@@ -36,9 +36,16 @@ overload_seconds=${LOAD_OVERLOAD_SECONDS:-20}
 
 listen=127.0.0.1:18080
 api=http://$listen
-database_url=postgres://bt:bt@127.0.0.1:55432/$db
+# The passwords of the compose server, from .env when the shell does not set them.
+if [[ -f .env ]]; then
+    set -a
+    # shellcheck disable=SC1091
+    . ./.env
+    set +a
+fi
+database_url=postgres://bt:${DB_SUPERUSER_PASSWORD:?set DB_SUPERUSER_PASSWORD, as .env.example shows}@127.0.0.1:55432/$db
 # serve refuses a role that can write. deploy/roles.sql creates this one on the compose server.
-read_url=postgres://bt_reader:bt_reader@127.0.0.1:55432/$db
+read_url=postgres://bt_reader:${DB_READER_PASSWORD:?set DB_READER_PASSWORD, as .env.example shows}@127.0.0.1:55432/$db
 # oha opens this many connections. A request waits for a free one, and --latency-correction
 # counts that wait, so the limit does not hide a slow server.
 connections=200
