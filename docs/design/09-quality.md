@@ -228,17 +228,11 @@ The image has one entry point, `bt-indexer`. The subcommand selects the role.
 
 `ingest` and `api` start only after `migrate` has finished. Every listener of the binary defaults to loopback, so these two services set `BT_API__LISTEN_ADDR=0.0.0.0:8080` and `BT_TELEMETRY__METRICS_ADDR=0.0.0.0:9100` or `0.0.0.0:9101`, which the other containers reach and the host publishes only on `127.0.0.1` ([D61](../decisions.md#d61-bind-to-loopback-by-default-allow-only-get-and-head-in-cors-and-leave-the-per-client-limit-to-the-proxy)).
 
-The `db` service sets `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` to `bt`, and has a `pg_isready` healthcheck. It publishes `127.0.0.1:55432:5432`, because port 5432 on a development machine is often taken. From the host, `export BT_DATABASE__URL=postgres://bt:bt@127.0.0.1:55432/bt`. Start it with `docker compose -f deploy/compose.yaml up -d --wait db`, so that `migrate` runs only once the healthcheck passes. `sqlx::query!` reads `DATABASE_URL`, not `BT_DATABASE__URL`, so a build that checks queries online also needs `export DATABASE_URL=$BT_DATABASE__URL`.
+The `db` service sets `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` to `bt`, and has a `pg_isready` healthcheck. `bt` is the superuser, and only the setup uses it. It publishes `127.0.0.1:55432:5432`, because port 5432 on a development machine is often taken. From the host, `export BT_DATABASE__URL=postgres://bt_writer:bt_writer@127.0.0.1:55432/bt BT_DATABASE__READ_URL=postgres://bt_reader:bt_reader@127.0.0.1:55432/bt`. Start it with `docker compose -f deploy/compose.yaml up -d --wait db`, so that `migrate` runs only once the healthcheck passes. `sqlx::query!` reads `DATABASE_URL`, not `BT_DATABASE__URL`, so a build that checks queries online also needs `export DATABASE_URL=$BT_DATABASE__URL`.
 
-The database has two roles. `migrate` and `ingest` connect as the owner role, which creates every table. `api` connects as a read-only role. Each process gets its role's URL in `database.url` ([D30](../decisions.md#d30-read-the-node-urls-the-database-url-and-the-api-address-from-config)). A script in `deploy/db/init/` sets up the read-only role before the first migration, with `ALTER DEFAULT PRIVILEGES FOR ROLE <migrate role>`, because default privileges cover only the tables that the named role creates ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)).
+The database has the two roles of [storage](04-storage.md#connect-as-a-writer-and-a-reader). On its first start the `db` service runs `deploy/roles.sql` through `deploy/initdb/roles.sh`, which creates `bt_writer` and `bt_reader`. `migrate`, `ingest` and `checkpoint` connect as `bt_writer` with `database.url`, and `serve` and `status` as `bt_reader` with `database.read_url`.
 
-```sql
-GRANT CONNECT ON DATABASE <database> TO <api role>;
-GRANT USAGE ON SCHEMA public TO <api role>;
-ALTER DEFAULT PRIVILEGES FOR ROLE <migrate role> IN SCHEMA public GRANT SELECT ON TABLES TO <api role>;
-```
-
-With this grant the API role reads every table and every hypertable chunk that later migrations create, and an `INSERT` or `UPDATE` fails with 42501 (`spikes/crates/store`, `api-role`). The node is not part of the stack. `BT_CHAIN__URLS` points at an archive node. Prometheus scrapes `ingest` as job `bt-ingest` and `api` as job `bt-api`, the names the [alerts](07-observability.md#alert-on-symptoms) use.
+The node is not part of the stack. `BT_CHAIN__URLS` points at an archive node. Prometheus scrapes `ingest` as job `bt-ingest` and `api` as job `bt-api`, the names the [alerts](07-observability.md#alert-on-symptoms) use.
 
 `docker compose up` with a node URL brings up a working indexer, the API on `localhost:8080`, and dashboards on `localhost:3000`. `docker compose exec ingest bt-indexer status --watch` then shows each job's block, mode, and ETA. The README opens with those two commands.
 

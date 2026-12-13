@@ -1640,3 +1640,27 @@ A migration had no lock timeout. Its `ALTER TABLE` waits behind a reader's open 
 - *Let every process run on a later additive migration.* An old `ingest` would fill a new column or table with nothing.
 - *Mark compatibility in a table that each migration writes.* It holds the same fact as the name, and needs a table and a write in every migration.
 - *Try a blocked migration again inside `migrate`.* The reader that held the lock is often a long query or a session left open, and a retry would hold the queue again. The operator reads the name of the session and decides.
+
+## D75. Connect as a writer that owns the database and a reader that only connects, and name neither in a migration
+
+**Decision.**
+
+- **Two roles, neither a superuser.** The writer owns the database and every table, and runs `migrate`, `ingest`, and `checkpoint` with `database.url`. The reader may connect, and runs `serve` and `status` with the new key `database.read_url`. A superuser is needed once, for `deploy/roles.sql`, which also creates the TimescaleDB extension.
+- **`deploy/roles.sql` takes the role names as psql variables.** It creates what is missing, gives the database to the writer, revokes `CONNECT` from `PUBLIC` and grants it to the reader, and gives the writer every table of `public` that another role owns. `deploy/compose.yaml` runs it on the first start of its volume, and `scripts/test-db.sh` on every start.
+- **Migration `0021` grants to `PUBLIC`.** `SELECT` on the twelve tables that `serve` and `status` read, and `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC` for later ones. `runtime_version`, `epoch_dividend`, and `subnet_epoch` hold no grant. A later migration that creates a table no reader reads revokes the grant.
+- **`serve` refuses to start when its role can write.** It asks `has_table_privilege` for every table of `public`, and the error names the role and the first table it can write.
+
+This replaces the role setup of [D16](#d16-set-the-stores-rules-for-migrations-writes-and-tests), which granted with `ALTER DEFAULT PRIVILEGES FOR ROLE <migrate role> ... TO <api role>` from a script that no deploy file shipped.
+
+**Reason.** Both processes connected as the superuser `bt` (finding S2 of [improvements](improvements.md)). A role name written in a migration would hold only for databases that use that name. `PUBLIC` names no role, and the setup decides who belongs to it by who may connect. The writer must own the tables, because DDL, `drop_chunks`, and `CALL run_job` need the owner, and TimescaleDB runs a policy job as the owner of its hypertable. The ingest lock is an advisory lock of the database, so it holds across roles, and `checkpoint reset` as the writer sees it.
+
+A start that refuses a writer was chosen over a warning. A warning in a log is read after the fact, and a deploy that gives `serve` the writer's URL by mistake would serve with every right to change the data. Tests and benchmarks that build the server in code do not pass through the check.
+
+The tests run the migrations as a writer that is no superuser, run the policy jobs of `subnet_price` as it, and hold the ingest lock as it. A role that only connects read every granted table, a compressed chunk among them, was refused on the three others and on every write, and served every data route and `/status`. `deploy/compose.yaml` was started under another project name: telemetry was off, `bt_writer` owned `bt`, and `migrate` and `status` ran as the two roles. `roles.sql` run over a database that the superuser had migrated gave the writer every table, the chunks, and the policy jobs.
+
+**Alternatives considered.**
+- *Grant to a role named in the migration, such as `bt_reader`.* An operator's database that names the role otherwise would get no grant, or a grant to the wrong role.
+- *Read the reader's name from a setting of the database in each migration.* Every later migration would need a `DO` block that reads it, and a database set up after the migration ran would hold no grant.
+- *Grant `pg_read_all_data` to the reader.* It reads every table, also those it has no need for.
+- *Default privileges only, with no grant list.* The reader would read `runtime_version` and `epoch_dividend`, which it has no need for.
+- *Warn and go on when `serve` can write.* See the reason above.

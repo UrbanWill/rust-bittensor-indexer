@@ -1,9 +1,15 @@
 # The defaults of every key, which the binary embeds. A file named by BT_CONFIG and BT_ variables
 # override them. A test fails when a value here differs from the default compiled into the code.
 #
-# BT_CHAIN__URLS (chain.urls) and BT_DATABASE__URL (database.url) have no default. They carry
-# secrets, so set them only in the environment. chain.urls takes exactly one URL. A second URL is
-# an error at start, because the indexer has no failover between nodes yet.
+# BT_CHAIN__URLS (chain.urls), BT_DATABASE__URL (database.url) and BT_DATABASE__READ_URL
+# (database.read_url) have no default. They carry secrets, so set them only in the environment.
+# chain.urls takes exactly one URL. A second URL is an error at start, because the indexer has no
+# failover between nodes yet.
+#
+# database.url is the URL of the writer, which owns the database: `migrate`, `ingest` and
+# `checkpoint` connect with it. database.read_url is the URL of the reader, which only reads:
+# `serve` and `status` connect with it, and `serve` refuses a role that can write.
+# deploy/roles.sql creates both roles.
 
 # Time to wait for tasks to finish when the process stops. `ingest` waits for its jobs, and
 # `serve` for its requests in flight. `serve` logs how many requests it dropped at the deadline.

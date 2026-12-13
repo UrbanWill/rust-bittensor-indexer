@@ -472,6 +472,8 @@ Both stake routes then become one indexed join. Repeat the load test with row co
 
 ### S2. `ingest` and `serve` both connect as a superuser
 
+**Status.** Done. The indexer connects as a writer that owns the database, with `database.url` for `migrate`, `ingest` and `checkpoint`, and as a reader that only connects, with the new `database.read_url` for `serve` and `status`. `deploy/roles.sql` sets both up once as a superuser, with the names as psql variables, and `deploy/compose.yaml` and `scripts/test-db.sh` run it. Migration `0021` grants `SELECT` to `PUBLIC` on the tables the readers read, and default privileges for later tables, so no migration names a role. `serve` refuses a role that can write a table. Tests run the migrations and the policy jobs as the writer, and show that the reader reads what `serve` reads, a compressed chunk among it, and neither writes nor reads `runtime_version`, `epoch_dividend` or `subnet_epoch`. [D75](decisions.md#d75-connect-as-a-writer-that-owns-the-database-and-a-reader-that-only-connects-and-name-neither-in-a-migration) records the rule. A deployment that runs as one superuser today must run `deploy/roles.sql` and set `BT_DATABASE__READ_URL` before its next `serve`.
+
 **P2, security, measured.** `select rolname, rolsuper from pg_roles` returns one role, `bt`, with `rolsuper = t`. `docs/design/05-api.md:9` says the server connects "with a PostgreSQL role that has `SELECT` rights only", and D16 describes how that role is granted. No migration and no deploy file creates it.
 
 **Fix.** Create three roles in a database init script: an owner for `migrate` and `ingest`, a role with `SELECT` only for `serve`, and a superuser used only for `CREATE EXTENSION`. Add a test that an `INSERT` through the API's URL fails.

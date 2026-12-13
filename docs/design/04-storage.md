@@ -630,6 +630,26 @@ SELECT add_continuous_aggregate_policy('candle_1m',
 
 A candle's volume is `volume_close` minus the previous candle's `volume_close`, from the `SubnetVolume` counter. A sum of stake events would miss every swap that emits no stake event. [Chain data](02-chain-data.md#volume-comes-from-subnetvolume) explains why. The API computes the difference at read time and reports 0 when the counter went down.
 
+## Connect as a writer and a reader
+
+The indexer connects as two roles, and neither is a superuser. `deploy/roles.sql` sets them up, once, as a superuser. The names are the operator's: the script takes them as psql variables, and no migration and no code names a role.
+
+| Role | Rights | Commands | Setting |
+|---|---|---|---|
+| Writer, `bt_writer` in `deploy/compose.yaml` | Owns the database and every table, so it runs the DDL of the migrations, `drop_chunks`, and the policy jobs of TimescaleDB, which run as the owner of their hypertable | `migrate`, `ingest`, `checkpoint` | `database.url` |
+| Reader, `bt_reader` | `CONNECT` on the database, and `SELECT` on what the migrations grant to `PUBLIC` | `serve`, `status` | `database.read_url` |
+
+```sh
+psql --dbname postgres -v writer=bt_writer -v writer_password=... \
+     -v reader=bt_reader -v reader_password=... -v database=bt -f deploy/roles.sql
+```
+
+The script creates each role and the database when they are missing, gives the database to the writer, lets only the reader connect besides the owner, creates the TimescaleDB extension, which only a superuser may, and gives the writer every table of `public` that another role owns. `ALTER TABLE ... OWNER` on a hypertable also moves its chunks and its policy jobs. So the script also sets up a database that a superuser migrated before, and it can run again at any time. The `db` service of `deploy/compose.yaml` runs it on its first start, and `scripts/test-db.sh` on every start.
+
+Migration `0021` grants `SELECT` to `PUBLIC` on the tables that `serve` and `status` read: `_sqlx_migrations`, `chain_head`, `checkpoint`, `job`, `subnet`, `subnet_price`, `subnet_identity`, `basket_snapshot`, `validator`, `validator_subnet`, `stake_yield`, and `yield_span`. `runtime_version`, `epoch_dividend`, and `subnet_epoch` hold no grant: only `ingest` reads them. `PUBLIC` is every role that may connect, which the script limits to the two roles. TimescaleDB gives each chunk, compressed or not, the grants of its hypertable. The migration also runs `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC`, which covers the tables that later migrations create as the same role. A migration that creates a table neither reader reads revokes that grant in the same file. Run `migrate` as the writer always, because default privileges hold only for the role that set them.
+
+`serve` refuses to start when the role of `database.read_url` may insert into, update, delete from, or truncate any table of `public`, as a superuser may. The error names the role and the table. The advisory lock of `ingest` is a lock of the database and not of a role, so `checkpoint reset` and `set`, which run as the writer, see it, and so does a reader in `pg_locks`.
+
 ## Name each session, and turn telemetry off
 
 Every connection sets `application_name`, so `pg_stat_activity` tells the processes apart. The name replaces one that the URL or `PGAPPNAME` gives.

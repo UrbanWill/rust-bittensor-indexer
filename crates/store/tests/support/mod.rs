@@ -55,6 +55,53 @@ pub async fn empty() -> String {
     clone_of(server().await, "template0").await
 }
 
+/// The password of every role that `login_role` creates.
+const ROLE_PASSWORD: &str = "test";
+
+/// Creates `role` on the test server, with `LOGIN` and no other attribute, unless it exists.
+/// Roles belong to the server, so the test binaries that share one create it once between them.
+pub async fn login_role(role: &str) {
+    let server = server().await;
+    let mut admin = PgConnection::connect(&url(&server.base, "postgres"))
+        .await
+        .unwrap();
+    let create = format!(
+        "DO $$ BEGIN CREATE ROLE {role} LOGIN PASSWORD '{ROLE_PASSWORD}'; \
+         EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$"
+    );
+    admin.execute(create.as_str()).await.unwrap();
+    admin.close().await.unwrap();
+}
+
+/// `url` with the user and password of a role that `login_role` created.
+pub fn as_role(url: &str, role: &str) -> String {
+    let (scheme, rest) = url.split_once("://").unwrap();
+    let (_, host) = rest.rsplit_once('@').unwrap();
+
+    format!("{scheme}://{role}:{ROLE_PASSWORD}@{host}")
+}
+
+/// An empty database that `role` owns, with the TimescaleDB extension, which only a superuser
+/// creates. `deploy/roles.sql` sets up the database of a deployment the same way.
+pub async fn empty_owned_by(role: &str) -> String {
+    login_role(role).await;
+    let url = empty().await;
+    let mut admin = PgConnection::connect(&url).await.unwrap();
+    let database: String = sqlx::query_scalar("SELECT current_database()")
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    for statement in [
+        format!("ALTER DATABASE {database} OWNER TO {role}"),
+        "CREATE EXTENSION IF NOT EXISTS timescaledb".to_owned(),
+    ] {
+        admin.execute(statement.as_str()).await.unwrap();
+    }
+    admin.close().await.unwrap();
+
+    url
+}
+
 async fn server() -> &'static Server {
     SERVER.get_or_init(start).await
 }

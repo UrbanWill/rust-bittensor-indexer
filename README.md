@@ -8,6 +8,21 @@ missed ([chain data](docs/design/02-chain-data.md#what-still-needs-the-state-of-
 `bt-indexer status` shows where each job is. The design is in [docs/design](docs/design)
 and the build plan in [docs/plan](docs/plan/README.md).
 
+## Set up the database
+
+The indexer connects as two roles. The writer owns the database and runs `migrate`, `ingest`
+and `checkpoint` with `BT_DATABASE__URL`. The reader only reads, and runs `serve` and `status`
+with `BT_DATABASE__READ_URL`. `deploy/compose.yaml` creates both on the first start of its
+database. On a server of your own, run [deploy/roles.sql](deploy/roles.sql) once as a superuser,
+and turn TimescaleDB's telemetry off
+([storage](docs/design/04-storage.md#connect-as-a-writer-and-a-reader)).
+
+```sh
+psql --dbname postgres -v writer=bt_writer -v writer_password=... \
+     -v reader=bt_reader -v reader_password=... -v database=bt -f deploy/roles.sql
+bt-indexer migrate
+```
+
 ## Choose where each job starts
 
 Each job has a setting for where it starts the first time it runs, `jobs.<name>.start`, and one

@@ -3,7 +3,7 @@
 //! a job over synthetic blocks.
 
 #[path = "../../../store/tests/support/mod.rs"]
-mod db;
+pub mod db;
 
 use bt_chain::{
     BlockSource, Chain, ChainError, FixtureSource, RetryPolicy, Retrying, RpcLimits, StorageQuery,

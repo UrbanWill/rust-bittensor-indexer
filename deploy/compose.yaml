@@ -2,16 +2,22 @@ name: bt-indexer
 services:
   db:
     image: timescale/timescaledb:2.31.0-pg17@sha256:b56a3f51991df1f79d0c1a0841cad5c5fa8058fdd6a3ee6886394a6d4c174538
+    # POSTGRES_USER is the superuser, used only by the setup of deploy/roles.sql. The indexer
+    # connects as bt_writer (ingest, migrate, checkpoint) and bt_reader (serve, status).
     environment:
       POSTGRES_USER: bt
       POSTGRES_PASSWORD: bt
       POSTGRES_DB: bt
+      BT_WRITER_PASSWORD: bt_writer
+      BT_READER_PASSWORD: bt_reader
     # TimescaleDB sends installation data to its vendor at `basic`, its default.
     command: ["postgres", "-c", "timescaledb.telemetry_level=off"]
     ports:
       - "127.0.0.1:55432:5432"
     volumes:
       - db-data:/var/lib/postgresql/data
+      - ./roles.sql:/bt/roles.sql:ro
+      - ./initdb/roles.sh:/docker-entrypoint-initdb.d/roles.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U bt -d bt"]
       interval: 1s

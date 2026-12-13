@@ -175,6 +175,23 @@ impl Store {
             .transpose()
     }
 
+    /// The role of the connection, with the first table of `public` it may insert into, update,
+    /// delete from or truncate. `None` for the table when it may write none.
+    pub async fn writable_table(&self) -> Result<(String, Option<String>), StoreError> {
+        let row = sqlx::query!(
+            r#"SELECT current_user AS "role!", (
+                   SELECT c.relname::text FROM pg_class c
+                   WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
+                       AND has_table_privilege(c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
+                   ORDER BY c.relname LIMIT 1
+               ) AS table"#
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        Ok((row.role, row.table))
+    }
+
     /// Begins a transaction. Dropping it without `commit` rolls it back.
     pub async fn begin(&self) -> Result<PgTransaction<'static>, StoreError> {
         Ok(self.pool.begin().await?)

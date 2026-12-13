@@ -5,7 +5,7 @@
 //! `__` separates levels. A command that differs in a default, as `serve` does in its metrics
 //! address, sets that default between `config/default.toml` and the `BT_CONFIG` file. Each
 //! command loads only the sections it reads, so `serve` starts with no node URL. The node URLs
-//! and the database URL are secrets, which no `Debug` output or load error shows.
+//! and the database URLs are secrets, which no `Debug` output or load error shows.
 
 use bt_api::ApiConfig;
 use bt_chain::{
@@ -160,6 +160,20 @@ impl DatabaseConfig {
     /// The URL, with its password. Pass it to the pool and nowhere else.
     pub fn exposed_url(&self) -> &str {
         self.url.expose_secret()
+    }
+}
+
+/// The `database.read_url` setting, the URL of a role that only reads.
+#[derive(Debug, Deserialize)]
+pub struct ReadDatabaseConfig {
+    #[serde(deserialize_with = "database_url")]
+    read_url: SecretString,
+}
+
+impl ReadDatabaseConfig {
+    /// The URL, with its password. Pass it to the pool and nowhere else.
+    pub fn exposed_read_url(&self) -> &str {
+        self.read_url.expose_secret()
     }
 }
 
@@ -408,11 +422,18 @@ pub struct Node {
     pub chain: ChainConfig,
 }
 
-/// What a command that only uses the database reads.
+/// What a command that uses the database as the writer reads.
 #[derive(Debug, Deserialize)]
 pub struct Db {
     /// The database URL.
     pub database: DatabaseConfig,
+}
+
+/// What a command that only reads the database reads.
+#[derive(Debug, Deserialize)]
+pub struct ReadDb {
+    /// The URL of the role that only reads.
+    pub database: ReadDatabaseConfig,
 }
 
 /// What `ingest` reads.
@@ -443,8 +464,8 @@ fn default_shutdown_timeout() -> Duration {
 /// What `serve` reads. It needs no node URL.
 #[derive(Debug, Deserialize)]
 pub struct Serve {
-    /// The database URL.
-    pub database: DatabaseConfig,
+    /// The URL of the role that only reads.
+    pub database: ReadDatabaseConfig,
     /// The listen address and the limits of the API.
     #[serde(default)]
     pub api: ApiConfig,
@@ -456,7 +477,7 @@ pub struct Serve {
     pub shutdown_timeout: Duration,
 }
 
-const SECRETS: [&str; 2] = ["chain.urls", "database.url"];
+const SECRETS: [&str; 3] = ["chain.urls", "database.url", "database.read_url"];
 
 /// Keys that no longer exist, each with what to set in its place. A value for one is an error,
 /// so a setting is never dropped without a message.
@@ -539,10 +560,14 @@ mod tests {
 
     const NODE: &str = "wss://example.invalid:443";
     const DATABASE: &str = "postgres://bt:pw@127.0.0.1:5432/bt";
+    const READ: &str = "postgres://bt_reader:pw@127.0.0.1:5432/bt";
 
+    /// Runs `body` with `vars` and no other variable, but `BT_DATABASE__READ_URL` at `READ`
+    /// when `vars` does not set it.
     fn with_env(vars: &[(&str, &str)], body: impl FnOnce(&mut Jail) -> figment::error::Result<()>) {
         Jail::expect_with(|jail| {
             jail.clear_env();
+            jail.set_env("BT_DATABASE__READ_URL", READ);
             for (name, value) in vars {
                 jail.set_env(name, value);
             }
@@ -605,6 +630,10 @@ mod tests {
                 r#"database.url = "postgres://bt:s3cr3t@db.invalid/bt""#,
                 "database.url",
             ),
+            (
+                r#"database.read_url = "postgres://bt:s3cr3t@db.invalid/bt""#,
+                "database.read_url",
+            ),
         ];
         for (file, key) in files {
             let vars = [("BT_DATABASE__URL", DATABASE), ("BT_CHAIN__URLS", NODE)];
@@ -625,7 +654,11 @@ mod tests {
         let node = "wss://example.invalid:443/?apikey=s3cr3t";
         let database = "postgres://bt:s3cr3t@127.0.0.1:5432/bt";
         with_env(
-            &[("BT_CHAIN__URLS", node), ("BT_DATABASE__URL", database)],
+            &[
+                ("BT_CHAIN__URLS", node),
+                ("BT_DATABASE__URL", database),
+                ("BT_DATABASE__READ_URL", database),
+            ],
             |_| {
                 let ingest = load::<Ingest>().unwrap();
                 for part in ["s3cr3t", "example.invalid", "127.0.0.1:5432"] {
@@ -635,6 +668,7 @@ mod tests {
                 assert_eq!(ingest.database.exposed_url(), database);
                 let serve = load_serve().unwrap();
                 assert!(!debug(&serve).contains("s3cr3t"));
+                assert_eq!(serve.database.exposed_read_url(), database);
                 Ok(())
             },
         );
@@ -676,7 +710,26 @@ mod tests {
     fn config_commands_that_read_no_node_load_without_one() {
         with_env(&[("BT_DATABASE__URL", DATABASE)], |_| {
             assert_eq!(load::<Db>().unwrap().database.exposed_url(), DATABASE);
-            assert_eq!(load_serve().unwrap().database.exposed_url(), DATABASE);
+            let status = load::<ReadDb>().unwrap();
+            assert_eq!(status.database.exposed_read_url(), READ);
+            assert_eq!(load_serve().unwrap().database.exposed_read_url(), READ);
+            Ok(())
+        });
+    }
+
+    /// `serve` and `status` read with the role of `database.read_url`, and never fall back to
+    /// the writer's URL.
+    #[test]
+    fn config_serve_and_status_need_the_read_url() {
+        Jail::expect_with(|jail| {
+            jail.clear_env();
+            jail.set_env("BT_DATABASE__URL", DATABASE);
+            for err in [
+                load_serve().unwrap_err().to_string(),
+                load::<ReadDb>().unwrap_err().to_string(),
+            ] {
+                assert!(err.contains("missing field `read_url`"), "{err}");
+            }
             Ok(())
         });
     }

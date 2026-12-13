@@ -37,6 +37,8 @@ overload_seconds=${LOAD_OVERLOAD_SECONDS:-20}
 listen=127.0.0.1:18080
 api=http://$listen
 database_url=postgres://bt:bt@127.0.0.1:55432/$db
+# serve refuses a role that can write. deploy/roles.sql creates this one on the compose server.
+read_url=postgres://bt_reader:bt_reader@127.0.0.1:55432/$db
 # oha opens this many connections. A request waits for a free one, and --latency-correction
 # counts that wait, so the limit does not hide a slow server.
 connections=200
@@ -114,7 +116,7 @@ start_server() {
     local bin=$1 limit=${2:-} ready
     ! curl -s -o /dev/null --max-time 2 "$api/healthz" \
         || die "a server already answers on $listen. Stop it first"
-    env BT_DATABASE__URL="$database_url" \
+    env BT_DATABASE__READ_URL="$read_url" \
         BT_API__LISTEN_ADDR="$listen" \
         BT_TELEMETRY__METRICS_ADDR=127.0.0.1:19101 \
         BT_TELEMETRY__LOG_FORMAT=json \

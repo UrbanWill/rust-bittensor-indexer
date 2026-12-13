@@ -108,6 +108,28 @@ async fn every_data_route_answers_through_a_pool_of_one_connection() {
     }
 }
 
+/// The migrations grant a role that only connects every table the routes read.
+#[tokio::test]
+async fn every_route_answers_through_a_role_that_only_reads() {
+    let (_admin, url) = seeded_at().await;
+    db::login_role("bt_test_reader").await;
+    let app = serving(&db::as_role(&url, "bt_test_reader"), PoolSettings::api(1)).await;
+
+    for path in [
+        "/v1/subnets".to_owned(),
+        "/v1/validators".to_owned(),
+        "/v1/subnets/7/stakes".to_owned(),
+        "/v1/subnets/0/stakes".to_owned(),
+        stakes_of(ROOT_FALLING_PRICE),
+        stakes_of(FULL_TAKE).replace("/stakes", ""),
+        "/status".to_owned(),
+    ] {
+        let answer = support::get(app.clone(), &path).await;
+
+        assert_eq!(answer.status, StatusCode::OK, "{path}: {}", answer.body);
+    }
+}
+
 #[tokio::test]
 async fn a_request_beyond_the_pool_is_shed_at_once_while_the_pool_is_busy() {
     let (admin, url) = db::migrated().await;

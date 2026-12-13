@@ -464,6 +464,38 @@ fn every_alert_reads_documented_metrics() {
     }
 }
 
+/// The settings of `serve` with `read_url` as `database.read_url`.
+fn serve_config(read_url: &str) -> config::Serve {
+    let mut loaded = None;
+    figment::Jail::expect_with(|jail| {
+        jail.set_env("BT_DATABASE__READ_URL", read_url);
+        loaded = Some(config::load_serve().map_err(|err| *err)?);
+        Ok(())
+    });
+    loaded.unwrap()
+}
+
+/// The URL of `url`'s database for a role that only connects, as `deploy/roles.sql` creates.
+async fn reader_url(url: &str) -> String {
+    support::db::login_role("bt_test_reader").await;
+    support::db::as_role(url, "bt_test_reader")
+}
+
+#[tokio::test]
+async fn serve_refuses_a_role_that_can_write() {
+    let (_store, url) = support::test_db_with_url().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+
+    let refused = run_serve(serve_config(&url), listener, CancellationToken::new()).await;
+
+    assert_eq!(
+        refused.unwrap_err().to_string(),
+        "database.read_url connects as role `postgres`, which can write table \
+         `_sqlx_migrations`. `serve` takes a role that only reads, such as the reader of \
+         deploy/roles.sql"
+    );
+}
+
 /// The `application_name` of each session on the database of `store` whose name starts with
 /// `bt-indexer`. The test's own pool is named `test`.
 async fn sessions(store: &Store) -> Vec<String> {
@@ -493,15 +525,13 @@ async fn ingest_and_serve_name_each_of_their_sessions() {
     drop(lock);
 
     let (serve_observer, url) = support::test_db_with_url().await;
-    let mut serve_config = None;
-    figment::Jail::expect_with(|jail| {
-        jail.set_env("BT_DATABASE__URL", &url);
-        serve_config = Some(config::load_serve().map_err(|err| *err)?);
-        Ok(())
-    });
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let token = CancellationToken::new();
-    let serving = tokio::spawn(run_serve(serve_config.unwrap(), listener, token.clone()));
+    let serving = tokio::spawn(run_serve(
+        serve_config(&reader_url(&url).await),
+        listener,
+        token.clone(),
+    ));
     let of_serve = within(async {
         loop {
             let names = sessions(&serve_observer).await;

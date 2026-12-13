@@ -462,9 +462,10 @@ async fn run_serve(
 ) -> anyhow::Result<()> {
     let listen_addr = config.api.listen_addr;
     let connecting = async {
-        let url = config.database.exposed_url();
+        let url = config.database.exposed_read_url();
         let db = Store::connect(url, config.api.pool(config.api.db_max_connections)).await?;
         db.check_version(SchemaUse::Read).await?;
+        refuse_a_writer(&db).await?;
         let ops = PoolSettings {
             application_name: "bt-indexer serve ops",
             ..config.api.pool(OPS_DB_CONNECTIONS)
@@ -485,6 +486,19 @@ async fn run_serve(
     tracing::info!(addr = %listen_addr, "serving the API");
     let deadline = config.shutdown_timeout;
     bt_api::serve(listener, bt_api::router(state), &api, token, deadline).await;
+
+    Ok(())
+}
+
+/// Fails when the role of `db` may write a table, so that a bug in a handler cannot change
+/// indexed data.
+async fn refuse_a_writer(db: &Store) -> anyhow::Result<()> {
+    if let (role, Some(table)) = db.writable_table().await? {
+        anyhow::bail!(
+            "database.read_url connects as role `{role}`, which can write table `{table}`. \
+             `serve` takes a role that only reads, such as the reader of deploy/roles.sql"
+        );
+    }
 
     Ok(())
 }
@@ -694,8 +708,8 @@ async fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
         }
         Cmd::Serve => return serve(config::load_serve()?).await,
         Cmd::Status { watch } => {
-            let db = config::load::<config::Db>()?;
-            status::run(db.database.exposed_url(), watch).await?
+            let db = config::load::<config::ReadDb>()?;
+            status::run(db.database.exposed_read_url(), watch).await?
         }
     }
     Ok(ExitCode::SUCCESS)

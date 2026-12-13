@@ -559,7 +559,8 @@ These settings control ingestion. [Quality](09-quality.md#configuration) describ
 | `chain.rpc_max_in_flight` | 16 | Node requests in flight across all workers ([D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight)) |
 | `chain.rpc_timeout` | 90s | Time limit for one node request, not counting the wait for a permit and a token. One basket call took up to 33.5 s. The client's own `request_timeout` is set to this plus 30 s ([D22](../decisions.md#d22-classify-chain-errors-by-what-the-node-sends-and-bound-the-clients-waits-with-our-own-timeouts), [D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight)) |
 | `chain.rpc_retry_for` | 10m | Time a node call that keeps failing with a retryable error is made again before it fails. The head tracker ends the run once no poll has succeeded for this time ([D42](../decisions.md#d42-bound-a-retry-by-time-without-a-success-and-poll-the-head-again-after-a-failed-poll)) |
-| `database.url` | none | PostgreSQL URL, set as `BT_DATABASE__URL`. `ingest` and `migrate` get the writer role's URL, and `serve` gets the read-only API role's URL under the same key ([D30](../decisions.md#d30-read-the-node-urls-the-database-url-and-the-api-address-from-config)) |
+| `database.url` | none | PostgreSQL URL of the writer, set as `BT_DATABASE__URL`. `ingest`, `migrate` and `checkpoint` read it ([D30](../decisions.md#d30-read-the-node-urls-the-database-url-and-the-api-address-from-config)) |
+| `database.read_url` | none | PostgreSQL URL of the reader, set as `BT_DATABASE__READ_URL`. `serve` and `status` read it ([storage](04-storage.md#connect-as-a-writer-and-a-reader)) |
 | `ingest.db_max_connections` | 10 | Connections in the ingest pool |
 | `ingest.acquire_timeout` | 5s | Time to wait for an ingest connection |
 | `ingest.statement_timeout` | 60s | `statement_timeout` on each ingest connection |
