@@ -768,6 +768,8 @@ Retries are invisible too. The 12-hour log has 0 WARN and 0 ERROR lines, while t
 
 ### F5. Node latency is exported as a summary
 
+**Status.** Done. F1 already set buckets for every histogram whose name ends in `_seconds`, `bt_rpc_request_seconds` and `bt_rpc_permit_wait_seconds` among them, so this commit changes no code. A new test in `crates/telemetry/tests/init.rs` runs `init` as the binary does, scrapes `/metrics` over HTTP, and finds `_bucket` series and no `summary` for the node latency and the HTTP latency. It fails when the buckets are removed.
+
 **P2, operability, measured.** `/metrics` declares `bt_rpc_request_seconds` and `bt_rpc_permit_wait_seconds` as `summary`. Buckets are set only for `bt_http_request_seconds` (`crates/telemetry/src/lib.rs:151-156`). Prometheus cannot aggregate summary quantiles across labels or instances.
 
 **Fix.** Set buckets for every `_seconds` metric.
