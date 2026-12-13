@@ -1,7 +1,7 @@
 //! The layers around the routes: one stack for every route, and one that sheds load for the
 //! data routes only.
 
-use crate::{ApiConfig, ApiError};
+use crate::ApiError;
 use axum::BoxError;
 use axum::error_handling::HandleErrorLayer;
 use axum::extract::{MatchedPath, Request};
@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::Route;
 use std::any::Any;
 use std::convert::Infallible;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tower::limit::GlobalConcurrencyLimitLayer;
 use tower::timeout::TimeoutLayer;
 use tower::{Layer, Service, ServiceBuilder};
@@ -21,12 +21,13 @@ use tower_http::cors::{self, CorsLayer};
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::trace::TraceLayer;
 
-/// The layers of the data routes. At most `cfg.max_concurrent_requests` requests run at once
-/// across every route under it, the next one answers 503 at once, and one that runs past
-/// `cfg.request_timeout` answers 504. `ApiConfig::validate` holds that count to what the pool serves,
-/// so that requests do not queue on the pool behind the limit.
+/// The layers that shed load. At most `limit` requests run at once across every route under
+/// one instance, the next one answers 503 at once, and one that runs past `timeout` answers
+/// 504. The data routes take `api.max_concurrent_requests`, which `ApiConfig::validate` holds
+/// to what the pool serves, so that requests do not queue on the pool behind the limit.
 pub(crate) fn shed(
-    cfg: &ApiConfig,
+    limit: usize,
+    timeout: Duration,
 ) -> impl Layer<
     Route,
     Service: Service<Request, Response = Response, Error = Infallible, Future: Send + 'static>
@@ -40,11 +41,9 @@ pub(crate) fn shed(
 + 'static {
     ServiceBuilder::new()
         .layer(HandleErrorLayer::new(middleware_error))
-        .layer(TimeoutLayer::new(cfg.request_timeout))
+        .layer(TimeoutLayer::new(timeout))
         .load_shed()
-        .layer(GlobalConcurrencyLimitLayer::new(
-            cfg.max_concurrent_requests,
-        ))
+        .layer(GlobalConcurrencyLimitLayer::new(limit))
 }
 
 /// The layers of every route.

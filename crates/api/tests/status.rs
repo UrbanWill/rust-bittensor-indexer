@@ -5,7 +5,7 @@
 use bt_test_support::api as support;
 
 use axum::http::StatusCode;
-use bt_api::{ApiConfig, AppState, refresh_gauges, router};
+use bt_api::{ApiConfig, AppState, OPS_DB_CONNECTIONS, refresh_gauges, router};
 use bt_domain::{BlockNumber, Head, Timestamp};
 use bt_store::{PoolSettings, Store};
 use chrono::{DateTime, Utc};
@@ -424,6 +424,77 @@ async fn readyz_and_status_answer_200_while_data_requests_hold_every_data_connec
     assert_eq!(pools, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!((ready, body.as_str()), (StatusCode::OK, ""));
     assert_eq!(status, StatusCode::OK);
+}
+
+const OVERLOADED: &str = r#"{"detail":"server overloaded","status":503,"title":"Service Unavailable","type":"/problems/overloaded"}"#;
+
+/// 300 `/status` requests at once on an ops pool of 2, while every read of `checkpoint` waits
+/// for a lock. One runs, and the others answer `server overloaded` at once. `/readyz` keeps a
+/// connection for its `SELECT 1`, so it answers 200 once the lock is gone.
+///
+/// The lock stays for longer than the second `/readyz` gives `SELECT 1`. A `/status` that held
+/// the last connection through it would turn `/readyz` into a 503.
+#[tokio::test]
+async fn readyz_answers_200_while_a_flood_of_status_requests_waits_on_the_database() {
+    let (admin, url) = db::migrated().await;
+    caught_up(&admin).await;
+    let config = ApiConfig::default();
+    let ops = Store::connect_lazy(&url, config.pool(OPS_DB_CONNECTIONS)).unwrap();
+    support::open_connections(&ops, usize::try_from(OPS_DB_CONNECTIONS).unwrap()).await;
+    let app = router(AppState::new(admin.clone(), ops, config));
+    let mut lock = admin.begin().await.unwrap();
+    sqlx::query("LOCK TABLE checkpoint IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let flood: Vec<_> = (0..300)
+        .map(|_| tokio::spawn(support::get(app.clone(), "/status")))
+        .collect();
+    until_a_read_waits_for_a_lock(&admin).await;
+
+    let ready = tokio::spawn(get_from(app, "/readyz"));
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    lock.commit().await.unwrap();
+    let (ready, body) = ready.await.unwrap();
+
+    assert_eq!((ready, body.as_str()), (StatusCode::OK, ""));
+    let mut answers = (0, 0);
+    for request in flood {
+        let answer = request.await.unwrap();
+        match answer.status {
+            StatusCode::OK => answers.0 += 1,
+            _ => {
+                assert_eq!(answer.body, OVERLOADED);
+                assert_eq!(answer.header("retry-after"), Some("1"));
+                answers.1 += 1;
+            }
+        }
+    }
+    assert_eq!(answers, (1, 299));
+}
+
+/// Returns once a session of this database waits for a lock, and fails the test after 30 s.
+async fn until_a_read_waits_for_a_lock(admin: &Store) {
+    let waiting = async {
+        loop {
+            let mut tx = admin.begin().await.unwrap();
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+            if waiting > 0 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+
+    tokio::time::timeout(Duration::from_secs(30), waiting)
+        .await
+        .expect("no read waits for the lock after 30 s");
 }
 
 #[tokio::test]

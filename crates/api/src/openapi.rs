@@ -52,8 +52,7 @@ pub(crate) fn split(
 ///
 /// - Every response carries `x-request-id`.
 /// - Every 200 and 304 of a data route carries `ETag`, `Cache-Control`, and `Vary`.
-/// - Every data route can answer 500, 503 with `Retry-After`, and 504. `/status` can answer
-///   500 and 503.
+/// - Every data route and `/status` can answer 500, 503 with `Retry-After`, and 504.
 fn share(doc: &mut utoipa::openapi::OpenApi) {
     let string = || ObjectBuilder::new().schema_type(Type::String).build();
     let header = |description: &str| {
@@ -133,14 +132,12 @@ fn share(doc: &mut utoipa::openapi::OpenApi) {
             continue;
         };
         let data = path.starts_with("/v1/");
-        let shared: &[(&str, &str)] = if data {
+        let shared: &[(&str, &str)] = if data || path == "/status" {
             &[
                 ("500", "Internal"),
                 ("503", "Unavailable"),
                 ("504", "Timeout"),
             ]
-        } else if path == "/status" {
-            &[("500", "Internal"), ("503", "Unavailable")]
         } else {
             &[]
         };

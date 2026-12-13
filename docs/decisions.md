@@ -1874,3 +1874,18 @@ A job that `jobs.<name>.enabled` turns off makes no commit, so its table keeps t
 **Alternatives considered.**
 - *A `.pgpass`-style file.* It holds passwords to log in with, not passwords to set.
 - *`\prompt`.* It needs a terminal, and the compose setup and the tests have none.
+
+## D88. Let one `/status` request run at a time, and never shed `/readyz`
+
+**Decision.**
+
+- `/status` has shed layers of its own: a limit of one request at a time, `server overloaded` at once for the next one, and the timeout `api.request_timeout`. They are not the layers of the data routes, so a full data pool sheds neither `/status` nor `/readyz` ([D49](#d49-let-in-no-more-requests-than-the-pool-serves)).
+- `/healthz` and `/readyz` have no limit and no timeout layer. `/readyz` still gives `SELECT 1` one second.
+- `OPS_DB_CONNECTIONS` moves from the binary to `bt-api`, and the limit of `/status` is one less than it, so the ops pool keeps a connection that `/status` cannot take.
+
+**Reason.** The ops routes shared a pool of 2 with no limit and no timeout (finding RA1 of the final review). A few hundred `/status` requests at once queued on the pool, `/readyz` waited past its one second for a connection and answered 503, the balancer dropped the replica, and `ApiNotReady` fired. A test sends 300 `/status` requests on a pool of 2 while every read of `checkpoint` waits for a lock. Without the limit `/readyz` answered `database: no answer to SELECT 1 within 1 s`. With it one `/status` ran, 299 answered `server overloaded`, and `/readyz` answered 200 once the lock was gone. `/status` is for operators and scripts, so one at a time is enough, and a client that gets the 503 tries again after the `Retry-After` of 1 second.
+
+**Alternatives considered.**
+- *Answer `/readyz` from the result that `refresh_gauges` computes every 10 seconds.* That check reads through the same pool, so a flood of `/status` would starve it too. `/readyz` would also be up to 10 seconds old, and it would need an answer for the time before the first result.
+- *Put `/status` under the limit of the data routes.* A full data pool would then shed it, which D49 avoids, so an operator could not see where the jobs are while the API is busy.
+- *A limit on `/readyz` too.* A shed probe reads as not ready, which is the failure this decision removes. A probe is cheap, and the orchestrator sends few.

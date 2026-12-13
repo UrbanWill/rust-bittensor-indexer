@@ -113,7 +113,7 @@ export BT_JOBS__PRICES__START=head BT_JOBS__EPOCHS__START=head BT_JOBS__BASKETS_
 bt-indexer ingest
 ```
 
-A yield is `null` until its job holds 7 days of history. `GET /status` gives the `history_seconds` of each job.
+A yield is `null` until its job holds 7 days of history. `GET /status` gives the `history_seconds` of each job. `GET /status` runs one request at a time. Another one sent meanwhile answers 503 `server overloaded` with `Retry-After: 1`, so a script that polls it waits a second and asks again.
 
 The start is stored with the job's checkpoint. If you change `jobs.<name>.start` later, `ingest` exits with code 78 and names both values. To start the job again from the new value, stop `ingest` and run:
 

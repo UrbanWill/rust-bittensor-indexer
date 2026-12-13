@@ -315,9 +315,9 @@ pub struct List<T> {
 pub fn router(state: AppState) -> Router {
     let cfg = &state.config;
     let (data, data_doc) = v1::routes().split_for_parts();
-    let (ops, ops_doc) = ops::routes().split_for_parts(); // /status, /healthz, /readyz
+    let (ops, ops_doc) = ops::routes(cfg).split_for_parts(); // /status, /healthz, /readyz
     data
-        .layer(middleware::shed(cfg))            // data routes only
+        .layer(middleware::shed(cfg.max_concurrent_requests, cfg.request_timeout)) // data routes only
         .merge(ops)
         .merge(docs(data_doc, ops_doc))          // /docs and /openapi.json
         .fallback(|| async { ApiError::NotFound { resource: "route" } })
@@ -396,7 +396,7 @@ Every error body is an RFC 9457 problem document. A client branches on `type`, n
 
 ## GET /status
 
-`GET /status` is for operators and for scripts. It is an operations route, so it stays unversioned. It reads the `checkpoint`, `chain_head`, and `job` tables on every request and returns the same numbers as `bt-indexer status`. [Ingestion](03-ingestion.md#see-where-every-job-is) describes the tables and the other places progress shows up.
+`GET /status` is for operators and for scripts. It is an operations route, so it stays unversioned. It reads the `checkpoint`, `chain_head`, and `job` tables on every request and returns the same numbers as `bt-indexer status`. One request runs at a time, and another one sent meanwhile answers `server overloaded` ([middleware stack](#middleware-stack)). [Ingestion](03-ingestion.md#see-where-every-job-is) describes the tables and the other places progress shows up.
 
 ```json
 {
@@ -523,6 +523,8 @@ The shed part, applied with `.layer(...)` to the data router, from the outside i
 | `tower::timeout::TimeoutLayer::new(d)` | `tower` | `api.request_timeout`, 10 seconds by default. The `tower` layer returns an error that `HandleErrorLayer` maps. tower-http's `TimeoutLayer::new` is deprecated since 0.6.7 and answers 408 with no body and no content type, so the stack uses the `tower` layer |
 | `.load_shed()` | `tower` | Rejects a request at once when the concurrency limit is full |
 | `GlobalConcurrencyLimitLayer::new(n)` | `tower` | `api.max_concurrent_requests`, default 20, shared by every data route. Config load refuses a value above what the pool serves |
+
+`/status` has a shed part of its own, with the same three layers, a limit of 1, and the timeout `api.request_timeout` ([D88](../decisions.md#d88-let-one-status-request-run-at-a-time-and-never-shed-readyz)). The ops routes read through a pool of their own of 2 connections, `OPS_DB_CONNECTIONS`, and a `/status` request holds one of them at a time. The limit keeps the other one for `/readyz` and the gauges, so a flood of `/status` cannot make `/readyz` wait for a connection past the one second it gives `SELECT 1`. A `/status` request over the limit answers `server overloaded` at once. The limit is not the one of the data routes, so a full data pool sheds neither. `/healthz` and `/readyz` are never shed. With 300 `/status` requests at once on a pool of 2, while every read of `checkpoint` waited for a lock, one ran, 299 answered `server overloaded`, and `/readyz` answered 200 once the lock was gone. Without the limit, `/readyz` answered `database: no answer to SELECT 1 within 1 s`.
 
 The middleware functions have these signatures: `async fn middleware_error(err: BoxError) -> ApiError`, `fn panic_response(_: Box<dyn Any + Send + 'static>) -> Response`, and `async fn http_metrics(req: axum::extract::Request, next: axum::middleware::Next) -> Response`.
 

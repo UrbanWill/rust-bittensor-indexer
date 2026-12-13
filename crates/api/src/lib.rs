@@ -17,7 +17,7 @@ mod v1;
 
 pub use error::ApiError;
 pub use openapi::openapi_json;
-pub use ops::refresh_gauges;
+pub use ops::{OPS_DB_CONNECTIONS, refresh_gauges};
 pub use serve::{Drained, serve};
 pub use state::{ApiConfig, AppState, CONNECTIONS_PER_REQUEST};
 pub use v1::{SubnetDto, subnet_dtos};
@@ -38,7 +38,8 @@ pub fn router_with(data: Router<AppState>, state: AppState) -> Router {
     around(data.into(), state)
 }
 
-/// `data` sheds load and times out, and the ops routes, `/docs` and `/openapi.json` do not.
+/// `data` sheds load and times out, under a limit of its own. Of the other routes only `/status`
+/// does, under another.
 fn around(data: OpenApiRouter<AppState>, state: AppState) -> Router {
     let (routes, doc) = openapi::split(documented(data, &state.config));
 
@@ -53,6 +54,9 @@ fn around(data: OpenApiRouter<AppState>, state: AppState) -> Router {
 /// The data routes under the shed layers, and the ops routes, with the document of both.
 fn documented(data: OpenApiRouter<AppState>, config: &ApiConfig) -> OpenApiRouter<AppState> {
     openapi::root()
-        .merge(data.layer(middleware::shed(config)))
-        .merge(ops::routes())
+        .merge(data.layer(middleware::shed(
+            config.max_concurrent_requests,
+            config.request_timeout,
+        )))
+        .merge(ops::routes(config))
 }

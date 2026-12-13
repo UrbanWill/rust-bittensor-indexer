@@ -529,10 +529,6 @@ async fn serve(config: config::Serve) -> anyhow::Result<ExitCode> {
     Ok(logged("serve", ended))
 }
 
-/// Connections in the pool of the ops routes. `/readyz`, `/status` and the gauges that
-/// `refresh_gauges` sets are its only readers.
-const OPS_DB_CONNECTIONS: u32 = 2;
-
 async fn run_serve(
     config: config::Serve,
     listener: TcpListener,
@@ -551,7 +547,7 @@ async fn run_serve(
         refuse_a_writer(&db).await?;
         let ops = PoolSettings {
             application_name: "bt-indexer serve ops",
-            ..config.api.pool(OPS_DB_CONNECTIONS)
+            ..config.api.pool(bt_api::OPS_DB_CONNECTIONS)
         };
         let ops_db = Store::connect(url, ops).await?;
         anyhow::Ok((db, ops_db))
