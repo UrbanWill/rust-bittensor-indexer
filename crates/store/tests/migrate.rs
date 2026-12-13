@@ -603,20 +603,25 @@ async fn a_constraint_violation_stops_the_process() {
     );
 }
 
+/// `deploy/compose.yaml` pins the image, and the test containers and `scripts/test-db.sh` read
+/// it from there.
 #[test]
 fn the_test_images_are_the_compose_image() {
-    let read = |path: &str| {
-        std::fs::read_to_string(format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"))).unwrap()
-    };
-    let pinned = format!("{}:{}@{}", support::IMAGE, support::TAG, support::DIGEST);
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/test-db.sh");
+    let printed = std::process::Command::new("bash")
+        .args([script, "image"])
+        .output()
+        .unwrap();
 
-    assert!(
-        read("deploy/compose.yaml").contains(&format!("image: {pinned}")),
-        "compose.yaml must pin {pinned}"
+    assert!(printed.status.success(), "{printed:?}");
+    assert_eq!(
+        String::from_utf8(printed.stdout).unwrap(),
+        format!("{}\n", support::image())
     );
     assert!(
-        read("scripts/test-db.sh").contains(&format!("image={pinned}")),
-        "scripts/test-db.sh must pin {pinned}"
+        support::image().contains("@sha256:"),
+        "the image is pinned by its digest: {}",
+        support::image()
     );
 }
 

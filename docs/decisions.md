@@ -1648,7 +1648,7 @@ A migration had no lock timeout. Its `ALTER TABLE` waits behind a reader's open 
 **Decision.**
 
 - **Two roles, neither a superuser.** The writer owns the database and every table, and runs `migrate`, `ingest`, and `checkpoint` with `database.url`. The reader may connect, and runs `serve` and `status` with the new key `database.read_url`. A superuser is needed once, for `deploy/roles.sql`, which also creates the TimescaleDB extension.
-- **`deploy/roles.sql` takes the role names as psql variables.** It creates what is missing, gives the database to the writer, revokes `CONNECT` from `PUBLIC` and grants it to the reader, and gives the writer every table of `public` that another role owns. `deploy/compose.yaml` runs it on the first start of its volume, and `scripts/test-db.sh` on every start.
+- **`deploy/roles.sql` takes the role names as psql variables.** It creates what is missing, gives the database to the writer, revokes `CONNECT` from `PUBLIC` and grants it to the reader, and gives the writer every table of `public` that another role owns. `deploy/compose.yaml` runs it on the first start of its volume, and `scripts/test-db.sh` on the first start of its server, through the same `deploy/initdb/roles.sh`.
 - **Migration `0021` grants to `PUBLIC`.** `SELECT` on the twelve tables that `serve` and `status` read, and `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC` for later ones. `runtime_version`, `epoch_dividend`, and `subnet_epoch` hold no grant. A later migration that creates a table no reader reads revokes the grant.
 - **`serve` refuses to start when its role can write.** It asks `has_table_privilege` for every table of `public`, and the error names the role and the first table it can write.
 

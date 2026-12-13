@@ -16,12 +16,17 @@ use testcontainers_modules::testcontainers::runners::AsyncRunner;
 use testcontainers_modules::testcontainers::{ContainerAsync, ImageExt};
 use tokio::sync::{Mutex, OnceCell};
 
-/// The image of the test database server.
-pub const IMAGE: &str = "timescale/timescaledb";
-/// The tag of `IMAGE`.
-pub const TAG: &str = "2.31.0-pg17";
-/// The digest that pins `TAG`.
-pub const DIGEST: &str = "sha256:b56a3f51991df1f79d0c1a0841cad5c5fa8058fdd6a3ee6886394a6d4c174538";
+/// The image of the test database server: the one the `db` service of `deploy/compose.yaml`
+/// pins, as `name:tag@digest`.
+pub fn image() -> &'static str {
+    include_str!("../../../deploy/compose.yaml")
+        .lines()
+        .find_map(|line| {
+            let image = line.trim().strip_prefix("image: ")?;
+            image.starts_with("timescale/timescaledb:").then_some(image)
+        })
+        .unwrap()
+}
 
 const SHARED_URL: &str = "BT_TEST_DATABASE_URL";
 /// The container of the server at `SHARED_URL`, as `scripts/test-db.sh` names it.
@@ -295,10 +300,11 @@ async fn start_container() -> (String, String, ContainerAsync<Postgres>) {
         RandomState::new().hash_one(0_u8) >> 32,
     );
     remove_when_this_process_ends(&name);
+    let (name_of_image, tag) = image().split_once(':').unwrap();
     // The scheduler keeps a session open in the template, and cloning then fails with 55006.
     let container = Postgres::default()
-        .with_name(IMAGE)
-        .with_tag(format!("{TAG}@{DIGEST}"))
+        .with_name(name_of_image)
+        .with_tag(tag)
         .with_container_name(&name)
         .with_label("bt-test", "1")
         .with_host_config_modifier(|config| config.auto_remove = Some(true))
