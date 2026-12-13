@@ -334,6 +334,8 @@ The metadata in `fixtures/metadata/490.scale` declares `DelegateInfoRuntimeApi.g
 
 ### B10. Every stored runtime's metadata is decoded at start and never evicted
 
+**Status.** Done. A start decodes no metadata. `Runtimes` decodes a spec when a read first needs it, from `runtime_version` through the new `MetadataStore` or else from the node, and keeps at most 4 decoded, dropping the one used least recently. A test with a capacity of 2 reads 5 blocks of 3 stored specs and counts 4 decodes and 2 specs held. The event decoder's `Subtensor` reads the one `Arc<RwLock<VersionTable>>`, and a test shows that a spec added later decodes the blocks it executed. [D68](decisions.md#d68-decode-a-runtime-when-a-read-needs-it-and-keep-at-most-four) records the change.
+
 **P3, performance, read.** `crates/chain/src/runtimes.rs:30-47` decodes every `runtime_version` row into a cache with no eviction. Four rows exist today. Release 2 plans about 115 specs.
 
 A related trap waits for release 2. The event decoder copies the spec table when it is built (`crates/chain/src/config.rs:23-27`), so it would decode blocks after a later upgrade with the old metadata.

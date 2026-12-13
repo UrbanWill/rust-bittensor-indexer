@@ -1507,3 +1507,18 @@ The task-local value keeps the `BlockSource` methods as they are. A method takes
 - *`DelegateInfoRuntimeApi.get_delegates` in one call.* The metadata of spec 490 declares it. Whether it returns everything the snapshot needs, and what it costs, was not measured, because that needs a node.
 - *`archive_v1_storage`, which returns keys and values in one call.* Not every endpoint serves the new methods, and it was not measured either.
 - *Fetch the values of several pages ahead.* One page ahead already hides the value read behind the next listing, and the listing is the part that cannot overlap.
+
+## D68. Decode a runtime when a read needs it, and keep at most four
+
+**Decision.**
+
+- **`Runtimes` decodes a spec's metadata on a miss,** from a `MetadataStore` first, which `ingest` backs with `runtime_version`, and else from the node. `load_specs` decodes nothing.
+- **The cache holds at most `DEFAULT_DECODED`, 4, decoded metadata,** and drops the spec used least recently. `Runtimes::with_capacity` changes the bound, for tests.
+- **A store that fails to answer logs a warning, and the node is asked.** Stored bytes that do not decode are a `DecodeError` of the read that needed them, which stops the job, where they used to stop the start.
+- **`Subtensor`, the event decoder's config, holds the one `Arc<RwLock<VersionTable>>`,** and reads it at each block.
+
+**Reason.** `Runtimes::load` decoded every stored runtime at start into a cache with no eviction (finding B10 of [improvements](improvements.md)). Four rows exist today, and release 2 plans about 115 specs. A spec's metadata is about 440 KB as bytes. Its decoded size was not measured. The jobs of a run decode with the spec of the blocks they read: one or two specs at the head, and one more on each side of an upgrade in a backfill. A test with a capacity of 2 reads specs 475, 488, 488, 490, and 475, and counts 4 decodes and 2 decoded specs at the end. `Subtensor::new` copied the table when it was built, so blocks after a later upgrade would have been decoded with the old spec. No production code builds it today, and release 2 will.
+
+**Alternatives considered.**
+- *Keep the bytes of every stored runtime in memory and decode on a miss.* About 50 MB at 115 specs, for bytes the database already holds.
+- *A cap in the config.* No run is known to need more than 4, and a miss costs one database read and one decode, not a node request.

@@ -38,7 +38,9 @@ pub use jobs::prices::price_source;
 pub use jobs::validators::decode_total_hotkey_alpha;
 pub use rate::{DEFAULT_IN_FLIGHT, DEFAULT_PER_SECOND, DEFAULT_TIMEOUT, RpcLimits, TokenBucket};
 pub use retry::{DEFAULT_RETRY_FOR, Retried, RetryPolicy, Retrying, retry_with_backoff};
-pub use runtimes::{Decodes, FetchedMetadata, Runtimes, decode_metadata};
+pub use runtimes::{
+    BoxError, DEFAULT_DECODED, Decodes, FetchedMetadata, MetadataStore, Runtimes, decode_metadata,
+};
 pub use source::{
     BlockSource, ConnectError, RuntimeCall, StoragePage, StorageQuery, SubxtSource, connect,
 };
@@ -109,8 +111,8 @@ impl<S: BlockSource> Chain<S> {
         self.calls.load(Ordering::Relaxed)
     }
 
-    /// Reads with `runtimes` as the metadata cache, such as the one `Runtimes::load` fills from
-    /// the stored runtimes.
+    /// Reads with `runtimes` as the metadata cache, such as one that `Runtimes::from_stored`
+    /// makes over the stored runtimes.
     pub fn with_runtimes(self, runtimes: Runtimes) -> Self {
         Self { runtimes, ..self }
     }

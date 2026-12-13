@@ -52,6 +52,18 @@ impl Store {
         Ok(())
     }
 
+    /// Reads the stored metadata of `spec`, or `None` when none is stored.
+    pub async fn metadata_of(&self, spec: SpecVersion) -> Result<Option<Vec<u8>>, StoreError> {
+        let row = sqlx::query!(
+            "SELECT metadata FROM runtime_version WHERE spec_version = $1",
+            spec_to_column(SPEC_VERSION, spec)?,
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+
+        Ok(row.and_then(|row| row.metadata))
+    }
+
     /// Reads the highest spec below `spec` whose metadata is stored, with that metadata.
     pub async fn metadata_before(
         &self,

@@ -13,6 +13,7 @@ use std::error::Error;
 use std::fs;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
 use subxt::config::Config;
 use subxt::ext::codec::{Decode, Encode};
 use subxt::ext::frame_decode::runtime_apis::decode_runtime_api_response;
@@ -230,7 +231,7 @@ async fn upgrade_to_257_with_metadata_of(of: Decodes) -> Result<UpgradeTo257, Bo
     let chain = chain(&["stake_added_5228683"])?;
     let at = chain.block_ref(BlockNumber::new(UPGRADE_257)).await?;
     let (_, md) = chain.metadata(at, of).await?;
-    let cfg = Subtensor::new(&VersionTable::seed()?);
+    let cfg = Subtensor::new(Arc::new(RwLock::new(VersionTable::seed()?)));
     cfg.set_metadata_for_spec_version(at.spec.executed_by.get(), md);
     Ok(UpgradeTo257 {
         spec: at.spec,

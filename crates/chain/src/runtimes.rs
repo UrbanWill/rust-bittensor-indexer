@@ -1,14 +1,15 @@
 //! Fetches and caches runtime metadata per spec.
 
 use crate::RuntimeCall;
-use crate::{BlockSource, Chain, ChainError, DecodeError, DecodeKind};
+use crate::{BlockSource, Chain, ChainError, DecodeError};
 use bt_domain::{BlockRef, SpecVersion, StoredRuntime};
-use std::collections::HashMap;
-use std::sync::{Arc, PoisonError, RwLock};
+use futures::future::BoxFuture;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use subxt::ArcMetadata;
 use subxt::Metadata;
 use subxt::ext::codec::{Decode, Encode};
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::mpsc;
 
 pub(crate) const METADATA_VERSIONS: &str = "Metadata_metadata_versions";
 /// The runtime API call that returns one metadata version as `Option<RuntimeMetadataPrefixed bytes>`.
@@ -19,15 +20,65 @@ pub fn decode_metadata(bytes: &[u8]) -> Result<Metadata, subxt::ext::codec::Erro
     Metadata::decode(&mut &*bytes)
 }
 
-/// Metadata fetched so far, one entry per spec. Clones share the same cache.
-#[derive(Clone, Default)]
+/// The default of the decoded metadata a `Runtimes` keeps. A run decodes with the spec of its
+/// newest blocks, and a backfill across an upgrade with one or two more.
+pub const DEFAULT_DECODED: usize = 4;
+
+/// Where a `Runtimes` finds the metadata of a spec that no read of this run has decoded yet.
+pub trait MetadataStore: Send + Sync + 'static {
+    /// The stored `RuntimeMetadataPrefixed` bytes of `spec`, or `None` when none are stored.
+    fn stored_metadata(
+        &self,
+        spec: SpecVersion,
+    ) -> BoxFuture<'_, Result<Option<Vec<u8>>, BoxError>>;
+}
+
+/// Why a `MetadataStore` gave no answer.
+pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+impl MetadataStore for Vec<StoredRuntime> {
+    fn stored_metadata(
+        &self,
+        spec: SpecVersion,
+    ) -> BoxFuture<'_, Result<Option<Vec<u8>>, BoxError>> {
+        let found = self
+            .iter()
+            .find(|rt| rt.spec == spec)
+            .map(|rt| rt.metadata.clone());
+        Box::pin(async move { Ok(found) })
+    }
+}
+
+/// The metadata cache of a run. It decodes a spec's metadata when a read first needs it, from
+/// the `MetadataStore` or else from the node, and keeps at most `capacity` decoded, dropping
+/// the one used least recently. Clones share the same cache.
+#[derive(Clone)]
 pub struct Runtimes {
-    /// Each spec's metadata, fetched once.
-    metadata: Arc<RwLock<HashMap<SpecVersion, ArcMetadata>>>,
+    /// Decoded metadata, the one used last at the end.
+    decoded: Arc<Mutex<Vec<(SpecVersion, ArcMetadata)>>>,
+    capacity: usize,
+    /// How many metadata this cache has decoded, a spec decoded again after it was dropped
+    /// included.
+    decodes: Arc<AtomicU64>,
+    stored: Option<Arc<dyn MetadataStore>>,
     /// Held across a fetch, so that reads which miss the same spec at once fetch it once.
-    fetching: Arc<Mutex<()>>,
+    fetching: Arc<tokio::sync::Mutex<()>>,
     /// Where each metadata fetched from the node goes, for the caller to store.
     fetched: Option<mpsc::UnboundedSender<FetchedMetadata>>,
+}
+
+impl Default for Runtimes {
+    /// An empty cache of `DEFAULT_DECODED` with no store, which fetches every spec from the node.
+    fn default() -> Self {
+        Runtimes {
+            decoded: Arc::default(),
+            capacity: DEFAULT_DECODED,
+            decodes: Arc::default(),
+            stored: None,
+            fetching: Arc::default(),
+            fetched: None,
+        }
+    }
 }
 
 /// The metadata of a spec as the node served it, which no earlier run had stored.
@@ -40,25 +91,21 @@ pub struct FetchedMetadata {
 }
 
 impl Runtimes {
-    /// Decodes the metadata of each stored runtime, as `Store::runtimes` returns them.
-    pub fn load(rows: Vec<StoredRuntime>) -> Result<Runtimes, ChainError> {
-        let metadata = rows
-            .into_iter()
-            .map(|rt| {
-                let md = decode_metadata(&rt.metadata).map_err(|e| DecodeError {
-                    kind: DecodeKind::State,
-                    block: rt.first_block,
-                    spec: rt.spec,
-                    item: "runtime_version.metadata",
-                    reason: Box::new(e),
-                })?;
-                Ok((rt.spec, md.arc()))
-            })
-            .collect::<Result<_, ChainError>>()?;
-        Ok(Runtimes {
-            metadata: Arc::new(RwLock::new(metadata)),
+    /// A cache that looks a spec up in `stored` before it asks the node. Nothing is decoded
+    /// until a read needs it.
+    pub fn from_stored(stored: impl MetadataStore) -> Runtimes {
+        Runtimes {
+            stored: Some(Arc::new(stored)),
             ..Runtimes::default()
-        })
+        }
+    }
+
+    /// Keeps at most `capacity` decoded metadata, at least 1.
+    pub fn with_capacity(self, capacity: usize) -> Runtimes {
+        Runtimes {
+            capacity: capacity.max(1),
+            ..self
+        }
     }
 
     /// Sends each metadata that a read fetches from the node from now on to the returned
@@ -73,17 +120,51 @@ impl Runtimes {
         (runtimes, rx)
     }
 
+    /// The specs whose metadata the cache holds decoded now, the one used last at the end.
+    pub fn decoded(&self) -> Vec<SpecVersion> {
+        let decoded = self.decoded.lock().unwrap_or_else(PoisonError::into_inner);
+        decoded.iter().map(|(spec, _)| *spec).collect()
+    }
+
+    /// How many metadata the cache has decoded since it was made.
+    pub fn decodes(&self) -> u64 {
+        self.decodes.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn get(&self, spec: SpecVersion) -> Option<ArcMetadata> {
-        let cache = self.metadata.read().unwrap_or_else(PoisonError::into_inner);
-        cache.get(&spec).cloned()
+        let mut decoded = self.decoded.lock().unwrap_or_else(PoisonError::into_inner);
+        let at = decoded.iter().position(|(held, _)| *held == spec)?;
+        let used = decoded.remove(at);
+        let md = used.1.clone();
+        decoded.push(used);
+        Some(md)
     }
 
     pub(crate) fn insert(&self, spec: SpecVersion, md: ArcMetadata) {
-        let mut cache = self
-            .metadata
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        cache.insert(spec, md);
+        let mut decoded = self.decoded.lock().unwrap_or_else(PoisonError::into_inner);
+        decoded.retain(|(held, _)| *held != spec);
+        if decoded.len() >= self.capacity {
+            decoded.remove(0);
+        }
+        decoded.push((spec, md));
+    }
+
+    fn decode(&self, bytes: &[u8]) -> Result<ArcMetadata, subxt::ext::codec::Error> {
+        let md = decode_metadata(bytes)?.arc();
+        self.decodes.fetch_add(1, Ordering::Relaxed);
+        Ok(md)
+    }
+
+    /// The stored metadata of `spec`. A store that fails is logged, and the node is asked.
+    async fn stored(&self, spec: SpecVersion) -> Option<Vec<u8>> {
+        let stored = self.stored.as_ref()?;
+        match stored.stored_metadata(spec).await {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                tracing::warn!(%spec, error = %err, "the stored metadata could not be read, so the node is asked");
+                None
+            }
+        }
     }
 }
 
@@ -126,6 +207,14 @@ impl<S: BlockSource> Chain<S> {
         if let Some(md) = self.runtimes.get(spec) {
             return Ok((spec, md));
         }
+        if let Some(bytes) = self.runtimes.stored(spec).await {
+            let md = self
+                .runtimes
+                .decode(&bytes)
+                .map_err(|e| DecodeError::state(at, of, "runtime_version.metadata", e))?;
+            self.runtimes.insert(spec, md.clone());
+            return Ok((spec, md));
+        }
 
         let fetch_at = match of {
             Decodes::Storage => {
@@ -149,9 +238,10 @@ impl<S: BlockSource> Chain<S> {
 
     async fn fetch_metadata(&self, at: BlockRef) -> Result<(Vec<u8>, ArcMetadata), ChainError> {
         let bytes = self.metadata_bytes(at).await?;
-        let md = decode_metadata(&bytes)
-            .map_err(|e| DecodeError::state(at, Decodes::RuntimeApi, METADATA_AT_VERSION, e))?
-            .arc();
+        let md = self
+            .runtimes
+            .decode(&bytes)
+            .map_err(|e| DecodeError::state(at, Decodes::RuntimeApi, METADATA_AT_VERSION, e))?;
         Ok((bytes, md))
     }
 

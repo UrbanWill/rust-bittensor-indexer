@@ -384,7 +384,7 @@ One job's slow writer stops only that job's reads. Its spawned reads finish and 
 
 `ingest` first takes the [ingest lock](#one-ingest-process-per-database). A crashed process leaves none, because the server frees the lock with the connection. A start while the old process still runs exits with code 1, and the orchestrator starts it again.
 
-Each job reads its `checkpoint` row at start and continues from the block after `last_block`. `start_block` stays where it is. No worker keeps state in memory that the database does not also hold. The spec table and the metadata cache refill from the `runtime_version` table, and the head tracker goes on from the head in `chain_head`, so a restart searches for an upgrade only in the blocks it missed.
+Each job reads its `checkpoint` row at start and continues from the block after `last_block`. `start_block` stays where it is. No worker keeps state in memory that the database does not also hold. The spec table refills from the `runtime_version` table, and the metadata cache reads a spec's metadata from it when a read first needs the spec, and the head tracker goes on from the head in `chain_head`, so a restart searches for an upgrade only in the blocks it missed.
 
 A job that keeps a history and was down longer than its window still continues from its checkpoint. Retention drops the rows it writes outside the window. Only snapshot jobs skip ahead.
 

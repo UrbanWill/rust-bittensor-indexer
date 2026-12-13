@@ -3,11 +3,14 @@
 use crate::RunnerError;
 use crate::error::stopped_by_cancel;
 use bt_chain::{
-    BlockSource, Chain, EVENTS, FetchedMetadata, Item, READS, Runtimes, VersionTable, changes,
-    decode_metadata,
+    BlockSource, BoxError, Chain, EVENTS, FetchedMetadata, Item, MetadataStore, READS, Runtimes,
+    VersionTable, changes, decode_metadata,
 };
-use bt_domain::{BlockNumber, BlockRef, BlockState, Disposition, HasDisposition, Head};
+use bt_domain::{
+    BlockNumber, BlockRef, BlockState, Disposition, HasDisposition, Head, SpecVersion,
+};
 use bt_store::Store;
+use futures::future::BoxFuture;
 use std::future::Future;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
@@ -114,8 +117,9 @@ async fn poll_head<S: BlockSource>(
     Ok(())
 }
 
-/// Loads the spec table and the metadata cache from `runtime_version`, which is the one spec
-/// table of a run.
+/// Loads the spec table from `runtime_version`, which is the one spec table of a run, and
+/// returns a metadata cache that reads a spec's stored metadata from it when a read first needs
+/// the spec. Nothing is decoded here.
 ///
 /// `fixtures/specs.csv` only completes the history below what the table holds. An empty table
 /// takes every row of the file, so that a first start does not search the whole chain for its
@@ -130,7 +134,19 @@ pub async fn load_specs(store: &Store) -> Result<(VersionTable, Runtimes), Runne
     }
     let table = VersionTable::from_rows(store.specs().await?)?;
 
-    Ok((table, Runtimes::load(store.runtimes().await?)?))
+    Ok((table, Runtimes::from_stored(StoredInDb(store.clone()))))
+}
+
+/// The metadata that `runtime_version` stores.
+struct StoredInDb(Store);
+
+impl MetadataStore for StoredInDb {
+    fn stored_metadata(
+        &self,
+        spec: SpecVersion,
+    ) -> BoxFuture<'_, Result<Option<Vec<u8>>, BoxError>> {
+        Box::pin(async move { Ok(self.0.metadata_of(spec).await?) })
+    }
 }
 
 /// Stores each upgrade at or below `head` that `table` lacks, and adds it to `table`. `checked`

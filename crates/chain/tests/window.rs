@@ -47,7 +47,7 @@ fn source(ms_at: fn(BlockNumber) -> u64) -> FixtureSource {
 /// A chain over `source` that holds the metadata of `cached` already, as a run holds the specs
 /// it stored.
 fn chain(source: FixtureSource, cached: &[u32]) -> Chain<FixtureSource> {
-    let stored = cached
+    let stored: Vec<StoredRuntime> = cached
         .iter()
         .map(|&spec| StoredRuntime {
             spec: SpecVersion::new(spec),
@@ -56,7 +56,7 @@ fn chain(source: FixtureSource, cached: &[u32]) -> Chain<FixtureSource> {
         })
         .collect();
     Chain::new(source, RpcLimits::default(), CancellationToken::new())
-        .with_runtimes(Runtimes::load(stored).unwrap())
+        .with_runtimes(Runtimes::from_stored(stored))
 }
 
 /// The head of `chain` with the time `ms_at` gives it.
