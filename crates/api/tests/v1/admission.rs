@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
 
 /// A server over the pool `pool` on the database at `url`, which lets in as many requests as
-/// `api.max_concurrent_requests` may be for that pool.
+/// `api.max_concurrent_requests` may be for that pool. Every connection of the pool is open, so
+/// a request waits only for a busy one.
 async fn serving(url: &str, pool: PoolSettings) -> Router {
     let config = ApiConfig {
         db_max_connections: pool.max_connections,
@@ -21,7 +22,8 @@ async fn serving(url: &str, pool: PoolSettings) -> Router {
         ..ApiConfig::default()
     };
     config.validate().unwrap();
-    let store = Store::connect(url, pool).await.unwrap();
+    let store = Store::connect_lazy(url, pool).unwrap();
+    support::open_connections(&store, usize::try_from(pool.max_connections).unwrap()).await;
 
     router(support::state(store, config))
 }

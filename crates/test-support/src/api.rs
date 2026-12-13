@@ -9,12 +9,12 @@ use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use axum::response::Response;
 use bt_api::{ApiConfig, AppState};
-use bt_store::{PoolSettings, Store};
-use sqlx::Row as _;
+use bt_store::{PoolSettings, Store, StoreError};
+use sqlx::{PgTransaction, Row as _};
 use std::fmt::{self, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tower::ServiceExt;
 use tracing::field::{Field, Visit};
 use tracing::span;
@@ -230,6 +230,30 @@ pub fn no_database() -> Store {
     };
 
     Store::connect_lazy(&format!("postgres://bt:secret@{closed}/bt"), settings).unwrap()
+}
+
+/// A transaction that holds one connection of `store` until it is dropped.
+///
+/// A pool gives up opening a connection at its acquire timeout, which a loaded machine can pass
+/// on a pool whose timeout is short on purpose. This asks again for up to 30 s, so that only
+/// the request a test sends later meets the short timeout.
+pub async fn hold(store: &Store) -> PgTransaction<'static> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match store.begin().await {
+            Err(StoreError::Db(sqlx::Error::PoolTimedOut)) if Instant::now() < deadline => {}
+            held => return held.unwrap(),
+        }
+    }
+}
+
+/// Opens `count` connections of `store` and leaves them idle in its pool, so that a request
+/// takes one without connecting.
+pub async fn open_connections(store: &Store, count: usize) {
+    let mut held = Vec::with_capacity(count);
+    for _ in 0..count {
+        held.push(hold(store).await);
+    }
 }
 
 /// Writes the head 9,491,345 and a live row for each job that has committed the newest block

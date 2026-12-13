@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use support::{Events, no_database};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 const HEADER_READ_TIMEOUT: Duration = Duration::from_millis(500);
@@ -210,24 +211,43 @@ async fn a_shutdown_with_a_hanging_request_ends_at_the_deadline_and_logs_what_it
 }
 
 /// A request that ends before the deadline gets its answer, and the server stops after it.
+///
+/// The route answers only once the server has stopped accepting, so the request is in flight
+/// while the shutdown waits.
 #[tokio::test]
 async fn a_shutdown_waits_for_a_request_that_ends_before_the_deadline() {
     let (events, _guard) = Events::record();
     let config = ApiConfig::default();
+    let (reached, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let (on_reach, on_release) = (Arc::clone(&reached), Arc::clone(&release));
     let data = Router::new().route(
-        "/test/slow",
-        get(|| async { tokio::time::sleep(Duration::from_millis(300)).await }),
+        "/test/held",
+        get(move || async move {
+            on_reach.notify_one();
+            on_release.notified().await;
+        }),
     );
     let app = router_with(data, support::state(no_database(), config.clone()));
     let (addr, token, stopped) = serving(app, config, PATIENCE).await;
     let mut client = TcpStream::connect(addr).await.unwrap();
     client
-        .write_all(b"GET /test/slow HTTP/1.1\r\nHost: test\r\n\r\n")
+        .write_all(b"GET /test/held HTTP/1.1\r\nHost: test\r\n\r\n")
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    tokio::time::timeout(PATIENCE, reached.notified())
+        .await
+        .expect("the request did not reach its route");
 
     token.cancel();
+    let refused = async {
+        while TcpStream::connect(addr).await.is_ok() {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::time::timeout(PATIENCE, refused)
+        .await
+        .expect("the server still accepts after the cancel");
+    release.notify_one();
     let (sent, _) = until_closed(&mut client).await;
     let drained = tokio::time::timeout(PATIENCE, stopped)
         .await

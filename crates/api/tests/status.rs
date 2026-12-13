@@ -413,8 +413,8 @@ async fn readyz_and_status_answer_200_while_data_requests_hold_every_data_connec
         acquire_timeout: Duration::from_millis(200),
         ..PoolSettings::api(1)
     };
-    let data = Store::connect(&url, settings).await.unwrap();
-    let _held = data.begin().await.unwrap();
+    let data = Store::connect_lazy(&url, settings).unwrap();
+    let _held = support::hold(&data).await;
     let app = router(AppState::new(data, ops, ApiConfig::default()));
 
     let (pools, _) = get_from(app.clone(), "/v1/subnets").await;
