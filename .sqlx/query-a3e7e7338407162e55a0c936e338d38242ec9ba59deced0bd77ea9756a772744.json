@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH snapshot AS ( SELECT u.*, CASE WHEN u.stake > 0 THEN row_number() OVER (ORDER BY (u.stake > 0) DESC, u.stake DESC, u.hotkey) END AS rank FROM UNNEST( $1::bytea[], $2::bytea[], $3::text[], $4::integer[], $5::numeric[], $6::integer[], $7::integer[]) AS u(hotkey, owner_coldkey, name, take, stake, nominators, active_subnets) ) INSERT INTO validator (hotkey, owner_coldkey, name, take, weighted_stake, nominators, active_subnets, rank, updated_block) SELECT s.*, $8 FROM snapshot s LEFT JOIN validator v ON v.hotkey = s.hotkey WHERE (v.owner_coldkey, v.name, v.take, v.weighted_stake, v.nominators, v.active_subnets, v.rank) IS DISTINCT FROM (s.owner_coldkey, s.name, s.take, s.stake, s.nominators, s.active_subnets, s.rank) ON CONFLICT (hotkey) DO UPDATE SET owner_coldkey = EXCLUDED.owner_coldkey, name = EXCLUDED.name, take = EXCLUDED.take, weighted_stake = EXCLUDED.weighted_stake, nominators = EXCLUDED.nominators, active_subnets = EXCLUDED.active_subnets, rank = EXCLUDED.rank, updated_block = EXCLUDED.updated_block",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "ByteaArray",
+        "ByteaArray",
+        "TextArray",
+        "Int4Array",
+        "NumericArray",
+        "Int4Array",
+        "Int4Array",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a3e7e7338407162e55a0c936e338d38242ec9ba59deced0bd77ea9756a772744"
+}

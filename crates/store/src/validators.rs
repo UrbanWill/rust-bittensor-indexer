@@ -14,8 +14,8 @@ use sqlx::PgTransaction;
 const HOTKEY: &str = "validator.hotkey";
 const OWNER_COLDKEY: &str = "validator.owner_coldkey";
 const TAKE: &str = "validator.take";
-const GLOBAL_WEIGHTED_STAKE: &str = "validator.global_weighted_stake";
-const GLOBAL_NOMINATORS: &str = "validator.global_nominators";
+const WEIGHTED_STAKE: &str = "validator.weighted_stake";
+const NOMINATORS: &str = "validator.nominators";
 const ACTIVE_SUBNETS: &str = "validator.active_subnets";
 const UPDATED_BLOCK: &str = "validator.updated_block";
 const SUBNET_HOTKEY: &str = "validator_subnet.hotkey";
@@ -31,7 +31,7 @@ const SUBNET_UPDATED_BLOCK: &str = "validator_subnet.updated_block";
 /// unchanged row keeps its `updated_block`.
 ///
 /// Each validator with a stake above 0 has its `rank`: its position from 1 by
-/// `global_weighted_stake`, the largest first, and equal ones by hotkey. The rank is computed over
+/// `weighted_stake`, the largest first, and equal ones by hotkey. The rank is computed over
 /// the whole snapshot and compared like any other column, so a validator whose stake moved past
 /// another's is written with its new rank.
 pub async fn replace_validators(
@@ -72,26 +72,26 @@ pub async fn replace_validators(
                  AS u(hotkey, owner_coldkey, name, take, stake, nominators, active_subnets) \
          ) \
          INSERT INTO validator \
-             (hotkey, owner_coldkey, name, take, global_weighted_stake, global_nominators, \
+             (hotkey, owner_coldkey, name, take, weighted_stake, nominators, \
               active_subnets, rank, updated_block) \
          SELECT s.*, $8 FROM snapshot s \
          LEFT JOIN validator v ON v.hotkey = s.hotkey \
-         WHERE (v.owner_coldkey, v.name, v.take, v.global_weighted_stake, v.global_nominators, \
+         WHERE (v.owner_coldkey, v.name, v.take, v.weighted_stake, v.nominators, \
                 v.active_subnets, v.rank) \
              IS DISTINCT FROM (s.owner_coldkey, s.name, s.take, s.stake, s.nominators, \
                 s.active_subnets, s.rank) \
          ON CONFLICT (hotkey) DO UPDATE SET \
              owner_coldkey = EXCLUDED.owner_coldkey, name = EXCLUDED.name, take = EXCLUDED.take, \
-             global_weighted_stake = EXCLUDED.global_weighted_stake, \
-             global_nominators = EXCLUDED.global_nominators, \
+             weighted_stake = EXCLUDED.weighted_stake, \
+             nominators = EXCLUDED.nominators, \
              active_subnets = EXCLUDED.active_subnets, rank = EXCLUDED.rank, \
              updated_block = EXCLUDED.updated_block",
         &rows.hotkey,
         &rows.owner_coldkey as _,
         &rows.name as _,
         &rows.take,
-        &rows.global_weighted_stake,
-        &rows.global_nominators,
+        &rows.weighted_stake,
+        &rows.nominators,
         &rows.active_subnets,
         block,
     )
@@ -124,8 +124,8 @@ struct ValidatorCols {
     owner_coldkey: Vec<Option<Vec<u8>>>,
     name: Vec<Option<String>>,
     take: Vec<i32>,
-    global_weighted_stake: Vec<BigDecimal>,
-    global_nominators: Vec<i32>,
+    weighted_stake: Vec<BigDecimal>,
+    nominators: Vec<i32>,
     active_subnets: Vec<i32>,
 }
 
@@ -139,10 +139,9 @@ fn validator_columns(rows: &[ValidatorRow]) -> Result<ValidatorCols, StoreError>
             .push(row.owner.map(|owner| owner.bytes().to_vec()));
         cols.name.push(row.name.clone());
         cols.take.push(i32::from(row.take));
-        cols.global_weighted_stake
-            .push(BigDecimal::from(row.global_weighted_stake));
-        cols.global_nominators
-            .push(fit(GLOBAL_NOMINATORS, row.global_nominators)?);
+        cols.weighted_stake
+            .push(BigDecimal::from(row.weighted_stake));
+        cols.nominators.push(fit(NOMINATORS, row.nominators)?);
         cols.active_subnets
             .push(fit(ACTIVE_SUBNETS, row.active_subnets)?);
     }
@@ -153,8 +152,8 @@ fn validator_columns(rows: &[ValidatorRow]) -> Result<ValidatorCols, StoreError>
             cols.owner_coldkey.len(),
             cols.name.len(),
             cols.take.len(),
-            cols.global_weighted_stake.len(),
-            cols.global_nominators.len(),
+            cols.weighted_stake.len(),
+            cols.nominators.len(),
             cols.active_subnets.len(),
         ]
         .iter()
@@ -197,7 +196,7 @@ impl Store {
     /// Reads every `validator` row with the block of its last change, sorted by hotkey.
     pub async fn validators(&self) -> Result<Vec<(BlockNumber, ValidatorRow)>, StoreError> {
         let rows = sqlx::query!(
-            "SELECT hotkey, owner_coldkey, name, take, global_weighted_stake, global_nominators, \
+            "SELECT hotkey, owner_coldkey, name, take, weighted_stake, nominators, \
                  active_subnets, updated_block \
              FROM validator ORDER BY hotkey",
         )
@@ -215,11 +214,8 @@ impl Store {
                     owner,
                     name: r.name,
                     take: fit(TAKE, r.take)?,
-                    global_weighted_stake: u128_from_column(
-                        GLOBAL_WEIGHTED_STAKE,
-                        &r.global_weighted_stake,
-                    )?,
-                    global_nominators: fit(GLOBAL_NOMINATORS, r.global_nominators)?,
+                    weighted_stake: u128_from_column(WEIGHTED_STAKE, &r.weighted_stake)?,
+                    nominators: fit(NOMINATORS, r.nominators)?,
                     active_subnets: fit(ACTIVE_SUBNETS, r.active_subnets)?,
                 };
                 Ok((block_from_column(UPDATED_BLOCK, r.updated_block)?, row))

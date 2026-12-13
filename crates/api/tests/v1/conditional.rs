@@ -59,11 +59,11 @@ async fn validator(store: &Store, byte: u8, stake: &str) {
         store,
         &format!(
             "INSERT INTO validator \
-                 (hotkey, take, global_weighted_stake, global_nominators, active_subnets, \
+                 (hotkey, take, weighted_stake, nominators, active_subnets, \
                   updated_block, rank) \
              VALUES (decode(repeat('{byte:02x}', 32), 'hex'), 0, {stake}, 0, 0, 9491300, {byte}) \
              ON CONFLICT (hotkey) DO UPDATE \
-             SET global_weighted_stake = EXCLUDED.global_weighted_stake"
+             SET weighted_stake = EXCLUDED.weighted_stake"
         ),
     )
     .await;

@@ -221,7 +221,7 @@ pub async fn unranked_validator(store: &Store, byte: u8) {
     let mut tx = store.begin().await.unwrap();
     sqlx::query(
         "INSERT INTO validator \
-             (hotkey, take, global_weighted_stake, global_nominators, active_subnets, \
+             (hotkey, take, weighted_stake, nominators, active_subnets, \
               updated_block) \
          VALUES ($1, 0, 0, 0, 0, 9491300)",
     )

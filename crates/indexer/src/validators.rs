@@ -18,7 +18,7 @@ const LARGEST: usize = 20;
 /// queries (`state_queryStorageAt`), which is every node request the read makes. The block
 /// lookup and the metadata fetch run before the count and the clock start, so neither is in them.
 ///
-/// With `stake`, that line goes to stderr, and stdout gets `<hotkey> <global_weighted_stake>`
+/// With `stake`, that line goes to stderr, and stdout gets `<hotkey> <weighted_stake>`
 /// for the 20 validators with the largest stake, largest first, ties by hotkey, as
 /// `validator_snapshot` computes them. The hotkey prints as `0x` and 64 hex digits.
 pub async fn run(config: &ChainConfig, block: BlockNumber, stake: bool) -> anyhow::Result<()> {
@@ -46,13 +46,13 @@ pub async fn run(config: &ChainConfig, block: BlockNumber, stake: bool) -> anyho
 
     eprintln!("{cost}");
     for row in largest(validator_snapshot(&inputs)?.rows) {
-        println!("{:?} {}", row.hotkey, row.global_weighted_stake);
+        println!("{:?} {}", row.hotkey, row.weighted_stake);
     }
     Ok(())
 }
 
 fn largest(mut rows: Vec<ValidatorRow>) -> Vec<ValidatorRow> {
-    rows.sort_unstable_by_key(|row| (Reverse(row.global_weighted_stake), row.hotkey));
+    rows.sort_unstable_by_key(|row| (Reverse(row.weighted_stake), row.hotkey));
     rows.truncate(LARGEST);
     rows
 }
@@ -112,14 +112,14 @@ mod tests {
     use super::*;
     use bt_domain::Hotkey;
 
-    fn row(hotkey: u8, global_weighted_stake: u128) -> ValidatorRow {
+    fn row(hotkey: u8, weighted_stake: u128) -> ValidatorRow {
         ValidatorRow {
             hotkey: Hotkey::new([hotkey; 32]),
             owner: None,
             name: None,
             take: 0,
-            global_weighted_stake,
-            global_nominators: 0,
+            weighted_stake,
+            nominators: 0,
             active_subnets: 0,
         }
     }
@@ -132,7 +132,7 @@ mod tests {
 
         let ranked: Vec<(u8, u128)> = largest(rows)
             .iter()
-            .map(|r| (r.hotkey.bytes()[0], r.global_weighted_stake))
+            .map(|r| (r.hotkey.bytes()[0], r.weighted_stake))
             .collect();
 
         assert_eq!(ranked.len(), LARGEST);

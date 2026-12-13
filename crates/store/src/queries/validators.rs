@@ -9,15 +9,15 @@ use bt_domain::{Coldkey, Hotkey, ValidatorRow};
 const HOTKEY: &str = "validator.hotkey";
 const OWNER_COLDKEY: &str = "validator.owner_coldkey";
 const TAKE: &str = "validator.take";
-const GLOBAL_WEIGHTED_STAKE: &str = "validator.global_weighted_stake";
-const GLOBAL_NOMINATORS: &str = "validator.global_nominators";
+const WEIGHTED_STAKE: &str = "validator.weighted_stake";
+const NOMINATORS: &str = "validator.nominators";
 const ACTIVE_SUBNETS: &str = "validator.active_subnets";
 const RANK: &str = "validator.rank";
 
 /// A validator with the rank its snapshot gave it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RankedValidator {
-    /// The position from 1 among the validators with a `global_weighted_stake` above 0, the
+    /// The position from 1 among the validators with a `weighted_stake` above 0, the
     /// largest first, and equal ones by hotkey. `None` for a stake of 0.
     pub rank: Option<u32>,
     /// The validator.
@@ -29,8 +29,8 @@ struct ValidatorRecord {
     owner_coldkey: Option<Vec<u8>>,
     name: Option<String>,
     take: i32,
-    global_weighted_stake: BigDecimal,
-    global_nominators: i32,
+    weighted_stake: BigDecimal,
+    nominators: i32,
     active_subnets: i32,
     rank: Option<i32>,
 }
@@ -51,11 +51,8 @@ impl TryFrom<ValidatorRecord> for RankedValidator {
                 owner,
                 name: r.name,
                 take: fit(TAKE, r.take)?,
-                global_weighted_stake: u128_from_column(
-                    GLOBAL_WEIGHTED_STAKE,
-                    &r.global_weighted_stake,
-                )?,
-                global_nominators: fit(GLOBAL_NOMINATORS, r.global_nominators)?,
+                weighted_stake: u128_from_column(WEIGHTED_STAKE, &r.weighted_stake)?,
+                nominators: fit(NOMINATORS, r.nominators)?,
                 active_subnets: fit(ACTIVE_SUBNETS, r.active_subnets)?,
             },
         })
@@ -63,7 +60,7 @@ impl TryFrom<ValidatorRecord> for RankedValidator {
 }
 
 impl Store {
-    /// Reads the ranked validators of `page` whose `global_weighted_stake` is `min_stake` or
+    /// Reads the ranked validators of `page` whose `weighted_stake` is `min_stake` or
     /// more, by rank. `page.after` is the rank the page comes after.
     ///
     /// The `validators` job writes a snapshot in one transaction, and one statement reads the
@@ -79,9 +76,9 @@ impl Store {
             .map_or(0, |rank| i32::try_from(rank).unwrap_or(i32::MAX));
         let rows = sqlx::query_as!(
             ValidatorRecord,
-            "SELECT hotkey, owner_coldkey, name, take, global_weighted_stake, global_nominators, \
+            "SELECT hotkey, owner_coldkey, name, take, weighted_stake, nominators, \
                  active_subnets, rank \
-             FROM validator WHERE rank > $1 AND global_weighted_stake >= $2 \
+             FROM validator WHERE rank > $1 AND weighted_stake >= $2 \
              ORDER BY rank LIMIT $3",
             after,
             BigDecimal::from(min_stake),
@@ -98,7 +95,7 @@ impl Store {
     pub async fn validator(&self, hotkey: Hotkey) -> Result<Option<RankedValidator>, StoreError> {
         let row = sqlx::query_as!(
             ValidatorRecord,
-            "SELECT hotkey, owner_coldkey, name, take, global_weighted_stake, global_nominators, \
+            "SELECT hotkey, owner_coldkey, name, take, weighted_stake, nominators, \
                  active_subnets, rank \
              FROM validator WHERE hotkey = $1",
             hotkey.bytes().as_slice(),

@@ -53,8 +53,8 @@ impl From<RankedValidator> for ValidatorDto {
         ValidatorDto {
             hotkey: row.hotkey,
             name: row.name,
-            weighted_stake_rao: AmountString(row.global_weighted_stake),
-            nominators: row.global_nominators,
+            weighted_stake_rao: AmountString(row.weighted_stake),
+            nominators: row.nominators,
             active_subnets: row.active_subnets,
             rank: validator.rank,
         }

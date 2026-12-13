@@ -80,20 +80,20 @@ The unit tests in `crates/domain/src/format.rs` pin each case above.
 
 ### `/v1/validators`
 
-`/v1/validators` reads `validator`, which the `validators` job replaces as a whole set at every block where `n % 100 == 0`.
+`/v1/validators` reads `validator`, which the `validators` job brings to the snapshot of every block where `n % 100 == 0`.
 
-**Which hotkeys have a row.** A hotkey has a row when it is a key of `Delegates` and has a nonzero `TotalHotkeyAlpha` on at least one netuid. The response then keeps only rows with `global_weighted_stake > 0`.
+**Which hotkeys have a row.** A hotkey has a row when it is a key of `Delegates` and has a nonzero `TotalHotkeyAlpha` on at least one netuid. The response then keeps only rows with `weighted_stake > 0`.
 
 | Field | JSON | Definition |
 |---|---|---|
 | `hotkey` | string | SS58 with prefix 42 |
 | `name` | string or null | See [text fields](#text-fields) |
-| `weighted_stake_rao` | string | Integer, rao. The stored `global_weighted_stake`. See below |
-| `nominators` | number | The stored `global_nominators`. See below |
+| `weighted_stake_rao` | string | Integer, rao. The stored `weighted_stake`. See below |
+| `nominators` | number | The stored `nominators`. See below |
 | `active_subnets` | number | See below |
 | `rank` | number | See below |
 
-**`weighted_stake_rao`.** A display figure, the TAO-equivalent sum of the hotkey's stake, stored as `global_weighted_stake`. The figure is kept from the old goal, and finding S6 stores the chain values it derives from. It is not the sum of the `stake_value_rao` of the hotkey's stakes, which use the pool price and count root stake in full. It is not the chain's stake weight, which [release 2](#chain-stake-weight) defines. For every netuid `n` where `alpha = TotalHotkeyAlpha(hotkey, n)` is nonzero, add one term, floored on its own.
+**`weighted_stake_rao`.** The TAO value of the hotkey's stake at the moving prices, stored as `weighted_stake` ([D72](../decisions.md#d72-name-the-validator-figures-for-what-they-count-and-store-no-inputs-for-them)). It is not the sum of the `stake_value_rao` of the hotkey's stakes, which use the pool price and count root stake in full. It is not the chain's stake weight, which [release 2](#chain-stake-weight) defines. For every netuid `n` where `alpha = TotalHotkeyAlpha(hotkey, n)` is nonzero, add one term, floored on its own.
 
 - For `n ≠ 0`, the term is `alpha × SubnetMovingPrice(n).bits / 2^32`. `SubnetMovingPrice` is `I96F32`, an EMA of the price, not the spot price. A netuid missing from `NetworksAdded` has no moving price and adds 0, but its stake still gives the hotkey a row.
 - For `n = 0`, the term is `alpha × TaoWeight / (2^64 − 1)`.
@@ -104,7 +104,7 @@ Compute the sum in `u128` with `checked_mul` and `checked_add`. An overflow is a
 
 **`active_subnets`.** The number of netuids in `NetworksAdded`, root included, where `AlphaDividendsPerSubnet(netuid, hotkey)` is nonzero at the snapshot block. That storage holds the dividends of each subnet's last epoch.
 
-**`rank`.** The 1-based position among the validators with a `global_weighted_stake` above 0, ordered by `global_weighted_stake` descending, then by hotkey ascending. The hotkey order compares the 32-byte account IDs. The `validators` job stores it with the snapshot ([storage](04-storage.md#validators)), and the response rows are in its order. The tiebreaker makes `rank` the same on every request ([D28](../decisions.md#d28-anchor-apy-on-the-indexed-head-and-break-rank-ties-by-hotkey)).
+**`rank`.** The 1-based position among the validators with a `weighted_stake` above 0, ordered by `weighted_stake` descending, then by hotkey ascending. The hotkey order compares the 32-byte account IDs. The `validators` job stores it with the snapshot ([storage](04-storage.md#validators)), and the response rows are in its order. The tiebreaker makes `rank` the same on every request ([D28](../decisions.md#d28-anchor-apy-on-the-indexed-head-and-break-rank-ties-by-hotkey)).
 
 ### `/v1/subnets/{netuid}/stakes` and `/v1/validators/{hotkey}/stakes`
 
@@ -300,7 +300,7 @@ Every position carries `last_settle_block`. [Ingestion](03-ingestion.md#correct-
 
 The chain weighs a hotkey's stake on one subnet as `alpha + tao × tao_weight`, where `alpha` and `tao` are the hotkey's inherited alpha and inherited root TAO on that subnet, and `tao_weight` is `TaoWeight` as a fraction (`stake_utils.rs:263-287`). There is no price term. The `/v1` API serves this per subnet as `stake_weight`.
 
-This is a different number from [`global_weighted_stake`](#validators), which sums stake across subnets at the moving price for display. One has a price term and the other does not, so keep the names apart.
+This is a different number from [`weighted_stake`](#validators), which sums stake across subnets at the moving price. One has a price term and the other does not, so keep the names apart.
 
 ### Slippage quote
 

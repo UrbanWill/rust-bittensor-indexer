@@ -155,7 +155,7 @@ enum ChainCmd {
         /// The block number.
         #[arg(long)]
         block: BlockNumber,
-        /// Print `hotkey global_weighted_stake` for the 20 largest validators instead, recomputed
+        /// Print `hotkey weighted_stake` for the 20 largest validators instead, recomputed
         /// from the block's storage. The counts go to stderr.
         #[arg(long)]
         stake: bool,

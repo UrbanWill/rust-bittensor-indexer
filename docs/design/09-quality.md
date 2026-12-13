@@ -156,7 +156,7 @@ API tests build the real router with a test database and send requests with `tow
 
 ### Check the analytics against the chain
 
-- `global_weighted_stake` for a sample of 20 validators, recomputed from storage at a recorded block, matches the `validator` row to the rao.
+- `weighted_stake` for a sample of 20 validators, recomputed from storage at a recorded block, matches the `validator` row to the rao.
 - In release 2, the slippage port matches `sim_swap` results to the rao, as [analytics](08-analytics.md#slippage-quote) describes.
 - In release 2, the folded positions for a sample of 100 coldkeys match `get_stake_info_for_coldkeys` at a recorded block.
 

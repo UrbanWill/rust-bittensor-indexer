@@ -290,11 +290,11 @@ mod tests {
     #[test]
     fn a_figure_that_overflows_stops_the_process() {
         let err = ChainError::from(MathError::Overflow {
-            what: "global_weighted_stake",
+            what: "weighted_stake",
         });
 
         assert_eq!(err.disposition(), Disposition::StopProcess);
-        assert_eq!(err.to_string(), "global_weighted_stake overflowed");
+        assert_eq!(err.to_string(), "weighted_stake overflowed");
     }
 
     #[test]

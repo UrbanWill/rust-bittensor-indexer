@@ -1577,3 +1577,22 @@ Writing the rank only when it differs costs the rows whose rank moves while thei
 - *`ON CONFLICT DO UPDATE ... WHERE` the row differs.* PostgreSQL locks each conflicting row before it evaluates the condition, and the lock writes WAL for every unchanged row.
 - *A `fillfactor` of 50 on `validator`.* No index covers the weighted stake, so its updates could stay on their page. It cut the WAL of the live snapshot from 5.95 MB to 5.05 MB. It was left out, because the stakes of `validator_subnet` are in an index and cannot take that path, and the gain is small next to the first page images.
 - *Store no rank and number a page with a window function.* [D54](#d54-page-the-lists-by-a-cursor-on-the-sort-key-and-store-the-rank-with-the-snapshot) rejected it, because the window reads every row above the page.
+
+## D72. Name the validator figures for what they count, and store no inputs for them
+
+**Decision.**
+
+- **Migration `0018` renames `validator.global_weighted_stake` to `weighted_stake` and `global_nominators` to `nominators`,** with their checks. `ValidatorRow` takes the same names. The API fields `weighted_stake_rao` and `nominators` do not change.
+- **[Storage](design/04-storage.md#validators) defines every column of both tables from the chain:** the storage item each value is read from, and for the three figures the formula over those items.
+- **The three figures stay stored, and their inputs are not stored.** `SubnetMovingPrice`, `TaoWeight`, `StakingHotkeys`, and `AlphaDividendsPerSubnet` are read for the snapshot and dropped.
+- **`active_subnets` keeps its name,** which the API serves, and storage defines it.
+
+**Reason.** The columns carried names and definitions from the old goal (finding S6 of [improvements](improvements.md)). The finding's cost was that a new definition meant reading every snapshot again from an archive node. That cost needs a history of snapshots, and release 1 keeps none ([D71](#d71-write-only-the-validator-rows-that-changed)). A new definition takes effect at the next snapshot, at most 100 blocks after the deploy.
+
+The figures cannot move to the API. The list is ordered and ranked by `weighted_stake`, and a page is one range of the stored rank ([D54](#d54-page-the-lists-by-a-cursor-on-the-sort-key-and-store-the-rank-with-the-snapshot)). `nominators` counts over every coldkey's `StakingHotkeys` list, and `active_subnets` over every dividend, which no table holds.
+
+**Alternatives considered.**
+- *Store the moving prices and `TaoWeight` of each snapshot,* so `weighted_stake` can be computed again in SQL from `validator_subnet`. With no history, the next snapshot computes it anyway, and no reader would read the prices. A moving price changes at every block, so the table would be rewritten whole at every snapshot.
+- *Compute `weighted_stake` in a view.* Every page of the list would join the 13,600 stake rows to rank the validators, where the stored rank reads one range of an index.
+- *Drop the figure.* The list would need another order, which is a product change and not a storage one.
+- *Rename `active_subnets`.* It is the name the API serves, and a column named apart from its field adds a mapping for a reader.

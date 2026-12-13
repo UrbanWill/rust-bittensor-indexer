@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT hotkey, owner_coldkey, name, take, global_weighted_stake, global_nominators, active_subnets, updated_block FROM validator ORDER BY hotkey",
+  "query": "SELECT hotkey, owner_coldkey, name, take, weighted_stake, nominators, active_subnets, rank FROM validator WHERE rank > $1 AND weighted_stake >= $2 ORDER BY rank LIMIT $3",
   "describe": {
     "columns": [
       {
@@ -25,12 +25,12 @@
       },
       {
         "ordinal": 4,
-        "name": "global_weighted_stake",
+        "name": "weighted_stake",
         "type_info": "Numeric"
       },
       {
         "ordinal": 5,
-        "name": "global_nominators",
+        "name": "nominators",
         "type_info": "Int4"
       },
       {
@@ -40,12 +40,16 @@
       },
       {
         "ordinal": 7,
-        "name": "updated_block",
+        "name": "rank",
         "type_info": "Int4"
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Int4",
+        "Numeric",
+        "Int8"
+      ]
     },
     "nullable": [
       false,
@@ -55,8 +59,8 @@
       false,
       false,
       false,
-      false
+      true
     ]
   },
-  "hash": "9e255082bf5f5aae9907c0fa5aec5fd468934b869be5e4c32b1e9115aba95173"
+  "hash": "78d309011764c2985b54a2c839fc41f1a7e365eae4ce40724599cf5026f65b1f"
 }

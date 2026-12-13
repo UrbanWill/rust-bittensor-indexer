@@ -275,7 +275,7 @@ async fn checkpoints(tx: &mut PgTransaction<'_>) {
 async fn validator(tx: &mut PgTransaction<'_>, hotkey: Hotkey, take: i32) {
     sqlx::query(
         "INSERT INTO validator \
-             (hotkey, take, global_weighted_stake, global_nominators, active_subnets, updated_block) \
+             (hotkey, take, weighted_stake, nominators, active_subnets, updated_block) \
          VALUES ($1, $2, 0, 0, 0, 1)",
     )
     .bind(hotkey.bytes().as_slice())

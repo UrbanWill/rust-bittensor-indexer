@@ -508,6 +508,8 @@ Both stake routes then become one indexed join. Repeat the load test with row co
 
 ### S6. `validator` stores display figures defined by the squid
 
+**Status.** Done. Migration `0018` renames `global_weighted_stake` to `weighted_stake` and `global_nominators` to `nominators`, and `ValidatorRow` takes the same names. `docs/design/04-storage.md` defines every column of `validator` and `validator_subnet` from the chain items it is read or computed from. The API fields did not change. The inputs of the figures, among them the moving prices and `TaoWeight`, are not stored: with no history kept (S5), a new definition takes effect at the next snapshot and nothing has to be read again. [D72](decisions.md#d72-name-the-validator-figures-for-what-they-count-and-store-no-inputs-for-them) records why the figures stay stored.
+
 **P2, schema, read.** `global_weighted_stake` is "the squid's display figure in rao, not the chain's stake weight" (`docs/design/04-storage.md:172`). It is computed when the row is written and stored as `NUMERIC(39,0)` under the sort index. Changing its definition means reading every snapshot again from an archive node.
 
 **Fix.** Store the chain values it derives from (stake per subnet, moving price, TAO weight). Compute the display value in a view or under a name that states its definition.

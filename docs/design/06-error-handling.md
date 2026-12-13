@@ -361,7 +361,7 @@ The client has its own timeout too, 60 s by default, which is below `chain.rpc_t
 
 ### A decode failure stops the job
 
-No job skips a value that it fails to decode. A skipped `TotalHotkeyAlpha` page makes `global_weighted_stake` wrong, and nothing would show it until someone compared it with the chain. A stop shows up within minutes. `IndexerStalled` fires, the log names the block and the item, and the checkpoint stays before the bad block.
+No job skips a value that it fails to decode. A skipped `TotalHotkeyAlpha` page makes `weighted_stake` wrong, and nothing would show it until someone compared it with the chain. A stop shows up within minutes. `IndexerStalled` fires, the log names the block and the item, and the checkpoint stays before the bad block.
 
 To recover, record the failing block as a fixture with `bt-indexer fixture record --block <n> --case <name> --read <job>` ([D34](../decisions.md#d34-keep-one-fixture-per-test-case-and-record-it-by-running-the-jobs-own-read)), add the decoder for the new shape with a test on that fixture, and deploy. The job restarts from its checkpoint and decodes the block.
 

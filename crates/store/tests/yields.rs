@@ -41,7 +41,7 @@ async fn seeded() -> Store {
         "INSERT INTO subnet (netuid, registered_block, seen_block, seen_ts) \
          VALUES (1, 50, 100, to_timestamp(1200)), (2, 60, 100, to_timestamp(1200))",
         "INSERT INTO validator \
-             (hotkey, take, global_weighted_stake, global_nominators, active_subnets, updated_block) \
+             (hotkey, take, weighted_stake, nominators, active_subnets, updated_block) \
          VALUES (decode(repeat('01', 32), 'hex'), 6553, 0, 0, 0, 1)",
         "INSERT INTO subnet_epoch (ts, block_number, netuid) \
          VALUES (to_timestamp(2400), 200, 1), (to_timestamp(3600), 300, 1)",

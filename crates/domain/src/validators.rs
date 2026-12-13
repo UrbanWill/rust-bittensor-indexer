@@ -29,7 +29,8 @@ pub struct ValidatorInputs {
     pub dividends: Vec<(NetUid, Hotkey, u64)>,
 }
 
-/// One `validator` row: a delegate with stake, and the squid's figures for it.
+/// One `validator` row: a delegate with stake, and three figures computed from the chain at the
+/// snapshot block.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ValidatorRow {
     /// The delegate's hotkey.
@@ -40,10 +41,11 @@ pub struct ValidatorRow {
     pub name: Option<String>,
     /// The raw `Delegates` take, out of 65,535.
     pub take: u16,
-    /// The sum over the hotkey's subnets of each stake's TAO value in rao, each term floored.
-    pub global_weighted_stake: u128,
+    /// The sum over the hotkey's subnets of each stake's TAO value in rao, each term floored: the
+    /// alpha times `SubnetMovingPrice` on a subnet, and the stake times `TaoWeight` at root.
+    pub weighted_stake: u128,
     /// The number of coldkeys whose `StakingHotkeys` list holds the hotkey.
-    pub global_nominators: u32,
+    pub nominators: u32,
     /// The number of added subnets, root included, where the hotkey's dividends are nonzero.
     pub active_subnets: u32,
 }
@@ -85,7 +87,7 @@ pub enum MathError {
     },
 }
 
-/// Computes the snapshot rows from one block's inputs, as the squid does.
+/// Computes the snapshot rows from one block's inputs.
 ///
 /// A hotkey gets a row only when it is a key of `Delegates` and has nonzero alpha on some subnet.
 /// A subnet counts toward `active_subnets` when it is root or has a `SubnetMovingPrice` entry,
@@ -112,7 +114,7 @@ pub fn validator_snapshot(i: &ValidatorInputs) -> Result<ValidatorSnapshot, Math
         let term = weighted_term(alpha, netuid, prices.get(&netuid).copied(), i.tao_weight)?;
         let (_, sum) = stakes.entry(hotkey).or_insert((take, 0));
         *sum = sum.checked_add(term).ok_or(MathError::Overflow {
-            what: "global_weighted_stake",
+            what: "weighted_stake",
         })?;
         subnets.push(ValidatorSubnetRow {
             hotkey,
@@ -127,7 +129,7 @@ pub fn validator_snapshot(i: &ValidatorInputs) -> Result<ValidatorSnapshot, Math
         .iter()
         .flat_map(|(coldkey, hotkeys)| hotkeys.iter().map(|hotkey| (*hotkey, *coldkey)))
         .collect();
-    let nominators = count_per_hotkey(nominated.iter().map(|&(h, _)| h), "global_nominators")?;
+    let nominators = count_per_hotkey(nominated.iter().map(|&(h, _)| h), "nominators")?;
 
     let paid: BTreeSet<(Hotkey, NetUid)> = i
         .dividends
@@ -141,7 +143,7 @@ pub fn validator_snapshot(i: &ValidatorInputs) -> Result<ValidatorSnapshot, Math
 
     let rows = stakes
         .into_iter()
-        .map(|(hotkey, (take, global_weighted_stake))| {
+        .map(|(hotkey, (take, weighted_stake))| {
             let owner = owners.get(&hotkey).copied();
             ValidatorRow {
                 hotkey,
@@ -150,8 +152,8 @@ pub fn validator_snapshot(i: &ValidatorInputs) -> Result<ValidatorSnapshot, Math
                     .and_then(|coldkey| names.get(&coldkey))
                     .and_then(|name| (*name).clone()),
                 take,
-                global_weighted_stake,
-                global_nominators: nominators.get(&hotkey).copied().unwrap_or(0),
+                weighted_stake,
+                nominators: nominators.get(&hotkey).copied().unwrap_or(0),
                 active_subnets: active.get(&hotkey).copied().unwrap_or(0),
             }
         })
@@ -164,7 +166,7 @@ pub fn validator_snapshot(i: &ValidatorInputs) -> Result<ValidatorSnapshot, Math
 ///
 /// At root it is `alpha × tao_weight / (2^64 − 1)`. On any other subnet it is
 /// `alpha × moving_price_bits / 2^32`, and 0 when the subnet has no moving price. A product
-/// that does not fit `u128` is an error, though the squid's `BigInt` would carry it.
+/// that does not fit `u128` is an error.
 fn weighted_term(
     alpha: u64,
     netuid: NetUid,
@@ -261,7 +263,7 @@ mod tests {
         let no_moving_price = 0;
         let at_0_75_tao = 1_000_000_001 * 3 / 4;
         assert_eq!(
-            row(&snapshot, hk(1)).global_weighted_stake,
+            row(&snapshot, hk(1)).weighted_stake,
             root + at_2_5_tao + no_moving_price + at_0_75_tao,
         );
     }
@@ -329,7 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn global_nominators_counts_each_coldkey_once() {
+    fn nominators_counts_each_coldkey_once() {
         let i = ValidatorInputs {
             delegates: vec![(hk(1), 0), (hk(2), 0)],
             alpha: vec![(hk(1), net(0), 1), (hk(2), net(0), 1)],
@@ -345,8 +347,8 @@ mod tests {
 
         let snapshot = validator_snapshot(&i).unwrap();
 
-        assert_eq!(row(&snapshot, hk(1)).global_nominators, 2);
-        assert_eq!(row(&snapshot, hk(2)).global_nominators, 1);
+        assert_eq!(row(&snapshot, hk(1)).nominators, 2);
+        assert_eq!(row(&snapshot, hk(2)).nominators, 1);
     }
 
     #[test]
@@ -512,7 +514,7 @@ mod tests {
                 ..inputs()
             };
 
-            let got = validator_snapshot(&i).map(|s| s.rows[0].global_weighted_stake);
+            let got = validator_snapshot(&i).map(|s| s.rows[0].weighted_stake);
 
             match squid_sum(&stakes, tao_weight) {
                 Expected::Stake(stake) => prop_assert_eq!(got, Ok(stake)),
@@ -526,7 +528,7 @@ mod tests {
                 ),
                 Expected::SumOverflow => prop_assert_eq!(
                     got,
-                    Err(MathError::Overflow { what: "global_weighted_stake" })
+                    Err(MathError::Overflow { what: "weighted_stake" })
                 ),
             }
         }

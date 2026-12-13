@@ -227,8 +227,8 @@ fn snapshot_at(block: u32, hotkey: u8, stake: u128) -> Validators {
                 owner: Some(Coldkey::new([hotkey + 1; 32])),
                 name: None,
                 take: 11_796,
-                global_weighted_stake: stake,
-                global_nominators: 1,
+                weighted_stake: stake,
+                nominators: 1,
                 active_subnets: 1,
             }],
             subnets: vec![ValidatorSubnetRow {

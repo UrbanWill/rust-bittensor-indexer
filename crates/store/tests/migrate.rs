@@ -40,6 +40,7 @@ async fn migrate_applies_once_then_reports_up_to_date() {
                 "0015_checkpoint_mode".to_owned(),
                 "0016_checkpoint_nothing_committed".to_owned(),
                 "0017_validator_changed_rows".to_owned(),
+                "0018_validator_figure_names".to_owned(),
             ]
         }
     );
@@ -116,6 +117,7 @@ async fn migration_0008_gives_a_job_that_committed_before_it_the_time_of_its_ear
             "0015_checkpoint_mode",
             "0016_checkpoint_nothing_committed",
             "0017_validator_changed_rows",
+            "0018_validator_figure_names",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -445,6 +447,7 @@ async fn migration_0009_keeps_the_stored_metadata_and_lets_a_row_hold_none() {
             "0015_checkpoint_mode",
             "0016_checkpoint_nothing_committed",
             "0017_validator_changed_rows",
+            "0018_validator_figure_names",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -490,6 +493,7 @@ async fn migration_0010_leaves_a_stored_row_without_a_start_setting_and_no_job_d
             "0015_checkpoint_mode",
             "0016_checkpoint_nothing_committed",
             "0017_validator_changed_rows",
+            "0018_validator_figure_names",
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -631,7 +635,8 @@ async fn migration_0013_ranks_the_validators_a_database_already_held() {
             "0014_basket_snapshot_covering_key",
             "0015_checkpoint_mode",
             "0016_checkpoint_nothing_committed",
-            "0017_validator_changed_rows"
+            "0017_validator_changed_rows",
+            "0018_validator_figure_names"
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -672,7 +677,8 @@ async fn migration_0014_keeps_the_snapshots_and_one_row_for_a_hotkey_at_a_time()
             "0014_basket_snapshot_covering_key",
             "0015_checkpoint_mode",
             "0016_checkpoint_nothing_committed",
-            "0017_validator_changed_rows"
+            "0017_validator_changed_rows",
+            "0018_validator_figure_names"
         ]
     );
     let again = "INSERT INTO basket_snapshot (ts, block_number, hotkey, rate_bits, shares, nav_tao) \
@@ -714,7 +720,8 @@ async fn migration_0016_turns_the_placeholders_of_a_row_into_null() {
         report.applied,
         [
             "0016_checkpoint_nothing_committed",
-            "0017_validator_changed_rows"
+            "0017_validator_changed_rows",
+            "0018_validator_figure_names"
         ]
     );
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
@@ -741,5 +748,39 @@ async fn migration_0016_turns_the_placeholders_of_a_row_into_null() {
             row("epochs", Some(150), None, Some(205)),
             row("prices", Some(200), Some(2400), Some(205)),
         ]
+    );
+}
+
+/// Migration 0018 renames the two figures of a validator. A row that a database already held
+/// reads back with the same values under the new names.
+#[tokio::test]
+async fn migration_0018_keeps_the_figures_a_database_already_held() {
+    let url = support::empty().await;
+    migrate_through(&url, 17).await;
+    let row = "INSERT INTO validator \
+                   (hotkey, take, global_weighted_stake, global_nominators, active_subnets, \
+                    updated_block, rank) \
+               VALUES (decode(repeat('07', 32), 'hex'), 11796, 123456789012345678901234, 42, 3, \
+                       1, 1)";
+    execute(&url, row).await.unwrap();
+
+    let report = Store::migrate(&url).await.unwrap();
+
+    assert_eq!(report.applied, ["0018_validator_figure_names"]);
+    let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
+    let held = store
+        .validator(bt_domain::Hotkey::new([7; 32]))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (
+            held.row.take,
+            held.row.weighted_stake,
+            held.row.nominators,
+            held.row.active_subnets,
+            held.rank
+        ),
+        (11_796, 123_456_789_012_345_678_901_234, 42, 3, Some(1))
     );
 }

@@ -164,7 +164,7 @@ async fn every_route_seeded() -> Store {
          VALUES (7, 'Seven', 'A subnet', 'https://example.com', NULL, NULL, NULL, NULL, NULL, \
                  99000)",
         "INSERT INTO validator \
-             (hotkey, name, take, global_weighted_stake, global_nominators, active_subnets, \
+             (hotkey, name, take, weighted_stake, nominators, active_subnets, \
               updated_block, rank) \
          VALUES (decode(repeat('01', 32), 'hex'), 'One', 11796, 5000, 12, 2, 100000, 1), \
                 (decode(repeat('06', 32), 'hex'), NULL, 0, 4000, 3, 1, 100000, 2)",

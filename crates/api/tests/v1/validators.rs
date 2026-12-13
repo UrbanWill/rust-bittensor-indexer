@@ -22,7 +22,7 @@ const KEY_3: &str = "5C8etthaGJi5SkQeEDSaK32ABBjkhwDeK9ksQCTLEGM3EH14";
 const KEY_4: &str = "5C9yEy27yLNG5BDMxVwS8RyGBneZB1ouShazFhGZVP8thK5z";
 const KEY_9: &str = "5CGYyLcrWUfBDKExbvRjDQinEoCZWQmD6SjaXBLhny6A2wjE";
 
-/// A `validator` row: `(hotkey, name, global_weighted_stake, global_nominators,
+/// A `validator` row: `(hotkey, name, weighted_stake, nominators,
 /// active_subnets, rank)`.
 type ValidatorRow = (
     [u8; 32],
@@ -63,7 +63,7 @@ async fn insert(store: &Store, rows: &[ValidatorRow]) {
     for &(hotkey, name, stake, nominators, active_subnets, rank) in rows {
         sqlx::query(
             "INSERT INTO validator \
-                 (hotkey, name, take, global_weighted_stake, global_nominators, active_subnets, \
+                 (hotkey, name, take, weighted_stake, nominators, active_subnets, \
                   updated_block, rank) \
              VALUES ($1, $2, 0, $3::numeric, $4, $5, 1, $6)",
         )
@@ -189,7 +189,7 @@ async fn validators_serves_100_rows_by_default_and_1000_at_most() {
     let mut tx = store.begin().await.unwrap();
     sqlx::query(
         "INSERT INTO validator \
-             (hotkey, take, global_weighted_stake, global_nominators, active_subnets, \
+             (hotkey, take, weighted_stake, nominators, active_subnets, \
               updated_block, rank) \
          SELECT sha256(i::text::bytea), 0, 2000 - i, 0, 0, 1, i FROM generate_series(1, 1001) i",
     )

@@ -169,8 +169,8 @@ CREATE TABLE validator (
     owner_coldkey          BYTEA CHECK (length(owner_coldkey) = 32),
     name                   TEXT,
     take                   INTEGER NOT NULL CHECK (take BETWEEN 0 AND 65535),
-    global_weighted_stake  NUMERIC(39,0) NOT NULL CHECK (global_weighted_stake >= 0),
-    global_nominators      INTEGER NOT NULL CHECK (global_nominators >= 0),
+    weighted_stake         NUMERIC(39,0) NOT NULL CHECK (weighted_stake >= 0),
+    nominators             INTEGER NOT NULL CHECK (nominators >= 0),
     active_subnets         INTEGER NOT NULL CHECK (active_subnets >= 0),
     updated_block          INTEGER NOT NULL,
     rank                   INTEGER CHECK (rank > 0),
@@ -187,9 +187,21 @@ CREATE TABLE validator_subnet (
 CREATE INDEX ON validator_subnet (netuid, alpha_stake DESC, hotkey);
 ```
 
-`rank` is the validator's position from 1 among those with a `global_weighted_stake` above 0, the largest first, and equal ones by hotkey. It is NULL for a stake of 0. The `validators` job computes it over the whole snapshot in the statement that writes the validators, and migration `0013` ranked the rows a database already held. `GET /v1/validators` reads a page as one range of the index of `validator_rank_key`, so a page carries its ranks without a read of the whole set. Migration `0013` also drops the `(global_weighted_stake DESC, hotkey)` index of migration `0003`, which only that list read.
+`rank` is the validator's position from 1 among those with a `weighted_stake` above 0, the largest first, and equal ones by hotkey. It is NULL for a stake of 0. The `validators` job computes it over the whole snapshot in the statement that writes the validators, and migration `0013` ranked the rows a database already held. `GET /v1/validators` reads a page as one range of the index of `validator_rank_key`, so a page carries its ranks without a read of the whole set. Migration `0013` also drops the `(global_weighted_stake DESC, hotkey)` index of migration `0003`, which only that list read.
 
-`take` is the raw `Delegates` value. `global_weighted_stake` is a display figure in rao, not the chain's stake weight. It is kept from the old goal, and finding S6 of [improvements](../improvements.md) stores the chain values it derives from. [Analytics](08-analytics.md#validators) defines it.
+A hotkey has a `validator` row when it is a key of `Delegates` and has a nonzero `TotalHotkeyAlpha` on some netuid, and a `validator_subnet` row for each such netuid. Every column holds a value read from the chain at the block of the snapshot, or a figure computed from such values when the row is written.
+
+| Column | Definition |
+|---|---|
+| `take` | `Delegates(hotkey)`, raw, out of 65,535 |
+| `owner_coldkey` | `Owner(hotkey)` |
+| `name` | The name of `IdentitiesV2(owner_coldkey)`. NULL when the owner has no identity or the name is empty |
+| `weighted_stake` | In rao, the sum over the netuids where `alpha = TotalHotkeyAlpha(hotkey, netuid)` is above 0 of one term each, floored on its own. On a subnet the term is `alpha × SubnetMovingPrice(netuid).bits / 2^32`, and 0 for a subnet with no moving price. At root it is `alpha × TaoWeight / (2^64 − 1)`. It is not the chain's stake weight |
+| `nominators` | The number of coldkeys whose `StakingHotkeys` list holds the hotkey |
+| `active_subnets` | The number of netuids in `NetworksAdded`, root included, where `AlphaDividendsPerSubnet(netuid, hotkey)` is above 0. That item holds the dividends of each subnet's last epoch |
+| `validator_subnet.alpha_stake` | `TotalHotkeyAlpha(hotkey, netuid)`, raw. At root it is TAO in rao |
+
+The three figures are stored because the list is ordered and ranked by `weighted_stake`, and because the values they come from are maps of every coldkey and every dividend, which the tables do not hold. Their inputs are not stored ([D72](../decisions.md#d72-name-the-validator-figures-for-what-they-count-and-store-no-inputs-for-them)). No history is kept, so a new definition takes effect at the next snapshot, at most 100 blocks later. [Analytics](08-analytics.md#validators) gives the figures as the API serves them. Migration `0018` renamed `global_weighted_stake` to `weighted_stake` and `global_nominators` to `nominators`, with their checks.
 
 The `validators` job makes both tables equal to its newest snapshot in one transaction, so a reader never sees half of a snapshot. It writes only the rows that differ ([D71](../decisions.md#d71-write-only-the-validator-rows-that-changed)). A row that is new or changed is upserted, and the row of a validator or a stake that left the snapshot is deleted. `updated_block` is the block of the row's last change, and an unchanged row keeps it. The block of the snapshot is the `last_block` of the `validators` checkpoint. The rank is compared like any other column, so a row whose rank moved is written even when its stake did not. One write can give two validators each other's rank, and a unique index checks each row as it is written, so `validator_rank_key` is checked at the commit instead. Migration `0017` renamed `snapshot_block` to `updated_block` and replaced the unique index of migration `0013` with that constraint.
 

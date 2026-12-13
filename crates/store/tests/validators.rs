@@ -34,8 +34,8 @@ fn row(hotkey: u8, n: u32) -> ValidatorRow {
         owner: Some(Coldkey::new([hotkey + 100; 32])),
         name: Some(format!("validator {hotkey}")),
         take: u16::try_from(n + 1).unwrap(),
-        global_weighted_stake: u128::from(n + 2),
-        global_nominators: n + 3,
+        weighted_stake: u128::from(n + 2),
+        nominators: n + 3,
         active_subnets: n + 4,
     }
 }
@@ -55,8 +55,8 @@ fn edges() -> Validators {
             owner: Some(Coldkey::new([2; 32])),
             name: Some("Ωmega ✓ 検証者".to_owned()),
             take: u16::MAX,
-            global_weighted_stake: u128::MAX,
-            global_nominators: u32::try_from(i32::MAX).unwrap(),
+            weighted_stake: u128::MAX,
+            nominators: u32::try_from(i32::MAX).unwrap(),
             active_subnets: 65_536,
         },
         ValidatorRow {
@@ -64,8 +64,8 @@ fn edges() -> Validators {
             owner: None,
             name: None,
             take: 0,
-            global_weighted_stake: 0,
-            global_nominators: 0,
+            weighted_stake: 0,
+            nominators: 0,
             active_subnets: 1,
         },
         ValidatorRow {
@@ -73,8 +73,8 @@ fn edges() -> Validators {
             owner: Some(Coldkey::new([5; 32])),
             name: None,
             take: 11_796,
-            global_weighted_stake: u128::from(u64::MAX) + 1,
-            global_nominators: 7,
+            weighted_stake: u128::from(u64::MAX) + 1,
+            nominators: 7,
             active_subnets: 8,
         },
     ];
@@ -107,7 +107,7 @@ async fn stored(store: &Store) -> (Vec<BlockNumber>, ValidatorSnapshot) {
 /// A validator with `stake` and no other value.
 fn staked(hotkey: u8, stake: u128) -> ValidatorRow {
     ValidatorRow {
-        global_weighted_stake: stake,
+        weighted_stake: stake,
         ..row(hotkey, 0)
     }
 }
@@ -412,8 +412,8 @@ async fn a_value_beyond_its_column_is_an_overflow_that_names_the_column() {
             v.snapshot.subnets[1].alpha_stake = u64::MAX;
             i128::from(u64::MAX)
         }),
-        ("validator.global_nominators", |v| {
-            v.snapshot.rows[1].global_nominators = u32::MAX;
+        ("validator.nominators", |v| {
+            v.snapshot.rows[1].nominators = u32::MAX;
             i128::from(u32::MAX)
         }),
         ("validator.active_subnets", |v| {
@@ -448,7 +448,7 @@ async fn a_stored_stake_beyond_u128_is_an_overflow_on_the_way_out() {
     let (store, url) = support::migrated().await;
     let mut conn = PgConnection::connect(&url).await.unwrap();
     sqlx::query(
-        "INSERT INTO validator (hotkey, take, global_weighted_stake, global_nominators, \
+        "INSERT INTO validator (hotkey, take, weighted_stake, nominators, \
              active_subnets, updated_block) \
          VALUES ($1, 0, 10::numeric ^ 39 - 1, 0, 0, 9490000)",
     )
@@ -463,7 +463,7 @@ async fn a_stored_stake_beyond_u128_is_an_overflow_on_the_way_out() {
         matches!(
             err,
             StoreError::Overflow {
-                column: "validator.global_weighted_stake",
+                column: "validator.weighted_stake",
                 value: i128::MAX
             }
         ),
