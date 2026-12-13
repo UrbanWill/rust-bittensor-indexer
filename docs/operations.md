@@ -31,11 +31,13 @@ $ echo $?
 1. Create the two roles and the database, once, as a superuser. `deploy/compose.yaml` does this step for you on the first start of its database.
 
    ```sh
+   read -rs DB_WRITER_PASSWORD && read -rs DB_READER_PASSWORD
+   export DB_WRITER_PASSWORD DB_READER_PASSWORD
    psql "postgres://postgres@db.internal:5432/postgres" \
-     -v writer=bt_writer -v writer_password=... \
-     -v reader=bt_reader -v reader_password=... \
-     -v database=bt -f deploy/roles.sql
+     -v writer=bt_writer -v reader=bt_reader -v database=bt -f deploy/roles.sql
    ```
+
+   `roles.sql` reads the two passwords from `DB_WRITER_PASSWORD` and `DB_READER_PASSWORD`, the names that `.env.example` uses, so that no process list or shell history shows them. It needs psql 15 or later. A role that exists keeps its password, and its variable may be unset. A role that is missing and has no password stops the script with an error that names the variable.
 
    The writer owns the database and runs `migrate`, `ingest` and `checkpoint`. `migrate` refuses to run as any other role once the migrations table exists, and names the role that owns it. The reader only reads, and runs `serve` and `status`. You can run `roles.sql` again at any time. It creates only what is missing.
 
@@ -255,9 +257,10 @@ Restore into a new database as a superuser:
 
    ```sh
    psql "postgres://postgres@db.internal:5432/postgres" \
-     -v writer=bt_writer -v writer_password=... -v reader=bt_reader -v reader_password=... \
-     -v database=bt_restored -f deploy/roles.sql
+     -v writer=bt_writer -v reader=bt_reader -v database=bt_restored -f deploy/roles.sql
    ```
+
+   The roles exist already, so the passwords are not needed. On a new server, set them first, as in [Start from an empty database](#start-from-an-empty-database).
 
 2. Restore. TimescaleDB needs the two calls around `pg_restore`.
 
@@ -298,7 +301,7 @@ Restore into a new database as a superuser:
 
    ```console
    $ docker compose --env-file .env -f deploy/compose.yaml up -d
-   error while interpolating services.db.environment.BT_WRITER_PASSWORD: required variable DB_WRITER_PASSWORD is missing a value: set DB_WRITER_PASSWORD in .env, as .env.example shows
+   error while interpolating services.db.environment.DB_WRITER_PASSWORD: required variable DB_WRITER_PASSWORD is missing a value: set DB_WRITER_PASSWORD in .env, as .env.example shows
    ```
 
 The database reads its three passwords, and Grafana its admin password, only on the first start of their volumes. A later change to `.env` changes nothing in a running stack.

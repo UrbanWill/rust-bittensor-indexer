@@ -642,9 +642,12 @@ The indexer connects as two roles, and neither is a superuser. `deploy/roles.sql
 | Reader, `bt_reader` | `CONNECT` on the database, and `SELECT` on what the migrations grant to `PUBLIC` | `serve`, `status` | `database.read_url` |
 
 ```sh
-psql --dbname postgres -v writer=bt_writer -v writer_password=... \
-     -v reader=bt_reader -v reader_password=... -v database=bt -f deploy/roles.sql
+read -rs DB_WRITER_PASSWORD && read -rs DB_READER_PASSWORD
+export DB_WRITER_PASSWORD DB_READER_PASSWORD
+psql --dbname postgres -v writer=bt_writer -v reader=bt_reader -v database=bt -f deploy/roles.sql
 ```
+
+The script reads the two passwords from the environment with `\getenv`, which needs psql 15, so that no process list or shell history shows them. A role that exists keeps its password and needs none.
 
 The script creates each role and the database when they are missing, gives the database to the writer, lets only the reader connect besides the owner, creates the TimescaleDB extension, which only a superuser may, sets the writer's default privileges, and gives the writer every table of `public` that another role owns. `ALTER TABLE ... OWNER` on a hypertable also moves its chunks and its policy jobs. So the script also sets up a database that a superuser migrated before, and it can run again at any time. The `db` service of `deploy/compose.yaml` runs it on its first start, and `scripts/test-db.sh` on every start.
 

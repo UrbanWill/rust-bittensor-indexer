@@ -21,8 +21,10 @@ and turn TimescaleDB's telemetry off
 ([storage](docs/design/04-storage.md#connect-as-a-writer-and-a-reader)).
 
 ```sh
-psql --dbname postgres -v writer=bt_writer -v writer_password=... \
-     -v reader=bt_reader -v reader_password=... -v database=bt -f deploy/roles.sql
+read -rs DB_WRITER_PASSWORD && read -rs DB_READER_PASSWORD
+export DB_WRITER_PASSWORD DB_READER_PASSWORD
+psql --dbname postgres -v writer=bt_writer -v reader=bt_reader -v database=bt \
+     -f deploy/roles.sql
 bt-indexer migrate
 ```
 

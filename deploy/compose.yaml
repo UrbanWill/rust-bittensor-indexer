@@ -10,8 +10,8 @@ services:
       POSTGRES_USER: bt
       POSTGRES_PASSWORD: ${DB_SUPERUSER_PASSWORD:?set DB_SUPERUSER_PASSWORD in .env, as .env.example shows}
       POSTGRES_DB: bt
-      BT_WRITER_PASSWORD: ${DB_WRITER_PASSWORD:?set DB_WRITER_PASSWORD in .env, as .env.example shows}
-      BT_READER_PASSWORD: ${DB_READER_PASSWORD:?set DB_READER_PASSWORD in .env, as .env.example shows}
+      DB_WRITER_PASSWORD: ${DB_WRITER_PASSWORD:?set DB_WRITER_PASSWORD in .env, as .env.example shows}
+      DB_READER_PASSWORD: ${DB_READER_PASSWORD:?set DB_READER_PASSWORD in .env, as .env.example shows}
     # TimescaleDB sends installation data to its vendor at `basic`, its default.
     command: ["postgres", "-c", "timescaledb.telemetry_level=off"]
     # A parallel statement takes dynamic shared memory from /dev/shm. Docker's default of 64 MB

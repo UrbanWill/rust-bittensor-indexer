@@ -34,10 +34,11 @@ start)
 	# The two roles of deploy/roles.sql and their database bt, for a local `ingest` or `serve`:
 	# postgres://bt_writer:bt_writer@.../bt and postgres://bt_reader:bt_reader@.../bt. The tests
 	# create roles of their own.
-	docker exec --interactive "$name" psql --quiet --username postgres --dbname postgres \
-		-v writer=bt_writer -v writer_password=bt_writer \
-		-v reader=bt_reader -v reader_password=bt_reader \
-		-v database=bt -f - <"$(dirname "$0")/../deploy/roles.sql" >/dev/null
+	DB_WRITER_PASSWORD=bt_writer DB_READER_PASSWORD=bt_reader \
+		docker exec --interactive --env DB_WRITER_PASSWORD --env DB_READER_PASSWORD "$name" \
+		psql --quiet --username postgres --dbname postgres \
+		-v writer=bt_writer -v reader=bt_reader -v database=bt \
+		-f - <"$(dirname "$0")/../deploy/roles.sql" >/dev/null
 	port=$(docker port "$name" 5432/tcp | head -n 1)
 	echo "export BT_TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:${port##*:}/postgres"
 	;;

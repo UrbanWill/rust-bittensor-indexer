@@ -1864,3 +1864,13 @@ A job that `jobs.<name>.enabled` turns off makes no commit, so its table keeps t
 **Alternatives considered.**
 - *Grant `SELECT` in each migration that creates a table.* It works for any role, but each new migration must remember it, and the tables would still belong to the role that ran it.
 - *Change migration `0021`.* An applied migration does not change, and a new migration would again cover only the role that runs it.
+
+## D87. Pass the role passwords to `deploy/roles.sql` in the environment
+
+**Decision.** `deploy/roles.sql` reads the writer's and the reader's passwords with `\getenv` from `DB_WRITER_PASSWORD` and `DB_READER_PASSWORD`, the names that `.env.example` and `deploy/compose.yaml` use. No `psql` argument holds them. A role that exists keeps its password and needs none. A role that is missing and has no password stops the script with an error that names the variable. `deploy/initdb/roles.sh`, `scripts/test-db.sh` and the test support pass them the same way.
+
+**Reason.** The passwords were `psql -v` arguments, which every process list and the shell history show (finding RS7 of the final review). The names do not start with `BT_`, because `bt-indexer` refuses every `BT_` variable that is not a setting.
+
+**Alternatives considered.**
+- *A `.pgpass`-style file.* It holds passwords to log in with, not passwords to set.
+- *`\prompt`.* It needs a terminal, and the compose setup and the tests have none.

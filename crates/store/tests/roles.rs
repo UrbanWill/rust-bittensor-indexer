@@ -208,3 +208,49 @@ async fn migrate_refuses_a_role_that_does_not_own_the_migration_table() {
         )
     );
 }
+
+/// Roles of their own, so that `deploy/roles.sql` creates them on a server that other runs share.
+fn new_roles() -> (String, String) {
+    let run = std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0_u8) >> 32;
+    (
+        format!("bt_new_writer_{run:x}"),
+        format!("bt_new_reader_{run:x}"),
+    )
+}
+
+/// `deploy/roles.sql` reads the passwords from the environment, and no `psql` argument holds
+/// them. Each role it creates logs in with its password.
+#[tokio::test]
+async fn deploy_roles_sql_creates_each_role_with_the_password_in_the_environment() {
+    let url = support::empty().await;
+    let (writer, reader) = new_roles();
+
+    support::roles_sql(&url, &writer, &reader, Some("from-the-env"))
+        .await
+        .unwrap();
+
+    for role in [&writer, &reader] {
+        let (scheme, rest) = url.split_once("://").unwrap();
+        let (_, host) = rest.rsplit_once('@').unwrap();
+        let as_role = format!("{scheme}://{role}:from-the-env@{host}");
+        let connected = PgConnection::connect(&as_role).await.map(drop);
+        assert!(connected.is_ok(), "{role}: {connected:?}");
+    }
+}
+
+#[tokio::test]
+async fn deploy_roles_sql_without_a_password_creates_no_role_and_says_which_variable_to_set() {
+    let url = support::empty().await;
+    let (writer, reader) = new_roles();
+
+    let err = support::roles_sql(&url, &writer, &reader, None)
+        .await
+        .unwrap_err();
+
+    assert!(
+        err.contains(&format!(
+            "the role {writer} does not exist. Set DB_WRITER_PASSWORD to create it"
+        )),
+        "{err}"
+    );
+}

@@ -114,11 +114,31 @@ pub async fn empty_owned_by(role: &str) -> String {
 /// database of `url` and the roles `writer` and `reader`, as an operator sets up a deployment.
 /// A role that exists keeps its password. One that does not gets `ROLE_PASSWORD`.
 pub async fn apply_roles(url: &str, writer: &str, reader: &str) {
+    let applied = roles_sql(url, writer, reader, Some(ROLE_PASSWORD)).await;
+    assert!(applied.is_ok(), "deploy/roles.sql failed: {applied:?}");
+}
+
+/// Runs `deploy/roles.sql` as `apply_roles` does, with `password` for both roles in the
+/// environment of `psql`, or with no password, and returns what `psql` wrote to stderr when it
+/// failed.
+pub async fn roles_sql(
+    url: &str,
+    writer: &str,
+    reader: &str,
+    password: Option<&str>,
+) -> Result<(), String> {
     let server = server().await;
     let database = url.rsplit('/').next().unwrap();
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/roles.sql");
-    let applied = Command::new("docker")
-        .args(["exec", "--interactive", &server.container])
+    let mut psql = Command::new("docker");
+    psql.args(["exec", "--interactive"]);
+    if let Some(password) = password {
+        psql.env("DB_WRITER_PASSWORD", password)
+            .env("DB_READER_PASSWORD", password)
+            .args(["--env", "DB_WRITER_PASSWORD", "--env", "DB_READER_PASSWORD"]);
+    }
+    let ran = psql
+        .arg(&server.container)
         .args([
             "psql",
             "--quiet",
@@ -128,18 +148,16 @@ pub async fn apply_roles(url: &str, writer: &str, reader: &str) {
             "postgres",
         ])
         .args(["-v", &format!("writer={writer}")])
-        .args(["-v", &format!("writer_password={ROLE_PASSWORD}")])
         .args(["-v", &format!("reader={reader}")])
-        .args(["-v", &format!("reader_password={ROLE_PASSWORD}")])
         .args(["-v", &format!("database={database}"), "-f", "-"])
         .stdin(std::fs::File::open(script).unwrap())
         .output()
         .unwrap();
-    assert!(
-        applied.status.success(),
-        "deploy/roles.sql failed: {}",
-        String::from_utf8_lossy(&applied.stderr)
-    );
+    if ran.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&ran.stderr).into_owned())
+    }
 }
 
 async fn server() -> &'static Server {
