@@ -17,12 +17,6 @@ fn block_time(block: i32) -> DateTime<Utc> {
     Utc.timestamp_opt(12 * i64::from(block), 0).unwrap()
 }
 
-async fn execute(store: &Store, sql: &str) {
-    let mut tx = store.begin().await.unwrap();
-    sqlx::query(sql).execute(&mut *tx).await.unwrap();
-    tx.commit().await.unwrap();
-}
-
 async fn refresh(store: &Store) {
     let mut tx = store.begin().await.unwrap();
     refresh_stake_yields(&mut tx).await.unwrap();
@@ -51,7 +45,7 @@ async fn seeded() -> Store {
                 (to_timestamp(3600), 300, 1, decode(repeat('01', 32), 'hex'), 20, 1000), \
                 (to_timestamp(3600), 300, 1, decode(repeat('02', 32), 'hex'), 5, 0)",
     ] {
-        execute(&store, sql).await;
+        support::execute(&store, sql).await;
     }
 
     store
@@ -157,7 +151,7 @@ async fn a_refresh_after_a_block_with_no_epoch_writes_no_row() {
     refresh(&store).await;
     let versions_once = versions(&store).await;
 
-    execute(
+    support::execute(
         &store,
         "UPDATE checkpoint SET last_block = 401, last_block_ts = to_timestamp(4812)",
     )
@@ -170,7 +164,7 @@ async fn a_refresh_after_a_block_with_no_epoch_writes_no_row() {
 #[tokio::test]
 async fn a_refresh_sums_again_the_one_subnet_that_ran_a_new_epoch() {
     let store = seeded().await;
-    execute(
+    support::execute(
         &store,
         "INSERT INTO subnet_epoch (ts, block_number, netuid) VALUES (to_timestamp(4200), 350, 2)",
     )
@@ -184,7 +178,7 @@ async fn a_refresh_sums_again_the_one_subnet_that_ran_a_new_epoch() {
          VALUES (to_timestamp(4812), 401, 1, decode(repeat('01', 32), 'hex'), 30, 1000)",
         "UPDATE checkpoint SET last_block = 401, last_block_ts = to_timestamp(4812)",
     ] {
-        execute(&store, sql).await;
+        support::execute(&store, sql).await;
     }
     refresh(&store).await;
 
@@ -211,7 +205,7 @@ async fn a_refresh_sums_again_the_one_subnet_that_ran_a_new_epoch() {
 #[tokio::test]
 async fn a_refresh_writes_nothing_while_the_start_time_of_the_job_is_unknown() {
     let store = seeded().await;
-    execute(&store, "UPDATE checkpoint SET start_block_ts = NULL").await;
+    support::execute(&store, "UPDATE checkpoint SET start_block_ts = NULL").await;
 
     refresh(&store).await;
 
@@ -226,7 +220,7 @@ async fn a_refresh_writes_nothing_while_the_start_time_of_the_job_is_unknown() {
 async fn a_gross_sum_of_another_take_than_the_validator_s_is_not_served() {
     let store = seeded().await;
     refresh(&store).await;
-    execute(
+    support::execute(
         &store,
         "INSERT INTO validator_subnet (hotkey, netuid, alpha_stake, updated_block) \
          VALUES (decode(repeat('01', 32), 'hex'), 1, 1000, 1)",
@@ -244,7 +238,7 @@ async fn a_gross_sum_of_another_take_than_the_validator_s_is_not_served() {
     };
     let before = gross(store.hotkey_stakes(hotkey).await.unwrap());
 
-    execute(&store, "UPDATE validator SET take = 13107").await;
+    support::execute(&store, "UPDATE validator SET take = 13107").await;
     let of_hotkey = gross(store.hotkey_stakes(hotkey).await.unwrap());
     let page = bt_store::Page {
         after: None,

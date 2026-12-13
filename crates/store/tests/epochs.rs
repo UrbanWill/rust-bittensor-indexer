@@ -86,13 +86,6 @@ async fn rows(url: &str) -> Result<Vec<Row>, sqlx::Error> {
     .await
 }
 
-async fn execute(url: &str, sql: &str) -> Result<(), sqlx::Error> {
-    let mut conn = PgConnection::connect(url).await?;
-    sqlx::query(sql).execute(&mut conn).await?;
-
-    Ok(())
-}
-
 fn sqlstate(err: &sqlx::Error) -> Option<String> {
     err.as_database_error()
         .and_then(|db| db.code())
@@ -144,7 +137,7 @@ async fn a_batch_written_again_into_a_compressed_chunk_adds_only_the_rows_it_lac
     insert_epoch_dividends(&mut tx, &batch()).await.unwrap();
     tx.commit().await.unwrap();
     let once = rows(&url).await.unwrap();
-    execute(
+    support::execute_at(
         &url,
         "SELECT compress_chunk(c) FROM show_chunks('epoch_dividend') c",
     )
@@ -297,7 +290,7 @@ async fn the_table_rejects_a_zero_dividend() {
 async fn the_table_rejects_a_null_stake_at_epoch() {
     let (_, url) = support::migrated().await;
 
-    let err = execute(
+    let err = support::execute_at(
         &url,
         "INSERT INTO epoch_dividend (ts, block_number, netuid, hotkey, dividend, stake_at_epoch) \
          VALUES (now(), 9260479, 1, decode(repeat('01', 32), 'hex'), 11, NULL)",

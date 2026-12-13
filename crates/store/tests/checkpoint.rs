@@ -156,7 +156,7 @@ async fn a_commit_sets_the_start_time_that_a_row_with_committed_blocks_lacks() {
     commit(&store, update(103, 1_739_482_872, 200))
         .await
         .unwrap();
-    execute(
+    support::execute_at(
         &url,
         "UPDATE checkpoint SET start_block_ts = NULL WHERE worker = 'prices'",
     )
@@ -413,13 +413,6 @@ async fn a_commit_sets_updated_at_to_the_commit_time() {
     assert!(store.checkpoint("prices").await.unwrap().updated_at.0 > before);
 }
 
-async fn execute(url: &str, sql: &str) -> Result<(), sqlx::Error> {
-    let mut conn = PgConnection::connect(url).await?;
-    sqlx::query(sql).execute(&mut conn).await?;
-
-    Ok(())
-}
-
 #[tokio::test]
 async fn a_new_row_holds_the_start_setting_it_was_created_with() {
     let (store, _) = support::migrated().await;
@@ -458,7 +451,7 @@ async fn a_row_without_a_start_setting_adopts_one_and_a_row_with_one_keeps_it() 
         .create_checkpoint("prices", block, Start::Block(block))
         .await
         .unwrap();
-    execute(&url, "UPDATE checkpoint SET start_setting = NULL")
+    support::execute_at(&url, "UPDATE checkpoint SET start_setting = NULL")
         .await
         .unwrap();
     let before = store.checkpoint("prices").await.unwrap().start;
@@ -481,7 +474,7 @@ async fn a_stored_start_setting_that_is_no_setting_fails_the_read() {
         .create_checkpoint("prices", block, Start::Block(block))
         .await
         .unwrap();
-    execute(&url, "UPDATE checkpoint SET start_setting = 'latest'")
+    support::execute_at(&url, "UPDATE checkpoint SET start_setting = 'latest'")
         .await
         .unwrap();
 

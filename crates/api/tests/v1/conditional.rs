@@ -36,7 +36,7 @@ async fn seeded_at() -> (Store, String) {
     let (store, url) = db::migrated().await;
     caught_up(&store).await;
     validator(&store, 2, "1000").await;
-    execute(
+    db::execute(
         &store,
         "INSERT INTO validator_subnet (hotkey, netuid, alpha_stake, updated_block) \
          VALUES (decode(repeat('02', 32), 'hex'), 7, 500, 9491300)",
@@ -48,15 +48,9 @@ async fn seeded_at() -> (Store, String) {
     (store, url)
 }
 
-async fn execute(store: &Store, statement: &str) {
-    let mut tx = store.begin().await.unwrap();
-    sqlx::query(statement).execute(&mut *tx).await.unwrap();
-    tx.commit().await.unwrap();
-}
-
 /// Writes the validator whose hotkey is 32 bytes of `byte`, with `stake`, over the one stored.
 async fn validator(store: &Store, byte: u8, stake: &str) {
-    execute(
+    db::execute(
         store,
         &format!(
             "INSERT INTO validator \
@@ -72,7 +66,7 @@ async fn validator(store: &Store, byte: u8, stake: &str) {
 
 /// Moves the checkpoint of `worker` on by `blocks`, as a commit of the job does.
 async fn commit(store: &Store, worker: &str, blocks: i32) {
-    execute(
+    db::execute(
         store,
         &format!(
             "UPDATE checkpoint SET last_block = last_block + {blocks}, updated_at = now() \
@@ -394,9 +388,9 @@ async fn a_read_that_fails_is_not_kept_and_the_next_request_reads_again() {
     let store = seeded().await;
     let app = serving(&store).await;
 
-    execute(&store, "ALTER TABLE validator RENAME TO validator_away").await;
+    db::execute(&store, "ALTER TABLE validator RENAME TO validator_away").await;
     let failed = support::get(app.clone(), "/v1/validators").await;
-    execute(&store, "ALTER TABLE validator_away RENAME TO validator").await;
+    db::execute(&store, "ALTER TABLE validator_away RENAME TO validator").await;
     let answered = support::get(app, "/v1/validators").await;
 
     assert_eq!(failed.status, StatusCode::INTERNAL_SERVER_ERROR);

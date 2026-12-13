@@ -62,12 +62,6 @@ async fn insert_checkpoint(
     tx.commit().await.unwrap();
 }
 
-async fn execute(store: &Store, sql: &str) {
-    let mut tx = store.begin().await.unwrap();
-    sqlx::query(sql).execute(&mut *tx).await.unwrap();
-    tx.commit().await.unwrap();
-}
-
 /// `prices` runs, has a start setting, and holds 2 days of history. `identities` ran before
 /// and is turned off, and `baskets` is turned off and never ran. `newer-job` is a row of a job
 /// this binary lacks. A row with no time for its first block has no `history_seconds`.
@@ -108,7 +102,7 @@ async fn status_lists_every_worker() {
         "2026-11-11T19:02:40Z",
     )
     .await;
-    execute(
+    db::execute(
         &store,
         "UPDATE checkpoint SET start_setting = 'window:2d', start_block_ts = '2026-11-10T16:09:48Z' \
          WHERE worker = 'prices'",
@@ -193,7 +187,7 @@ async fn healthz_answers_while_the_database_is_down_and_status_does_not() {
 /// `caught_up`, with `epochs` in a backfill 41,345 blocks behind.
 async fn backfilling_epochs(store: &Store) {
     caught_up(store).await;
-    execute(
+    db::execute(
         store,
         "UPDATE checkpoint SET start_block = 9260462, last_block = 9450000 \
          WHERE worker = 'epochs'",
@@ -286,7 +280,7 @@ async fn prices_and_validators_before_their_first_commit(store: &Store) {
                  last_block = {start} - 1, last_block_ts = NULL, target_block = NULL \
              WHERE worker = '{worker}'"
         );
-        execute(store, &sql).await;
+        db::execute(store, &sql).await;
     }
 }
 
@@ -315,7 +309,7 @@ async fn readyz_answers_503_when_the_database_holds_a_migration_this_binary_lack
     let (store, _) = db::migrated().await;
     caught_up(&store).await;
     let (before, _) = get(store.clone(), "/readyz").await;
-    execute(
+    db::execute(
         &store,
         "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \
          VALUES (999, 'from the future', TRUE, '\\x00', 0)",
@@ -347,7 +341,7 @@ async fn readyz_answers_503_when_the_database_holds_a_migration_this_binary_lack
 async fn readyz_answers_200_when_the_database_holds_a_later_additive_migration() {
     let (store, _) = db::migrated().await;
     caught_up(&store).await;
-    execute(
+    db::execute(
         &store,
         "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \
          VALUES (9001, 'additive subnet note', TRUE, '\\x00', 0)",
@@ -364,7 +358,7 @@ async fn readyz_answers_200_when_the_database_holds_a_later_additive_migration()
 async fn readyz_does_not_count_a_job_that_is_turned_off() {
     let (store, _) = db::migrated().await;
     backfilling_epochs(&store).await;
-    execute(&store, "DELETE FROM checkpoint WHERE worker = 'baskets'").await;
+    db::execute(&store, "DELETE FROM checkpoint WHERE worker = 'baskets'").await;
     let (with_both_on, body) = get(store.clone(), "/readyz").await;
 
     store

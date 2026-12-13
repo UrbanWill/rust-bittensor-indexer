@@ -3,7 +3,6 @@
 use crate::support::{caught_up, pools, unranked_validator};
 use crate::{db, get};
 use axum::http::StatusCode;
-use bt_store::Store;
 use serde_json::{Value, json};
 
 const SUBNET_7: &str = "/v1/subnets/7/stakes";
@@ -13,12 +12,6 @@ const HOTKEY: &str = "/v1/validators/5C7LYpP2ZH3tpKbvVvwiVe54AapxErdPBbvkYhe6y9Z
 fn as_of(body: &str) -> Value {
     let body: Value = serde_json::from_str(body).unwrap();
     body.get("as_of").unwrap().clone()
-}
-
-async fn execute(store: &Store, statement: &str) {
-    let mut tx = store.begin().await.unwrap();
-    sqlx::query(statement).execute(&mut *tx).await.unwrap();
-    tx.commit().await.unwrap();
 }
 
 /// `caught_up` leaves `prices` and `epochs` at block 9,491,345, `validators` and `identities` at
@@ -91,7 +84,7 @@ async fn as_of_is_null_for_a_job_that_has_committed_no_block() {
 
     let before_any_row = get(store.clone(), ROOT).await;
     caught_up(&store).await;
-    execute(
+    db::execute(
         &store,
         "UPDATE checkpoint SET last_block = start_block - 1, last_block_ts = NULL, \
              target_block = NULL \
@@ -118,7 +111,7 @@ async fn as_of_is_null_for_a_job_that_has_committed_no_block() {
 async fn as_of_has_a_block_and_no_time_while_the_time_of_the_block_is_not_stored() {
     let (store, _) = db::migrated().await;
     caught_up(&store).await;
-    execute(
+    db::execute(
         &store,
         "UPDATE checkpoint SET last_block_ts = NULL WHERE worker = 'validators'",
     )
@@ -139,7 +132,7 @@ async fn as_of_follows_a_commit_of_a_job_the_answer_reads() {
     caught_up(&store).await;
     let before = get(store.clone(), "/v1/validators").await;
 
-    execute(
+    db::execute(
         &store,
         "UPDATE checkpoint SET last_block = 9491400, last_block_ts = '2026-11-12T16:21:12Z', \
              updated_at = now() \

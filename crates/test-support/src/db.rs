@@ -63,6 +63,21 @@ pub async fn empty() -> String {
     clone_of(server().await, "template0").await
 }
 
+/// Runs `sql` in a transaction of its own on `store`, and commits it.
+pub async fn execute(store: &Store, sql: &str) {
+    let mut tx = store.begin().await.unwrap();
+    sqlx::query(sql).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// Runs `sql` on a connection of its own to `url`.
+pub async fn execute_at(url: &str, sql: &str) -> Result<(), sqlx::Error> {
+    let mut conn = PgConnection::connect(url).await?;
+    sqlx::query(sql).execute(&mut conn).await?;
+
+    Ok(())
+}
+
 /// The password of every role that `login_role` creates.
 const ROLE_PASSWORD: &str = "test";
 

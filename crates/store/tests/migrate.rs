@@ -127,7 +127,7 @@ async fn migration_0008_gives_a_job_that_committed_before_it_the_time_of_its_ear
         "INSERT INTO basket_snapshot (ts, block_number, hotkey, rate_bits, shares, nav_tao) \
          VALUES (to_timestamp(6000), 500, decode(repeat('01', 32), 'hex'), 0, 1, 1)",
     ] {
-        execute(&url, sql).await.unwrap();
+        support::execute_at(&url, sql).await.unwrap();
     }
 
     let report = Store::migrate(&url).await.unwrap();
@@ -401,7 +401,7 @@ async fn check_version_reports_an_empty_database_as_behind_without_writing() {
 #[tokio::test]
 async fn check_version_reports_a_database_ahead_of_the_binary() {
     let (store, url) = support::migrated().await;
-    execute(
+    support::execute_at(
         &url,
         "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \
          VALUES (999, 'from the future', TRUE, '\\x00', 0)",
@@ -530,7 +530,7 @@ async fn migrate_stops_behind_a_long_reader_and_names_it() {
 #[tokio::test]
 async fn check_version_reports_an_edited_migration() {
     let (store, url) = support::migrated().await;
-    execute(&url, "UPDATE _sqlx_migrations SET checksum = '\\x00'")
+    support::execute_at(&url, "UPDATE _sqlx_migrations SET checksum = '\\x00'")
         .await
         .unwrap();
 
@@ -545,7 +545,7 @@ async fn check_version_reports_an_edited_migration() {
 #[tokio::test]
 async fn check_version_reports_an_unsuccessful_migration() {
     let (store, url) = support::migrated().await;
-    execute(&url, "UPDATE _sqlx_migrations SET success = FALSE")
+    support::execute_at(&url, "UPDATE _sqlx_migrations SET success = FALSE")
         .await
         .unwrap();
 
@@ -630,11 +630,11 @@ async fn migration_0009_keeps_the_stored_metadata_and_lets_a_row_hold_none() {
                          VALUES (490, 9478217, 'meta'::bytea)";
     let without_metadata =
         "INSERT INTO runtime_version (spec_version, first_block) VALUES (491, 9520960)";
-    execute(&url, with_metadata).await.unwrap();
-    let refused_before = execute(&url, without_metadata).await;
+    support::execute_at(&url, with_metadata).await.unwrap();
+    let refused_before = support::execute_at(&url, without_metadata).await;
 
     let report = Store::migrate(&url).await.unwrap();
-    execute(&url, without_metadata).await.unwrap();
+    support::execute_at(&url, without_metadata).await.unwrap();
 
     assert!(refused_before.is_err(), "{refused_before:?}");
     assert_eq!(report.applied, applied_from(9));
@@ -666,7 +666,7 @@ async fn migration_0010_leaves_a_stored_row_without_a_start_setting_and_no_job_d
     let row = "INSERT INTO checkpoint \
                    (worker, mode, start_block, last_block, last_block_ts, target_block, blocks_per_sec) \
                VALUES ('prices', 'live', 100, 200, to_timestamp(2400), 200, 1)";
-    execute(&url, row).await.unwrap();
+    support::execute_at(&url, row).await.unwrap();
 
     let report = Store::migrate(&url).await.unwrap();
 
@@ -678,20 +678,13 @@ async fn migration_0010_leaves_a_stored_row_without_a_start_setting_and_no_job_d
     assert_eq!(store.disabled_jobs().await.unwrap(), Vec::<String>::new());
 }
 
-async fn execute(url: &str, sql: &str) -> Result<(), sqlx::Error> {
-    let mut conn = PgConnection::connect(url).await?;
-    sqlx::query(sql).execute(&mut conn).await?;
-
-    Ok(())
-}
-
 /// A database from before `subnet_epoch` holds its epochs only as dividend rows. Each epoch
 /// that paid a hotkey gets one row, however many hotkeys it paid.
 #[tokio::test]
 async fn migration_0011_gives_every_epoch_that_paid_a_hotkey_one_row() {
     let url = support::empty().await;
     migrate_through(&url, 10).await;
-    execute(
+    support::execute_at(
         &url,
         "INSERT INTO epoch_dividend (ts, block_number, netuid, hotkey, dividend, stake_at_epoch) \
          VALUES (to_timestamp(1200), 100, 1, decode(repeat('01', 32), 'hex'), 1, 1), \
@@ -742,7 +735,7 @@ async fn the_first_commit_after_migration_0012_sums_the_epochs_a_database_alread
          SELECT to_timestamp(12 * b), b, 1, decode(repeat('01', 32), 'hex'), 1, 1000 \
          FROM generate_series(200, 1300, 100) AS b",
     ] {
-        execute(&url, sql).await.unwrap();
+        support::execute_at(&url, sql).await.unwrap();
     }
 
     Store::migrate(&url).await.unwrap();
@@ -801,7 +794,7 @@ async fn migration_0013_ranks_the_validators_a_database_already_held() {
                      snapshot_block) \
                 SELECT decode(repeat(to_hex(i), 64), 'hex'), 0, stake, 0, 0, 1 \
                 FROM (VALUES (5, 7), (9, 7), (1, 0), (4, 8), (3, 7)) AS v(i, stake)";
-    execute(&url, rows).await.unwrap();
+    support::execute_at(&url, rows).await.unwrap();
 
     let report = Store::migrate(&url).await.unwrap();
 
@@ -837,16 +830,16 @@ async fn migration_0014_keeps_the_snapshots_and_one_row_for_a_hotkey_at_a_time()
     let snapshot = "INSERT INTO basket_snapshot (ts, block_number, hotkey, rate_bits, shares, nav_tao) \
                     VALUES (to_timestamp(6000), 500, decode(repeat('01', 32), 'hex'), 7, 1, 1), \
                            (to_timestamp(12000), 1000, decode(repeat('01', 32), 'hex'), 8, 1, 1)";
-    execute(&url, snapshot).await.unwrap();
+    support::execute_at(&url, snapshot).await.unwrap();
 
     let report = Store::migrate(&url).await.unwrap();
 
     assert_eq!(report.applied, applied_from(14));
     let again = "INSERT INTO basket_snapshot (ts, block_number, hotkey, rate_bits, shares, nav_tao) \
                  VALUES (to_timestamp(6000), 500, decode(repeat('01', 32), 'hex'), 9, 1, 1)";
-    let refused = execute(&url, again).await;
+    let refused = support::execute_at(&url, again).await;
     let kept = format!("{again} ON CONFLICT (hotkey, ts) DO NOTHING");
-    execute(&url, &kept).await.unwrap();
+    support::execute_at(&url, &kept).await.unwrap();
     let mut conn = PgConnection::connect(&url).await.unwrap();
     let rates: Vec<String> =
         sqlx::query_scalar("SELECT rate_bits::text FROM basket_snapshot ORDER BY ts")
@@ -873,7 +866,7 @@ async fn migration_0016_turns_the_placeholders_of_a_row_into_null() {
                 VALUES ('prices', 100, 200, to_timestamp(2400), 205, 1), \
                        ('epochs', 100, 150, to_timestamp(0), 205, 1), \
                        ('baskets', 500, 499, to_timestamp(0), 499, 0)";
-    execute(&url, rows).await.unwrap();
+    support::execute_at(&url, rows).await.unwrap();
 
     let report = Store::migrate(&url).await.unwrap();
 
@@ -916,7 +909,7 @@ async fn migration_0018_keeps_the_figures_a_database_already_held() {
                     updated_block, rank) \
                VALUES (decode(repeat('07', 32), 'hex'), 11796, 123456789012345678901234, 42, 3, \
                        1, 1)";
-    execute(&url, row).await.unwrap();
+    support::execute_at(&url, row).await.unwrap();
 
     let report = Store::migrate(&url).await.unwrap();
 
