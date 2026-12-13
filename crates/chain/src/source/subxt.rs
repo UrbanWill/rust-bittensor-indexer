@@ -12,7 +12,7 @@ use subxt::rpcs::{LegacyRpcMethods, RpcClient, rpc_params};
 use super::classify::{classify, not_found};
 use super::connect::redact;
 use super::{BlockSource, RuntimeCall, StoragePage, StorageQuery, method};
-use crate::{Call, ChainError, VersionTable};
+use crate::{Call, ChainError, Gate, VersionTable};
 
 /// The storage key of the runtime code, `:code` in hex.
 const CODE_KEY: &str = "0x3a636f6465";
@@ -128,11 +128,12 @@ impl SubxtSource {
     /// is known.
     async fn classified<T>(
         &self,
+        gate: &Gate,
         call: Call,
         spec: Option<SpecVersion>,
         request: impl Future<Output = Result<T, subxt::Error>>,
     ) -> Result<T, ChainError> {
-        crate::send_request(call, async {
+        gate.send(call, async {
             let started = Instant::now();
             request.await.map_err(|err| {
                 let head = self.seen_head();
@@ -151,6 +152,7 @@ impl SubxtSource {
     /// it in an error.
     async fn read_head(
         &self,
+        gate: &Gate,
         block: Option<BlockNumber>,
     ) -> Result<(H256, H256, BlockNumber), ChainError> {
         // Until the header is read the head has no number, so an unknown block here is the head.
@@ -162,7 +164,7 @@ impl SubxtSource {
         };
         let call = |method| Call { method, block };
         let hash = self
-            .classified(call(method::GET_FINALIZED_HEAD), None, async {
+            .classified(gate, call(method::GET_FINALIZED_HEAD), None, async {
                 self.rpc
                     .chain_get_finalized_head()
                     .await
@@ -175,7 +177,7 @@ impl SubxtSource {
             Some(last) => (last.parent, last.number),
             None => {
                 let (parent, number) = self
-                    .parent_and_number(hash, call(method::GET_HEADER))
+                    .parent_and_number(gate, hash, call(method::GET_HEADER))
                     .await
                     .map_err(head_not_found)?
                     .ok_or(ChainError::HeadNotFound {
@@ -202,11 +204,11 @@ impl SubxtSource {
     ///
     /// The node answers `chain_getBlockHash` from its best chain, so above its finalized head
     /// it can return the hash of a block that is abandoned later.
-    async fn finalized_at_or_past(&self, n: BlockNumber) -> Result<(), ChainError> {
+    async fn finalized_at_or_past(&self, gate: &Gate, n: BlockNumber) -> Result<(), ChainError> {
         if self.finalized().latest.is_some_and(|head| n <= head) {
             return Ok(());
         }
-        let (_, _, head) = self.read_head(Some(n)).await?;
+        let (_, _, head) = self.read_head(gate, Some(n)).await?;
         let method = method::GET_BLOCK_HASH;
         if n <= head {
             Ok(())
@@ -218,9 +220,9 @@ impl SubxtSource {
     }
 
     /// Returns the hash of block `n`, which the node has finalized.
-    async fn hash(&self, n: BlockNumber) -> Result<H256, ChainError> {
-        self.finalized_at_or_past(n).await?;
-        self.classified(Call::at(method::GET_BLOCK_HASH, n), None, async {
+    async fn hash(&self, gate: &Gate, n: BlockNumber) -> Result<H256, ChainError> {
+        self.finalized_at_or_past(gate, n).await?;
+        self.classified(gate, Call::at(method::GET_BLOCK_HASH, n), None, async {
             self.rpc
                 .chain_get_block_hash(Some(u64::from(n).into()))
                 .await
@@ -234,11 +236,12 @@ impl SubxtSource {
     /// `None` when the node has no such header.
     async fn parent_and_number(
         &self,
+        gate: &Gate,
         hash: H256,
         call: Call,
     ) -> Result<Option<(H256, BlockNumber)>, ChainError> {
         let header = self
-            .classified(call, None, async {
+            .classified(gate, call, None, async {
                 self.rpc
                     .chain_get_header(Some(hash))
                     .await
@@ -258,39 +261,44 @@ impl SubxtSource {
     /// Reads both specs of block `number`, which has the hash `hash` and the parent `parent`.
     async fn spec_at(
         &self,
+        gate: &Gate,
         hash: H256,
         parent: H256,
         number: BlockNumber,
     ) -> Result<SpecAt, ChainError> {
         Ok(SpecAt {
-            executed_by: self.spec_version(parent, number).await?,
-            state: self.spec_version(hash, number).await?,
+            executed_by: self.spec_version(gate, parent, number).await?,
+            state: self.spec_version(gate, hash, number).await?,
         })
     }
 
     /// Reads the spec in the state at `hash`. `block` names the block in an error.
     async fn spec_version(
         &self,
+        gate: &Gate,
         hash: H256,
         block: BlockNumber,
     ) -> Result<SpecVersion, ChainError> {
         let version = self
-            .classified(Call::at(method::GET_RUNTIME_VERSION, block), None, async {
-                self.rpc
-                    .state_get_runtime_version(Some(hash))
-                    .await
-                    .map_err(subxt::Error::from)
-            })
+            .classified(
+                gate,
+                Call::at(method::GET_RUNTIME_VERSION, block),
+                None,
+                async {
+                    self.rpc
+                        .state_get_runtime_version(Some(hash))
+                        .await
+                        .map_err(subxt::Error::from)
+                },
+            )
             .await?;
         Ok(SpecVersion::new(version.spec_version))
     }
 }
 
 impl BlockSource for SubxtSource {
-    const GATES_EACH_REQUEST: bool = true;
-
-    async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
-        let (hash, parent, number) = self.read_head(None).await?;
+    async fn finalized_head(&self, gate: &Gate) -> Result<BlockRef, ChainError> {
+        let (hash, parent, number) = self.read_head(gate, None).await?;
         let known = self
             .last_head()
             .filter(|last| last.hash == hash)
@@ -298,7 +306,7 @@ impl BlockSource for SubxtSource {
         let spec = match known {
             Some(spec) => spec,
             None => {
-                let spec = self.spec_at(hash, parent, number).await?;
+                let spec = self.spec_at(gate, hash, parent, number).await?;
                 self.set_last_head(LastHead {
                     hash,
                     parent,
@@ -316,8 +324,8 @@ impl BlockSource for SubxtSource {
         })
     }
 
-    async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
-        let hash = self.hash(n).await?;
+    async fn block_ref(&self, gate: &Gate, n: BlockNumber) -> Result<BlockRef, ChainError> {
+        let hash = self.hash(gate, n).await?;
         let spec = self.specs.as_ref().and_then(|table| {
             let table = table.read().unwrap_or_else(PoisonError::into_inner);
             table.spec_at(n)
@@ -330,18 +338,23 @@ impl BlockSource for SubxtSource {
             });
         }
         let (parent, number) = self
-            .parent_and_number(hash, Call::at(method::GET_HEADER, n))
+            .parent_and_number(gate, hash, Call::at(method::GET_HEADER, n))
             .await?
             .ok_or_else(|| self.not_found(method::GET_HEADER, n))?;
 
         Ok(BlockRef {
             number,
             hash: BlockHash(hash.0),
-            spec: self.spec_at(hash, parent, number).await?,
+            spec: self.spec_at(gate, hash, parent, number).await?,
         })
     }
 
-    async fn storage(&self, at: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
+    async fn storage(
+        &self,
+        gate: &Gate,
+        at: BlockRef,
+        q: StorageQuery,
+    ) -> Result<StoragePage, ChainError> {
         let hash = H256(at.hash.0);
         let spec = Some(at.spec.executed_by);
         let keys = match q {
@@ -352,12 +365,17 @@ impl BlockSource for SubxtSource {
                 page,
             } => {
                 let keys = self
-                    .classified(Call::at(method::GET_KEYS_PAGED, at.number), spec, async {
-                        self.rpc
-                            .state_get_keys_paged(&prefix, page, start.as_deref(), Some(hash))
-                            .await
-                            .map_err(subxt::Error::from)
-                    })
+                    .classified(
+                        gate,
+                        Call::at(method::GET_KEYS_PAGED, at.number),
+                        spec,
+                        async {
+                            self.rpc
+                                .state_get_keys_paged(&prefix, page, start.as_deref(), Some(hash))
+                                .await
+                                .map_err(subxt::Error::from)
+                        },
+                    )
                     .await?;
                 let entries = keys.into_iter().map(|key| (key, None)).collect();
                 return Ok(StoragePage { entries });
@@ -368,12 +386,17 @@ impl BlockSource for SubxtSource {
         }
 
         let sets = self
-            .classified(Call::at(method::QUERY_STORAGE_AT, at.number), spec, async {
-                self.rpc
-                    .state_query_storage_at(keys.iter().map(Vec::as_slice), Some(hash))
-                    .await
-                    .map_err(subxt::Error::from)
-            })
+            .classified(
+                gate,
+                Call::at(method::QUERY_STORAGE_AT, at.number),
+                spec,
+                async {
+                    self.rpc
+                        .state_query_storage_at(keys.iter().map(Vec::as_slice), Some(hash))
+                        .await
+                        .map_err(subxt::Error::from)
+                },
+            )
             .await?;
 
         let answered: HashMap<Vec<u8>, Option<Vec<u8>>> = sets
@@ -412,9 +435,14 @@ impl BlockSource for SubxtSource {
         Ok(StoragePage { entries })
     }
 
-    async fn runtime_api(&self, at: BlockRef, call: RuntimeCall) -> Result<Vec<u8>, ChainError> {
+    async fn runtime_api(
+        &self,
+        gate: &Gate,
+        at: BlockRef,
+        call: RuntimeCall,
+    ) -> Result<Vec<u8>, ChainError> {
         let call_at = Call::at(method::CALL, at.number);
-        self.classified(call_at, Some(at.spec.state), async {
+        self.classified(gate, call_at, Some(at.spec.state), async {
             self.rpc
                 .state_call(&call.name, Some(&call.args), Some(H256(at.hash.0)))
                 .await
@@ -423,11 +451,11 @@ impl BlockSource for SubxtSource {
         .await
     }
 
-    async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
-        let hash = self.hash(n).await?;
+    async fn code_hash(&self, gate: &Gate, n: BlockNumber) -> Result<[u8; 32], ChainError> {
+        let hash = self.hash(gate, n).await?;
         // `LegacyRpcMethods` has no `state_getStorageHash`.
         let code = self
-            .classified(Call::at(method::GET_STORAGE_HASH, n), None, async {
+            .classified(gate, Call::at(method::GET_STORAGE_HASH, n), None, async {
                 self.client
                     .request::<Option<H256>>(method::GET_STORAGE_HASH, rpc_params![CODE_KEY, hash])
                     .await
@@ -438,9 +466,9 @@ impl BlockSource for SubxtSource {
         Ok(code.0)
     }
 
-    async fn spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
-        let hash = self.hash(n).await?;
-        self.spec_version(hash, n).await
+    async fn spec(&self, gate: &Gate, n: BlockNumber) -> Result<SpecVersion, ChainError> {
+        let hash = self.hash(gate, n).await?;
+        self.spec_version(gate, hash, n).await
     }
 }
 

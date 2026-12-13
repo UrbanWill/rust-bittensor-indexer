@@ -1,15 +1,12 @@
 //! Reads Bittensor chain data from an archive node.
 
 use bt_domain::{
-    BlockNumber, BlockRef, BlockState, Disposition, HasDisposition, Head, SpecVersion, Step,
-    Timestamp, WindowSearch,
+    BlockNumber, BlockRef, BlockState, Head, SpecVersion, Step, Timestamp, WindowSearch,
 };
 use std::future::Future;
 use std::num::NonZeroU32;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
-use tokio::time::{self, Instant};
 use tokio_util::sync::CancellationToken;
 
 mod config;
@@ -18,6 +15,7 @@ mod diff;
 mod error;
 mod events;
 mod fixture;
+mod gate;
 mod items;
 mod jobs;
 mod paging;
@@ -33,6 +31,7 @@ pub use diff::{Change, changes};
 pub use error::{Call, ChainError, DecodeError, DecodeKind};
 pub use events::{StakeAdded, stake_added_at};
 pub use fixture::{Fixture, FixtureError, FixtureSource, Recorder};
+pub use gate::Gate;
 pub use items::{EVENTS, Item, READS, declares};
 pub use jobs::validators::decode_total_hotkey_alpha;
 pub use rate::{DEFAULT_IN_FLIGHT, DEFAULT_PER_SECOND, DEFAULT_TIMEOUT, RpcLimits, TokenBucket};
@@ -52,12 +51,10 @@ const UNNAMED_WORKER: &str = "cli";
 pub struct Chain<S: BlockSource> {
     source: Arc<S>,
     runtimes: Runtimes,
-    limits: RpcLimits,
+    gate: Gate,
     token: CancellationToken,
     page: NonZeroU32,
-    worker: &'static str,
     retrying: Retrying,
-    calls: Arc<AtomicU64>,
     netuid_sets: Arc<jobs::netuids::NetuidSets>,
 }
 
@@ -72,12 +69,10 @@ impl<S: BlockSource> Chain<S> {
         Self {
             source: Arc::new(source),
             runtimes: Runtimes::default(),
-            limits,
+            gate: Gate::new(limits, UNNAMED_WORKER),
             token,
             page: paging::PAGE,
-            worker: UNNAMED_WORKER,
             retrying: Retrying::new(UNNAMED_WORKER),
-            calls: Arc::default(),
             netuid_sets: Arc::default(),
         }
     }
@@ -89,12 +84,10 @@ impl<S: BlockSource> Chain<S> {
         Chain {
             source: Arc::clone(&self.source),
             runtimes: self.runtimes.clone(),
-            limits: self.limits.clone(),
+            gate: Gate::new(self.gate.limits.clone(), worker),
             token: self.token.clone(),
             page: self.page,
-            worker,
             retrying: Retrying::new(worker).exported(),
-            calls: Arc::default(),
             netuid_sets: Arc::clone(&self.netuid_sets),
         }
     }
@@ -108,7 +101,7 @@ impl<S: BlockSource> Chain<S> {
     /// The node requests this chain has sent, retries included, since `new` or `for_worker`
     /// made it.
     pub fn calls(&self) -> u64 {
-        self.calls.load(Ordering::Relaxed)
+        self.gate.sent()
     }
 
     /// Reads with `runtimes` as the metadata cache, such as one that `Runtimes::from_stored`
@@ -129,41 +122,26 @@ impl<S: BlockSource> Chain<S> {
         &self.source
     }
 
-    /// Runs `request` under the retry, which logs it as `operation`. `operation` names the
-    /// `BlockSource` method when it can send several requests, and the one request's method
-    /// otherwise.
+    /// Runs `request`, a call of a `BlockSource` method with this chain's gate, under the retry,
+    /// which logs it as `operation` for `block`. `operation` names the `BlockSource` method when
+    /// it can send several requests, and the one request's method otherwise.
     #[tracing::instrument(level = "debug", name = "rpc", skip_all, fields(operation = operation))]
     async fn call<T, Fut>(
         &self,
         operation: &'static str,
-        call: Call,
-        mut request: impl FnMut() -> Fut,
+        block: Option<BlockNumber>,
+        request: impl FnMut() -> Fut,
     ) -> Result<T, ChainError>
     where
         Fut: Future<Output = Result<T, ChainError>>,
     {
-        let gate = Gate {
-            limits: self.limits.clone(),
-            worker: self.worker,
-            sent: Arc::clone(&self.calls),
-        };
         let retried = Retried {
             retrying: &self.retrying,
             operation,
-            block: call.block,
+            block,
         };
-        let outcome = retry_with_backoff(&self.limits.retry, &self.token, &retried, || {
-            let attempt = request();
-            let gate = gate.clone();
-            async move {
-                if S::GATES_EACH_REQUEST {
-                    GATE.scope(gate, attempt).await
-                } else {
-                    gate.send(call, attempt).await
-                }
-            }
-        })
-        .await;
+        let outcome =
+            retry_with_backoff(&self.gate.limits.retry, &self.token, &retried, request).await;
         match outcome {
             RetryOutcome::Done(value) => Ok(value),
             RetryOutcome::Failed(err) => Err(err),
@@ -173,42 +151,37 @@ impl<S: BlockSource> Chain<S> {
 
     /// Returns block `n` with both of its specs.
     pub async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
-        self.call("block_ref", Call::at(method::GET_BLOCK_HASH, n), || {
-            self.source.block_ref(n)
+        self.call("block_ref", Some(n), || {
+            self.source.block_ref(&self.gate, n)
         })
         .await
     }
 
     /// Returns the finalized head with both of its specs.
     pub async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
-        self.call(
-            "finalized_head",
-            Call::head(method::GET_FINALIZED_HEAD),
-            || self.source.finalized_head(),
-        )
+        self.call("finalized_head", None, || {
+            self.source.finalized_head(&self.gate)
+        })
         .await
     }
 
     async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
-        self.call("code_hash", Call::at(method::GET_STORAGE_HASH, n), || {
-            self.source.code_hash(n)
+        self.call("code_hash", Some(n), || {
+            self.source.code_hash(&self.gate, n)
         })
         .await
     }
 
     /// Returns the spec that the state of block `n` reports.
     pub async fn spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
-        self.call("spec", Call::at(method::GET_RUNTIME_VERSION, n), || {
-            self.source.spec(n)
-        })
-        .await
+        self.call("spec", Some(n), || self.source.spec(&self.gate, n))
+            .await
     }
 
     /// Reads raw storage at `at`.
     pub async fn storage(&self, at: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
-        let method = q.method();
-        self.call(method, Call::at(method, at.number), || {
-            self.source.storage(at, q.clone())
+        self.call(q.method(), Some(at.number), || {
+            self.source.storage(&self.gate, at, q.clone())
         })
         .await
     }
@@ -219,8 +192,8 @@ impl<S: BlockSource> Chain<S> {
         at: BlockRef,
         call: RuntimeCall,
     ) -> Result<Vec<u8>, ChainError> {
-        self.call(method::CALL, Call::at(method::CALL, at.number), || {
-            self.source.runtime_api(at, call.clone())
+        self.call(method::CALL, Some(at.number), || {
+            self.source.runtime_api(&self.gate, at, call.clone())
         })
         .await
     }
@@ -277,94 +250,6 @@ impl<S: BlockSource> Chain<S> {
     }
 }
 
-tokio::task_local! {
-    /// The gate of the `Chain` call that the current attempt belongs to.
-    static GATE: Gate;
-}
-
-/// What one node request passes: a permit, a rate token, the timeout, and the metrics, under
-/// the worker of the `Chain` that sends it.
-#[derive(Clone)]
-struct Gate {
-    limits: RpcLimits,
-    worker: &'static str,
-    sent: Arc<AtomicU64>,
-}
-
-impl Gate {
-    async fn send<T>(
-        &self,
-        call: Call,
-        request: impl Future<Output = Result<T, ChainError>>,
-    ) -> Result<T, ChainError> {
-        let worker = self.worker;
-        let _permit = self.limits.admit(worker).await.map_err(|_closed| {
-            ChainError::unexpected(format!("{call}: the node call permits are closed"))
-        })?;
-
-        let _in_flight = InFlight::start(worker);
-        self.sent.fetch_add(1, Ordering::Relaxed);
-        let started = Instant::now();
-        let result = match time::timeout(self.limits.timeout, request).await {
-            Ok(result) => result,
-            Err(_elapsed) => Err(ChainError::Timeout {
-                call,
-                after: self.limits.timeout,
-            }),
-        };
-        let method = call.method;
-        metrics::histogram!("bt_rpc_request_seconds", "worker" => worker, "method" => method)
-            .record(started.elapsed());
-        metrics::counter!(
-            "bt_rpc_requests_total",
-            "worker" => worker,
-            "method" => method,
-            "outcome" => outcome(&result),
-        )
-        .increment(1);
-        if let Err(ChainError::Disconnected { .. }) = &result {
-            metrics::counter!("bt_rpc_disconnects_total").increment(1);
-        }
-        result
-    }
-}
-
-/// Sends one node request of a source whose `GATES_EACH_REQUEST` is `true`, through the gate of
-/// the `Chain` call it belongs to. Outside a `Chain` call it sends the request as it is.
-pub(crate) async fn send_request<T>(
-    call: Call,
-    request: impl Future<Output = Result<T, ChainError>>,
-) -> Result<T, ChainError> {
-    match GATE.try_with(Gate::clone) {
-        Ok(gate) => gate.send(call, request).await,
-        Err(_outside_a_call) => request.await,
-    }
-}
-
-struct InFlight(&'static str);
-
-impl InFlight {
-    fn start(worker: &'static str) -> InFlight {
-        metrics::gauge!("bt_rpc_in_flight", "worker" => worker).increment(1);
-        InFlight(worker)
-    }
-}
-
-impl Drop for InFlight {
-    fn drop(&mut self) {
-        metrics::gauge!("bt_rpc_in_flight", "worker" => self.0).decrement(1);
-    }
-}
-
-fn outcome<T>(result: &Result<T, ChainError>) -> &'static str {
-    match result {
-        Ok(_) => "ok",
-        Err(ChainError::Timeout { .. }) => "timeout",
-        Err(err) if err.disposition() == Disposition::Retry => "retry",
-        Err(_) => "error",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,6 +259,7 @@ mod tests {
     use std::time::Duration;
     use tokio::sync::Semaphore;
     use tokio::task::JoinSet;
+    use tokio::time::{self, Instant};
 
     const HOUR: Duration = Duration::from_secs(3600);
 

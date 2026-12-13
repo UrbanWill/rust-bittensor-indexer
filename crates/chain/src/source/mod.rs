@@ -4,7 +4,7 @@ use bt_domain::{BlockNumber, BlockRef, SpecVersion};
 use std::collections::HashMap;
 use std::future::Future;
 
-use crate::{ChainError, DecodeError, Decodes};
+use crate::{ChainError, DecodeError, Decodes, Gate};
 
 mod classify;
 mod connect;
@@ -15,24 +15,27 @@ pub use self::subxt::SubxtSource;
 pub use connect::{ConnectError, connect};
 
 /// Serves raw block data. `Chain` decodes what it returns.
+///
+/// Each method sends its node requests through `gate`, which `Chain` passes in. A source that
+/// wraps another passes the gate on.
 pub trait BlockSource: Send + Sync + 'static {
-    /// Whether the source passes each node request of a method through `send_request`, so that
-    /// the rate cap, the permits, the timeout, and the metrics count requests. A source that does
-    /// not is gated once per method call, as one request.
-    const GATES_EACH_REQUEST: bool = false;
-
     /// Returns the finalized head with both of its specs.
-    fn finalized_head(&self) -> impl Future<Output = Result<BlockRef, ChainError>> + Send;
+    fn finalized_head(
+        &self,
+        gate: &Gate,
+    ) -> impl Future<Output = Result<BlockRef, ChainError>> + Send;
 
     /// Returns block `n` with both of its specs.
     fn block_ref(
         &self,
+        gate: &Gate,
         n: BlockNumber,
     ) -> impl Future<Output = Result<BlockRef, ChainError>> + Send;
 
     /// Reads raw storage at `at`.
     fn storage(
         &self,
+        gate: &Gate,
         at: BlockRef,
         q: StorageQuery,
     ) -> impl Future<Output = Result<StoragePage, ChainError>> + Send;
@@ -40,6 +43,7 @@ pub trait BlockSource: Send + Sync + 'static {
     /// Calls a runtime API at `at` and returns the raw SCALE result.
     fn runtime_api(
         &self,
+        gate: &Gate,
         at: BlockRef,
         call: RuntimeCall,
     ) -> impl Future<Output = Result<Vec<u8>, ChainError>> + Send;
@@ -47,11 +51,16 @@ pub trait BlockSource: Send + Sync + 'static {
     /// Returns the hash of the runtime code (`:code`) in the state of block `n`.
     fn code_hash(
         &self,
+        gate: &Gate,
         n: BlockNumber,
     ) -> impl Future<Output = Result<[u8; 32], ChainError>> + Send;
 
     /// Returns the spec that the state of block `n` reports.
-    fn spec(&self, n: BlockNumber) -> impl Future<Output = Result<SpecVersion, ChainError>> + Send;
+    fn spec(
+        &self,
+        gate: &Gate,
+        n: BlockNumber,
+    ) -> impl Future<Output = Result<SpecVersion, ChainError>> + Send;
 }
 
 /// The storage keys to read.

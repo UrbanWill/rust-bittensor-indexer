@@ -144,7 +144,7 @@ Each stage's time splits into three parts. The read stage is busy while it waits
 | `bt_rpc_request_seconds` | histogram | `worker`, `method` |
 | `bt_rpc_in_flight` | gauge | `worker` |
 | `bt_rpc_permit_wait_seconds` | histogram | `worker` |
-| `bt_rpc_disconnects_total` | counter | none. `Chain::new` creates it at 0, and `Chain::call` adds one for each `ChainError::Disconnected` result, one per call in flight when the socket dropped. A reconnect with no call in flight is not counted, because subxt exposes no reconnect counter or callback |
+| `bt_rpc_disconnects_total` | counter | none. `Chain::new` creates it at 0, and the request gate adds one for each request that ends in `ChainError::Disconnected`, one per request in flight when the socket dropped. A reconnect with no call in flight is not counted, because subxt exposes no reconnect counter or callback |
 | `bt_db_pool_connections` | gauge | `pool` (`ingest`, or `api` and `ops` for the two pools of `serve`), `state` (`idle` or `used`). Read from the pool every 5 s |
 
 Each session names its process in `application_name`, such as `bt-indexer ingest` or `bt-indexer serve ops`, so `pg_stat_activity` and the `pg_*` metrics of `postgres_exporter` can be split by process ([storage](04-storage.md#name-each-session-and-turn-telemetry-off)).

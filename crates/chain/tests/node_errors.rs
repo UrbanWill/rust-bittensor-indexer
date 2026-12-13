@@ -29,7 +29,7 @@ async fn a_storage_answer_that_leaves_a_key_out_is_an_error_and_retryable() {
     let keys = vec![vec![0xaa, 1], vec![0xaa, 2], vec![0xaa, 3], vec![0xaa, 4]];
 
     let err = source
-        .storage(head(), StorageQuery::Keys(keys))
+        .storage(&gate(), head(), StorageQuery::Keys(keys))
         .await
         .unwrap_err();
 
@@ -55,7 +55,7 @@ async fn a_storage_answer_with_a_key_that_was_not_asked_for_is_an_error() {
     let source = source(&node).await;
 
     let err = source
-        .storage(head(), StorageQuery::Keys(vec![vec![0xaa, 1]]))
+        .storage(&gate(), head(), StorageQuery::Keys(vec![vec![0xaa, 1]]))
         .await
         .unwrap_err();
 
@@ -81,7 +81,7 @@ async fn a_key_asked_for_twice_gets_its_value_both_times() {
     let keys = vec![vec![0xaa, 1], vec![0xaa, 2], vec![0xaa, 1]];
 
     let page = source
-        .storage(head(), StorageQuery::Keys(keys))
+        .storage(&gate(), head(), StorageQuery::Keys(keys))
         .await
         .unwrap();
 
@@ -101,7 +101,7 @@ async fn code_32029_is_rate_limited_and_retryable() {
     node.script("chain_getBlockHash", [error(-32029, "Too Many Requests")]);
     let source = source_at_head(&node).await;
 
-    let err = source.block_ref(HEAD).await.unwrap_err();
+    let err = source.block_ref(&gate(), HEAD).await.unwrap_err();
 
     assert_eq!(
         err.to_string(),
@@ -118,7 +118,7 @@ async fn code_32603_is_a_server_error_and_retryable() {
     node.script("chain_getBlockHash", [error(-32603, "Internal error")]);
     let source = source_at_head(&node).await;
 
-    let err = source.block_ref(HEAD).await.unwrap_err();
+    let err = source.block_ref(&gate(), HEAD).await.unwrap_err();
 
     assert_eq!(
         err.to_string(),
@@ -135,7 +135,7 @@ async fn state_already_discarded_is_state_pruned_and_stops_the_process() {
     node.script("state_getStorageHash", [error(4003, DISCARDED)]);
     let source = source_at_head(&node).await;
 
-    let err = source.code_hash(HEAD).await.unwrap_err();
+    let err = source.code_hash(&gate(), HEAD).await.unwrap_err();
 
     assert_eq!(
         err.to_string(),
@@ -160,12 +160,18 @@ async fn an_unknown_block_is_retryable_only_at_or_below_a_head_the_node_reported
         ..head()
     };
 
-    let before_any_head = source.runtime_api(head(), metadata_versions()).await;
-    source.finalized_head().await.unwrap();
+    let before_any_head = source
+        .runtime_api(&gate(), head(), metadata_versions())
+        .await;
+    source.finalized_head(&gate()).await.unwrap();
     node.take_requests();
-    let at_head = source.runtime_api(head(), metadata_versions()).await;
+    let at_head = source
+        .runtime_api(&gate(), head(), metadata_versions())
+        .await;
     let requests_of_one_call = node.take_requests();
-    let past_head = source.runtime_api(above_head, metadata_versions()).await;
+    let past_head = source
+        .runtime_api(&gate(), above_head, metadata_versions())
+        .await;
 
     let before_any_head = before_any_head.unwrap_err();
     assert!(
@@ -199,7 +205,7 @@ async fn a_null_header_for_the_finalized_hash_is_head_not_found_and_retryable() 
     node.answer("chain_getHeader", Value::Null);
     let source = source(&node).await;
 
-    let err = source.finalized_head().await.unwrap_err();
+    let err = source.finalized_head(&gate()).await.unwrap_err();
 
     assert!(matches!(err, ChainError::HeadNotFound { .. }), "{err:?}");
     assert_eq!(err.disposition(), Disposition::Retry);
@@ -215,7 +221,7 @@ async fn an_unknown_block_answer_about_the_finalized_head_is_head_not_found() {
     node.script("chain_getHeader", [error(4003, HEADER_NOT_FOUND)]);
     let source = source(&node).await;
 
-    let err = source.finalized_head().await.unwrap_err();
+    let err = source.finalized_head(&gate()).await.unwrap_err();
 
     assert!(matches!(err, ChainError::HeadNotFound { .. }), "{err:?}");
     assert_eq!(err.disposition(), Disposition::Retry);
@@ -247,7 +253,7 @@ fn assert_retryable_at_the_head(err: &ChainError) {
 #[tokio::test]
 async fn a_null_block_hash_at_a_head_the_node_reported_is_retryable() {
     let (err, requests) = null_answer("chain_getBlockHash", async |source| {
-        source.block_ref(HEAD).await
+        source.block_ref(&gate(), HEAD).await
     })
     .await;
 
@@ -258,7 +264,7 @@ async fn a_null_block_hash_at_a_head_the_node_reported_is_retryable() {
 #[tokio::test]
 async fn a_null_header_for_a_numbered_block_at_a_head_the_node_reported_is_retryable() {
     let (err, requests) = null_answer("chain_getHeader", async |source| {
-        source.block_ref(HEAD).await
+        source.block_ref(&gate(), HEAD).await
     })
     .await;
 
@@ -272,7 +278,7 @@ async fn a_null_header_for_a_numbered_block_at_a_head_the_node_reported_is_retry
 #[tokio::test]
 async fn a_null_code_hash_at_a_head_the_node_reported_is_retryable() {
     let (err, requests) = null_answer("state_getStorageHash", async |source| {
-        source.code_hash(HEAD).await
+        source.code_hash(&gate(), HEAD).await
     })
     .await;
 
@@ -309,14 +315,14 @@ async fn each_error_answer_has_its_variant_and_disposition() {
     ];
     let node = node_at_head().await;
     let source = source(&node).await;
-    source.finalized_head().await.unwrap();
+    source.finalized_head(&gate()).await.unwrap();
 
     for (code, message, expected, disposition) in cases {
         node.script("state_call", [error(code, message)]);
         node.take_requests();
 
         let err = source
-            .runtime_api(head(), metadata_versions())
+            .runtime_api(&gate(), head(), metadata_versions())
             .await
             .unwrap_err();
 
@@ -333,7 +339,7 @@ async fn a_failing_runtime_api_names_the_call_and_the_code() {
     let source = source_at_head(&node).await;
 
     let err = source
-        .runtime_api(head(), metadata_versions())
+        .runtime_api(&gate(), head(), metadata_versions())
         .await
         .unwrap_err();
 
@@ -352,7 +358,7 @@ async fn a_node_message_that_quotes_the_url_is_redacted() {
     node.script("chain_getBlockHash", [error(-32603, quoted)]);
     let source = source_at_head(&node).await;
 
-    let err = source.block_ref(HEAD).await.unwrap_err();
+    let err = source.block_ref(&gate(), HEAD).await.unwrap_err();
 
     assert_eq!(
         err.to_string(),
@@ -370,9 +376,9 @@ async fn a_dropped_socket_is_disconnected_and_the_next_call_reconnects() {
     );
     let source = with_seed_specs(source_at_head(&node).await);
 
-    let err = source.block_ref(HEAD).await.unwrap_err();
+    let err = source.block_ref(&gate(), HEAD).await.unwrap_err();
     let requests_of_the_failed_call = node.take_requests();
-    let again = source.block_ref(HEAD).await;
+    let again = source.block_ref(&gate(), HEAD).await;
 
     assert!(matches!(err, ChainError::Disconnected { .. }), "{err:?}");
     assert_eq!(err.disposition(), Disposition::Retry);

@@ -316,7 +316,7 @@ impl<S: BlockSource> Chain<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{RpcLimits, StoragePage, StorageQuery};
+    use crate::{Gate, RpcLimits, StoragePage, StorageQuery};
     use bt_domain::{BlockHash, BlockNumber, SpecAt};
     use std::sync::Mutex;
     use tokio_util::sync::CancellationToken;
@@ -327,19 +327,29 @@ mod tests {
     }
 
     impl BlockSource for Versions {
-        async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
+        async fn finalized_head(&self, _: &Gate) -> Result<BlockRef, ChainError> {
             unimplemented!()
         }
 
-        async fn block_ref(&self, _: BlockNumber) -> Result<BlockRef, ChainError> {
+        async fn block_ref(&self, _: &Gate, _: BlockNumber) -> Result<BlockRef, ChainError> {
             unimplemented!()
         }
 
-        async fn storage(&self, _: BlockRef, _: StorageQuery) -> Result<StoragePage, ChainError> {
+        async fn storage(
+            &self,
+            _: &Gate,
+            _: BlockRef,
+            _: StorageQuery,
+        ) -> Result<StoragePage, ChainError> {
             unimplemented!()
         }
 
-        async fn runtime_api(&self, _: BlockRef, call: RuntimeCall) -> Result<Vec<u8>, ChainError> {
+        async fn runtime_api(
+            &self,
+            _: &Gate,
+            _: BlockRef,
+            call: RuntimeCall,
+        ) -> Result<Vec<u8>, ChainError> {
             match call.name.as_str() {
                 METADATA_VERSIONS => Ok(self.versions.encode()),
                 METADATA_AT_VERSION => {
@@ -350,11 +360,11 @@ mod tests {
             }
         }
 
-        async fn code_hash(&self, _: BlockNumber) -> Result<[u8; 32], ChainError> {
+        async fn code_hash(&self, _: &Gate, _: BlockNumber) -> Result<[u8; 32], ChainError> {
             unimplemented!()
         }
 
-        async fn spec(&self, _: BlockNumber) -> Result<SpecVersion, ChainError> {
+        async fn spec(&self, _: &Gate, _: BlockNumber) -> Result<SpecVersion, ChainError> {
             unimplemented!()
         }
     }

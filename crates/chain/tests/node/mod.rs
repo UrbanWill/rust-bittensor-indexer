@@ -4,7 +4,8 @@
 
 use crate::jsonrpc::{Node, Reply, Request};
 use bt_chain::{
-    BlockSource, Chain, ChainError, RpcLimits, RuntimeCall, SubxtSource, VersionTable, connect,
+    BlockSource, Chain, ChainError, Gate, RpcLimits, RuntimeCall, SubxtSource, VersionTable,
+    connect,
 };
 use bt_domain::{BlockHash, BlockNumber, BlockRef, SpecAt, SpecVersion};
 use serde_json::{Value, json};
@@ -133,7 +134,7 @@ pub(crate) async fn source(node: &Node) -> SubxtSource {
 /// before any job reads a block. The node's requests so far are dropped.
 pub(crate) async fn source_at_head(node: &Node) -> SubxtSource {
     let source = source(node).await;
-    source.finalized_head().await.unwrap();
+    source.finalized_head(&gate()).await.unwrap();
     node.take_requests();
 
     source
@@ -143,6 +144,11 @@ pub(crate) async fn source_at_head(node: &Node) -> SubxtSource {
 pub(crate) fn report_head(node: &Node, number: BlockNumber, hash_byte: u8) {
     node.answer("chain_getFinalizedHead", json!(hash(hash_byte)));
     node.answer("chain_getHeader", header(number, PARENT_HASH));
+}
+
+/// A gate under the default limits, for a call made on a source with no `Chain`.
+pub(crate) fn gate() -> Gate {
+    Gate::new(RpcLimits::default(), "test")
 }
 
 pub(crate) fn with_seed_specs(source: SubxtSource) -> SubxtSource {

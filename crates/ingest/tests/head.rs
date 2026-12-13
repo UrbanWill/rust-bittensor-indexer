@@ -5,8 +5,8 @@
 use bt_test_support::ingest as support;
 
 use bt_chain::{
-    BlockSource, Chain, Decodes, EVENTS, FixtureSource, Item, READS, VersionTable, changes,
-    decode_metadata,
+    BlockSource, Chain, Decodes, EVENTS, FixtureSource, Gate, Item, READS, RpcLimits, VersionTable,
+    changes, decode_metadata,
 };
 use bt_domain::{BlockNumber, BlockRef, Head, SpecVersion, StoredRuntime, ToF64};
 use bt_ingest::{DEFAULT_SHUTDOWN_TIMEOUT, Stopped, Supervisor, TaskFailed, load_specs};
@@ -127,7 +127,8 @@ async fn the_tracker_publishes_the_block_the_node_finalized_and_stores_its_numbe
     let _local = metrics::set_default_local_recorder(&recorder);
     let store = support::test_db().await;
     let mut tracker = Tracker::start(recorded(), &[row(490, 9_478_217)], &store);
-    let finalized = tracker.chain.source().finalized_head().await.unwrap();
+    let gate = Gate::new(RpcLimits::default(), "test");
+    let finalized = tracker.chain.source().finalized_head(&gate).await.unwrap();
 
     let published = tracker.published(HEAD).await;
     let (chain_time, _) = tracker.chain.timestamp(finalized).await.unwrap();

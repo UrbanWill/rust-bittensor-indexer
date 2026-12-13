@@ -17,10 +17,13 @@ async fn a_hash_from_a_node_whose_finalized_head_is_below_the_block_is_not_trust
     let lagging = lag_five_blocks(&node);
     let below_the_first_head = BlockNumber::new(HEAD.get() - 2);
     serve_lagging_specs(&node);
-    let polled = source.finalized_head().await.unwrap();
+    let polled = source.finalized_head(&gate()).await.unwrap();
     node.take_requests();
 
-    let err = source.block_ref(below_the_first_head).await.unwrap_err();
+    let err = source
+        .block_ref(&gate(), below_the_first_head)
+        .await
+        .unwrap_err();
 
     assert_eq!(polled.number, lagging);
     assert!(
@@ -47,16 +50,16 @@ async fn the_read_succeeds_once_the_node_reports_a_finalized_head_at_or_past_the
     let source = with_seed_specs(source_at_head(&node).await);
     lag_five_blocks(&node);
     serve_lagging_specs(&node);
-    source.finalized_head().await.unwrap();
+    source.finalized_head(&gate()).await.unwrap();
     let block = BlockNumber::new(HEAD.get() - 2);
-    let while_behind = source.block_ref(block).await;
+    let while_behind = source.block_ref(&gate(), block).await;
     report_head(&node, HEAD, HEAD_HASH);
     node.answer("chain_getBlockHash", json!(hash(0x0e)));
     node.take_requests();
 
-    let caught_up = source.block_ref(block).await.unwrap();
+    let caught_up = source.block_ref(&gate(), block).await.unwrap();
     let requests_once_caught_up = node.take_requests();
-    let next = source.block_ref(block).await.unwrap();
+    let next = source.block_ref(&gate(), block).await.unwrap();
 
     assert!(while_behind.is_err(), "{while_behind:?}");
     assert_eq!(caught_up.hash, BlockHash([0x0e; 32]));
@@ -79,7 +82,10 @@ async fn a_block_at_or_below_the_reported_head_costs_one_request() {
     let blocks = [HEAD.get(), HEAD.get() - 1, HEAD.get() - 100, 9_000_000];
 
     for n in blocks {
-        source.block_ref(BlockNumber::new(n)).await.unwrap();
+        source
+            .block_ref(&gate(), BlockNumber::new(n))
+            .await
+            .unwrap();
     }
 
     let lookups: Vec<Request> = blocks
@@ -95,9 +101,9 @@ async fn a_block_past_the_node_s_finalized_head_is_not_looked_up_and_stops_the_p
     let source = source(&node).await;
     let past_head = HEAD.next().unwrap();
 
-    let before_any_head = source.block_ref(past_head).await.unwrap_err();
+    let before_any_head = source.block_ref(&gate(), past_head).await.unwrap_err();
     let requests_of_the_first_call = node.take_requests();
-    let after_the_head = source.code_hash(past_head).await.unwrap_err();
+    let after_the_head = source.code_hash(&gate(), past_head).await.unwrap_err();
 
     for err in [&before_any_head, &after_the_head] {
         assert!(
@@ -123,8 +129,11 @@ async fn the_first_block_of_a_source_that_read_no_head_asks_for_the_head_once() 
     let node = node_at_head().await;
     let source = with_seed_specs(source(&node).await);
 
-    source.block_ref(HEAD).await.unwrap();
-    source.block_ref(HEAD.prev().unwrap()).await.unwrap();
+    source.block_ref(&gate(), HEAD).await.unwrap();
+    source
+        .block_ref(&gate(), HEAD.prev().unwrap())
+        .await
+        .unwrap();
 
     assert_eq!(
         methods(&node.take_requests()),
@@ -144,13 +153,16 @@ async fn after_a_lost_connection_a_block_waits_for_a_head_the_new_node_reports()
     let node = node_at_head().await;
     node.script("chain_getBlockHash", [Reply::Drop]);
     let source = with_seed_specs(source_at_head(&node).await);
-    let lost = source.block_ref(HEAD).await.unwrap_err();
+    let lost = source.block_ref(&gate(), HEAD).await.unwrap_err();
     lag_five_blocks(&node);
     serve_lagging_specs(&node);
     node.take_requests();
     let below_the_first_head = BlockNumber::new(HEAD.get() - 2);
 
-    let err = source.block_ref(below_the_first_head).await.unwrap_err();
+    let err = source
+        .block_ref(&gate(), below_the_first_head)
+        .await
+        .unwrap_err();
 
     assert!(matches!(lost, ChainError::Disconnected { .. }), "{lost:?}");
     assert!(

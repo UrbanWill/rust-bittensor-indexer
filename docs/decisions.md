@@ -331,7 +331,7 @@ where Fut: Future<Output = Result<T, ChainError>>;
 
 - `SubxtSource` wraps each raw request in `classified`, which turns `subxt::Error` into `ChainError` by the arms of D22. No other code sees `subxt::Error`.
 - `spec` is `None` for the calls inside `block_ref` and `finalized_head`, which run before any spec is known. `finalized_head` passes block 0.
-- `Chain::call` wraps each `BlockSource` method. It applies `rpc_timeout`, the permit, the rate token (D23), the retry, and the counters, `bt_rpc_disconnects_total` included.
+- `Chain::call` wraps each `BlockSource` method in the retry. The `Gate` it passes to the method applies `rpc_timeout`, the permit, the rate token (D23), and the counters, `bt_rpc_disconnects_total` included, to each request ([D91](#d91-pass-the-request-gate-to-each-blocksource-method)).
 - `Chain::for_worker(&self, worker: &'static str) -> Chain<S>` returns a `Chain` that labels its metrics with `worker`. `main` builds one per job with `J::NAME`, and one for the head tracker with `"head"`. They share the source, the metadata cache, and the limits behind `Arc`.
 
 **Reason.** Each layer holds what only it can hold.
@@ -1465,14 +1465,14 @@ D22 retries what says that the node failed and stops on what says that the reque
 
 **Decision.**
 
-- **The rate token, the permit, the timeout, and the metrics of D23 apply to each node request.** `SubxtSource` sends every request through `send_request`, which takes the gate of the `Chain` call that the request belongs to from a task-local value. `BlockSource::GATES_EACH_REQUEST` says that a source does this. A source that does not, such as `FixtureSource`, is gated once per call, as one request.
+- **The rate token, the permit, the timeout, and the metrics of D23 apply to each node request.** `SubxtSource` sends every request through the gate of the `Chain` call that the request belongs to. `FixtureSource` sends each call through it as one request. [D91](#d91-pass-the-request-gate-to-each-blocksource-method) made the gate a parameter of each `BlockSource` method, where this decision first took it from a task-local value.
 - **`bt_rpc_requests_total` and `bt_rpc_request_seconds` carry the method of the request,** and `Chain::calls` counts requests.
 - **The retry stays around the call.** An attempt that fails at its third request sends all its requests again.
 - **`chain.rpc_timeout` bounds one request.** A call of four requests can take four times as long.
 
 **Reason.** One permit and one token covered one `BlockSource` method, and one method sends up to 4 requests: `finalized_head` sends 4, `block_ref` without a spec table 4, `code_hash` and `spec` 2, and a page of a paged read 2 (finding B5 of [improvements](improvements.md)). `chain.rpc_max_per_second = 120` is 60% of a provider limit of 200 requests a second (D23), so the real rate could pass the limit. The metric named only the first method of a call, so it undercounted. A test against the JSON-RPC test server with a cap of 20 a second sees 14 requests take at least 650 ms, where the call count let them through in about 100 ms.
 
-The task-local value keeps the `BlockSource` methods as they are. A method takes no extra argument, and a test that calls a source directly sends its requests with no gate.
+The task-local value kept the `BlockSource` methods as they were, and a request sent outside a `Chain` call went out with no gate. [D91](#d91-pass-the-request-gate-to-each-blocksource-method) gives the reason for the parameter that replaced it.
 
 **Alternatives considered.**
 - *Take a token per call, weighted by the requests the method sends.* The count of a method varies: `block_ref` sends 1 request with a spec table and up to 6 without one.
@@ -1911,3 +1911,19 @@ A build outside git, such as from a source archive, reports `unknown`. Two such 
 **Alternatives considered.**
 - *Always generate the id.* A proxy or a client that sets its own id could then not follow a request across the two logs.
 - *Cut a long id to 64 bytes.* Two ids that start alike would read as one request.
+
+## D91. Pass the request gate to each `BlockSource` method
+
+**Decision.**
+
+- **Each `BlockSource` method takes `gate: &Gate`.** `Gate` holds the limits, the worker label, and the count of requests of one `Chain`. `Chain` passes its own gate to each method it calls.
+- **A source sends each node request through `Gate::send`,** which takes a permit and a rate token, bounds the request by `chain.rpc_timeout`, and records the metrics of D65. `SubxtSource` does it in `classified`, for each request. `FixtureSource` does it once per method call, as one request.
+- **A source that wraps another passes the gate on.** `Recorder` and the `Counted` source of `chain validators` do.
+- **A test that calls a source with no `Chain` builds a gate with `Gate::new(limits, worker)`.**
+- The task-local value, `BlockSource::GATES_EACH_REQUEST`, and the path that sent a request with no gate are gone.
+
+**Reason.** The gate reached `SubxtSource` through a task-local value that `Chain::call` set, and a request outside a `Chain` call went out with no permit, no token, no timeout, and no metric, and with no error (finding QC1 of the final review). A wrapping source did not set `GATES_EACH_REQUEST`, so `Chain` gated a `Recorder` or `Counted` source over a node once per call, and the requests inside the call went out ungated. A parameter makes the gate part of each method's contract, so neither case can happen.
+
+**Alternatives considered.**
+- *The source holds the gate that `Chain::for_worker` gives it.* Each worker would need its own source value that shares the node client and the caches of the others, so `SubxtSource`, `FixtureSource`, `Recorder`, and `Counted` would each move their state behind an `Arc`. The parameter changes the signatures and nothing else.
+- *Keep the task-local value and fail a request outside a call.* The gate would still be hidden from the reader of a source, and a wrapping source would still have to know about it.

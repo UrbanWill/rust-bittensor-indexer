@@ -14,7 +14,9 @@ use super::calls::Calls;
 use super::{Entry, Fixture, FixtureError, Hex, Specs, metadata_path, state_path};
 use crate::runtimes::{METADATA_AT_VERSION, METADATA_VERSIONS};
 use crate::source::method;
-use crate::{BlockSource, ChainError, RuntimeCall, StoragePage, StorageQuery, VersionTable};
+use crate::{
+    BlockSource, Call, ChainError, Gate, RuntimeCall, StoragePage, StorageQuery, VersionTable,
+};
 
 /// A `BlockSource` that answers from recorded fixtures, with no node.
 ///
@@ -316,8 +318,8 @@ fn read_fixture(path: &Path) -> Result<Fixture, FixtureError> {
     })
 }
 
-impl BlockSource for FixtureSource {
-    async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
+impl FixtureSource {
+    async fn answer_finalized_head(&self) -> Result<BlockRef, ChainError> {
         let set = *self.head.lock().unwrap_or_else(PoisonError::into_inner);
         let head = match set {
             Some(n) => self.blocks.get(&n),
@@ -333,13 +335,17 @@ impl BlockSource for FixtureSource {
         Ok(head)
     }
 
-    async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
+    async fn answer_block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
         let method = method::GET_BLOCK_HASH;
         let _call = self.calls.begin(method, n).await?;
         self.block_at(method, n)
     }
 
-    async fn storage(&self, at: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
+    async fn answer_storage(
+        &self,
+        at: BlockRef,
+        q: StorageQuery,
+    ) -> Result<StoragePage, ChainError> {
         let method = q.method();
         let _call = self.calls.begin(method, at.number).await?;
         self.check_hash(method, at)?;
@@ -407,7 +413,11 @@ impl BlockSource for FixtureSource {
         Ok(StoragePage { entries })
     }
 
-    async fn runtime_api(&self, at: BlockRef, call: RuntimeCall) -> Result<Vec<u8>, ChainError> {
+    async fn answer_runtime_api(
+        &self,
+        at: BlockRef,
+        call: RuntimeCall,
+    ) -> Result<Vec<u8>, ChainError> {
         let method = method::CALL;
         let _call = self.calls.begin(method, at.number).await?;
         self.check_hash(method, at)?;
@@ -447,7 +457,7 @@ impl BlockSource for FixtureSource {
         }
     }
 
-    async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
+    async fn answer_code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
         let method = method::GET_STORAGE_HASH;
         let _call = self.calls.begin(method, n).await?;
         if self.specs.is_none() {
@@ -460,17 +470,64 @@ impl BlockSource for FixtureSource {
         Ok(code)
     }
 
-    async fn spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
+    async fn answer_spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
         let method = method::GET_RUNTIME_VERSION;
         let _call = self.calls.begin(method, n).await?;
         self.state_spec(method, n)
     }
 }
 
+impl BlockSource for FixtureSource {
+    async fn finalized_head(&self, gate: &Gate) -> Result<BlockRef, ChainError> {
+        let call = Call::head(method::GET_FINALIZED_HEAD);
+        gate.send(call, self.answer_finalized_head()).await
+    }
+
+    async fn block_ref(&self, gate: &Gate, n: BlockNumber) -> Result<BlockRef, ChainError> {
+        let call = Call::at(method::GET_BLOCK_HASH, n);
+        gate.send(call, self.answer_block_ref(n)).await
+    }
+
+    async fn storage(
+        &self,
+        gate: &Gate,
+        at: BlockRef,
+        q: StorageQuery,
+    ) -> Result<StoragePage, ChainError> {
+        let call = Call::at(q.method(), at.number);
+        gate.send(call, self.answer_storage(at, q)).await
+    }
+
+    async fn runtime_api(
+        &self,
+        gate: &Gate,
+        at: BlockRef,
+        call: RuntimeCall,
+    ) -> Result<Vec<u8>, ChainError> {
+        let request = Call::at(method::CALL, at.number);
+        gate.send(request, self.answer_runtime_api(at, call)).await
+    }
+
+    async fn code_hash(&self, gate: &Gate, n: BlockNumber) -> Result<[u8; 32], ChainError> {
+        let call = Call::at(method::GET_STORAGE_HASH, n);
+        gate.send(call, self.answer_code_hash(n)).await
+    }
+
+    async fn spec(&self, gate: &Gate, n: BlockNumber) -> Result<SpecVersion, ChainError> {
+        let call = Call::at(method::GET_RUNTIME_VERSION, n);
+        gate.send(call, self.answer_spec(n)).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RpcLimits;
     use crate::fixture::{Call, Hex, Prefix, Specs, create_parent};
+
+    fn gate() -> Gate {
+        Gate::new(RpcLimits::default(), "test")
+    }
 
     /// The upgrade block of spec 490, which spec 488 executed.
     const U: BlockNumber = BlockNumber::new(9_478_217);
@@ -541,9 +598,9 @@ mod tests {
     #[tokio::test]
     async fn a_recorded_key_keeps_its_absent_value() {
         let s = source(&[U]);
-        let at = s.block_ref(U).await.unwrap();
+        let at = s.block_ref(&gate(), U).await.unwrap();
         let page = s
-            .storage(at, StorageQuery::Keys(vec![vec![2], vec![1]]))
+            .storage(&gate(), at, StorageQuery::Keys(vec![vec![2], vec![1]]))
             .await
             .unwrap();
         assert_eq!(page.entries, [(vec![2], None), (vec![1], Some(vec![10]))]);
@@ -551,57 +608,69 @@ mod tests {
 
     #[tokio::test]
     async fn what_the_fixture_lacks_is_an_error() {
+        let gate = gate();
         let s = source(&[U]);
-        let at = s.block_ref(U).await.unwrap();
-        let key = s.storage(at, StorageQuery::Keys(vec![vec![1], vec![3]]));
+        let at = s.block_ref(&gate, U).await.unwrap();
+        let key = s.storage(&gate, at, StorageQuery::Keys(vec![vec![1], vec![3]]));
         assert!(unexpected(key.await.unwrap_err()).contains("no recorded key 0x03"));
         let prefix = StorageQuery::Prefix {
             prefix: vec![8],
             start: None,
             page: 2,
         };
-        let prefix = s.storage(at, prefix).await.unwrap_err();
+        let prefix = s.storage(&gate, at, prefix).await.unwrap_err();
         assert!(unexpected(prefix).contains("no recorded prefix 0x08"));
-        let missing = s.runtime_api(at, call(PRICE, &[2])).await.unwrap_err();
+        let missing = s
+            .runtime_api(&gate, at, call(PRICE, &[2]))
+            .await
+            .unwrap_err();
         assert!(unexpected(missing).contains("no recorded call"));
-        assert_eq!(s.runtime_api(at, call(PRICE, &[1])).await.unwrap(), [42]);
-        assert!(unexpected(s.code_hash(U).await.unwrap_err()).contains("no runtime code hash"));
+        assert_eq!(
+            s.runtime_api(&gate, at, call(PRICE, &[1])).await.unwrap(),
+            [42]
+        );
+        assert!(
+            unexpected(s.code_hash(&gate, U).await.unwrap_err()).contains("no runtime code hash")
+        );
     }
 
     #[tokio::test]
     async fn a_block_not_recorded_is_not_found() {
         let s = source(&[U]);
         let other = BlockNumber::new(U.get() + 1);
-        let err = s.block_ref(other).await.unwrap_err();
+        let err = s.block_ref(&gate(), other).await.unwrap_err();
         assert!(matches!(err, ChainError::BlockNotFound { block, .. } if block == other));
         let at = BlockRef {
             number: other,
-            ..s.block_ref(U).await.unwrap()
+            ..s.block_ref(&gate(), U).await.unwrap()
         };
-        let err = s.storage(at, StorageQuery::Keys(vec![vec![1]])).await;
+        let err = s
+            .storage(&gate(), at, StorageQuery::Keys(vec![vec![1]]))
+            .await;
         assert!(matches!(err, Err(ChainError::BlockNotFound { block, .. }) if block == other));
     }
 
     #[tokio::test]
     async fn a_read_with_the_right_number_and_the_wrong_hash_fails() {
+        let gate = gate();
         let s = source(&[U]);
-        let recorded = s.block_ref(U).await.unwrap();
+        let recorded = s.block_ref(&gate, U).await.unwrap();
         let wrong_hash = BlockRef {
             hash: BlockHash([8; 32]),
             ..recorded
         };
 
         let key = StorageQuery::Keys(vec![vec![1]]);
-        let read = s.storage(wrong_hash, key.clone()).await.unwrap_err();
-        let called = s.runtime_api(wrong_hash, call(PRICE, &[1])).await;
-        let metadata = s.runtime_api(wrong_hash, call(METADATA_VERSIONS, &[]));
+        let read = s.storage(&gate, wrong_hash, key.clone()).await.unwrap_err();
+        let called = s.runtime_api(&gate, wrong_hash, call(PRICE, &[1])).await;
+        let metadata = s.runtime_api(&gate, wrong_hash, call(METADATA_VERSIONS, &[]));
 
         let sent = "has the hash 0x0707070707070707070707070707070707070707070707070707070707070707, \
                     and the read sent 0x0808080808080808080808080808080808080808080808080808080808080808";
         assert_eq!(unexpected(read), format!("block {U} {sent}"));
         assert!(unexpected(called.unwrap_err()).contains(sent));
         assert!(unexpected(metadata.await.unwrap_err()).contains(sent));
-        assert!(s.storage(recorded, key).await.is_ok());
+        assert!(s.storage(&gate, recorded, key).await.is_ok());
     }
 
     #[tokio::test]
@@ -610,7 +679,7 @@ mod tests {
         let parent = U.prev().unwrap();
         let e = SpecVersion::new(488);
         assert_eq!(
-            s.block_ref(parent).await.unwrap(),
+            s.block_ref(&gate(), parent).await.unwrap(),
             BlockRef {
                 number: parent,
                 hash: BlockHash([0; 32]),
@@ -620,15 +689,15 @@ mod tests {
                 },
             }
         );
-        assert_eq!(s.spec(parent).await.unwrap(), e);
-        assert_eq!(s.spec(U).await.unwrap(), SpecVersion::new(490));
+        assert_eq!(s.spec(&gate(), parent).await.unwrap(), e);
+        assert_eq!(s.spec(&gate(), U).await.unwrap(), SpecVersion::new(490));
     }
 
     #[tokio::test]
     async fn finalized_head_is_the_highest_block() {
         let later = BlockNumber::new(U.get() + 10);
         let s = source(&[later, U]);
-        assert_eq!(s.finalized_head().await.unwrap().number, later);
+        assert_eq!(s.finalized_head(&gate()).await.unwrap().number, later);
     }
 
     #[tokio::test]
@@ -638,10 +707,10 @@ mod tests {
         s.take_asked();
 
         s.set_head(U);
-        let moved_back = s.finalized_head().await.unwrap().number;
-        s.block_ref(later).await.unwrap();
+        let moved_back = s.finalized_head(&gate()).await.unwrap().number;
+        s.block_ref(&gate(), later).await.unwrap();
         s.set_head(BlockNumber::new(1));
-        let unrecorded = s.finalized_head().await.unwrap_err();
+        let unrecorded = s.finalized_head(&gate()).await.unwrap_err();
 
         assert_eq!(moved_back, U);
         assert_eq!(s.take_asked(), [U, later]);
@@ -651,10 +720,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_prefix_read_cuts_the_pages_again() {
+        let gate = gate();
         let s = source(&[U]);
-        let at = s.block_ref(U).await.unwrap();
+        let at = s.block_ref(&gate, U).await.unwrap();
         let read = |start: Option<&[u8]>| {
             s.storage(
+                &gate,
                 at,
                 StorageQuery::Prefix {
                     prefix: vec![9],
@@ -670,7 +741,7 @@ mod tests {
         let short = read(Some(&[9, 3])).await.unwrap();
         assert_eq!(short.entries, [(vec![9, 4], None), (vec![9, 5], None)]);
         let values = s
-            .storage(at, StorageQuery::Keys(vec![vec![9, 4], vec![9, 5]]))
+            .storage(&gate, at, StorageQuery::Keys(vec![vec![9, 4], vec![9, 5]]))
             .await
             .unwrap();
         assert_eq!(
@@ -682,20 +753,23 @@ mod tests {
 
     #[tokio::test]
     async fn metadata_is_served_by_spec_and_noted() {
+        let gate = gate();
         let s = source(&[U]);
-        let parent = s.block_ref(U.prev().unwrap()).await.unwrap();
-        let at = s.block_ref(U).await.unwrap();
+        let parent = s.block_ref(&gate, U.prev().unwrap()).await.unwrap();
+        let at = s.block_ref(&gate, U).await.unwrap();
 
-        let versions = s.runtime_api(parent, call(METADATA_VERSIONS, &[])).await;
+        let versions = s
+            .runtime_api(&gate, parent, call(METADATA_VERSIONS, &[]))
+            .await;
         assert_eq!(versions.unwrap(), vec![15u32].encode());
-        let md = s.runtime_api(parent, call(METADATA_AT_VERSION, &15u32.encode()));
+        let md = s.runtime_api(&gate, parent, call(METADATA_AT_VERSION, &15u32.encode()));
         assert_eq!(md.await.unwrap(), Some(metadata_file(15, 88)).encode());
 
-        let versions = s.runtime_api(at, call(METADATA_VERSIONS, &[])).await;
+        let versions = s.runtime_api(&gate, at, call(METADATA_VERSIONS, &[])).await;
         assert_eq!(versions.unwrap(), vec![16u32].encode());
-        let md = s.runtime_api(at, call(METADATA_AT_VERSION, &16u32.encode()));
+        let md = s.runtime_api(&gate, at, call(METADATA_AT_VERSION, &16u32.encode()));
         assert_eq!(md.await.unwrap(), Some(metadata_file(16, 90)).encode());
-        let other = s.runtime_api(at, call(METADATA_AT_VERSION, &15u32.encode()));
+        let other = s.runtime_api(&gate, at, call(METADATA_AT_VERSION, &15u32.encode()));
         assert!(unexpected(other.await.unwrap_err()).contains("is version 16"));
 
         assert_eq!(
@@ -713,11 +787,13 @@ mod tests {
         let s = FixtureSource::synthetic(BlockNumber::new(5)..=last);
         let key = FixtureSource::SYNTHETIC_KEY.to_vec();
 
-        let at = s.block_ref(last).await.unwrap();
-        let page = s.storage(at, StorageQuery::Keys(vec![key.clone()])).await;
+        let at = s.block_ref(&gate(), last).await.unwrap();
+        let page = s
+            .storage(&gate(), at, StorageQuery::Keys(vec![key.clone()]))
+            .await;
 
         assert_eq!(page.unwrap().entries, [(key, Some(6u32.encode()))]);
-        assert_eq!(s.finalized_head().await.unwrap(), at);
+        assert_eq!(s.finalized_head(&gate()).await.unwrap(), at);
         assert_eq!((s.calls(), s.max_in_flight(), s.in_flight()), (3, 1, 0));
     }
 
@@ -726,7 +802,7 @@ mod tests {
         let hour = Duration::from_secs(3600);
         let s = FixtureSource::synthetic(U..=U).with_latency(hour..=hour);
 
-        let cut = tokio::time::timeout(Duration::from_millis(1), s.block_ref(U)).await;
+        let cut = tokio::time::timeout(Duration::from_millis(1), s.block_ref(&gate(), U)).await;
 
         assert!(cut.is_err());
         assert_eq!((s.calls(), s.max_in_flight(), s.in_flight()), (1, 1, 0));

@@ -21,7 +21,7 @@ async fn finalized_head_sends_four_requests() {
     let node = node_at_head().await;
     let source = source(&node).await;
 
-    let at = source.finalized_head().await.unwrap();
+    let at = source.finalized_head(&gate()).await.unwrap();
 
     assert_eq!(at, head());
     assert_eq!(
@@ -41,7 +41,7 @@ async fn block_ref_without_a_spec_table_sends_four_requests() {
     let source = source_at_head(&node).await;
     serve_head(&node);
 
-    let at = source.block_ref(HEAD).await.unwrap();
+    let at = source.block_ref(&gate(), HEAD).await.unwrap();
 
     assert_eq!(at, head());
     assert_eq!(
@@ -61,7 +61,7 @@ async fn block_ref_with_a_spec_table_sends_one_request() {
     let source = with_seed_specs(source_at_head(&node).await);
     let spec = VersionTable::seed().unwrap().spec_at(HEAD).unwrap();
 
-    let at = source.block_ref(HEAD).await.unwrap();
+    let at = source.block_ref(&gate(), HEAD).await.unwrap();
 
     assert_eq!(at, BlockRef { spec, ..head() });
     assert_eq!(methods(&node.take_requests()), ["chain_getBlockHash"]);
@@ -71,6 +71,7 @@ async fn block_ref_with_a_spec_table_sends_one_request() {
 /// their values in another, so the next page can be listed while the values come.
 #[tokio::test]
 async fn a_page_of_keys_is_one_request_and_its_values_are_another() {
+    let gate = gate();
     let node = Node::start().await;
     node.script(
         "state_getKeysPaged",
@@ -93,13 +94,13 @@ async fn a_page_of_keys_is_one_request_and_its_values_are_another() {
             start,
             page: 2,
         };
-        source.storage(head(), query)
+        source.storage(&gate, head(), query)
     };
 
     let first = page_after(None).await.unwrap();
     let keys: Vec<Vec<u8>> = first.entries.iter().map(|(key, _)| key.clone()).collect();
     let values = source
-        .storage(head(), StorageQuery::Keys(keys))
+        .storage(&gate, head(), StorageQuery::Keys(keys))
         .await
         .unwrap();
     let last = page_after(Some(vec![0xaa, 2])).await.unwrap();
@@ -196,10 +197,10 @@ async fn the_rate_cap_and_the_request_metric_count_each_request_of_a_call() {
 async fn a_poll_that_finds_the_same_finalized_hash_sends_one_request() {
     let node = node_at_head().await;
     let source = source(&node).await;
-    let first = source.finalized_head().await.unwrap();
+    let first = source.finalized_head(&gate()).await.unwrap();
     node.take_requests();
 
-    let again = source.finalized_head().await.unwrap();
+    let again = source.finalized_head(&gate()).await.unwrap();
     let same_head = node.take_requests();
     let next = BlockNumber::new(HEAD.get() + 1);
     report_head(&node, next, 0x12);
@@ -207,7 +208,7 @@ async fn a_poll_that_finds_the_same_finalized_hash_sends_one_request() {
         "state_getRuntimeVersion",
         [runtime_version(502), runtime_version(502)],
     );
-    let moved = source.finalized_head().await.unwrap();
+    let moved = source.finalized_head(&gate()).await.unwrap();
     let new_head = node.take_requests();
 
     assert_eq!((first, again), (head(), head()));

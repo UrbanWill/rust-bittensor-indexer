@@ -162,47 +162,60 @@ Release 2 adds jobs that no release 1 route reads. For those, `StopJob` stops on
 
 ### Classify `subxt::Error` when it enters the crate
 
-`subxt::Error` is `#[non_exhaustive]` (`subxt-0.50.3/src/error.rs:31`), so a `match` on it needs a wildcard. That wildcard lives in exactly one function. Every node call in `crates/chain` goes through two functions ([D21](../decisions.md#d21-call-the-node-in-two-layers)). `SubxtSource` wraps each raw request in its method `classified`, which turns `subxt::Error` into `ChainError` and gives `classify` the highest finalized head the source has read. `Chain::call` wraps each `BlockSource` method in the permit, the rate token, the timeout, and the retry, and counts each `Disconnected` result in `bt_rpc_disconnects_total`, which [observability](07-observability.md#node-and-database) defines. It takes a closure, because each attempt needs a new future.
+`subxt::Error` is `#[non_exhaustive]` (`subxt-0.50.3/src/error.rs:31`), so a `match` on it needs a wildcard. That wildcard lives in exactly one function. Every node call in `crates/chain` goes through two functions ([D21](../decisions.md#d21-call-the-node-in-two-layers)). `SubxtSource` wraps each raw request in its method `classified`, which turns `subxt::Error` into `ChainError` and gives `classify` the highest finalized head the source has read. `Chain::call` wraps each `BlockSource` method in the retry, and passes the method its `Gate`. A source sends each node request through `Gate::send`, which applies the permit, the rate token, and the timeout, and counts each `Disconnected` result in `bt_rpc_disconnects_total`, which [observability](07-observability.md#node-and-database) defines ([D91](../decisions.md#d91-pass-the-request-gate-to-each-blocksource-method)). `Chain::call` takes a closure, because each attempt needs a new future.
 
 ```rust
 // crates/chain/src/source/subxt.rs
 impl SubxtSource {
     async fn classified<T>(
         &self,
+        gate: &Gate,
         call: Call,
         spec: Option<SpecVersion>,
         request: impl Future<Output = Result<T, subxt::Error>>,
     ) -> Result<T, ChainError> {
-        let started = Instant::now();
-        request.await.map_err(|err| {
-            let class = classify(err, call, spec, self.seen_head(), started.elapsed());
-            redacted(class, &self.url)
+        gate.send(call, async {
+            let started = Instant::now();
+            request.await.map_err(|err| {
+                let class = classify(err, call, spec, self.seen_head(), started.elapsed());
+                redacted(class, &self.url)
+            })
         })
+        .await
     }
 }
 
+// crates/chain/src/gate.rs
+impl Gate {
+    pub(crate) async fn send<T>(&self, call: Call, request: impl Future<Output = Result<T, ChainError>>) -> Result<T, ChainError> {
+        let _permit = self.limits.admit(self.worker).await?;
+        let result = match tokio::time::timeout(self.limits.timeout, request).await {
+            Err(_elapsed) => Err(ChainError::Timeout { call, after: self.limits.timeout }),
+            Ok(result) => result,
+        };
+        if let Err(ChainError::Disconnected { .. }) = &result {
+            metrics::counter!("bt_rpc_disconnects_total").increment(1);
+        }
+        result
+    }
+}
+
+// crates/chain/src/lib.rs
 impl<S: BlockSource> Chain<S> {
-    async fn call<T, Fut>(&self, operation: &'static str, call: Call, mut request: impl FnMut() -> Fut) -> Result<T, ChainError>
+    async fn call<T, Fut>(&self, operation: &'static str, block: Option<BlockNumber>, request: impl FnMut() -> Fut) -> Result<T, ChainError>
     where
         Fut: Future<Output = Result<T, ChainError>>,
     {
-        let retried = Retried { retrying: &self.retrying, operation, block: call.block };
-        retry_with_backoff(&self.limits.retry, &self.token, &retried, || {
-            let attempt = request();
-            async move {
-                let _permit = self.limits.permits.acquire().await;
-                self.limits.rate.take().await;
-                let result = match tokio::time::timeout(self.limits.timeout, attempt).await {
-                    Err(_elapsed) => Err(ChainError::Timeout { call, after: self.limits.timeout }),
-                    Ok(result) => result,
-                };
-                if let Err(ChainError::Disconnected { .. }) = &result {
-                    metrics::counter!("bt_rpc_disconnects_total").increment(1);
-                }
-                result
-            }
-        })
-        .await
+        let retried = Retried { retrying: &self.retrying, operation, block };
+        match retry_with_backoff(&self.gate.limits.retry, &self.token, &retried, request).await {
+            RetryOutcome::Done(value) => Ok(value),
+            RetryOutcome::Failed(err) => Err(err),
+            RetryOutcome::Cancelled(last) => Err(ChainError::Cancelled(Box::new(last))),
+        }
+    }
+
+    pub async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
+        self.call("block_ref", Some(n), || self.source.block_ref(&self.gate, n)).await
     }
 }
 

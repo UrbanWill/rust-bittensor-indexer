@@ -3,7 +3,7 @@
 
 use crate::config::ChainConfig;
 use crate::node;
-use bt_chain::{BlockSource, ChainError, Decodes, RuntimeCall, StoragePage, StorageQuery};
+use bt_chain::{BlockSource, ChainError, Decodes, Gate, RuntimeCall, StoragePage, StorageQuery};
 use bt_domain::{BlockNumber, BlockRef, SpecVersion, ValidatorRow, validator_snapshot};
 use std::cmp::Reverse;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -78,15 +78,20 @@ impl<S: BlockSource> Counted<S> {
 }
 
 impl<S: BlockSource> BlockSource for Counted<S> {
-    async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
-        self.inner.finalized_head().await
+    async fn finalized_head(&self, gate: &Gate) -> Result<BlockRef, ChainError> {
+        self.inner.finalized_head(gate).await
     }
 
-    async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
-        self.inner.block_ref(n).await
+    async fn block_ref(&self, gate: &Gate, n: BlockNumber) -> Result<BlockRef, ChainError> {
+        self.inner.block_ref(gate, n).await
     }
 
-    async fn storage(&self, at: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
+    async fn storage(
+        &self,
+        gate: &Gate,
+        at: BlockRef,
+        q: StorageQuery,
+    ) -> Result<StoragePage, ChainError> {
         let counter = match &q {
             StorageQuery::Keys(keys) if keys.is_empty() => None,
             StorageQuery::Keys(_) => Some(&self.queries),
@@ -95,19 +100,24 @@ impl<S: BlockSource> BlockSource for Counted<S> {
         if let Some(counter) = counter {
             counter.fetch_add(1, Ordering::Relaxed);
         }
-        self.inner.storage(at, q).await
+        self.inner.storage(gate, at, q).await
     }
 
-    async fn runtime_api(&self, at: BlockRef, call: RuntimeCall) -> Result<Vec<u8>, ChainError> {
-        self.inner.runtime_api(at, call).await
+    async fn runtime_api(
+        &self,
+        gate: &Gate,
+        at: BlockRef,
+        call: RuntimeCall,
+    ) -> Result<Vec<u8>, ChainError> {
+        self.inner.runtime_api(gate, at, call).await
     }
 
-    async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
-        self.inner.code_hash(n).await
+    async fn code_hash(&self, gate: &Gate, n: BlockNumber) -> Result<[u8; 32], ChainError> {
+        self.inner.code_hash(gate, n).await
     }
 
-    async fn spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
-        self.inner.spec(n).await
+    async fn spec(&self, gate: &Gate, n: BlockNumber) -> Result<SpecVersion, ChainError> {
+        self.inner.spec(gate, n).await
     }
 }
 

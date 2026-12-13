@@ -108,7 +108,7 @@ impl<S: BlockSource> Chain<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{RpcLimits, RuntimeCall, StoragePage, StorageQuery};
+    use crate::{Gate, RpcLimits, RuntimeCall, StoragePage, StorageQuery};
     use bt_domain::{BlockHash, SpecAt};
     use std::sync::Mutex;
     use tokio_util::sync::CancellationToken;
@@ -134,29 +134,39 @@ mod tests {
     }
 
     impl BlockSource for Specs {
-        async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
+        async fn finalized_head(&self, _: &Gate) -> Result<BlockRef, ChainError> {
             unimplemented!()
         }
 
-        async fn block_ref(&self, _: BlockNumber) -> Result<BlockRef, ChainError> {
+        async fn block_ref(&self, _: &Gate, _: BlockNumber) -> Result<BlockRef, ChainError> {
             unimplemented!()
         }
 
-        async fn storage(&self, _: BlockRef, _: StorageQuery) -> Result<StoragePage, ChainError> {
+        async fn storage(
+            &self,
+            _: &Gate,
+            _: BlockRef,
+            _: StorageQuery,
+        ) -> Result<StoragePage, ChainError> {
             unimplemented!()
         }
 
-        async fn runtime_api(&self, _: BlockRef, _: RuntimeCall) -> Result<Vec<u8>, ChainError> {
+        async fn runtime_api(
+            &self,
+            _: &Gate,
+            _: BlockRef,
+            _: RuntimeCall,
+        ) -> Result<Vec<u8>, ChainError> {
             unimplemented!()
         }
 
-        async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
+        async fn code_hash(&self, _: &Gate, n: BlockNumber) -> Result<[u8; 32], ChainError> {
             let mut code = [0; 32];
             code[..4].copy_from_slice(&self.at(n).get().to_le_bytes());
             Ok(code)
         }
 
-        async fn spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
+        async fn spec(&self, _: &Gate, n: BlockNumber) -> Result<SpecVersion, ChainError> {
             Ok(self.at(n))
         }
     }

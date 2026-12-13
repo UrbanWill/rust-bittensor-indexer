@@ -1,8 +1,8 @@
 //! Decodes recorded blocks offline, through `Chain<FixtureSource>`.
 
 use bt_chain::{
-    BlockSource, Chain, ChainError, DecodeKind, Decodes, FixtureError, FixtureSource, RpcLimits,
-    RuntimeCall, StoragePage, StorageQuery, Subtensor, VersionTable, stake_added_at,
+    BlockSource, Chain, ChainError, DecodeKind, Decodes, FixtureError, FixtureSource, Gate,
+    RpcLimits, RuntimeCall, StoragePage, StorageQuery, Subtensor, VersionTable, stake_added_at,
 };
 use bt_domain::{
     Alpha, Baskets, BlockNumber, BlockRef, Declared, Epochs, Hotkey, Identities, PriceSource,
@@ -671,33 +671,43 @@ async fn a_source_that_caps_each_page_loses_no_entry_of_a_paged_read() -> TestRe
 struct Reversed(FixtureSource);
 
 impl BlockSource for Reversed {
-    async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
-        self.0.finalized_head().await
+    async fn finalized_head(&self, gate: &Gate) -> Result<BlockRef, ChainError> {
+        self.0.finalized_head(gate).await
     }
 
-    async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
-        self.0.block_ref(n).await
+    async fn block_ref(&self, gate: &Gate, n: BlockNumber) -> Result<BlockRef, ChainError> {
+        self.0.block_ref(gate, n).await
     }
 
-    async fn storage(&self, at: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
+    async fn storage(
+        &self,
+        gate: &Gate,
+        at: BlockRef,
+        q: StorageQuery,
+    ) -> Result<StoragePage, ChainError> {
         let keyed = matches!(q, StorageQuery::Keys(_));
-        let mut page = self.0.storage(at, q).await?;
+        let mut page = self.0.storage(gate, at, q).await?;
         if keyed {
             page.entries.reverse();
         }
         Ok(page)
     }
 
-    async fn runtime_api(&self, at: BlockRef, call: RuntimeCall) -> Result<Vec<u8>, ChainError> {
-        self.0.runtime_api(at, call).await
+    async fn runtime_api(
+        &self,
+        gate: &Gate,
+        at: BlockRef,
+        call: RuntimeCall,
+    ) -> Result<Vec<u8>, ChainError> {
+        self.0.runtime_api(gate, at, call).await
     }
 
-    async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
-        self.0.code_hash(n).await
+    async fn code_hash(&self, gate: &Gate, n: BlockNumber) -> Result<[u8; 32], ChainError> {
+        self.0.code_hash(gate, n).await
     }
 
-    async fn spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
-        self.0.spec(n).await
+    async fn spec(&self, gate: &Gate, n: BlockNumber) -> Result<SpecVersion, ChainError> {
+        self.0.spec(gate, n).await
     }
 }
 

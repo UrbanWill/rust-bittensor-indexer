@@ -163,7 +163,7 @@ pub(crate) async fn read_keys<S: BlockSource>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{RpcLimits, RuntimeCall, SpecVersion};
+    use crate::{Gate, RpcLimits, RuntimeCall, SpecVersion};
     use bt_domain::{BlockHash, BlockNumber, SpecAt};
     use std::sync::Mutex;
     use tokio_util::sync::CancellationToken;
@@ -194,15 +194,20 @@ mod tests {
     }
 
     impl BlockSource for Map {
-        async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
+        async fn finalized_head(&self, _: &Gate) -> Result<BlockRef, ChainError> {
             unimplemented!()
         }
 
-        async fn block_ref(&self, _: BlockNumber) -> Result<BlockRef, ChainError> {
+        async fn block_ref(&self, _: &Gate, _: BlockNumber) -> Result<BlockRef, ChainError> {
             unimplemented!()
         }
 
-        async fn storage(&self, _: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
+        async fn storage(
+            &self,
+            _: &Gate,
+            _: BlockRef,
+            q: StorageQuery,
+        ) -> Result<StoragePage, ChainError> {
             let (start, page) = match q {
                 StorageQuery::Prefix { start, page, .. } => (start, page),
                 StorageQuery::Keys(keys) => {
@@ -229,15 +234,20 @@ mod tests {
             Ok(StoragePage { entries })
         }
 
-        async fn runtime_api(&self, _: BlockRef, _: RuntimeCall) -> Result<Vec<u8>, ChainError> {
+        async fn runtime_api(
+            &self,
+            _: &Gate,
+            _: BlockRef,
+            _: RuntimeCall,
+        ) -> Result<Vec<u8>, ChainError> {
             unimplemented!()
         }
 
-        async fn code_hash(&self, _: BlockNumber) -> Result<[u8; 32], ChainError> {
+        async fn code_hash(&self, _: &Gate, _: BlockNumber) -> Result<[u8; 32], ChainError> {
             unimplemented!()
         }
 
-        async fn spec(&self, _: BlockNumber) -> Result<SpecVersion, ChainError> {
+        async fn spec(&self, _: &Gate, _: BlockNumber) -> Result<SpecVersion, ChainError> {
             unimplemented!()
         }
     }
