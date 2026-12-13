@@ -946,6 +946,8 @@ The binary also reaches into `bt-api` through `#[doc(hidden)] pub` items, and co
 
 ### H6. A public repository with no licence or security policy
 
+**Status.** Done. `LICENSE-MIT` and `LICENSE-APACHE` license the repository under `MIT OR Apache-2.0`, the default the owner may change. The copyright line names the rust-bittensor-indexer contributors. The workspace package sets `license = "MIT OR Apache-2.0"`, and each of the 8 crates takes it with `license.workspace = true`, so `cargo deny` now checks the workspace crates too and passes. `SECURITY.md` asks for reports through GitHub's private vulnerability reporting and says what to do until the owner turns it on, under Settings, Code security. The README ends with the licence and a link to `SECURITY.md`. The finding asks for no contribution guide, so none was added.
+
 **P3, docs, read.** No `LICENSE`, no `SECURITY.md`, and no `license` key in any manifest.
 
 **Fix.** Add them.

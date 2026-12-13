@@ -35,10 +35,6 @@ allow = [
 ]
 confidence-threshold = 0.93
 
-[licenses.private]
-# The workspace crates are not published, and their manifests name no licence yet.
-ignore = true
-
 [bans]
 # The graph holds several versions of some crates, each pulled in by a different upstream
 # crate. A warning lists them on each run. A new duplicate does not fail the check, because

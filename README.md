@@ -437,3 +437,9 @@ whose parent is `4f916f0`. Each cell holds run 1, then run 2, as criterion's med
 - **Machine.** Apple M1 Pro, 8 cores, 32 GB of memory, macOS. The database is TimescaleDB 2.31.0
   on PostgreSQL 17 in Docker Desktop, with 6 cores and 11.7 GB. The load average was 4.3 to 5.0,
   from a desktop session and other containers.
+
+## License
+
+Licensed under either of [the Apache License, Version 2.0](LICENSE-APACHE) or [the MIT license](LICENSE-MIT), at your option. Unless you state otherwise, any contribution you submit for inclusion is licensed the same way, with no additional terms.
+
+To report a vulnerability, follow [SECURITY.md](SECURITY.md).
