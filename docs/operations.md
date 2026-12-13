@@ -17,7 +17,7 @@ Every command below takes its settings from four layers. The later layer wins:
 
 The node URL and the two database URLs are secrets. Set them only as `BT_CHAIN__URLS`, `BT_DATABASE__URL` and `BT_DATABASE__READ_URL`. A file that holds one of them is an error.
 
-A key that the binary does not know is an error, and so is a count or a time outside its range. The error names the key:
+A key that the binary does not know is an error, and so is a count or a time outside its range. Three `BT_` variables are not settings and are not refused: `BT_CONFIG`, and `BT_TEST_DATABASE_URL` and `BT_TEST_DB_NAME`, which `eval "$(scripts/test-db.sh)"` leaves in the shell for the tests. The error names the key:
 
 ```console
 $ BT_API__MAX_CONECTIONS=100 bt-indexer serve

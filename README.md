@@ -82,6 +82,9 @@ cargo test --workspace
 scripts/test-db.sh stop
 ```
 
+`bt-indexer` ignores `BT_TEST_DATABASE_URL` and `BT_TEST_DB_NAME`, so it still runs in that
+shell.
+
 Every test container, in both modes, has a name that starts with `bt-test-` and the label
 `bt-test=1`.
 

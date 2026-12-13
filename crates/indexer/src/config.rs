@@ -739,6 +739,10 @@ pub(crate) fn load_serve() -> Result<Serve, Box<figment::Error>> {
     Ok(serve)
 }
 
+/// The `BT_` variables that are not settings: `BT_CONFIG` names the file, and the tests and
+/// `scripts/test-db.sh` read the other two.
+const NOT_SETTINGS: &[&str] = &["config", "test_database_url", "test_db_name"];
+
 fn extract<T: DeserializeOwned>(
     command_defaults: Figment,
     default_file: &str,
@@ -756,7 +760,7 @@ fn extract<T: DeserializeOwned>(
             format!("{key} is a secret, so no file may hold it. Set it in the environment");
         return Err(Box::new(figment::Error::from(message)));
     }
-    let layers = layers.merge(Env::prefixed("BT_").split("__").ignore(&["config"]));
+    let layers = layers.merge(Env::prefixed("BT_").split("__").ignore(NOT_SETTINGS));
     if let Some((removed, instead)) = REMOVED.iter().find(|(key, _)| layers.contains(key)) {
         let message = format!("{removed} was removed. {instead}");
         return Err(Box::new(figment::Error::from(message)));
@@ -1603,6 +1607,33 @@ mod tests {
                      telemetry.log_format?",
                     path.display()
                 )
+            );
+            Ok(())
+        });
+    }
+
+    /// `eval "$(scripts/test-db.sh)"` leaves both variables in the shell.
+    #[test]
+    fn config_loads_beside_the_variables_of_the_test_server_and_still_refuses_a_misspelt_one() {
+        let test_server = |jail: &mut Jail| {
+            jail.set_env(
+                "BT_TEST_DATABASE_URL",
+                "postgres://postgres:postgres@127.0.0.1:55999/postgres",
+            );
+            jail.set_env("BT_TEST_DB_NAME", "bt-test-db");
+        };
+        with_env(&INGEST_VARS, |jail| {
+            test_server(jail);
+            let ingest = load::<Ingest>().unwrap();
+            assert_eq!(ingest.database.exposed_url(), DATABASE);
+            Ok(())
+        });
+        with_env(&INGEST_VARS, |jail| {
+            test_server(jail);
+            jail.set_env("BT_TEST_DATABASE_ULR", "postgres://127.0.0.1/postgres");
+            assert_eq!(
+                load::<Ingest>().unwrap_err().to_string(),
+                "test_database_ulr, from the variable BT_TEST_DATABASE_ULR, is not a setting"
             );
             Ok(())
         });
