@@ -590,7 +590,8 @@ async fn a_hash_from_a_node_whose_finalized_head_is_below_the_block_is_not_trust
     assert_eq!(err.disposition(), Disposition::Retry);
     assert_eq!(
         methods(&node.take_requests()),
-        ["chain_getFinalizedHead", "chain_getHeader"]
+        ["chain_getFinalizedHead"],
+        "the node reported the hash of the last poll again, whose header is known"
     );
     assert_eq!(node.count("chain_getBlockHash"), 0);
 }
@@ -994,4 +995,39 @@ async fn the_rate_cap_and_the_request_metric_count_each_request_of_a_call() {
     ]
     .map(|(method, n)| (method.to_owned(), n));
     assert_eq!(requests_counted(&snapshotter, "prices"), by_method);
+}
+
+/// A poll whose finalized hash is the one the last poll read asks for nothing more. A new hash
+/// costs the header and the two specs again.
+#[tokio::test]
+async fn a_poll_that_finds_the_same_finalized_hash_sends_one_request() {
+    let node = node_at_head().await;
+    let source = source(&node).await;
+    let first = source.finalized_head().await.unwrap();
+    node.take_requests();
+
+    let again = source.finalized_head().await.unwrap();
+    let same_head = node.take_requests();
+    let next = BlockNumber::new(HEAD.get() + 1);
+    report_head(&node, next, 0x12);
+    node.script(
+        "state_getRuntimeVersion",
+        [runtime_version(502), runtime_version(502)],
+    );
+    let moved = source.finalized_head().await.unwrap();
+    let new_head = node.take_requests();
+
+    assert_eq!((first, again), (head(), head()));
+    assert_eq!(methods(&same_head), ["chain_getFinalizedHead"]);
+    assert_eq!(moved.number, next);
+    assert_eq!(moved.hash, BlockHash([0x12; 32]));
+    assert_eq!(
+        methods(&new_head),
+        [
+            "chain_getFinalizedHead",
+            "chain_getHeader",
+            "state_getRuntimeVersion",
+            "state_getRuntimeVersion",
+        ]
+    );
 }

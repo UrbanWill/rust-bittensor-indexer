@@ -3,6 +3,6 @@
 pub mod baskets;
 pub mod epochs;
 pub mod identities;
-mod netuids;
+pub(crate) mod netuids;
 pub mod prices;
 pub mod validators;

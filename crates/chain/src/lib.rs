@@ -56,6 +56,7 @@ pub struct Chain<S: BlockSource> {
     worker: &'static str,
     retrying: Retrying,
     calls: Arc<AtomicU64>,
+    netuid_sets: Arc<jobs::netuids::NetuidSets>,
 }
 
 impl<S: BlockSource> Chain<S> {
@@ -75,11 +76,12 @@ impl<S: BlockSource> Chain<S> {
             worker: UNNAMED_WORKER,
             retrying: Retrying::new(UNNAMED_WORKER),
             calls: Arc::default(),
+            netuid_sets: Arc::default(),
         }
     }
 
     /// A chain whose calls carry the `worker` label `worker`, a job's name or `head`. It shares
-    /// this chain's source, metadata cache, limits, and token, and counts its own `calls`. It
+    /// this chain's source, metadata cache, netuid sets, limits, and token, and counts its own `calls`. It
     /// sets `bt_job_retrying{worker}` to 0.
     pub fn for_worker(&self, worker: &'static str) -> Chain<S> {
         Chain {
@@ -91,6 +93,7 @@ impl<S: BlockSource> Chain<S> {
             worker,
             retrying: Retrying::new(worker).exported(),
             calls: Arc::default(),
+            netuid_sets: Arc::clone(&self.netuid_sets),
         }
     }
 

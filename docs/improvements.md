@@ -286,6 +286,8 @@ The same policy covers database commits. The writer receives the node's retry po
 
 ### B6. The client sends several times the requests it needs per block
 
+**Status.** Done. `SubxtSource` keeps the hash, header, and specs of the last finalized head, so a poll that finds the same hash sends 1 request instead of 4. `Chain` reads the netuid set of a block once for all its workers, so the second job at a block reads no `NetworksAdded`: on the recorded `prices_head` block it makes 2 calls instead of 4. The hash and the time of a block already cost a job no request (B11 and the keyed read). A new head with `prices` and `epochs` went from about 26 requests to about 14, counted from the tests and the request counts of each call. [D66](decisions.md#d66-ask-for-the-heads-header-only-when-its-hash-changed-and-read-a-blocks-netuid-set-once) records the rules. The design document no longer says that the set is read every 100 blocks.
+
 **P2, performance, measured.** Three sources of waste showed in the 12-hour run:
 
 - `finalized_head` costs 4 requests before the code compares the head with the published one (`crates/ingest/src/head.rs:45-49`). 14,713 polls found 3,684 new heads, so 75% of polls did all 4 for nothing.

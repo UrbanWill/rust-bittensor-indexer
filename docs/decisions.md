@@ -1476,3 +1476,18 @@ The task-local value keeps the `BlockSource` methods as they are. A method takes
 - *Take a token per call, weighted by the requests the method sends.* The count of a method varies: `block_ref` sends 1 request with a spec table and up to 6 without one.
 - *Pass the gate to every `BlockSource` method.* Every source and every test source would take an argument that only `SubxtSource` uses.
 - *Lower `rpc_max_per_second` to a quarter.* It would hold the real rate under the limit and waste three quarters of it in the steady state, where most calls send one or two requests.
+
+## D66. Ask for the head's header only when its hash changed, and read a block's netuid set once
+
+**Decision.**
+
+- **`SubxtSource` keeps the finalized head of its latest answer:** its hash, its parent, its number, and its two specs. A `chain_getFinalizedHead` answer with the same hash needs no other request, so a poll that finds no new head sends 1 request instead of 4.
+- **`Chain` keeps the netuid set of each of the last 32 blocks it read, keyed by the block's `BlockRef`, and its workers share it.** The first read of a block fills the set, and a read of the same block that starts meanwhile waits for it. `prices`, `epochs`, and `validators` at one block read `NetworksAdded` once.
+- **Nothing else is shared between the jobs of a block.** A job reads the head block at the hash the tracker published (D43), and its keyed read carries `Timestamp.Now` in the same request, so neither the hash nor the time costs a job a request.
+
+**Reason.** In the 12-hour run, 75% of the polls found no new head and still sent 4 requests, and `prices` and `epochs` each read `NetworksAdded` at every block (finding B6 of [improvements](improvements.md)). A block hash names one block, so the header, the specs, and the netuid set read for it stay true, and no value is read from an older block. Counted on the recorded `prices_head` block, the second job to read the block makes 2 calls instead of 4. On a node, one read of `NetworksAdded` is 3 requests, so a block that `prices` and `epochs` both read costs 3 fewer. Derived from the requests of each call, a new head and its two jobs went from about 26 requests to about 14 with the polls: 5 for the head, 5 for `prices`, 1 for `epochs` at a block with no epoch, and 3 for the polls that find nothing new.
+
+**Alternatives considered.**
+- *Read `NetworksAdded` every 100 blocks.* A subnet that registers or dissolves in between would be read with a stale set, and its reserves would decode as zeros or be missing for up to 100 blocks.
+- *Take the netuid set from the price API.* It lists the subnets that have a price, not the subnets that exist, and `epochs` does not call it.
+- *One block context that the head tracker reads and hands to every job.* A backfill reads blocks the tracker never sees, and a job that reads a block alone would still need the set.

@@ -249,6 +249,17 @@ pub struct SubxtSource {
     rpc: LegacyRpcMethods<RpcConfigFor<SubstrateConfig>>,
     specs: Option<Arc<RwLock<VersionTable>>>,
     finalized: Mutex<Finalized>,
+    last_head: Mutex<Option<LastHead>>,
+}
+
+/// The finalized head of the latest answer, so that a poll which finds the same hash needs no
+/// other request. A hash names one block, so what was read for it stays true.
+#[derive(Clone, Copy)]
+struct LastHead {
+    hash: H256,
+    parent: H256,
+    number: BlockNumber,
+    spec: Option<SpecAt>,
 }
 
 /// The finalized heads the node has reported on this client.
@@ -271,6 +282,7 @@ impl SubxtSource {
             url,
             specs: None,
             finalized: Mutex::default(),
+            last_head: Mutex::default(),
         }
     }
 
@@ -289,6 +301,20 @@ impl SubxtSource {
             .finalized
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn last_head(&self) -> Option<LastHead> {
+        *self
+            .last_head
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set_last_head(&self, head: LastHead) {
+        *self
+            .last_head
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(head);
     }
 
     fn seen_head(&self) -> Option<BlockNumber> {
@@ -353,13 +379,26 @@ impl SubxtSource {
             })
             .await
             .map_err(head_not_found)?;
-        let (parent, number) = self
-            .parent_and_number(hash, call("chain_getHeader"))
-            .await
-            .map_err(head_not_found)?
-            .ok_or(ChainError::HeadNotFound {
-                method: "chain_getHeader",
-            })?;
+        let known = self.last_head().filter(|last| last.hash == hash);
+        let (parent, number) = match known {
+            Some(last) => (last.parent, last.number),
+            None => {
+                let (parent, number) = self
+                    .parent_and_number(hash, call("chain_getHeader"))
+                    .await
+                    .map_err(head_not_found)?
+                    .ok_or(ChainError::HeadNotFound {
+                        method: "chain_getHeader",
+                    })?;
+                self.set_last_head(LastHead {
+                    hash,
+                    parent,
+                    number,
+                    spec: None,
+                });
+                (parent, number)
+            }
+        };
         // The node reported this block as finalized, so from here on an answer that the block,
         // or one below it, is unknown is the answer of a node that lags, and is retried.
         self.saw_head(number);
@@ -461,11 +500,28 @@ impl BlockSource for SubxtSource {
 
     async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
         let (hash, parent, number) = self.read_head(None).await?;
+        let known = self
+            .last_head()
+            .filter(|last| last.hash == hash)
+            .and_then(|last| last.spec);
+        let spec = match known {
+            Some(spec) => spec,
+            None => {
+                let spec = self.spec_at(hash, parent, number).await?;
+                self.set_last_head(LastHead {
+                    hash,
+                    parent,
+                    number,
+                    spec: Some(spec),
+                });
+                spec
+            }
+        };
 
         Ok(BlockRef {
             number,
             hash: BlockHash(hash.0),
-            spec: self.spec_at(hash, parent, number).await?,
+            spec,
         })
     }
 

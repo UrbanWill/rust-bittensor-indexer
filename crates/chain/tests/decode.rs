@@ -733,3 +733,21 @@ async fn a_keyed_read_answered_in_another_order_decodes_to_the_same_rows() -> Te
     assert_eq!(read, validator_inputs("validators_head", 9_490_000).await?);
     Ok(())
 }
+
+/// Every job that reads a block shares one read of its `NetworksAdded`, so the second job to
+/// read the block sends only the requests of its own items.
+#[tokio::test]
+async fn a_second_job_at_a_block_reads_no_networks_added() -> TestResult {
+    let chain = chain(&["prices_head"])?;
+    let at = chain.block_ref(BlockNumber::new(9_490_000)).await?;
+    let first = chain.for_worker("epochs");
+    let second = chain.for_worker("prices");
+
+    let read_first = first.prices(at).await?;
+    let read_second = second.prices(at).await?;
+
+    assert_eq!(read_first, read_second);
+    assert_eq!(first.calls(), 6);
+    assert_eq!(second.calls(), 2);
+    Ok(())
+}
