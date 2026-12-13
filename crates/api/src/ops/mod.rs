@@ -6,6 +6,13 @@ mod status;
 
 pub use ready::refresh_gauges;
 
+use crate::{ApiConfig, AppState, middleware};
+use axum::http::HeaderValue;
+use axum::http::header::CACHE_CONTROL;
+use axum::response::Response;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+
 /// Connections in the pool of the ops routes. `/readyz`, `/status` and the gauges that
 /// `refresh_gauges` sets are its only readers.
 pub const OPS_DB_CONNECTIONS: u32 = 2;
@@ -13,13 +20,6 @@ pub const OPS_DB_CONNECTIONS: u32 = 2;
 /// `/status` requests that run at once. Each holds one connection of the ops pool at a time,
 /// so the pool keeps a connection that `/status` cannot take, for `/readyz` and the gauges.
 const STATUS_REQUESTS: u32 = OPS_DB_CONNECTIONS - 1;
-
-use crate::{ApiConfig, AppState, middleware};
-use axum::http::HeaderValue;
-use axum::http::header::CACHE_CONTROL;
-use axum::response::Response;
-use utoipa_axum::router::OpenApiRouter;
-use utoipa_axum::routes;
 
 /// The ops routes. Each answer says what holds now, so none may be stored: `no-store`.
 ///

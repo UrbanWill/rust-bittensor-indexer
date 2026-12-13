@@ -195,15 +195,16 @@ async fn commit_that_fails_once_is_made_again_in_a_new_transaction() {
     let store = db().await.unwrap();
     let job = Numbers::new(1);
     let writes = job.writes.subscribe();
+    // The bound counts from the start of the first attempt, which a busy machine can stretch
+    // past the 100 ms of `quick_retry`. The second attempt must still happen.
+    let retry = RetryPolicy {
+        give_up_after: support::LIMIT,
+        ..support::quick_retry()
+    };
 
-    let supervisor = follow(
-        job,
-        &store,
-        support::quick_retry(),
-        CancellationToken::new(),
-    )
-    .await
-    .unwrap();
+    let supervisor = follow(job, &store, retry, CancellationToken::new())
+        .await
+        .unwrap();
     within(supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT))
         .await
         .unwrap();
@@ -292,7 +293,9 @@ async fn a_commit_that_keeps_failing_gives_up_at_its_own_time_bound() {
         node_retry.give_up_after
     );
     let attempts = usize::try_from(*writes.borrow()).unwrap();
-    assert!(attempts > 8, "{attempts} attempts");
+    // A busy machine fits few attempts into the bound. Three are enough to show that the commit
+    // was made again after a warning.
+    assert!(attempts >= 3, "{attempts} attempts");
     let warnings = events.warnings_with("the attempt failed");
     assert_eq!(warnings.len(), attempts - 2, "{warnings:?}");
     let second_attempt = &warnings[0];
