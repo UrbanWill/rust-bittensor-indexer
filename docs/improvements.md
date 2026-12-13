@@ -906,6 +906,8 @@ The binary also reaches into `bt-api` through `#[doc(hidden)] pub` items, and co
 
 ### H2. CI runs three checks, without `--locked`
 
+**Status.** Partly done. `.github/workflows/ci.yml` now has four jobs, `lint`, `test`, `bench` and `deploy`, with `--locked` on every cargo command that resolves the graph, `permissions: contents: read`, a concurrency group that cancels a superseded pull request run, a time limit per job, and every action pinned by commit. It adds `cargo doc` with `RUSTDOCFLAGS="-D warnings"`, `cargo sqlx prepare --workspace --check` against a migrated database, and `cargo bench --workspace --profile perf --no-run`, and `.github/dependabot.yml` proposes updates to the actions, the crates, and the Redocly package. The `cargo deny` job comes with H5. `cargo machete`, coverage, and the image build of plan step 58 are not added: machete and `cargo-llvm-cov` are not set up here, and no `Dockerfile` exists yet. The drift job against tao-data-api is dropped with D38.
+
 **P2, operability, read.** `.github/workflows/ci.yml` runs format, clippy, and the tests. It has no `--locked`, no `permissions` block, no concurrency group, and no timeout. Actions are pinned by major tag. Step 58 of `docs/plan/08-ship.md` plans the sqlx, deny, docs, and coverage jobs. It does not plan those four settings, and its drift job against tao-data-api should be dropped.
 
 **Fix.** Add `--locked`, `permissions: contents: read`, a concurrency group, and a timeout. Pin actions by SHA and add a dependency update config. Then do step 58 without the drift job.

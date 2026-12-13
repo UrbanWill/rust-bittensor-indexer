@@ -162,26 +162,28 @@ API tests build the real router with a test database and send requests with `tow
 
 ### Benchmark the hot paths
 
-`criterion` benchmarks cover decoding one `TotalHotkeyAlpha` page, building the `/v1/subnets` response for 128 subnets, writing a 500-block batch of `subnet_price` rows to a test database, and the expensive data routes through the router on the rows of `scripts/load-seed.sql`, whose largest subnet holds 598,000 `epoch_dividend` rows in 30 days. Run them with `--profile perf`, which builds into `target/perf`. The README reports the numbers along with the machine they ran on. CI runs the benchmarks without comparing results, so they keep compiling. Compare results only on the same machine.
+`criterion` benchmarks cover decoding one `TotalHotkeyAlpha` page, building the `/v1/subnets` response for 128 subnets, writing a 500-block batch of `subnet_price` rows to a test database, and the expensive data routes through the router on the rows of `scripts/load-seed.sql`, whose largest subnet holds 598,000 `epoch_dividend` rows in 30 days. Run them with `--profile perf`, which builds into `target/perf`. The README reports the numbers along with the machine they ran on. CI builds the benchmarks with `--profile perf` and runs none, so they keep compiling. Compare results only on the same machine.
 
 ## CI checks every pull request
 
-GitHub Actions runs these jobs. A pull request merges only when all of them pass.
+GitHub Actions runs `.github/workflows/ci.yml` on each pull request and each push to `master`. A pull request merges only when every job passes.
 
-| Job | Command |
+| Job | Commands |
 |---|---|
-| Format | `cargo fmt --all --check` |
-| Lint | `cargo clippy --workspace --all-targets -- -D warnings`. Each `ChainError` variant that carries a `subxt::Error` boxes it, because it is 240 bytes by value and would otherwise trip `clippy::result_large_err` ([D22](../decisions.md#d22-classify-chain-errors-by-what-the-node-sends-and-bound-the-clients-waits-with-our-own-timeouts)) |
-| Test | `cargo nextest run --workspace`, with Docker available for `testcontainers` |
-| SQL metadata | `cargo sqlx prepare --workspace --check` |
-| Dependencies | `cargo deny check`, for licenses, security advisories, and duplicate versions |
-| Unused dependencies | `cargo machete` |
-| OpenAPI | Generate `openapi.json` and fail if it differs from the committed file. Lint the committed file with Redocly from `tools/openapi` |
-| Docs | `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS="-D warnings"` |
-| Coverage | `cargo llvm-cov nextest`, reported on the pull request. CI does not enforce a threshold |
-| Image | Build the Docker image |
+| `lint` | `cargo fmt --all --check`, then `cargo clippy --workspace --all-targets --locked -- -D warnings`, then `cargo doc --workspace --no-deps --locked` with `RUSTDOCFLAGS="-D warnings"`. Each `ChainError` variant that carries a `subxt::Error` boxes it, because it is 240 bytes by value and would otherwise trip `clippy::result_large_err` ([D22](../decisions.md#d22-classify-chain-errors-by-what-the-node-sends-and-bound-the-clients-waits-with-our-own-timeouts)) |
+| `test` | `cargo test --workspace --locked`, against the one TimescaleDB server that `scripts/test-db.sh` starts. Then `cargo sqlx prepare --workspace --check -- --all-targets --locked`, against a database that the migrations built |
+| `bench` | `cargo bench --workspace --profile perf --no-run --locked`, which builds every benchmark and runs none |
+| `deploy` | `promtool test rules` on `deploy/prometheus/alerts.test.yaml`, with the Prometheus image that compose pins. Then Redocly from `tools/openapi` lints the committed `openapi.json` |
 
-`SQLX_OFFLINE=true` makes the build use the committed `.sqlx/` query data, so only the test job needs a database.
+`--locked` fails a build whose `Cargo.lock` does not match the manifests. The workflow may only read the repository, through `permissions: contents: read`. Each action is pinned by its commit, with the release tag in a comment, and `.github/dependabot.yml` proposes updates to the actions, the crates, and the Redocly package. A newer push to a pull request cancels the run of the older one. Each job has a time limit.
+
+`SQLX_OFFLINE=true` makes the build use the committed `.sqlx/` query data. Only the `test` job needs a database.
+
+These checks are planned and do not run yet ([plan step 58](../plan/08-ship.md#step-58-ci-add-sqlx-deny-machete-docs-coverage-openapi-and-image-jobs)):
+
+- `cargo machete`, for unused dependencies.
+- Coverage with `cargo llvm-cov`, reported on the pull request without a threshold.
+- The Docker image build, once a `Dockerfile` exists.
 
 The workspace sets lints once in `Cargo.toml` under `[workspace.lints]`. Each crate has `[lints] workspace = true`. [Error handling](06-error-handling.md#do-not-panic-in-library-code) lists the Clippy lints. The workspace also sets `unsafe_code = "forbid"`, `missing_docs = "warn"` for public items, and `unreachable_pub = "warn"`, so an item that no other crate can reach is `pub(crate)` or private. CI turns each warning into an error. An item stays `pub` only when another crate, or a test or a benchmark of its own crate, uses it ([D82](../decisions.md#d82-make-an-item-public-only-where-another-crate-uses-it)). `EpochSums::of`, `RootWindow::of`, `EpochYield` and `BasketPoint`, which compute in Rust what the store computes in SQL, exist only under the `test-util` feature of `bt-domain`, which the dev-dependency of `bt-api` turns on.
 
