@@ -223,7 +223,7 @@ mod tests {
                         .as_ref()
                         .is_none_or(|start| key > start || (self.from_start && key == start))
                 })
-                .take(page as usize)
+                .take(usize::try_from(page).unwrap_or(usize::MAX))
                 .map(|key| (key, None))
                 .collect();
             Ok(StoragePage { entries })

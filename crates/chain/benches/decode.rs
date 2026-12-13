@@ -43,7 +43,7 @@ fn total_hotkey_alpha_page(c: &mut Criterion) {
     assert!(!decoded.is_empty(), "the recorded page is empty");
 
     let mut group = c.benchmark_group("decode");
-    group.throughput(Throughput::Elements(entries.len() as u64));
+    group.throughput(Throughput::Elements(u64::try_from(entries.len()).unwrap()));
     group.bench_function("total_hotkey_alpha_page", |b| {
         b.iter(|| decode_total_hotkey_alpha(black_box(&md), at, black_box(&entries)).unwrap());
     });

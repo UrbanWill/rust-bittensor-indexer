@@ -3,7 +3,7 @@
 
 use bt_test_support::ingest as support;
 
-use bt_domain::{BlockNumber, Schedule, Start, progress};
+use bt_domain::{BlockNumber, Schedule, Start, ToF64, progress};
 use bt_ingest::{BatchSettings, ToWriter, write_stage};
 use chrono::{TimeZone, Utc};
 use metrics_util::debugging::{DebugValue, DebuggingRecorder};
@@ -73,8 +73,8 @@ async fn progress_gauges_match_progress_between_scheduled_blocks() {
         Some(0.0)
     );
     let committed = gauge("bt_last_commit_timestamp_seconds", &worker).unwrap();
-    let stored = cp.updated_at.0.timestamp_micros() as f64 / 1e6;
-    let now = Utc::now().timestamp_micros() as f64 / 1e6;
+    let stored = cp.updated_at.0.timestamp_micros().to_f64() / 1e6;
+    let now = Utc::now().timestamp_micros().to_f64() / 1e6;
     assert!(
         (stored..=now).contains(&committed),
         "the last commit at {committed} is not between the stored {stored} and {now}"

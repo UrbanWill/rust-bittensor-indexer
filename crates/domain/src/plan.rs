@@ -92,7 +92,12 @@ impl Ewma {
             } else {
                 1.0
             };
-            self.per_sec = (was + weight * (f64::from(blocks) / secs - was)) as f32;
+            #[expect(
+                clippy::as_conversions,
+                reason = "the rate rounds to the nearest f32, the precision of the REAL column that stores it"
+            )]
+            let per_sec = (was + weight * (f64::from(blocks) / secs - was)) as f32;
+            self.per_sec = per_sec;
         }
 
         self.per_sec

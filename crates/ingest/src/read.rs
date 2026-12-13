@@ -3,7 +3,7 @@
 use crate::error::stopped_by_cancel;
 use crate::{Job, JobModes, RunnerError, ToWriter};
 use bt_chain::{BlockSource, Chain, ChainError};
-use bt_domain::{BlockNumber, BlockRef, BlockState, Checkpoint, mode, next_range};
+use bt_domain::{BlockNumber, BlockRef, BlockState, Checkpoint, ToF64, mode, next_range};
 use futures::{StreamExt, future, stream};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -149,7 +149,7 @@ pub async fn read_stage<J: Job, S: BlockSource>(
 
 /// Sets `bt_job_concurrency{worker}`, the blocks the job reads at once.
 pub(crate) fn report_concurrency(worker: &'static str, concurrency: std::num::NonZeroUsize) {
-    metrics::gauge!("bt_job_concurrency", "worker" => worker).set(concurrency.get() as f64);
+    metrics::gauge!("bt_job_concurrency", "worker" => worker).set(concurrency.get().to_f64());
 }
 
 /// Waits for a head that gives `planned` a range, and returns that head with the range.

@@ -6,7 +6,7 @@ use crate::{db, get, support};
 use axum::http::StatusCode;
 use bt_domain::{
     Alpha, BasketPoint, BlockNumber, EpochSums, EpochWindow, EpochYield, Hotkey, NetUid, Rao,
-    RootWindow, Take, Timestamp, Yield, epoch_apy, root_apr,
+    RootWindow, Take, Timestamp, ToF64, Yield, epoch_apy, root_apr,
 };
 use bt_store::{Page, Store, refresh_stake_yields};
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
@@ -93,7 +93,7 @@ fn dividends() -> Vec<(Hotkey, i32, Vec<i64>)> {
 }
 
 fn falling_share_prices() -> [f64; 11] {
-    std::array::from_fn(|i| 1.0 - 0.05 * i as f64)
+    std::array::from_fn(|i| 1.0 - 0.05 * i.to_f64())
 }
 
 /// Each fund's share price per daily snapshot, and the snapshot at which it holds no shares.
@@ -228,6 +228,15 @@ async fn dividend(tx: &mut PgTransaction<'_>, hotkey: Hotkey, netuid: i32, hours
     epoch(tx, hotkey, netuid, hours_after_head, 1, 1_000).await;
 }
 
+/// The NAV of `shares` at `share_price`, in rao.
+#[expect(
+    clippy::as_conversions,
+    reason = "a share price from 0 to 50 times 10^12 shares rounds to a whole number below 2^53"
+)]
+fn nav_tao(share_price: f64, shares: i64) -> i64 {
+    (share_price * shares.to_f64()).round() as i64
+}
+
 /// Daily snapshot `i` of a fund, where snapshot 10 is at the head and its block.
 async fn snapshot(
     tx: &mut PgTransaction<'_>,
@@ -246,7 +255,7 @@ async fn snapshot(
     .bind(hotkey.bytes().as_slice())
     .bind(basket_rate_at(i).to_string())
     .bind(shares)
-    .bind((share_price * shares as f64).round() as i64)
+    .bind(nav_tao(share_price, shares))
     .execute(&mut **tx)
     .await
     .unwrap();
@@ -322,7 +331,9 @@ fn falling_price_root_apr() -> f64 {
         .iter()
         .enumerate()
         .skip(1)
-        .map(|(i, price)| price * (i as i128 * BASKET_RATE_STEP) as f64 / BASKET_RATE_ONE)
+        .map(|(i, price)| {
+            price * (i128::try_from(i).unwrap() * BASKET_RATE_STEP).to_f64() / BASKET_RATE_ONE
+        })
         .sum();
     window_yield * 365.25 / 30.0
 }
@@ -1478,7 +1489,7 @@ async fn stake_yields_follow_the_window_as_old_epochs_leave_it() {
         let want = epoch_apy(&EpochWindow {
             earned: EpochSums::of(&epochs, take),
             take,
-            subnet_epochs: epochs_left as u64,
+            subnet_epochs: u64::try_from(epochs_left).unwrap(),
             window_secs: THIRTY_DAYS_SECS,
         });
         assert_eq!(want.net.is_some(), epochs_left >= 10, "hour {hours}");
@@ -1496,7 +1507,7 @@ async fn stake_yields_follow_the_window_as_old_epochs_leave_it() {
             assert_same(got.gross, want.gross);
             assert_eq!(
                 (got.window_seconds, got.points),
-                (THIRTY_DAYS_SECS, epochs_left as u64),
+                (THIRTY_DAYS_SECS, u64::try_from(epochs_left).unwrap()),
                 "hour {hours}"
             );
         }

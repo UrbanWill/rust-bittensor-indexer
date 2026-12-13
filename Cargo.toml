@@ -85,4 +85,5 @@ unwrap_used = "deny"
 expect_used = "deny"
 indexing_slicing = "deny"
 panic = "deny"
+as_conversions = "deny"
 

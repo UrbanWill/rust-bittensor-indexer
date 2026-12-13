@@ -1,7 +1,7 @@
 //! The gap check: finds the blocks of `prices` below its checkpoint that have no row.
 
 use crate::{Job, PricesJob, RunnerError};
-use bt_domain::{Disposition, HasDisposition};
+use bt_domain::{Disposition, HasDisposition, ToF64};
 use bt_store::{Scanned, Store};
 use std::time::Duration;
 use tokio::time::{MissedTickBehavior, interval};
@@ -29,7 +29,7 @@ pub(crate) async fn check_gaps(
             Some(Ok(gaps)) => {
                 scanned = gaps.scanned;
                 found = found.saturating_add(gaps.missing);
-                metrics::gauge!("bt_gap_blocks", "worker" => worker).set(found as f64);
+                metrics::gauge!("bt_gap_blocks", "worker" => worker).set(found.to_f64());
                 if let Some(first) = gaps.first_missing {
                     let before = first.prev().map_or(0, |n| n.get());
                     tracing::error!(

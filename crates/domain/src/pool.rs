@@ -1,6 +1,6 @@
 //! The numbers of a pool in `GET /v1/subnets`, and the TAO value of an amount of alpha.
 
-use crate::{Alpha, Rao, RaoSum};
+use crate::{Alpha, Rao, RaoSum, ToF64};
 use std::num::NonZeroU128;
 
 /// Returns the TAO value of `alpha` at `price`, the rao one whole alpha costs, which is
@@ -23,7 +23,7 @@ pub fn price_change_1d(cur: Rao, old: Option<Rao>) -> Option<f64> {
     if old == 0 {
         return None;
     }
-    let magnitude = cur.abs_diff(old) as f64 / old as f64;
+    let magnitude = cur.abs_diff(old).to_f64() / old.to_f64();
 
     Some(if cur < old { -magnitude } else { magnitude })
 }
@@ -108,7 +108,7 @@ mod tests {
         );
         assert_eq!(
             price_change_1d(Rao::new(u64::MAX), Some(Rao::new(1))),
-            Some(u64::MAX as f64)
+            Some(u64::MAX.to_f64())
         );
     }
 

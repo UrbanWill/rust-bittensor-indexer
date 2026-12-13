@@ -30,7 +30,7 @@ pub use subnets::upsert_subnets;
 pub use validators::replace_validators;
 pub use yields::refresh_stake_yields;
 
-use bt_domain::Timestamp;
+use bt_domain::{Timestamp, ToF64};
 use sqlx::migrate::{AppliedMigration, Migrate, MigrateError, Migration, Migrator};
 use sqlx::pool::PoolConnection;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgQueryResult};
@@ -129,7 +129,7 @@ impl Store {
         let used = usize::try_from(self.pool.size()).map_or(0, |size| size.saturating_sub(idle));
         for (state, connections) in [("idle", idle), ("used", used)] {
             metrics::gauge!("bt_db_pool_connections", "pool" => pool, "state" => state)
-                .set(connections as f64);
+                .set(connections.to_f64());
         }
     }
 
@@ -205,6 +205,10 @@ impl Store {
         tables: &[&str],
         chain_time: Timestamp,
     ) -> Result<u64, StoreError> {
+        #[expect(
+            clippy::as_conversions,
+            reason = "`tables as &[&str]` overrides the type sqlx infers for $1, and converts nothing"
+        )]
         let dropped = sqlx::query_scalar!(
             r#"WITH due AS MATERIALIZED (
                    SELECT j.hypertable_name::text AS name,
@@ -304,7 +308,7 @@ const LOCK_NOT_AVAILABLE: &str = "55P03";
 /// Records the rows one write of a batch changed in `table`, in `bt_batch_rows{table}`.
 fn wrote(table: &'static str) -> impl Fn(PgQueryResult) {
     move |done| {
-        metrics::histogram!("bt_batch_rows", "table" => table).record(done.rows_affected() as f64)
+        metrics::histogram!("bt_batch_rows", "table" => table).record(done.rows_affected().to_f64())
     }
 }
 

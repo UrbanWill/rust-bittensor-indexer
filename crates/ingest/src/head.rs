@@ -7,7 +7,7 @@ use bt_chain::{
     VersionTable, changes, decode_metadata,
 };
 use bt_domain::{
-    BlockNumber, BlockRef, BlockState, Disposition, HasDisposition, Head, SpecVersion,
+    BlockNumber, BlockRef, BlockState, Disposition, HasDisposition, Head, SpecVersion, ToF64,
 };
 use bt_store::Store;
 use futures::future::BoxFuture;
@@ -104,7 +104,7 @@ async fn poll_head<S: BlockSource>(
     };
     if store.upsert_chain_head(&stored).await? {
         metrics::gauge!("bt_chain_finalized_block").set(at.number.get());
-        let chain_time = head.ts.0.timestamp_micros() as f64 / 1e6;
+        let chain_time = head.ts.0.timestamp_micros().to_f64() / 1e6;
         metrics::gauge!("bt_chain_finalized_timestamp_seconds").set(chain_time);
     } else {
         tracing::warn!(
@@ -221,7 +221,8 @@ async fn report_shape_changes(store: &Store, runtime: &FetchedMetadata) -> Resul
     for (item, change) in &found {
         tracing::warn!(%spec, %previous, %item, %change, "an item the jobs read changed shape");
     }
-    metrics::counter!("bt_runtime_shape_changes_total").increment(found.len() as u64);
+    metrics::counter!("bt_runtime_shape_changes_total")
+        .increment(u64::try_from(found.len()).unwrap_or(u64::MAX));
     Ok(())
 }
 

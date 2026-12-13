@@ -884,6 +884,8 @@ The binary also reaches into `bt-api` through `#[doc(hidden)] pub` items, and co
 
 ### G5. The lints allow every `as` cast
 
+**Status.** Partly done. The workspace denies `clippy::as_conversions`, and the 47 casts it refused are gone but six. An integer becomes an `f64` only through `bt_domain::ToF64`, the one place that rounds, and a count becomes a `u64` through `u64::try_from`. Six sites keep a cast under `#[expect]` with the proof that the value fits: the `Accept-Encoding` quality in thousandths, the EWMA rate as `f32`, a type override in one `sqlx` query, two test fixtures, and a `const` in a benchmark. Not done: `arithmetic_side_effects` is still denied in `bt-domain` only, because it is a rule about operators and not about casts, and extending it is a change of its own. [D83](decisions.md#d83-deny-every-as-cast-and-round-to-f64-in-one-place) records the choices.
+
 **P3, design, read.** The workspace denies `unwrap_used`, `expect_used`, `indexing_slicing`, and `panic`. It does not restrict `as`. `arithmetic_side_effects` is denied in `bt-domain` only. Non-test code outside `compat_diff` has 17 `as` casts. Several turn an amount into `f64` for the APY math (`crates/domain/src/apy.rs:156`, `261`), which loses digits above 2^53 by design. None truncates today. A later cast that truncates would pass CI.
 
 **Fix.** Deny `as_conversions` with `#[expect]` at the reviewed sites, and extend the arithmetic lint to the other crates.

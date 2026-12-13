@@ -12,7 +12,7 @@ use axum::http::header::{
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use bt_domain::{Checkpoint, Timestamp};
+use bt_domain::{Checkpoint, Timestamp, ToF64};
 use chrono::Utc;
 use flate2::Compression;
 use flate2::write::GzEncoder;
@@ -92,6 +92,10 @@ fn thousandths(parameter: &str) -> Option<u16> {
     let quality: f32 = value.trim().parse().ok()?;
     let in_range = name.trim().eq_ignore_ascii_case("q") && (0.0..=1.0).contains(&quality);
 
+    #[expect(
+        clippy::as_conversions,
+        reason = "a quality from 0 to 1 rounds to a whole number of thousandths from 0 to 1000"
+    )]
     in_range.then(|| (quality * 1_000.0).round() as u16)
 }
 
@@ -182,7 +186,7 @@ where
     s.cache.encoded(resource, &bodies);
     let outcome = if encoded_here { "miss" } else { "hit" };
     metrics::counter!("bt_api_cache_answers_total", "outcome" => outcome).increment(1);
-    metrics::gauge!("bt_api_cache_bytes").set(s.cache.bytes() as f64);
+    metrics::gauge!("bt_api_cache_bytes").set(s.cache.bytes().to_f64());
 
     let json_type = (CONTENT_TYPE, "application/json");
     Ok(match gzip {

@@ -2,11 +2,11 @@
 //! test that has the rows.
 
 use super::{EpochSums, RootWindow};
-use crate::{Alpha, Rao, Take, Timestamp};
+use crate::{Alpha, Rao, Take, Timestamp, ToF64};
 use std::num::NonZeroU64;
 
-/// One whole unit in the raw bits of an `I96F32`.
-const I96F32_ONE: f64 = (1_u64 << 32) as f64;
+/// One whole unit in the raw bits of an `I96F32`, 2^32.
+const I96F32_ONE: f64 = 4_294_967_296.0;
 
 /// One hotkey's dividend at one epoch of a subnet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +31,7 @@ impl EpochSums {
         };
 
         Some(EpochSums {
-            epochs: NonZeroU64::new(earned.clone().count() as u64)?,
+            epochs: NonZeroU64::new(u64::try_from(earned.clone().count()).ok()?)?,
             log_growth: log_growth(1.0),
             log_growth_gross: (take < 1.0).then(|| log_growth(1.0 - take)),
         })
@@ -42,7 +42,7 @@ fn epoch_yield(epoch: &EpochYield) -> f64 {
     if epoch.stake_at_epoch == Alpha::ZERO {
         0.0
     } else {
-        epoch.dividend.get() as f64 / epoch.stake_at_epoch.get() as f64
+        epoch.dividend.get().to_f64() / epoch.stake_at_epoch.get().to_f64()
     }
 }
 
@@ -70,7 +70,7 @@ impl RootWindow {
         let mut window_yield = 0.0;
         for (prev, point) in points.iter().zip(points.iter().skip(1)) {
             // The difference is taken in `i128` because an `f64` holds only 53 of the 128 bits.
-            let rate_delta = point.rate_bits.checked_sub(prev.rate_bits)? as f64 / I96F32_ONE;
+            let rate_delta = point.rate_bits.checked_sub(prev.rate_bits)?.to_f64() / I96F32_ONE;
             let Some(price) = share_price(point) else {
                 continue;
             };
@@ -83,8 +83,8 @@ impl RootWindow {
         }
 
         Some(RootWindow {
-            snapshots: points.len() as u64,
-            priced: points.iter().filter_map(share_price).count() as u64,
+            snapshots: u64::try_from(points.len()).ok()?,
+            priced: u64::try_from(points.iter().filter_map(share_price).count()).ok()?,
             max_price_step,
             window_yield,
         })
@@ -93,5 +93,5 @@ impl RootWindow {
 
 fn share_price(point: &BasketPoint) -> Option<f64> {
     (point.shares > 0 && point.nav_tao > Rao::new(0))
-        .then(|| point.nav_tao.get() as f64 / point.shares as f64)
+        .then(|| point.nav_tao.get().to_f64() / point.shares.to_f64())
 }

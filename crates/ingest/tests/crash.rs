@@ -291,7 +291,7 @@ async fn a_commit_that_keeps_failing_gives_up_at_its_own_time_bound() {
         "the commit gave up after {took:?}, and a node call gives up after {:?}",
         node_retry.give_up_after
     );
-    let attempts = *writes.borrow() as usize;
+    let attempts = usize::try_from(*writes.borrow()).unwrap();
     assert!(attempts > 8, "{attempts} attempts");
     let warnings = events.warnings_with("the attempt failed");
     assert_eq!(warnings.len(), attempts - 2, "{warnings:?}");

@@ -1798,3 +1798,18 @@ A job that `jobs.<name>.enabled` turns off makes no commit, so its table keeps t
 **Alternatives considered.**
 - *A `test-util` feature for the three hooks.* An item that the crate also uses itself would need a second, gated path to it, or a crate that depends on itself, for a test or a benchmark of the same crate.
 - *Keep the `#[path]` includes.* Each includer compiled its own copy, and every item that one includer left unused needed `dead_code` allowed.
+
+## D83. Deny every `as` cast, and round to `f64` in one place
+
+**Decision.**
+
+- **The workspace denies `clippy::as_conversions`.** It refused 47 casts, in code, tests and benchmarks.
+- **An integer becomes an `f64` only through `bt_domain::ToF64`,** implemented for `u64`, `i64`, `i128` and `usize`, with tests. It is exact up to 2^53 and rounds to the nearest `f64` above. The APY and APR math, the price change, and every metric value use it.
+- **A count becomes a `u64` through `u64::try_from`,** which saturates at `u64::MAX` in code and unwraps in tests. No supported target has a `usize` wider than 64 bits.
+- **Six sites keep a cast, each under `#[expect(clippy::as_conversions, reason = "...")]` with its proof:** the quality of an `Accept-Encoding` item in thousandths, the EWMA rate as the `f32` its `REAL` column stores, a type override in one `sqlx` query that converts nothing, two test fixtures whose products stay below 2^53, and the row count of a benchmark, a `u32` times a `u16` widened to `i64` in a `const`, where `From` is not available.
+
+**Reason.** The lints refused `unwrap` and indexing but allowed every `as`, so a later cast that truncated would pass CI (finding G5 of [improvements](improvements.md)). The narrower lints, `cast_possible_truncation`, `cast_sign_loss`, `cast_possible_wrap` and `cast_precision_loss`, are pedantic and would leave the lossless casts, which `From` states better. With 47 casts, denying all of them cost less than sorting them.
+
+**Alternatives considered.**
+- *Deny the four narrower cast lints.* They let a cast through when its types fit today, and a later change of a type turns it into a silent one.
+- *Deny `arithmetic_side_effects` in every crate, as in `bt-domain`.* It is a separate rule about operators, and outside this decision.

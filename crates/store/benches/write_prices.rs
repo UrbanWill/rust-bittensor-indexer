@@ -14,6 +14,10 @@ use std::time::{Duration, Instant};
 
 const BLOCKS: u32 = 500;
 const SUBNETS: u16 = 128;
+#[expect(
+    clippy::as_conversions,
+    reason = "a u32 and a u16 widen to an i64 exactly, and `From` is not const"
+)]
 const ROWS: i64 = BLOCKS as i64 * SUBNETS as i64;
 const FIRST_BLOCK: u32 = 9_490_000;
 const FIRST_TS: i64 = 1_796_000_000;
@@ -65,7 +69,7 @@ fn write_batch(c: &mut Criterion) {
     group.sampling_mode(SamplingMode::Flat);
     group.sample_size(10);
     group.measurement_time(Duration::from_secs(20));
-    group.throughput(Throughput::Elements(ROWS as u64));
+    group.throughput(Throughput::Elements(u64::try_from(ROWS).unwrap()));
     group.bench_function("subnet_price_500_blocks", |b| {
         b.iter_custom(|iters| {
             let mut timed = Duration::ZERO;

@@ -393,7 +393,10 @@ unwrap_used = "deny"
 expect_used = "deny"
 indexing_slicing = "deny"
 panic = "deny"
+as_conversions = "deny"
 ```
+
+`as_conversions` refuses every `as` cast, because a cast that truncates, wraps, or loses its sign compiles without a word. A conversion uses `From`, or `TryFrom` with the error handled. An integer becomes an `f64` only through `bt_domain::ToF64`, the one place that rounds, in `crates/domain/src/float.rs`. Six sites keep a cast under `#[expect(clippy::as_conversions, reason = "...")]`, each with the proof that the value fits ([D83](../decisions.md#d83-deny-every-as-cast-and-round-to-f64-in-one-place)).
 
 The `domain` crate also denies `arithmetic_side_effects`, with `#![deny(clippy::arithmetic_side_effects)]` at the top of `crates/domain/src/lib.rs`. The attribute sits in the source, because a crate with `[lints] workspace = true` cannot add its own lint in its `Cargo.toml`.
 

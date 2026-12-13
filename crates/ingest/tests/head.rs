@@ -8,7 +8,7 @@ use bt_chain::{
     BlockSource, Chain, Decodes, EVENTS, FixtureSource, Item, READS, VersionTable, changes,
     decode_metadata,
 };
-use bt_domain::{BlockNumber, BlockState, Head, SpecVersion, StoredRuntime};
+use bt_domain::{BlockNumber, BlockState, Head, SpecVersion, StoredRuntime, ToF64};
 use bt_ingest::{DEFAULT_SHUTDOWN_TIMEOUT, Stopped, Supervisor, TaskFailed, load_specs};
 use bt_store::Store;
 use metrics_util::debugging::{DebugValue, DebuggingRecorder};
@@ -147,7 +147,7 @@ async fn the_tracker_publishes_the_block_the_node_finalized_and_stores_its_numbe
     );
     assert_eq!(
         gauge("bt_chain_finalized_timestamp_seconds"),
-        Some(published.ts.0.timestamp() as f64)
+        Some(published.ts.0.timestamp().to_f64())
     );
 }
 
@@ -441,7 +441,7 @@ async fn a_fetched_runtime_counts_each_item_whose_shape_changed_since_the_spec_b
     assert_eq!(
         counted,
         Some(metrics_util::debugging::DebugValue::Counter(
-            expected.len() as u64
+            u64::try_from(expected.len()).unwrap()
         ))
     );
 }

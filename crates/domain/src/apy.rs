@@ -1,7 +1,7 @@
 //! The epoch APY and the root APR of a validator's stake, and the span of chain time each is
 //! measured over.
 
-use crate::{BlockNumber, Take, Timestamp};
+use crate::{BlockNumber, Take, Timestamp, ToF64};
 use chrono::{DateTime, TimeDelta, Utc};
 use std::num::NonZeroU64;
 
@@ -199,7 +199,7 @@ fn annualized(w: &EpochWindow, log_growth: impl FnOnce(&EpochSums) -> Option<f64
 
     let apy = log_growth(earned)?
         .exp()
-        .powf(YEAR_SECS / w.window_secs as f64)
+        .powf(YEAR_SECS / w.window_secs.to_f64())
         - 1.0;
     apy.is_finite().then_some(apy)
 }
@@ -240,7 +240,7 @@ pub fn root_apr(w: &RootWindow, window_secs: u64) -> Yield {
         && w.snapshots >= MIN_POINTS
         && w.priced == w.snapshots
         && w.max_price_step <= MAX_PRICE_STEP;
-    let apr = w.window_yield * YEAR_SECS / window_secs as f64;
+    let apr = w.window_yield * YEAR_SECS / window_secs.to_f64();
 
     Yield {
         kind: YieldKind::Apr,
@@ -374,7 +374,7 @@ mod tests {
 
     /// The share prices of the falling fund, which fall from 1 by 0.05 per snapshot.
     fn falling_prices() -> [f64; 11] {
-        std::array::from_fn(|i| 1.0 - 0.05 * i as f64)
+        std::array::from_fn(|i| 1.0 - 0.05 * i.to_f64())
     }
 
     /// A fund over 10 days: daily snapshots of 10^12 shares at `share_prices`, with a rate that
@@ -384,7 +384,11 @@ mod tests {
             *rate = rate.checked_add(delta)?;
             Some(*rate)
         });
-        let navs = share_prices.map(|price| (price * ALPHA as f64).round() as u64);
+        #[expect(
+            clippy::as_conversions,
+            reason = "each price is from 0 to 50, so the rounded product is a whole number below 2^53"
+        )]
+        let navs = share_prices.map(|price| (price * ALPHA.to_f64()).round() as u64);
         basket(
             86_400,
             navs.into_iter()

@@ -7,6 +7,7 @@ use crate::support::{self, Answer, caught_up, no_database};
 use axum::Router;
 use axum::http::StatusCode;
 use bt_api::{ApiConfig, router};
+use bt_domain::ToF64;
 use bt_store::{PoolSettings, Store};
 use chrono::{TimeDelta, Utc};
 use flate2::read::GzDecoder;
@@ -424,7 +425,7 @@ async fn the_cache_counts_each_answer_it_encoded_and_each_it_kept() {
     let two_resources = 2 * 256;
     assert_eq!(
         counted(&recorder),
-        ((2, 2), (bodies + two_resources) as f64)
+        ((2, 2), (bodies + two_resources).to_f64())
     );
 }
 

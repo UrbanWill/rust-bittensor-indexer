@@ -219,7 +219,7 @@ async fn start_container() -> (String, ContainerAsync<Postgres>) {
             .and_then(|exe| exe.file_stem()?.to_str().map(str::to_owned))
             .unwrap_or_default(),
         std::process::id(),
-        RandomState::new().hash_one(0_u8) as u32,
+        RandomState::new().hash_one(0_u8) >> 32,
     );
     remove_when_this_process_ends(&name);
     // The scheduler keeps a session open in the template, and cloning then fails with 55006.
