@@ -457,8 +457,8 @@ mod tests {
         SumOverflow,
     }
 
-    /// The squid's sum in 256 bits, which holds every product of a `u64` and an `i128`.
-    fn squid_sum(stakes: &BTreeMap<u16, (u64, Option<i128>)>, tao_weight: u64) -> Expected {
+    /// The exact sum in 256 bits, which holds every product of a `u64` and an `i128`.
+    fn wide_sum(stakes: &BTreeMap<u16, (u64, Option<i128>)>, tao_weight: u64) -> Expected {
         let mut sum: Wide = (0, 0);
         for (&netuid, &(alpha, bits)) in stakes {
             let term = if netuid == 0 {
@@ -516,7 +516,7 @@ mod tests {
 
             let got = validator_snapshot(&i).map(|s| s.rows[0].weighted_stake);
 
-            match squid_sum(&stakes, tao_weight) {
+            match wide_sum(&stakes, tao_weight) {
                 Expected::Stake(stake) => prop_assert_eq!(got, Ok(stake)),
                 Expected::Negative => prop_assert_eq!(
                     got,

@@ -461,7 +461,7 @@ One function in `bt-domain`, `progress(checkpoint, schedule, head)`, computes th
 ## Report readiness apart from history
 
 - **`/healthz`** returns 200 while the process runs, also while the data routes shed load. Docker or Kubernetes uses it to restart a stuck process. The shed layers wrap only the data routes, so a busy process is not restarted ([middleware stack](#middleware-stack)).
-- **`/readyz`** says whether to send traffic to this process. It returns 200 with an empty body when the checks below pass. Otherwise it returns 503 with a problem body whose `detail` lists each failure, separated by `; `. A load balancer uses it to stop sending traffic, and the `CompatReadyFalse` alert pages on it.
+- **`/readyz`** says whether to send traffic to this process. It returns 200 with an empty body when the checks below pass. Otherwise it returns 503 with a problem body whose `detail` lists each failure, separated by `; `. A load balancer uses it to stop sending traffic, and the `ApiNotReady` alert pages on it.
 
 `/readyz` runs these checks in order ([D46](../decisions.md#d46-make-readiness-mean-that-the-jobs-follow-the-head-and-report-each-jobs-history-apart-from-it)). Each of the first three stops the probe when it fails. The last three run for every job, and `detail` lists every job that fails one:
 

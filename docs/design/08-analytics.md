@@ -10,7 +10,7 @@ All amounts are integers in rao or raw alpha units (10^9 per whole alpha) until 
 
 ## Numbers the data routes serve
 
-These numbers feed the routes in [API](05-api.md#the-data-routes). Each one is defined here from chain data. Some of them keep a form chosen for the old goal of compatibility with the reference squid, which [D38](../decisions.md#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal) drops. Where a definition does, it says that this is current behaviour and names the finding of [improvements](../improvements.md) that changes it.
+These numbers feed the routes in [API](05-api.md#the-data-routes). Each one is defined here from chain data.
 
 <a id="pools"></a>
 
@@ -234,12 +234,12 @@ The validator `name` and the eight text fields of a subnet's `identity` in `/v1/
 
 1. Decode the bytes as UTF-8, replacing each invalid sequence with U+FFFD.
 2. Remove every NUL character.
-3. Trim whitespace from both ends.
+3. Trim white space from both ends.
 4. Map an empty result to null.
 
 `name` comes from `IdentitiesV2(Owner(hotkey)).name`. It is null when the hotkey has no owner or the owner has no identity.
 
-Step 3 trims the whitespace set of JavaScript's `String.prototype.trim`, which `crates/domain/src/text.rs` lists as 25 code points. It trims U+FEFF and keeps U+0085, where Rust's `str::trim` does the opposite. This is current behaviour, kept from the old goal. Finding G2 replaces it with `str::trim`.
+Step 3 is `str::trim`, which removes the Unicode `White_Space` set. It removes U+0085 and keeps U+FEFF, the byte order mark, which Unicode classes as a format character and not as white space ([D80](../decisions.md#d80-define-each-rule-of-the-domain-from-the-chain-or-from-a-decision-of-this-project)).
 
 ## Release 2 analytics
 

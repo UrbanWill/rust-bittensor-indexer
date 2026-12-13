@@ -142,13 +142,13 @@ struct BasketHolding { netuid: u16, alpha: u64, spot_tao: u64, realizable_tao: u
 
 Release 1 reads only the shape without `weights`. One `get_all_validator_baskets` call took 8.7 to 33.5 s near the head on 2026-11-12, depending on node load, and a snapshot of about 190 baskets cost 3 calls and about 444 KB (`spikes/crates/chain-decode`, `basket-call-time`, `baskets-cost`). So `chain.rpc_timeout` is 90 s ([D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight)).
 
-`baskets` reads every 500 blocks. The root APR's rule of 10 snapshots assumes that cadence. The cadence is kept from the old goal of compatibility with the reference squid, and finding G2 of [improvements](../improvements.md) decides it on its own merits.
+`baskets` reads every 500 blocks, about 100 minutes. One call takes up to 34 s and about 444 KB, so a shorter interval costs the node much more and adds little to the root APR. A span of 7 days holds 100 snapshots, and the first interval of a span, which adds nothing to the rate, is under 1% of it ([D80](../decisions.md#d80-define-each-rule-of-the-domain-from-the-chain-or-from-a-decision-of-this-project)).
 
 <a id="decode-identity-bytes-the-way-the-squid-does"></a>
 
 ### Decode identity bytes into trimmed text
 
-`IdentitiesV2(coldkey).name` and every `SubnetIdentitiesV3` field are byte strings. Decode each as UTF-8, replacing invalid sequences with U+FFFD, remove all NUL characters, and trim. An empty result is `NULL`. The trim uses JavaScript's whitespace set, which is kept from the old goal. [Text fields](08-analytics.md#text-fields) gives the set, and finding G2 replaces it with `str::trim`.
+`IdentitiesV2(coldkey).name` and every `SubnetIdentitiesV3` field are byte strings. Decode each as UTF-8, replacing invalid sequences with U+FFFD, remove all NUL characters, and trim the Unicode `White_Space` set from both ends with `str::trim`. An empty result is `NULL`. [Text fields](08-analytics.md#text-fields) gives the steps.
 
 `SubnetIdentityOfV3` names three fields differently from the API. `subnet_name` becomes `name`, `subnet_url` becomes `url`, and `subnet_contact` becomes `contact`.
 
@@ -340,7 +340,7 @@ Era structs use `Coldkey` and `Hotkey`, never a bare account type. Tuple stake e
 
 Amounts and netuids decode as plain `u64` and `u16`. `TaoBalance`, `AlphaBalance`, and `NetUid` are newtypes in the type registry from spec 432 (block 8,636,190), with the same values, and a plain integer decodes from them in every case of the decode table. The `From` conversion wraps the integers in our newtypes, so the decode structs need only the plain integers in every era.
 
-The match on `spec` lists every shape change in one place. The reference squid instead generated types for about 60 runtime versions and checked each with `.v233.is()` calls. Our approach needs one struct per real shape change, which is two for `StakeAdded`.
+The match on `spec` lists every shape change in one place. It needs one struct per real shape change, which is two for `StakeAdded`.
 
 The `runtime_version` table stores the raw metadata bytes for every spec a job has needed. A decode bug fix then re-decodes old blocks without fetching metadata from the node again.
 
@@ -394,7 +394,7 @@ Release 2 adds the `events` job. Indexing starts at block 4,920,350. That is the
 | `BasketClaimed` (line 514) | hotkey, coldkey, tao | from 441 | A basket flow. Adds the TAO to the coldkey's root position |
 | `BasketHoldingConverted` (line 525) | hotkey, netuid, tao | from 441 | A basket flow |
 
-The sixth `StakeAdded` and `StakeRemoved` field is the swap fee. The emit site at `pallets/subtensor/src/staking/stake_utils.rs:1418` passes `swap_result.fee_paid`. The reference squid calls the field `nonce`. Use the subtensor name.
+The sixth `StakeAdded` and `StakeRemoved` field is the swap fee. The emit site at `pallets/subtensor/src/staking/stake_utils.rs:1418` passes `swap_result.fee_paid`. Use the subtensor name.
 
 ### Balances
 

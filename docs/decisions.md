@@ -1743,3 +1743,19 @@ A job that `jobs.<name>.enabled` turns off makes no commit, so its table keeps t
 **Alternatives considered.**
 - *Exit 0 after a stop that the deadline cut off, as before.* The writes are idempotent, so nothing is lost, but a stop that keeps hitting its deadline hides a hang, and the code is the one signal a supervisor reads.
 - *A code per step of the start.* An operator reads the step from the log line, and a supervisor acts the same on each.
+
+## D80. Define each rule of the domain from the chain or from a decision of this project
+
+**Decision.**
+
+- **`chain_text` trims with `str::trim`**, the Unicode `White_Space` set, after it replaces invalid UTF-8 and removes every NUL. The table of 25 code points of JavaScript's `trim()` is gone. A name or an identity field that ends in U+0085 now loses it, and one that ends in U+FEFF keeps it. Rows written before keep the old trim until the job writes them again.
+- **`baskets` keeps reading every 500 blocks.** One `get_all_validator_baskets` call takes up to 34 s and about 444 KB. A span of 7 days still holds 100 snapshots, and the first interval of a span, which adds nothing to the root APR, is under 1% of it.
+- **`nominators` keeps its definition**, the coldkeys whose `StakingHotkeys` list holds the hotkey, because it reads one chain item and needs no stake read.
+- **The alert `CompatReadyFalse` is `ApiNotReady`.** A rule, a silence, or a route that names the old alert must change.
+- **The module `format` of `bt-domain` is `pool`.** It computes the numbers of a pool and formats nothing.
+
+**Reason.** These rules were kept because the reference squid had them (finding G2 of [improvements](improvements.md)). [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal) drops that goal, so each rule needs a reason of its own, written where the rule is defined. Unicode defines white space, and a byte order mark is not white space.
+
+**Alternatives considered.**
+- *Keep the JavaScript set.* It differs from Unicode in two code points, and its only reason was the squid.
+- *Read baskets every 100 blocks, as `validators` does.* Five times the node time for a rate that changes little in 100 minutes.

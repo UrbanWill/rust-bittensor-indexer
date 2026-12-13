@@ -4,7 +4,7 @@ The indexer reads the Bittensor chain (subtensor) and stores chain state in Post
 
 ## Goals
 
-- **Correct numbers from the chain.** Every value we serve is defined from chain data in [analytics](08-analytics.md), and matches what the chain says at the block it was read from. Where a route of release 1 still serves a value in a form kept from the old goal of compatibility with the reference squid, analytics says so and names the finding of [improvements](../improvements.md) that changes it.
+- **Correct numbers from the chain.** Every value we serve is defined from chain data in [analytics](08-analytics.md), and matches what the chain says at the block it was read from.
 - **One consistent API.** Every data route moves under one `/v1` prefix, with one response envelope, units in field names, and `null` for a missing measurement ([API](05-api.md#the-data-routes)). The routes are under `/v1`, every list has the envelope, and the name of every amount ends in its unit.
 - **Progress you can see.** An operator can see in one command which block every backfill is on, and which block live mode is on. The same numbers appear in `GET /status`, in the metrics, on the dashboard, and in the logs.
 - **Restart at any point without damage.** A crash, a deploy, or a lost node connection leaves the database in a state the next run continues from. Every job commits its rows and its checkpoint in one transaction.

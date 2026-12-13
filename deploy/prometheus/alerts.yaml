@@ -28,7 +28,7 @@ groups:
         annotations:
           summary: "{{ $labels.worker }} is live and more than 50 blocks behind the head."
 
-      - alert: CompatReadyFalse
+      - alert: ApiNotReady
         expr: bt_api_ready == 0 or up{job="bt-api"} == 0
         for: 5m
         labels:

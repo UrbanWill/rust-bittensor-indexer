@@ -39,7 +39,7 @@ Release 1 reads only specs 475 to 490, so its jobs exercise only the fixtures of
 - The head tracker and the runner, with the writer, the bounded channel, the RPC permits, the timeouts, and graceful shutdown. [Ingestion](03-ingestion.md#run-every-job-on-one-runner) describes them.
 - The `prices` job in live mode, started at the head. It has no history window yet.
 - `bt-indexer status`.
-- The `bt-api` package with `GET /status` only. M3 adds the compat routes.
+- The `bt-api` package with `GET /status` only. M3 adds the data routes.
 - The `bt-telemetry` package with the progress metrics and the progress log line.
 
 **Check.** `bt-indexer status` shows `prices` live, with lag below 5 for 1 hour. The test that indexes the same blocks twice and the test that crashes in the middle of a batch both pass. The readiness rule still reports `prices` not ready, because its history starts at the head. That is expected until M2 adds the window (`spikes/crates/api`, `P23`).

@@ -79,7 +79,11 @@ pub enum JobName {
     Validators,
     /// `epochs`: the epochs and dividends of every subnet, at every block.
     Epochs,
-    /// `baskets`: the root baskets, every 500 blocks.
+    /// `baskets`: the root baskets, every 500 blocks, about 100 minutes.
+    ///
+    /// One `get_all_validator_baskets` call takes up to 34 s and returns about 444 KB, so a
+    /// shorter interval costs the node much more and adds little to the root APR: 7 days hold
+    /// 100 snapshots, and the first interval of a span, which adds nothing, is under 1% of it.
     Baskets,
     /// `identities`: the subnet identities, every 100 blocks.
     Identities,

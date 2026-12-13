@@ -13,6 +13,7 @@ pub const MIN_SPAN_SECS: u64 = 7 * 86_400;
 
 /// The fewest earning epochs, or basket snapshots, a yield is computed from. Also the fewest
 /// epochs of a subnet that make it measurable, so that a hotkey with no earning epoch earned 0.
+/// With fewer points, one epoch or one snapshot sets the yield of a year.
 const MIN_POINTS: u64 = 10;
 
 /// The largest share price step between two snapshots that still gives a root APR.

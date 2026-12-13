@@ -854,6 +854,8 @@ The binary also reaches into `bt-api` through `#[doc(hidden)] pub` items, and co
 
 ### G2. The domain crate still encodes the squid's rules
 
+**Status.** Done. `chain_text` trims with `str::trim` in place of the JavaScript table of 25 code points, so a name or an identity field now loses a trailing U+0085 and keeps a trailing U+FEFF. The formatting had already moved to `bt-api` with A5, and the module that is left is `pool`. `readiness.rs` already named no compat jobs. The basket interval of 500 blocks, the minimum of 10 points, and the nominator count are kept, each with its reason in its doc comment. The alert `CompatReadyFalse` is `ApiNotReady` in the rules, their test, and the docs. [D80](decisions.md#d80-define-each-rule-of-the-domain-from-the-chain-or-from-a-decision-of-this-project) records the choices.
+
 **P2, design, read.** `chain_text` trims text "like JavaScript's `trim()`" with a hand-written table of 25 code points (`crates/domain/src/text.rs:1-29`). `format.rs` prints numbers "the way the squid prints them", which is response formatting inside the domain crate. `readiness.rs` is about "compat jobs". The basket interval of 500 blocks, the identity text rules, and the nominator count are all kept because the squid has them (`docs/design/02-chain-data.md:134`, `138`).
 
 **Fix.** Decide each rule on its own merits. Move formatting to `bt-api`. Replace the trim table with `str::trim` and NUL removal. Define each value from the chain in its doc comment.
