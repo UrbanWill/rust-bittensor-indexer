@@ -23,6 +23,15 @@ pub enum RunnerError {
     /// end of its range.
     #[error("the read stage closed its channel before End")]
     UpstreamClosed,
+    /// A block reached the writer of a job that keeps a history before a block its schedule
+    /// selects below it. Committing it would leave that block without rows.
+    #[error("block {block} reached the writer before block {due}, which the job never read")]
+    Skipped {
+        /// The block that arrived.
+        block: BlockNumber,
+        /// The first block after the last one the writer took that the job's schedule selects.
+        due: BlockNumber,
+    },
     /// The task that read a block panicked.
     #[error("the read of block {block} panicked")]
     ReadPanicked {
@@ -111,6 +120,7 @@ impl HasDisposition for RunnerError {
             Self::Store(err) => err.disposition(),
             Self::Specs(_)
             | Self::UpstreamClosed
+            | Self::Skipped { .. }
             | Self::ReadPanicked { .. }
             | Self::TaskPanicked(_) => Disposition::StopProcess,
         }

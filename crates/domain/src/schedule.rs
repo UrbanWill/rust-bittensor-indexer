@@ -22,6 +22,18 @@ impl Schedule {
         }
     }
 
+    /// The first block after `n` that the job reads. `None` past the last block number.
+    pub fn next_after(self, n: BlockNumber) -> Option<BlockNumber> {
+        let after = n.next()?;
+        match self {
+            Self::EveryBlock => Some(after),
+            Self::Every(k) => after
+                .get()
+                .checked_next_multiple_of(k.get())
+                .map(BlockNumber::new),
+        }
+    }
+
     /// The blocks from one block the job reads to the next: 1 for every block, and `k` for
     /// every `k`-th block.
     pub fn interval(self) -> u32 {
@@ -214,6 +226,22 @@ mod tests {
                 assert!(schedule.selects(newest_scheduled(schedule, head)));
             }
         }
+    }
+
+    #[test]
+    fn next_after_is_the_first_selected_block_past_n() {
+        let next = |schedule: Schedule, n| {
+            schedule
+                .next_after(BlockNumber::new(n))
+                .map(BlockNumber::get)
+        };
+
+        assert_eq!(next(Schedule::EveryBlock, 9_491_345), Some(9_491_346));
+        assert_eq!(next(every(100), 9_491_300), Some(9_491_400));
+        assert_eq!(next(every(100), 9_491_345), Some(9_491_400));
+        assert_eq!(next(every(500), 9_490_999), Some(9_491_000));
+        assert_eq!(next(every(100), u32::MAX - 1), None);
+        assert_eq!(next(Schedule::EveryBlock, u32::MAX), None);
     }
 
     #[test]

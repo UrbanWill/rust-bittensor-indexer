@@ -4,7 +4,7 @@
 use crate::error::stopped_by_cancel;
 use crate::{Job, JobModes, RunnerError, ToWriter};
 use bt_chain::{Retried, RetryPolicy, Retrying, retry_with_backoff};
-use bt_domain::{BlockNumber, BlockState, Checkpoint, Ewma, Mode, Schedule, progress};
+use bt_domain::{BlockNumber, BlockState, Checkpoint, Ewma, Keeps, Mode, Schedule, progress};
 use bt_store::{CheckpointUpdate, Store, StoreError, lock_checkpoint};
 use std::mem;
 use std::num::NonZeroUsize;
@@ -163,6 +163,11 @@ const RATE_WINDOW: Duration = Duration::from_secs(60);
 /// waits. A cancel during the wait between two attempts of a commit gives the batch up and
 /// returns `Ok`, and the next run reads its blocks again.
 ///
+/// A job that keeps a history must get every block its schedule selects after its checkpoint.
+/// A block that passes one is `RunnerError::Skipped`, after the blocks before it are committed,
+/// so the checkpoint never passes a scheduled block that has no rows. A snapshot job skips
+/// blocks by design.
+///
 /// A channel that closes before `End` is `RunnerError::UpstreamClosed`, after every block that
 /// arrived is committed, so a run never ends as a success with part of its range missing.
 ///
@@ -179,20 +184,25 @@ pub async fn write_stage<J: Job>(
     retry: CommitRetry,
     token: CancellationToken,
 ) -> Result<(), RunnerError> {
-    let schedule = job.schedule();
+    let (schedule, keeps) = (job.schedule(), job.keeps());
     let mut cp = store.checkpoint(J::NAME).await?;
+    let mut taken = cp.last_block;
     let mut rate = Ewma::new(RATE_WINDOW);
     let mut measured_from = Instant::now();
     let mut held = Batch::default();
     let mut draining = false;
     loop {
         let ended = match next_event(&mut rx, held.deadline, &token, draining).await {
-            Event::Rows(n, rows) => {
-                if !held.push(n, rows, &modes.settings(cp.mode).batch) {
-                    continue;
+            Event::Rows(n, rows) => match skipped(keeps, schedule, taken, n) {
+                Some(err) => Some(Err(err)),
+                None => {
+                    taken = taken.max(n);
+                    if !held.push(n, rows, &modes.settings(cp.mode).batch) {
+                        continue;
+                    }
+                    None
                 }
-                None
-            }
+            },
             Event::Deadline => None,
             Event::Cancelled => {
                 // No block arrives after the close, so the drain ends.
@@ -248,6 +258,19 @@ pub async fn write_stage<J: Job>(
             return ended;
         }
     }
+}
+
+/// The error for block `n` arriving after block `taken`, when the job keeps a history and its
+/// schedule selects a block between them. A block at or below `taken` goes on to the commit,
+/// which compares it with the stored checkpoint.
+fn skipped(
+    keeps: Keeps,
+    schedule: Schedule,
+    taken: BlockNumber,
+    n: BlockNumber,
+) -> Option<RunnerError> {
+    let due = schedule.next_after(taken)?;
+    (keeps == Keeps::History && n > due).then_some(RunnerError::Skipped { block: n, due })
 }
 
 enum Committed {

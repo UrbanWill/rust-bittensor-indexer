@@ -21,7 +21,7 @@ pub use epochs::{insert_epoch_dividends, insert_subnet_epochs};
 pub use error::StoreError;
 pub use identities::{IdentityChanges, identity_changes, sync_identities};
 pub use lock::IngestLock;
-pub use prices::insert_prices;
+pub use prices::{PriceGaps, Scanned, insert_prices};
 pub use queries::Page;
 pub use queries::stake::Stake;
 pub use queries::subnets::{PoolRow, SubnetRow, SubnetsAtTip};

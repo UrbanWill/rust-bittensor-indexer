@@ -345,17 +345,21 @@ A start of a job that is to reach back further than its table's policy keeps nee
 
 ### Find gaps with a hashed DISTINCT
 
-The hourly gap check counts the blocks below the checkpoint that have no row. Write it with a `SELECT DISTINCT` subquery, which PostgreSQL hashes.
+The hourly gap check counts the blocks of `prices` up to its checkpoint that have no row. Write it with a `SELECT DISTINCT` subquery, which PostgreSQL hashes, and compare it with every block of the range.
 
 ```sql
-SELECT (max(cp.last_block) - min(d.b) + 1 - count(*))::bigint
-FROM (SELECT DISTINCT block_number AS b FROM subnet_price) d, checkpoint cp
-WHERE cp.worker = 'prices' AND d.b >= cp.start_block AND d.b <= cp.last_block;
+WITH d AS MATERIALIZED (
+    SELECT DISTINCT block_number AS b FROM subnet_price
+    WHERE ts >= COALESCE($3::timestamptz, '-infinity') AND block_number BETWEEN $1 AND $2)
+SELECT count(s.b), min(s.b)
+FROM (SELECT CASE WHEN $4::boolean THEN $1::integer ELSE min(b) END AS lo FROM d) r,
+     generate_series(r.lo, $2::integer) s(b)
+WHERE NOT EXISTS (SELECT 1 FROM d WHERE d.b = s.b);
 ```
 
-The count starts at the job's `start_block`. A row below it is left from before a `checkpoint reset`, and the blocks between it and `start_block` are not missing.
+`$2` is the checkpoint's `last_block`. The first check of a run passes the job's `start_block` as `$1`, no time, and `false`, so the range starts at the oldest retained block at or after `start_block`. A row below it is left from before a `checkpoint reset`. A later check passes the block after the last one it looked at, that block's chain time, and `true`. The time bound lets TimescaleDB skip every chunk older than the last check, so the check reads about an hour of rows.
 
-Over 4.64 million `subnet_price` rows this took about 0.12 s. The same count written as `count(DISTINCT p.block_number)` sorted 80 MB on disk and took 1.6 to 2.4 s, measured on 2026-11-12 (`spikes/crates/store`, `read-gap`).
+Over 4.64 million `subnet_price` rows the count of a whole table took about 0.12 s. The same count written as `count(DISTINCT p.block_number)` sorted 80 MB on disk and took 1.6 to 2.4 s, measured on 2026-11-12 (`spikes/crates/store`, `read-gap`).
 
 ## Release 2 schema
 

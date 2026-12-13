@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
-//! The gap check of `prices`: the gauge it sets, the error it logs, and how it stops.
+//! The gap check of `prices`: the gauge it sets, the error it logs, the blocks it looks at, and
+//! how it stops.
 
 mod support;
 
@@ -7,6 +8,7 @@ use bt_domain::{BlockNumber, Mode, Start};
 use bt_ingest::{GAP_CHECK_INTERVAL, Supervisor};
 use bt_store::Store;
 use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
+use std::ops::RangeInclusive;
 use std::time::Duration;
 use support::{Events, recorded, within};
 use tokio::task::JoinHandle;
@@ -41,6 +43,21 @@ async fn prices_through_last() -> Store {
     tx.commit().await.unwrap();
 
     store
+}
+
+async fn insert_blocks(store: &Store, blocks: RangeInclusive<u32>) {
+    let mut tx = store.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO subnet_price \
+         SELECT now() - make_interval(secs => 12 * ($2 - b)), b, n, 1, 1, 1, 1, 1 \
+         FROM generate_series($1::integer, $2::integer) b, generate_series(1, 2) n",
+    )
+    .bind(i32::try_from(*blocks.start()).unwrap())
+    .bind(i32::try_from(*blocks.end()).unwrap())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
 }
 
 async fn delete_block(store: &Store, block: i32) {
@@ -127,8 +144,10 @@ async fn gap_check_counts_from_the_start_block_and_not_from_a_row_below_it() {
     within(run).await.unwrap();
 }
 
+/// A later check looks only at the blocks committed since the check before it: it finds the
+/// block missing at the start of them, and does not look again below them.
 #[tokio::test]
-async fn gap_check_sets_0_without_a_gap_and_checks_again_each_interval() {
+async fn gap_check_looks_again_only_at_the_blocks_committed_since_the_last_check() {
     let recorder = DebuggingRecorder::new();
     let snapshotter = recorder.snapshotter();
     let _local = metrics::set_default_local_recorder(&recorder);
@@ -140,12 +159,24 @@ async fn gap_check_sets_0_without_a_gap_and_checks_again_each_interval() {
     gauge_reaches(&snapshotter, 0.0).await;
     let errors_without_a_gap = events.with("blocks are missing").len();
     delete_block(&store, 101).await;
-    delete_block(&store, 103).await;
-    gauge_reaches(&snapshotter, 2.0).await;
+    insert_blocks(&store, LAST + 2..=LAST + 4).await;
+    support::rewind(&store, "prices", BlockNumber::new(LAST + 4)).await;
+    gauge_reaches(&snapshotter, 1.0).await;
     token.cancel();
     within(run).await.unwrap();
 
     assert_eq!(errors_without_a_gap, 0);
+    let errors = events.with("blocks are missing below the checkpoint");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let first = LAST + 1;
+    assert!(
+        errors[0].contains(&format!("missing=1 first_missing={first} ")),
+        "{errors:?}"
+    );
+    assert!(
+        errors[0].contains(&format!("checkpoint set prices {LAST} --yes")),
+        "{errors:?}"
+    );
 }
 
 #[tokio::test]

@@ -97,9 +97,11 @@ impl Supervisor {
     }
 
     /// Starts the gap check, which counts the blocks missing below the `prices` checkpoint at
-    /// once and then `every` interval, sets `bt_gap_blocks{worker="prices"}` to the count, and
-    /// logs an error when it is above 0. A check that fails with a retryable error logs a warning
-    /// and waits for the next one. Any other error stops the run.
+    /// once, over the history that retention keeps, and then every `every` over the blocks
+    /// committed since the check before. It sets `bt_gap_blocks{worker="prices"}` to the count
+    /// since the start, and logs an error with the first missing block and the command that
+    /// repairs it when a check finds one. A check that fails with a retryable error logs a
+    /// warning and waits for the next one. Any other error stops the run.
     pub fn spawn_gap_check(&mut self, store: Store, every: Duration) {
         let checking = check_gaps(store, every, self.token.clone());
         self.spawn(Task::GapCheck, checking);

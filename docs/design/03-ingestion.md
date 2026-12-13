@@ -409,12 +409,17 @@ When the gateway rejects every new handshake, a call on the reconnecting client 
 
 ### Find gaps
 
-The checkpoint cannot skip a block, because one ordered writer commits each job. A gap therefore means a bug, and a check looks for one every hour.
+The checkpoint cannot skip a block, because one ordered writer commits each job. Two checks make sure of it.
 
-- For `prices`, the check counts the distinct `block_number` values in `subnet_price` between the job's oldest retained block at or after its `start_block` and its `last_block`, and compares the count with the length of that range. A row below `start_block` is left from before a `checkpoint reset` and is not part of the range. It counts the rows of a `SELECT DISTINCT block_number` subquery, which hashes and took about 0.12 s. `count(DISTINCT block_number)` spilled an 80 MB sort to disk and took 1.6 to 2.4 s (`spikes/crates/store`, `read-gap`).
-- For `events` in release 2, it compares the `block` table with the range from 4,920,350 to the `events` checkpoint.
+**The writer refuses a block that passes a scheduled block.** For each job that keeps a history (`prices`, `epochs`, and `baskets`), the writer compares each block with the last block it took, which is the checkpoint at its start. A block above the first block after it that the schedule selects stops the job with `RunnerError::Skipped`, after the blocks before it are committed. The checkpoint then stands just before the missing block, and the next run reads it. The check costs no query, and it covers `epochs`, whose tables hold no row at most blocks, so no count of rows could find its gaps. A snapshot job skips blocks by design and has no such check.
 
-A gap logs an error and sets `bt_gap_blocks{worker}`, and the alert fires. To repair it, stop `ingest` and run `bt-indexer checkpoint set <job> <block> --yes` with the block before the gap. Writes are idempotent, so the job rewrites the rows it already has without change.
+**An hourly check counts the blocks of `prices` without a row.** `subnet_price` is the one table that holds rows at every block its job reads, so a block with no row there means a write that lost its rows. The first check after a start looks from the oldest retained block at or after the job's `start_block` to its `last_block`. A row below `start_block` is left from before a `checkpoint reset` and is not part of the range. Each later check looks only at the blocks after the last block of the check before it, and only at rows no older than that block's chain time, so its cost follows the blocks committed in an hour and not the size of the table. It finds a block missing at the start of that range too. It counts with a `SELECT DISTINCT` subquery, which hashes and took about 0.12 s over the whole table. `count(DISTINCT block_number)` spilled an 80 MB sort to disk and took 1.6 to 2.4 s (`spikes/crates/store`, `read-gap`).
+
+Neither check sees a block that has rows for some subnets and not for others.
+
+For `events` in release 2, the hourly check compares the `block` table with the range from 4,920,350 to the `events` checkpoint.
+
+**What an operator sees.** A block that reaches the writer too early stops the process. The `error` line of the supervisor names the job and says `block <n> reached the writer before block <m>, which the job never read`. A gap that the hourly check finds logs one `error` line per check with `worker`, `missing`, and `first_missing`, and with the command that repairs it: stop `ingest` and run `bt-indexer checkpoint set <job> <first_missing - 1> --yes`. Writes are idempotent, so the job rewrites the rows it already has without change. `bt_gap_blocks{worker}` counts every missing block found since the start of `ingest`, so `BlockGap` keeps firing until the restart after the repair.
 
 ## Estimate the backfill time
 

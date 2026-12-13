@@ -318,6 +318,41 @@ async fn a_channel_that_closes_before_end_is_an_error_after_its_rows_are_committ
     );
 }
 
+/// The writer of a job that keeps a history commits the blocks up to one it never got, and
+/// stops there, so the checkpoint does not pass a block without rows.
+#[tokio::test]
+async fn a_block_that_passes_a_scheduled_block_stops_the_writer_before_the_gap() {
+    let store = support::test_db().await;
+    support::checkpoint_at(&store, BlockNumber::new(1)).await;
+    let job = Arc::new(Recorder::new(Schedule::EveryBlock));
+    let (tx, rx) = mpsc::channel(CAPACITY.get());
+    for n in [1, 2, 4].map(BlockNumber::new) {
+        tx.send(ToWriter::Rows(n, n)).await.unwrap();
+    }
+    tx.send(ToWriter::End).await.unwrap();
+
+    let err = write_stage(
+        job,
+        store.clone(),
+        rx,
+        no_head(),
+        support::in_every_mode(CONCURRENCY, BatchSettings::BACKFILL),
+        support::commit_retry(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        "block 4 reached the writer before block 3, which the job never read"
+    );
+    assert_eq!(
+        store.checkpoint(WORKER).await.unwrap().last_block,
+        BlockNumber::new(2)
+    );
+}
+
 #[tokio::test]
 async fn a_stalled_writer_stops_the_reads_at_the_batch_the_channel_and_the_concurrency() {
     let store = support::test_db().await;

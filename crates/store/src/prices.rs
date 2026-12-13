@@ -1,9 +1,9 @@
 //! The `subnet_price` rows.
 
-use crate::column::{amount_to_column, block_to_column, fit};
+use crate::column::{amount_to_column, block_from_column, block_to_column, fit};
 use crate::{Store, StoreError, wrote};
 use bigdecimal::BigDecimal;
-use bt_domain::Prices;
+use bt_domain::{BlockNumber, Prices, Timestamp};
 use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;
 
@@ -40,25 +40,87 @@ pub async fn insert_prices(tx: &mut PgTransaction<'_>, batch: &[Prices]) -> Resu
     Ok(())
 }
 
+/// The blocks of `prices` that a gap check has looked at: up to `block`, whose chain time is `ts`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scanned {
+    /// The last block looked at, the `prices` checkpoint's `last_block` at the time.
+    pub block: BlockNumber,
+    /// The chain time of `block`.
+    pub ts: Timestamp,
+}
+
+/// What one gap check found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PriceGaps {
+    /// The blocks in the range looked at that have no row.
+    pub missing: u64,
+    /// The lowest of them.
+    pub first_missing: Option<BlockNumber>,
+    /// Where the next check goes on from. The `after` of the call when there was nothing new
+    /// to look at.
+    pub scanned: Option<Scanned>,
+}
+
 impl Store {
-    /// Counts the blocks that have no row, from the oldest block in `subnet_price` at or after
-    /// the `prices` checkpoint's `start_block` to its `last_block`. 0 when the table holds no
-    /// row in that range, or the job has no checkpoint, because the range to check is then
-    /// empty.
+    /// Counts the blocks of `prices` that have no row in `subnet_price`, up to the job's
+    /// `last_block`.
     ///
-    /// A row below `start_block` is left from before a `checkpoint reset`. It is not part of
-    /// the job's history, so the blocks between it and `start_block` are not missing.
-    pub async fn missing_price_blocks(&self) -> Result<u64, StoreError> {
+    /// With `after`, it looks only at the blocks after `after.block`, and at the rows no older
+    /// than `after.ts`, so its cost follows the blocks committed since then and not the size of
+    /// the table. Without it, it looks from the oldest stored block at or after the job's
+    /// `start_block`, because retention has dropped the rows below that. A row below
+    /// `start_block` is left from before a `checkpoint reset` and is not part of the history.
+    ///
+    /// No row to look at, or no checkpoint, finds nothing and leaves `after` as it is.
+    pub async fn price_gaps(&self, after: Option<Scanned>) -> Result<PriceGaps, StoreError> {
+        let nothing = PriceGaps {
+            missing: 0,
+            first_missing: None,
+            scanned: after,
+        };
+        let cp = match self.checkpoint("prices").await {
+            Ok(cp) => cp,
+            Err(StoreError::NotFound) => return Ok(nothing),
+            Err(err) => return Err(err),
+        };
+        let from = match after {
+            Some(seen) => match seen.block.next() {
+                Some(next) => next,
+                None => return Ok(nothing),
+            },
+            None => cp.start_block,
+        };
+        if cp.last_block < from {
+            return Ok(nothing);
+        }
         // A `SELECT DISTINCT` subquery hashes. `count(DISTINCT block_number)` sorts on disk.
-        let missing = sqlx::query_scalar!(
-            "SELECT (max(cp.last_block) - min(d.b) + 1 - count(*))::bigint \
-             FROM (SELECT DISTINCT block_number AS b FROM subnet_price) d, checkpoint cp \
-             WHERE cp.worker = 'prices' AND d.b >= cp.start_block AND d.b <= cp.last_block",
+        let row = sqlx::query!(
+            r#"WITH d AS MATERIALIZED (
+                   SELECT DISTINCT block_number AS b FROM subnet_price
+                   WHERE ts >= COALESCE($3::timestamptz, '-infinity') AND block_number BETWEEN $1 AND $2)
+               SELECT count(s.b) AS "missing!", min(s.b) AS first_missing
+               FROM (SELECT CASE WHEN $4::boolean THEN $1::integer ELSE min(b) END AS lo FROM d) r,
+                    generate_series(r.lo, $2::integer) s(b)
+               WHERE NOT EXISTS (SELECT 1 FROM d WHERE d.b = s.b)"#,
+            block_to_column(BLOCK_NUMBER, from)?,
+            block_to_column(BLOCK_NUMBER, cp.last_block)?,
+            after.map(|seen| seen.ts.0),
+            after.is_some(),
         )
         .fetch_one(&self.pool)
         .await?;
 
-        missing.map_or(Ok(0), |n| fit("missing price blocks", n))
+        Ok(PriceGaps {
+            missing: fit("missing price blocks", row.missing)?,
+            first_missing: row
+                .first_missing
+                .map(|b| block_from_column(BLOCK_NUMBER, b))
+                .transpose()?,
+            scanned: Some(Scanned {
+                block: cp.last_block,
+                ts: cp.last_block_ts,
+            }),
+        })
     }
 }
 
