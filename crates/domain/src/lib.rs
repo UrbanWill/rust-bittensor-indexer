@@ -29,8 +29,6 @@ mod validators;
 
 pub use account::{Coldkey, Hotkey};
 pub use amount::{Alpha, Rao, RaoSum, Take};
-#[cfg(any(test, feature = "test-util"))]
-pub use apy::{BasketPoint, EpochYield};
 pub use apy::{
     EpochSums, EpochWindow, JobStart, Registered, RootWindow, Span, Yield, YieldKind, epoch_apy,
     root_apr,

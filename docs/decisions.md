@@ -671,7 +671,7 @@ See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), wh
 - For a stake on a subnet, the sums are the count of earning epochs, `Σ ln(1 + y)`, and `Σ ln(1 + y / (1 − take))`. The type is `EpochSums`.
 - For a stake on root, they are what the squid's lateral computes: the count of snapshots, the count of priced ones, the largest share price step, the span in seconds, and the window yield. The type is `RootWindow`.
 
-`bt-domain` still owns every rule of [analytics](design/08-analytics.md#epoch-apy). `epoch_apy` takes the sums and applies the 10-epoch rule, the measurable rule, the null gross at a take of 100 %, the zero window, the annualizing power, and the null for a value that is not finite. `root_apr` takes the window and applies its four conditions. `EpochSums::of` and `RootWindow::of` build the same sums from rows in Rust. The unit tests of `apy.rs` keep the squid's cases through them, and `stake_apys_equal_the_domain_values_of_the_same_rows` compares both routes with them on one seed.
+`bt-domain` still owns every rule of [analytics](design/08-analytics.md#epoch-apy). `epoch_apy` takes the sums and applies the 10-epoch rule, the measurable rule, the null gross at a take of 100 %, the zero window, the annualizing power, and the null for a value that is not finite. `root_apr` takes the window and applies its four conditions. `bt_test_support::apy::epoch_sums` and `root_window` build the same sums from rows in Rust. The tests in `crates/domain/tests/apy.rs` keep the squid's cases through them, and `stake_apys_equal_the_domain_values_of_the_same_rows` compares both routes with them on one seed.
 
 The statements follow these rules.
 
@@ -1792,7 +1792,7 @@ A job that `jobs.<name>.enabled` turns off makes no commit, so its table keeps t
 - **The workspace sets `unreachable_pub = "warn"`,** and CI turns the warning into an error. `cargo fix` changed the 66 items it named to `pub(crate)`.
 - **A reachable item that no other crate uses is `pub(crate)` too.** Each `pub` item that no other crate names was made `pub(crate)` in turn, and kept `pub` only where the build failed: a type in a public signature, or an item that a test or a benchmark of its own crate uses, because those build as crates of their own. Seven items lost `pub`.
 - **The test helpers are one dev-only crate, `bt-test-support`,** with the modules `db`, `ingest` and `api`. It replaces the `#[path]` includes of `tests/support/mod.rs` from other crates, and the `dead_code` allows that each include needed.
-- **The constructors that compute in Rust what the store computes in SQL are behind the `test-util` feature of `bt-domain`:** `EpochSums::of`, `RootWindow::of`, `EpochYield` and `BasketPoint`.
+- **The functions that compute in Rust what the store computes in SQL are in `bt_test_support::apy`:** `epoch_sums`, `root_window`, `EpochYield` and `BasketPoint`. They build `EpochSums` and `RootWindow` through their public fields. The tests of `bt-domain` that use them are integration tests, which link the same `bt-domain` as `bt-test-support` does.
 - **Three `#[doc(hidden)] pub` hooks stay:** `bt_api::router_with` for the error tests, `bt_api::subnet_dtos` for the subnets benchmark, and `bt_chain::decode_total_hotkey_alpha` for the decode benchmark.
 
 **Reason.** Test constructors and internal helpers were `pub`, so the public surface of each crate said nothing about what other crates rely on (finding G4 of [improvements](improvements.md)). A lint keeps the rule without a review.

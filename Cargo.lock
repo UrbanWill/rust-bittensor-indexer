@@ -918,6 +918,7 @@ dependencies = [
 name = "bt-domain"
 version = "0.1.0"
 dependencies = [
+ "bt-test-support",
  "chrono",
  "proptest",
  "scale-decode",

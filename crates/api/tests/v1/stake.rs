@@ -5,10 +5,11 @@ use crate::support::{one_connection, prepared_plan};
 use crate::{db, get, support};
 use axum::http::StatusCode;
 use bt_domain::{
-    Alpha, BasketPoint, BlockNumber, EpochSums, EpochWindow, EpochYield, Hotkey, NetUid, Rao,
-    RootWindow, Take, Timestamp, ToF64, Yield, epoch_apy, root_apr,
+    Alpha, BlockNumber, EpochWindow, Hotkey, NetUid, Rao, Take, Timestamp, ToF64, Yield, epoch_apy,
+    root_apr,
 };
 use bt_store::{Page, Store, refresh_stake_yields};
+use bt_test_support::apy::{BasketPoint, EpochYield, epoch_sums, root_window};
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -1389,7 +1390,7 @@ async fn stake_apys_equal_the_domain_values_of_the_same_rows() {
         let take = Take::new(u16::try_from(take).unwrap());
         let epochs = epochs_in_the_window(&store, hotkey).await;
         let want = epoch_apy(&EpochWindow {
-            earned: EpochSums::of(&epochs, take),
+            earned: epoch_sums(&epochs, take),
             take,
             subnet_epochs,
             window_secs,
@@ -1422,7 +1423,7 @@ async fn stake_apys_equal_the_domain_values_of_the_same_rows() {
         let snapshots = snapshots_in_the_window(&store, fund).await;
         assert_eq!(snapshots.len(), 11, "{fund:?}");
         let want =
-            RootWindow::of(&snapshots).and_then(|window| root_apr(&window, THIRTY_DAYS_SECS).net);
+            root_window(&snapshots).and_then(|window| root_apr(&window, THIRTY_DAYS_SECS).net);
         assert_eq!(want.is_some(), has_an_apr, "{fund:?}: {want:?}");
 
         let of_fund = rows::<i32>(&get(store.clone(), &stakes_of(fund)).await.body);
@@ -1487,7 +1488,7 @@ async fn stake_yields_follow_the_window_as_old_epochs_leave_it() {
         let epochs = epochs_in_the_30_days_to(&store, PARTIAL_TAKE_EARNER, hours).await;
         assert_eq!(epochs.len(), epochs_left, "hour {hours}");
         let want = epoch_apy(&EpochWindow {
-            earned: EpochSums::of(&epochs, take),
+            earned: epoch_sums(&epochs, take),
             take,
             subnet_epochs: u64::try_from(epochs_left).unwrap(),
             window_secs: THIRTY_DAYS_SECS,
@@ -1571,7 +1572,7 @@ async fn stake_gross_yields_follow_a_take_that_changed() {
     let take = Take::new(u16::try_from(2 * PARTIAL_TAKE_RAW).unwrap());
     let epochs = epochs_in_the_window(&store, PARTIAL_TAKE_EARNER).await;
     let want = epoch_apy(&EpochWindow {
-        earned: EpochSums::of(&epochs, take),
+        earned: epoch_sums(&epochs, take),
         take,
         subnet_epochs: 12,
         window_secs: THIRTY_DAYS_SECS,

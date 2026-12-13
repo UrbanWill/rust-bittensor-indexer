@@ -30,7 +30,6 @@ utoipa-axum.workspace = true
 utoipa-swagger-ui.workspace = true
 
 [dev-dependencies]
-bt-domain = { workspace = true, features = ["test-util"] }
 bt-test-support.workspace = true
 criterion.workspace = true
 insta.workspace = true
