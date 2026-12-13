@@ -107,7 +107,7 @@ These tests run the real runner against `FixtureSource` and a real database.
 - **A commit made again.** A writer commits a batch that the checkpoint already holds, as after a lost reply. It succeeds, and its `write` is never called.
 - **The ingest lock.** A second lock on one database fails while the first is held, and succeeds once the first connection has closed.
 - **A panic in a read.** `FixtureSource` panics on one block. The runner returns an error, not success, and the checkpoint stays before that block.
-- **Shutdown while a stage waits.** Cancel the token while the writer holds rows in a batch that waits for more. The test knows the writer holds them once the channel has room for all of them again. The writer returns `Ok`, and the checkpoint includes the rows it held. A cancel during a read's retry wait, or a commit's, stops the stage at once.
+- **Shutdown while a stage waits.** Cancel the token while the writer holds rows in a batch that waits for more. The test knows the writer holds them once the channel has room for all of them again. The writer returns `Ok`, and the checkpoint includes the rows it held. A cancel that comes before the writer has taken any block from its channel still commits every block in it. A cancel during a read's retry wait, or a commit's, stops the stage at once.
 - **Backpressure keeps other jobs running.** See below.
 
 ### Prove that a stalled writer does not starve other jobs

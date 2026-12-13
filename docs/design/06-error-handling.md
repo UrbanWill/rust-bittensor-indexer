@@ -357,7 +357,7 @@ The client has its own timeout too, 60 s by default, which is below `chain.rpc_t
 | A task still running at `shutdown_timeout` after a signal | Supervisor | none | Abort it, log a warning that says how many tasks it aborted, and still exit with code 0. The abort rolls back its transaction |
 | A signal while a writer waits in a commit backoff | Writer | none | Give up the batch and exit with code 0. In `commit_batch`, a `Retry` error after a cancelled token becomes `Ok(Committed::Stopped)`. Any other error stays an error ([D18](../decisions.md#d18-give-every-job-one-trait-and-build-the-runner-from-a-spawned-read-stage-and-a-batching-writer), `spikes/crates/runner`, `cancel-in-commit-backoff`). The next run writes the same blocks again |
 
-"Stop the process" always runs the same steps. The supervisor cancels the root `CancellationToken`. Every writer commits the rows it holds, because those rows belong to blocks before the failure and the write is idempotent. Then the process exits with code 1.
+"Stop the process" always runs the same steps. The supervisor cancels the root `CancellationToken`. Every writer commits the rows it holds and the rows already in its channel, because those rows belong to blocks before the failure and the write is idempotent ([ingestion](03-ingestion.md#stop-cleanly-and-fail-loudly)). Then the process exits with code 1.
 
 ### A decode failure stops the job
 

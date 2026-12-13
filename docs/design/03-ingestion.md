@@ -216,11 +216,11 @@ The backfill `concurrency` is 8 because the measured costs below ran at 8 in fli
 The writer waits in one function, `next_event`, and commits outside it.
 
 ```rust
-async fn next_event<R>(rx: &mut mpsc::Receiver<ToWriter<R>>, deadline: Option<Instant>, token: &CancellationToken) -> Event<R> {
+async fn next_event<R>(rx: &mut mpsc::Receiver<ToWriter<R>>, deadline: Option<Instant>, token: &CancellationToken, draining: bool) -> Event<R> {
     let at = deadline.unwrap_or_else(Instant::now);
     tokio::select! {
         biased;
-        _ = token.cancelled() => Event::Cancelled,
+        _ = token.cancelled(), if !draining => Event::Cancelled,
         _ = tokio::time::sleep_until(at), if deadline.is_some() => Event::Deadline,
         msg = rx.recv() => match msg {
             Some(ToWriter::Rows(n, rows)) => Event::Rows(n, rows),
@@ -231,14 +231,19 @@ async fn next_event<R>(rx: &mut mpsc::Receiver<ToWriter<R>>, deadline: Option<In
 }
 
 loop {
-    match next_event(&mut rx, batch.deadline, &token).await {
+    match next_event(&mut rx, batch.deadline, &token, draining).await {
         Event::Rows(n, rows) => {
             if batch.push(n, rows, &settings) {
                 commit(&mut batch).await?;
             }
         }
         Event::Deadline => commit(&mut batch).await?,
-        Event::End | Event::Cancelled => return commit(&mut batch).await,
+        Event::Cancelled => {
+            rx.close();
+            draining = true;
+        }
+        Event::End => return commit(&mut batch).await,
+        Event::Closed if draining => return commit(&mut batch).await,
         Event::Closed => {
             commit(&mut batch).await?;
             return Err(RunnerError::UpstreamClosed);
@@ -253,7 +258,9 @@ loop {
 - **The order is cancel, then deadline, then `recv`.** With `recv` before the deadline, a busy channel never lets the deadline win, so `batch_max_wait` never flushes a batch.
 - **The deadline uses `unwrap_or_else(Instant::now)`.** `select!` evaluates a disabled branch's expression too, so `deadline.unwrap()` behind `if deadline.is_some()` panics. The tokio documentation says so (`tokio-1.54.1/src/macros/select.rs:28-41`, "`<async expression>` is still evaluated but the resulting future is never polled").
 
-On cancel, the writer commits the blocks it holds, then exits. The process waits up to `shutdown_timeout` (default 30 s), then aborts what is left. An aborted transaction rolls back, which is safe for the reasons in [one transaction per batch](#write-each-batch-in-one-transaction). A signal shutdown exits with code 0 even in the two cases below, because writes are idempotent and the next run repeats the blocks.
+**A shutdown commits every block that reached the writer's channel.** On cancel, the writer closes its channel, takes the blocks already in it, and commits them with the blocks it holds, in batches of the usual size. Then it returns. The read stage sends nothing after the cancel, and the close stops any send still under way, so the drain ends. A block whose read had not reached the channel is read again by the next run. The rule holds for a signal and for a cancel that a failed task caused. Those blocks lie before the failure, and their writes are idempotent. Without the drain, a cancel that came while the writer read its checkpoint, or before it took the next block, dropped every block in the channel, so where the checkpoint stopped depended on timing. At most `ingest.channel_capacity` blocks wait in the channel, 256 by default, so the drain fits in `shutdown_timeout`.
+
+The process waits up to `shutdown_timeout` (default 30 s), then aborts what is left. An aborted transaction rolls back, which is safe for the reasons in [one transaction per batch](#write-each-batch-in-one-transaction). A signal shutdown exits with code 0 even in the two cases below, because writes are idempotent and the next run repeats the blocks.
 
 - A task that `shutdown_timeout` aborts. The supervisor logs a warning that says how many tasks it aborted, so the operator sees it.
 - A cancel that arrives while the writer waits in a commit backoff. The writer gives up the batch and exits. `retry_with_backoff(policy, token, retried, op)` selects on the token only in its backoff sleep. An attempt never does, so a commit is never dropped halfway. On cancel, `retry_with_backoff` still returns the last error. In `commit_batch`, a `Retry` error after a cancelled token becomes `Ok(Committed::Stopped)`, so the writer stops cleanly and the process exits 0. Any other error stays an error, so a fatal error during shutdown still exits 1 (`spikes/crates/runner`, `cancel-in-commit-backoff`, [D18](../decisions.md#d18-give-every-job-one-trait-and-build-the-runner-from-a-spawned-read-stage-and-a-batching-writer)).

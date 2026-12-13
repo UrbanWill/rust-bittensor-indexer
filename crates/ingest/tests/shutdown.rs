@@ -104,6 +104,48 @@ async fn shutdown_while_waiting() {
     );
 }
 
+/// A cancel that comes before the writer has taken a single block still commits every block the
+/// read stage sent, in batches of the usual size.
+#[tokio::test]
+async fn shutdown_commits_the_blocks_still_in_the_channel() {
+    let store = support::test_db().await;
+    support::checkpoint_at(&store, BlockNumber::new(1)).await;
+    let job = Recorder::new(Schedule::EveryBlock);
+    let batches = job.batches.subscribe();
+    let (tx, rx) = mpsc::channel(CAPACITY.get());
+    for n in (1..=3).map(BlockNumber::new) {
+        tx.send(ToWriter::Rows(n, n)).await.unwrap();
+    }
+    let token = CancellationToken::new();
+    token.cancel();
+    let two_at_a_time = BatchSettings {
+        blocks: NonZeroUsize::new(2).unwrap(),
+        max_wait: HOUR,
+    };
+
+    let stopped = within(write_stage(
+        Arc::new(job),
+        store.clone(),
+        rx,
+        watch::channel(support::head(3)).1,
+        support::in_every_mode(CONCURRENCY, two_at_a_time),
+        support::commit_retry(),
+        token,
+    ))
+    .await;
+
+    assert!(stopped.is_ok(), "{stopped:?}");
+    assert_eq!(*batches.borrow(), [2, 1]);
+    assert_eq!(
+        store.checkpoint(WORKER).await.unwrap().last_block,
+        BlockNumber::new(3)
+    );
+    assert!(
+        tx.is_closed(),
+        "the writer still takes blocks after the cancel"
+    );
+}
+
 #[tokio::test]
 async fn shutdown_failed_job_cancels_the_rest() {
     let store = support::test_db().await;

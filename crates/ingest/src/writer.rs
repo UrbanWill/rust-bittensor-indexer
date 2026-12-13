@@ -109,14 +109,17 @@ enum Event<R> {
     Closed,
 }
 
+/// The next thing the writer acts on. Once the writer has seen the cancel and drains its
+/// channel, `draining` keeps the cancel from winning again.
 async fn next_event<R>(
     rx: &mut mpsc::Receiver<ToWriter<R>>,
     deadline: Option<Instant>,
     token: &CancellationToken,
+    draining: bool,
 ) -> Event<R> {
     tokio::select! {
         biased;
-        () = token.cancelled() => Event::Cancelled,
+        () = token.cancelled(), if !draining => Event::Cancelled,
         // `select!` evaluates a disabled branch's expression too, so it must not unwrap.
         () = time::sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
             Event::Deadline
@@ -152,11 +155,13 @@ const RATE_WINDOW: Duration = Duration::from_secs(60);
 /// another process writes the job, and the writer returns `StoreError::StaleCommit`, which stops
 /// the process before the batch can put older rows over newer ones.
 ///
-/// On a cancel it commits the blocks it holds and returns `Ok`. The blocks still on `rx` are
-/// dropped, and the next run reads them again. A commit that has begun always runs to its end,
-/// because `token` wakes the writer only while it waits. A cancel during the wait between two
-/// attempts of a commit gives the batch up and returns `Ok`, and the next run reads its blocks
-/// again.
+/// On a cancel it closes `rx`, takes every block already in it, commits them with the blocks it
+/// holds, in batches as usual, and returns `Ok`. Every block that a read stage sent before the
+/// cancel is committed, so the outcome does not depend on how far the writer had got through its
+/// channel. A block whose read had not reached the channel is read again by the next run. A
+/// commit that has begun always runs to its end, because `token` wakes the writer only while it
+/// waits. A cancel during the wait between two attempts of a commit gives the batch up and
+/// returns `Ok`, and the next run reads its blocks again.
 ///
 /// A channel that closes before `End` is `RunnerError::UpstreamClosed`, after every block that
 /// arrived is committed, so a run never ends as a success with part of its range missing.
@@ -179,8 +184,9 @@ pub async fn write_stage<J: Job>(
     let mut rate = Ewma::new(RATE_WINDOW);
     let mut measured_from = Instant::now();
     let mut held = Batch::default();
+    let mut draining = false;
     loop {
-        let ended = match next_event(&mut rx, held.deadline, &token).await {
+        let ended = match next_event(&mut rx, held.deadline, &token, draining).await {
             Event::Rows(n, rows) => {
                 if !held.push(n, rows, &modes.settings(cp.mode).batch) {
                     continue;
@@ -188,7 +194,14 @@ pub async fn write_stage<J: Job>(
                 None
             }
             Event::Deadline => None,
-            Event::End | Event::Cancelled => Some(Ok(())),
+            Event::Cancelled => {
+                // No block arrives after the close, so the drain ends.
+                rx.close();
+                draining = true;
+                continue;
+            }
+            Event::End => Some(Ok(())),
+            Event::Closed if draining => Some(Ok(())),
             Event::Closed => Some(Err(RunnerError::UpstreamClosed)),
         };
         let busy_from = Instant::now();
@@ -370,19 +383,19 @@ mod tests {
         let start = Instant::now();
 
         tx.send(ToWriter::Rows(block(1), 1)).await.unwrap();
-        let Event::Rows(n, rows) = next_event(&mut rx, batch.deadline, &token).await else {
+        let Event::Rows(n, rows) = next_event(&mut rx, batch.deadline, &token, false).await else {
             panic!("block 1 did not arrive");
         };
         assert!(!batch.push(n, rows, &s));
         time::sleep(Duration::from_secs(3)).await;
         tx.send(ToWriter::Rows(block(2), 2)).await.unwrap();
-        let Event::Rows(n, rows) = next_event(&mut rx, batch.deadline, &token).await else {
+        let Event::Rows(n, rows) = next_event(&mut rx, batch.deadline, &token, false).await else {
             panic!("block 2 did not arrive");
         };
         assert!(!batch.push(n, rows, &s));
 
         assert!(matches!(
-            next_event(&mut rx, batch.deadline, &token).await,
+            next_event(&mut rx, batch.deadline, &token, false).await,
             Event::Deadline
         ));
         assert_eq!(start.elapsed(), Duration::from_secs(5));
@@ -400,14 +413,15 @@ mod tests {
         let mut batch = Batch::default();
 
         for n in 1..=100 {
-            let Event::Rows(at, rows) = next_event(&mut rx, batch.deadline, &token).await else {
+            let Event::Rows(at, rows) = next_event(&mut rx, batch.deadline, &token, false).await
+            else {
                 panic!("block {n} did not arrive");
             };
             assert!(!batch.push(at, rows, &s));
             time::advance(s.max_wait).await;
             assert!(
                 matches!(
-                    next_event(&mut rx, batch.deadline, &token).await,
+                    next_event(&mut rx, batch.deadline, &token, false).await,
                     Event::Deadline
                 ),
                 "block {n} waited past its deadline while the channel held more blocks"
@@ -429,7 +443,7 @@ mod tests {
 
         let idle = time::timeout(
             Duration::from_secs(3600),
-            next_event(&mut rx, batch.deadline, &token),
+            next_event(&mut rx, batch.deadline, &token, false),
         );
         assert!(idle.await.is_err(), "an empty batch has a deadline");
         drop(tx);
@@ -448,7 +462,7 @@ mod tests {
         token.cancel();
 
         assert!(matches!(
-            next_event(&mut rx, batch.deadline, &token).await,
+            next_event(&mut rx, batch.deadline, &token, false).await,
             Event::Cancelled
         ));
         assert_eq!(batch.take(), Some((block(1), block(1), vec![1])));

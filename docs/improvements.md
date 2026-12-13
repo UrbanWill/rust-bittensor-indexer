@@ -379,6 +379,8 @@ D14 justifies the windows by what the compat routes read. That reason is gone.
 
 ### C2. On a cancel, the writer drops blocks that are already in its channel
 
+**Status.** Done. On a cancel the writer closes its channel, takes every block already in it, and commits them with the blocks it holds, in batches of the usual size, then returns `Ok`. A shutdown therefore commits every block that a read stage sent before the cancel, whether a signal or a failed task caused it, and a block still being read is read again by the next run. A test cancels before the writer takes a block and sees 3 blocks committed in batches of 2 and 1, where the writer committed none before. The race behind `a_failed_read_stops_the_run_with_its_error` and `crash_mid_batch` is gone with it. `03-ingestion.md` states the rule.
+
 **P2, bug, read.** `next_event` checks the cancel first (`crates/ingest/src/writer.rs:96-98`), and the doc comment says the blocks still in the channel are dropped (`writer.rs:127-128`). In production the cost is repeated reads after a restart. `06-error-handling.md:251` says the opposite: "Every writer commits the rows it holds, because those rows belong to blocks before the failure".
 
 This explains a test that failed once and then passed 15 times, `a_failed_read_stops_the_run_with_its_error`. The writer awaits a database read before its first message. If the read stage fails block 6 while the writer still waits, the cancel wins over the five buffered blocks, and the checkpoint stays at 0 where the test expects 5. `crash_mid_batch` has the same shape. The race is read from the code and was not reproduced.
