@@ -200,6 +200,10 @@ pub enum ChainError {
         /// What the client reported, with the node's URL redacted.
         message: String,
     },
+    /// A cancel of the chain's token ended the retry of a call. Holds the error of the call's
+    /// last attempt, whose text it shows and whose disposition it keeps.
+    #[error(transparent)]
+    Cancelled(Box<ChainError>),
     /// The indexer found something wrong on its own, such as answers that contradict each
     /// other, or a fixture that lacks a value. The text says what.
     #[error("{0}")]
@@ -248,6 +252,7 @@ impl HasDisposition for ChainError {
             | Self::Math(_)
             | Self::Unknown { .. }
             | Self::Unexpected(_) => Disposition::StopProcess,
+            Self::Cancelled(last) => last.disposition(),
         }
     }
 }

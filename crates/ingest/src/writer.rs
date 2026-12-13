@@ -1,9 +1,8 @@
 //! The write stage: the one task that commits a job's rows and its checkpoint, a batch of blocks
 //! at a time.
 
-use crate::error::stopped_by_cancel;
 use crate::{Job, JobModes, RunnerError, ToWriter};
-use bt_chain::{Retried, RetryPolicy, Retrying, retry_with_backoff};
+use bt_chain::{Retried, RetryOutcome, RetryPolicy, Retrying, retry_with_backoff};
 use bt_domain::{
     BlockNumber, BlockRef, Checkpoint, Ewma, Keeps, Mode, Schedule, Timestamp, ToF64, mode,
     progress,
@@ -268,34 +267,37 @@ pub async fn write_stage<J: Job>(
             let committing = Instant::now();
             let committed = commit_batch(&*job, &store, update, &rows, &retry, &token)
                 .instrument(span)
-                .await?;
+                .await;
+            let stopped = match committed {
+                RetryOutcome::Done(()) => false,
+                RetryOutcome::Cancelled(_) => true,
+                RetryOutcome::Failed(err) => return Err(err.into()),
+            };
             metrics::histogram!("bt_batch_commit_seconds", "worker" => J::NAME)
                 .record(committing.elapsed());
             metrics::histogram!(
                 "bt_pipeline_stage_busy_seconds", "worker" => J::NAME, "stage" => "write"
             )
             .record(busy_from.elapsed());
-            match committed {
-                Committed::Done => {
-                    let was = current.replace(committed_mode);
-                    let commit = Commit {
-                        first,
-                        advanced,
-                        blocks: u64::try_from(rows.len()).unwrap_or(u64::MAX),
-                        update: &update,
-                        was,
-                    };
-                    report_commit(
-                        &mut cp,
-                        schedule,
-                        &commit,
-                        &mut progress_log,
-                        Instant::now(),
-                    );
-                    drop_expired::<J>(&store, last_block_ts).await;
-                }
-                Committed::Stopped => return Ok(()),
+            if stopped {
+                return Ok(());
             }
+            let was = current.replace(committed_mode);
+            let commit = Commit {
+                first,
+                advanced,
+                blocks: u64::try_from(rows.len()).unwrap_or(u64::MAX),
+                update: &update,
+                was,
+            };
+            report_commit(
+                &mut cp,
+                schedule,
+                &commit,
+                &mut progress_log,
+                Instant::now(),
+            );
+            drop_expired::<J>(&store, last_block_ts).await;
         }
         if let Some(ended) = ended {
             return ended;
@@ -340,11 +342,6 @@ fn skipped(
     (keeps == Keeps::History && n > due).then_some(RunnerError::Skipped { block: n, due })
 }
 
-enum Committed {
-    Done,
-    Stopped,
-}
-
 async fn commit_batch<J: Job>(
     job: &J,
     store: &Store,
@@ -352,7 +349,7 @@ async fn commit_batch<J: Job>(
     batch: &[J::Rows],
     retry: &CommitRetry,
     token: &CancellationToken,
-) -> Result<Committed, RunnerError> {
+) -> RetryOutcome<(), StoreError> {
     let attempt = || async {
         let mut tx = store.begin().await?;
         let Some(locked) = lock_checkpoint(&mut tx, cp).await? else {
@@ -369,11 +366,7 @@ async fn commit_batch<J: Job>(
         operation: "commit",
         block: Some(cp.last_block),
     };
-    match retry_with_backoff(&retry.policy, token, &retried, traced).await {
-        Ok(()) => Ok(Committed::Done),
-        Err(err) if stopped_by_cancel(&err, token) => Ok(Committed::Stopped),
-        Err(err) => Err(err.into()),
-    }
+    retry_with_backoff(&retry.policy, token, &retried, traced).await
 }
 
 /// Sets the job's progress metrics from its row `cp`, with `mode` as the mode it is in.

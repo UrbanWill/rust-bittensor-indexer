@@ -262,7 +262,7 @@ pub enum Schedule { EveryBlock, Every(NonZeroU32) }
 pub enum ToWriter<R> { Rows(BlockNumber, R), End }
 pub fn spawn_read<J: Job, S: BlockSource>(job: Arc<J>, chain: Arc<Chain<S>>, n: BlockNumber)
     -> AbortOnDropHandle<Result<J::Rows, ChainError>>;
-pub async fn retry_with_backoff<T, E, F, Fut>(policy: &RetryPolicy, token: &CancellationToken, retried: &Retried<'_>, op: F) -> Result<T, E>
+pub async fn retry_with_backoff<T, E, F, Fut>(policy: &RetryPolicy, token: &CancellationToken, retried: &Retried<'_>, op: F) -> RetryOutcome<T, E>
 where E: HasDisposition + Display, F: FnMut() -> Fut, Fut: Future<Output = Result<T, E>>;
 ```
 
@@ -271,9 +271,9 @@ where E: HasDisposition + Display, F: FnMut() -> Fut, Fut: Future<Output = Resul
 - The read side sends `ToWriter::End` before it drops its sender. A writer that sees the channel close without `End` returns `RunnerError::UpstreamClosed`.
 - The writer's `next_event` is `select!` with `biased;`, then cancel, then deadline, then `recv`. The commit runs outside the `select!`.
 - Rows alive peak at `batch_blocks + channel_capacity + concurrency`.
-- In `retry_with_backoff`, only the backoff sleep selects on the token. On cancel it returns the last error.
+- In `retry_with_backoff`, only the backoff sleep selects on the token. It returns `RetryOutcome::Done`, `Failed`, or `Cancelled`, so a caller never guesses a cancel from an error. `Chain::call` turns `Cancelled` into `ChainError::Cancelled`, which holds the last error.
 - A signal shutdown that has to abort a task at `shutdown_timeout` logs a warning that says how many tasks it aborted, and exits 0.
-- A cancel during a commit backoff gives up the batch and exits 0. In `commit_batch`, a `Retry` error after a cancelled token becomes `Ok(Committed::Stopped)`, so the writer stops cleanly. The guard is `Err(e) if matches!(e.disposition(), Disposition::Retry) && token.is_cancelled()`. Any other error stays an error, so a fatal error such as SQLSTATE 23505 during shutdown exits 1.
+- A cancel during a commit backoff gives up the batch and exits 0. The writer stops cleanly on `RetryOutcome::Cancelled`. `Failed` stays an error, so a fatal error such as SQLSTATE 23505 during shutdown exits 1.
 
 **Reason.** Each shape answers a constraint of the runner.
 - Tests drive reads through `BlockSource`, so `Chain` is generic over the source. `Chain<S>` runs with a fake source.
@@ -290,7 +290,7 @@ where E: HasDisposition + Display, F: FnMut() -> Fut, Fut: Future<Output = Resul
 - *A `JoinHandle` per read.* It keeps permits after the read stage stops.
 - *A commit inside a `select!` branch.* It loses the batch when another branch wins.
 - *Exit 1 when shutdown aborts a task, or on a cancel during a commit backoff.* No data is at risk, and a warning says how many tasks were aborted.
-- *`Ok(Committed::Stopped)` for any error once the token is cancelled.* A fatal error during shutdown would then exit 0.
+- *Stop cleanly on any error once the token is cancelled.* A fatal error during shutdown would then exit 0.
 
 ## D19. Track the head by polling
 

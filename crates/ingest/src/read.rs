@@ -1,6 +1,5 @@
 //! The read stage: spawned block reads, returned in block order.
 
-use crate::error::stopped_by_cancel;
 use crate::{Job, JobModes, RunnerError, ToWriter};
 use bt_chain::{BlockSource, Chain, ChainError};
 use bt_domain::{BlockNumber, BlockRef, Checkpoint, ToF64, mode, next_range};
@@ -126,7 +125,7 @@ pub async fn read_stage<J: Job, S: BlockSource>(
             let Some((n, joined)) = read else { break };
             let rows = match joined {
                 Ok(Ok(rows)) => rows,
-                Ok(Err(err)) if stopped_by_cancel(&err, &token) => return Ok(()),
+                Ok(Err(ChainError::Cancelled(_))) => return Ok(()),
                 Ok(Err(err)) => return Err(err.into()),
                 Err(source) => return Err(RunnerError::ReadPanicked { block: n, source }),
             };

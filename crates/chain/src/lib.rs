@@ -36,7 +36,9 @@ pub use fixture::{Fixture, FixtureError, FixtureSource, Recorder};
 pub use items::{EVENTS, Item, READS, declares};
 pub use jobs::validators::decode_total_hotkey_alpha;
 pub use rate::{DEFAULT_IN_FLIGHT, DEFAULT_PER_SECOND, DEFAULT_TIMEOUT, RpcLimits, TokenBucket};
-pub use retry::{DEFAULT_RETRY_FOR, Retried, RetryPolicy, Retrying, retry_with_backoff};
+pub use retry::{
+    DEFAULT_RETRY_FOR, Retried, RetryOutcome, RetryPolicy, Retrying, retry_with_backoff,
+};
 pub use runtimes::{BoxError, Decodes, FetchedMetadata, MetadataStore, Runtimes, decode_metadata};
 use source::method;
 pub use source::{
@@ -150,7 +152,7 @@ impl<S: BlockSource> Chain<S> {
             operation,
             block: call.block,
         };
-        retry_with_backoff(&self.limits.retry, &self.token, &retried, || {
+        let outcome = retry_with_backoff(&self.limits.retry, &self.token, &retried, || {
             let attempt = request();
             let gate = gate.clone();
             async move {
@@ -161,7 +163,12 @@ impl<S: BlockSource> Chain<S> {
                 }
             }
         })
-        .await
+        .await;
+        match outcome {
+            RetryOutcome::Done(value) => Ok(value),
+            RetryOutcome::Failed(err) => Err(err),
+            RetryOutcome::Cancelled(last) => Err(ChainError::Cancelled(Box::new(last))),
+        }
     }
 
     /// Returns block `n` with both of its specs.

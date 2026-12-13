@@ -103,8 +103,21 @@ pub struct Retried<'a> {
     pub block: Option<BlockNumber>,
 }
 
+/// How `retry_with_backoff` ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RetryOutcome<T, E> {
+    /// An attempt succeeded.
+    Done(T),
+    /// The last attempt failed with an error that is not `Disposition::Retry`, or after the time
+    /// ran out.
+    Failed(E),
+    /// The token was cancelled after a failed attempt whose error is `Disposition::Retry`. Holds
+    /// that error.
+    Cancelled(E),
+}
+
 /// Runs `op` until it succeeds, fails with an error that is not `Disposition::Retry`, or has
-/// gone `policy.give_up_after` without a success, and returns its last result. `op` builds a new
+/// gone `policy.give_up_after` without a success, and returns how it ended. `op` builds a new
 /// future for each attempt.
 ///
 /// The time counts from the start of the first attempt. An attempt that began before it ran out
@@ -115,14 +128,15 @@ pub struct Retried<'a> {
 /// the operation, the block, the number of the attempt that failed, and its error. The first wait
 /// logs nothing, because a call that the node limited succeeds on its second attempt.
 ///
-/// A cancel of `token` ends the wait and returns the last error at once. An attempt that has
-/// begun always runs to its end, because `token` is never checked during one.
+/// A cancel of `token` ends the wait at once with `RetryOutcome::Cancelled`. A retryable failure
+/// that ends the time after a cancel is `Cancelled` too. An attempt that has begun always runs to
+/// its end, because `token` is never checked during one.
 pub async fn retry_with_backoff<T, E, F, Fut>(
     policy: &RetryPolicy,
     token: &CancellationToken,
     retried: &Retried<'_>,
     mut op: F,
-) -> Result<T, E>
+) -> RetryOutcome<T, E>
 where
     E: HasDisposition + Display,
     F: FnMut() -> Fut,
@@ -132,12 +146,19 @@ where
     let mut attempt: u32 = 1;
     loop {
         let err = match op().await {
-            Ok(value) => return Ok(value),
+            Ok(value) => return RetryOutcome::Done(value),
             Err(err) => err,
         };
         let now = Instant::now();
-        if err.disposition() != Disposition::Retry || now >= give_up_at {
-            return Err(err);
+        if err.disposition() != Disposition::Retry {
+            return RetryOutcome::Failed(err);
+        }
+        if now >= give_up_at {
+            return if token.is_cancelled() {
+                RetryOutcome::Cancelled(err)
+            } else {
+                RetryOutcome::Failed(err)
+            };
         }
 
         // The generator is not `Send`. Held across the sleep, it would keep this future from
@@ -156,7 +177,7 @@ where
         let _waiting = retried.retrying.wait();
         tokio::select! {
             biased;
-            () = token.cancelled() => return Err(err),
+            () = token.cancelled() => return RetryOutcome::Cancelled(err),
             () = time::sleep(wait) => {}
         }
         attempt = attempt.saturating_add(1);
@@ -214,7 +235,7 @@ mod tests {
         policy: &RetryPolicy,
         token: &CancellationToken,
         disposition: Disposition,
-    ) -> (u32, Result<(), Failed>) {
+    ) -> (u32, RetryOutcome<(), Failed>) {
         let retrying = Retrying::new("test");
         let mut attempts = 0;
         let result = retry_with_backoff(policy, token, &retried(&retrying), || {
@@ -234,7 +255,7 @@ mod tests {
         policy: &RetryPolicy,
         token: &CancellationToken,
         disposition: Disposition,
-    ) -> (u32, Result<(), Failed>) {
+    ) -> (u32, RetryOutcome<(), Failed>) {
         always_failing_after(Duration::ZERO, policy, token, disposition).await
     }
 
@@ -248,7 +269,10 @@ mod tests {
 
         assert!(attempts > 8, "{attempts} attempts");
         assert_eq!(started.elapsed(), Duration::from_secs(600));
-        assert_eq!(result, Err(Failed(attempts, Disposition::Retry)));
+        assert_eq!(
+            result,
+            RetryOutcome::Failed(Failed(attempts, Disposition::Retry))
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -267,7 +291,7 @@ mod tests {
 
         assert_eq!(attempts, 7);
         assert_eq!(started.elapsed(), Duration::from_secs(630));
-        assert_eq!(result, Err(Failed(7, Disposition::Retry)));
+        assert_eq!(result, RetryOutcome::Failed(Failed(7, Disposition::Retry)));
     }
 
     #[tokio::test(start_paused = true)]
@@ -289,7 +313,7 @@ mod tests {
         })
         .await;
 
-        assert_eq!(result, Ok(3));
+        assert_eq!(result, RetryOutcome::Done(3));
         assert_eq!(attempts, 3);
     }
 
@@ -303,7 +327,7 @@ mod tests {
             let (attempts, result) = always_failing(&policy, &token, fatal).await;
 
             assert_eq!(attempts, 1);
-            assert_eq!(result, Err(Failed(1, fatal)));
+            assert_eq!(result, RetryOutcome::Failed(Failed(1, fatal)));
             assert_eq!(started.elapsed(), Duration::ZERO);
         }
     }
@@ -327,7 +351,10 @@ mod tests {
         let (attempts, result) = always_failing(&policy, &token, Disposition::Retry).await;
 
         assert_eq!(attempts, 1);
-        assert_eq!(result, Err(Failed(1, Disposition::Retry)));
+        assert_eq!(
+            result,
+            RetryOutcome::Cancelled(Failed(1, Disposition::Retry))
+        );
         assert_eq!(started.elapsed(), cancelled_after);
     }
 
@@ -340,7 +367,28 @@ mod tests {
         let (attempts, result) = always_failing(&policy, &token, Disposition::Retry).await;
 
         assert_eq!(attempts, 1);
-        assert_eq!(result, Err(Failed(1, Disposition::Retry)));
+        assert_eq!(
+            result,
+            RetryOutcome::Cancelled(Failed(1, Disposition::Retry))
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn retry_whose_time_runs_out_after_a_cancel_is_cancelled() {
+        let no_time = RetryPolicy {
+            give_up_after: Duration::ZERO,
+            ..RetryPolicy::default()
+        };
+        let token = CancellationToken::new();
+        token.cancel();
+
+        let (attempts, result) = always_failing(&no_time, &token, Disposition::Retry).await;
+
+        assert_eq!(attempts, 1);
+        assert_eq!(
+            result,
+            RetryOutcome::Cancelled(Failed(1, Disposition::Retry))
+        );
     }
 
     fn retrying_gauge(snapshotter: &Snapshotter, worker: &str) -> Option<f64> {
@@ -390,13 +438,13 @@ mod tests {
         time::sleep(10 * SECOND).await;
         let both_wait = retrying_gauge(&snapshotter, "prices");
         first_succeeds.store(true, Ordering::Relaxed);
-        first.await.unwrap().unwrap();
+        assert_eq!(first.await.unwrap(), RetryOutcome::Done(()));
         // A snapshot resets the gauge it reads. The second operation sets it again when its
         // next wait begins, which is at most one `max` away.
         time::sleep(2 * SECOND).await;
         let one_waits = retrying_gauge(&snapshotter, "prices");
         second_succeeds.store(true, Ordering::Relaxed);
-        second.await.unwrap().unwrap();
+        assert_eq!(second.await.unwrap(), RetryOutcome::Done(()));
         let none_waits = retrying_gauge(&snapshotter, "prices");
 
         assert_eq!(

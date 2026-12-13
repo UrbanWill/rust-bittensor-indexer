@@ -1,10 +1,9 @@
 //! The head tracker, and the spec table it keeps current.
 
 use crate::RunnerError;
-use crate::error::stopped_by_cancel;
 use bt_chain::{
-    BlockSource, BoxError, Chain, EVENTS, FetchedMetadata, Item, MetadataStore, READS, Runtimes,
-    VersionTable, changes, decode_metadata,
+    BlockSource, BoxError, Chain, ChainError, EVENTS, FetchedMetadata, Item, MetadataStore, READS,
+    Runtimes, VersionTable, changes, decode_metadata,
 };
 use bt_domain::{BlockNumber, BlockRef, Disposition, HasDisposition, Head, SpecVersion, ToF64};
 use bt_store::Store;
@@ -60,7 +59,7 @@ where
             }
             Some(Err(err)) => err,
         };
-        if stopped_by_cancel(&err, token) {
+        if let RunnerError::Chain(ChainError::Cancelled(_)) = err {
             break;
         }
         let failing_for = last_success.elapsed();
