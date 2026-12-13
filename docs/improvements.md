@@ -183,6 +183,8 @@ A client cannot detect a stopped ingest or line up two routes. `05-api.md:402` a
 
 ### A10. `chain_head` can move backwards
 
+**Status.** Done. `upsert_chain_head` updates the row only when the new block is at or above the stored one, and returns whether it wrote. The head tracker logs a warning and leaves `bt_chain_finalized_block` as it is when the node reports an older head. A store test and a head tracker test that restarts against a node 100 blocks behind the stored head show that the row stays.
+
 **P3, bug, read.** `upsert_chain_head` overwrites the row with no guard (`crates/store/src/progress.rs:11-19`). After a restart against a node that lags, the stored head goes back, and lag figures computed from it shrink.
 
 **Fix.** Add `WHERE chain_head.finalized_block <= EXCLUDED.finalized_block`, and log a warning when the node reports an older head.

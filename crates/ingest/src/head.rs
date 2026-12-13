@@ -96,10 +96,16 @@ async fn poll_head<S: BlockSource>(
         number: at.number,
         ts: head.ts,
     };
-    store.upsert_chain_head(&stored).await?;
+    if store.upsert_chain_head(&stored).await? {
+        metrics::gauge!("bt_chain_finalized_block").set(at.number.get());
+    } else {
+        tracing::warn!(
+            node_head = %at.number,
+            "the node reports a finalized head below the one in chain_head, which keeps its head"
+        );
+    }
     // `send` returns an error when no receiver is alive. The head must still be published.
     tx.send_replace(Some(head));
-    metrics::gauge!("bt_chain_finalized_block").set(at.number.get());
     metrics::gauge!("bt_runtime_spec_version").set(at.spec.state.get());
 
     Ok(())

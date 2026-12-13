@@ -216,6 +216,33 @@ async fn a_restart_searches_for_an_upgrade_from_the_head_the_last_run_stored() {
     );
 }
 
+/// After a restart against a node that lags, `chain_head` keeps the head the last run stored, so
+/// lag figures do not shrink.
+#[tokio::test]
+async fn a_node_behind_the_stored_head_does_not_move_the_stored_head_back() {
+    let store = support::test_db().await;
+    let known = [row(490, 9_478_217)];
+    store.insert_specs(&known).await.unwrap();
+    let ahead = BlockNumber::new(HEAD.get() + 100);
+    let stored_by_the_last_run = Head {
+        number: ahead,
+        ts: support::block_ts(ahead),
+    };
+    store
+        .upsert_chain_head(&stored_by_the_last_run)
+        .await
+        .unwrap();
+
+    let mut tracker = Tracker::start(recorded(), &known, &store);
+    tracker.published(HEAD).await;
+    tracker.stop().await;
+
+    assert_eq!(
+        store.chain_head().await.unwrap(),
+        Some(stored_by_the_last_run)
+    );
+}
+
 #[tokio::test]
 async fn a_first_start_searches_for_an_upgrade_from_the_last_row_of_the_table() {
     let store = support::test_db().await;
