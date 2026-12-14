@@ -33,10 +33,7 @@ fn prices(number: u32, secs: i64) -> Prices {
             at: BlockRef {
                 number: BlockNumber::new(number),
                 hash: BlockHash([7; 32]),
-                spec: SpecAt {
-                    executed_by: SpecVersion::new(300),
-                    state: SpecVersion::new(300),
-                },
+                spec: SpecAt::both(SpecVersion::new(300)),
             },
             ts: ts(secs),
         },

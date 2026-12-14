@@ -136,21 +136,13 @@ pub struct RuntimeCall {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bt_domain::{BlockHash, SpecAt};
 
     const AT: BlockNumber = BlockNumber::new(4_920_350);
     const SPEC: SpecVersion = SpecVersion::new(233);
 
     #[test]
     fn a_key_the_page_does_not_hold_fails_and_a_key_with_no_value_does_not() {
-        let at = BlockRef {
-            number: AT,
-            hash: BlockHash([0; 32]),
-            spec: SpecAt {
-                executed_by: SPEC,
-                state: SPEC,
-            },
-        };
+        let at = crate::zero_hash_block(AT, SPEC);
         let page = StoragePage {
             entries: vec![(vec![1], None)],
         };

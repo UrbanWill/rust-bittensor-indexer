@@ -301,7 +301,7 @@ impl<S: BlockSource> Chain<S> {
 mod tests {
     use super::*;
     use crate::{Gate, RpcLimits, StoragePage, StorageQuery};
-    use bt_domain::{BlockHash, BlockNumber, SpecAt};
+    use bt_domain::BlockNumber;
     use std::sync::Mutex;
     use tokio_util::sync::CancellationToken;
 
@@ -359,15 +359,7 @@ mod tests {
             asked: Mutex::default(),
         };
         let chain = Chain::new(source, RpcLimits::default(), CancellationToken::new());
-        let spec = SpecVersion::new(290);
-        let at = BlockRef {
-            number: BlockNumber::new(5_947_549),
-            hash: BlockHash([0; 32]),
-            spec: SpecAt {
-                executed_by: spec,
-                state: spec,
-            },
-        };
+        let at = crate::zero_hash_block(BlockNumber::new(5_947_549), SpecVersion::new(290));
         chain.metadata_bytes(at).await.unwrap();
         let asked = chain.source().asked.lock().unwrap().clone();
         assert_eq!(asked.len(), 1);

@@ -124,6 +124,17 @@ pub struct SpecAt {
     pub state: SpecVersion,
 }
 
+impl SpecAt {
+    /// The specs of a block that `spec` executed and whose state still reports `spec`, which is
+    /// every block but the first of an upgrade.
+    pub const fn both(spec: SpecVersion) -> SpecAt {
+        SpecAt {
+            executed_by: spec,
+            state: spec,
+        }
+    }
+}
+
 /// One block: its number, its hash, and its specs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BlockRef {

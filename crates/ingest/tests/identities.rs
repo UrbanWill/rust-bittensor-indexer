@@ -108,10 +108,7 @@ fn block(number: u32, identities: Vec<SubnetIdentity>) -> Identities {
             at: BlockRef {
                 number: BlockNumber::new(number),
                 hash: BlockHash([7; 32]),
-                spec: SpecAt {
-                    executed_by: SpecVersion::new(490),
-                    state: SpecVersion::new(490),
-                },
+                spec: SpecAt::both(SpecVersion::new(490)),
             },
             ts: Timestamp(DateTime::from_timestamp(1_762_000_000, 0).unwrap()),
         },

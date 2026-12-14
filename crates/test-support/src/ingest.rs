@@ -255,10 +255,7 @@ pub fn block_ref(n: u32) -> BlockRef {
     BlockRef {
         number: BlockNumber::new(n),
         hash: BlockHash([0; 32]),
-        spec: SpecAt {
-            executed_by: spec,
-            state: spec,
-        },
+        spec: SpecAt::both(spec),
     }
 }
 

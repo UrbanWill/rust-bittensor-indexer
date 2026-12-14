@@ -82,7 +82,14 @@ impl FixtureSource {
                 return Err(FixtureError::Collision(block));
             }
         }
-        Ok(FixtureSource {
+        Ok(Self::from_blocks(blocks, metadata))
+    }
+
+    fn from_blocks(
+        blocks: BTreeMap<BlockNumber, Fixture>,
+        metadata: HashMap<SpecVersion, Vec<u8>>,
+    ) -> FixtureSource {
+        FixtureSource {
             blocks,
             metadata,
             specs: None,
@@ -91,7 +98,7 @@ impl FixtureSource {
             clock: None,
             page_cap: None,
             calls: Calls::default(),
-        })
+        }
     }
 
     /// Makes up one block for each number in `blocks`, for a test that needs many blocks and
@@ -118,16 +125,7 @@ impl FixtureSource {
                 (BlockNumber::new(n), fixture)
             })
             .collect();
-        FixtureSource {
-            blocks,
-            metadata: HashMap::new(),
-            specs: None,
-            served: Mutex::default(),
-            head: Mutex::default(),
-            clock: None,
-            page_cap: None,
-            calls: Calls::default(),
-        }
+        Self::from_blocks(blocks, HashMap::new())
     }
 
     /// Serves the chain's specs from `table`: a block that no fixture records gets a zero hash and
@@ -239,10 +237,7 @@ impl FixtureSource {
         Ok(BlockRef {
             number: n,
             hash: BlockHash([0; 32]),
-            spec: SpecAt {
-                executed_by: e,
-                state: e,
-            },
+            spec: SpecAt::both(e),
         })
     }
 
@@ -670,14 +665,7 @@ mod tests {
         let e = SpecVersion::new(488);
         assert_eq!(
             s.block_ref(&gate(), parent).await.unwrap(),
-            BlockRef {
-                number: parent,
-                hash: BlockHash([0; 32]),
-                spec: SpecAt {
-                    executed_by: e,
-                    state: e
-                },
-            }
+            crate::zero_hash_block(parent, e)
         );
         assert_eq!(s.spec(&gate(), parent).await.unwrap(), e);
         assert_eq!(s.spec(&gate(), U).await.unwrap(), SpecVersion::new(490));

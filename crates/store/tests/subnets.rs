@@ -22,10 +22,7 @@ fn block(number: u32, registrations: &[(u16, u32)]) -> Epochs {
             at: BlockRef {
                 number: BlockNumber::new(number),
                 hash: BlockHash([7; 32]),
-                spec: SpecAt {
-                    executed_by: SpecVersion::new(475),
-                    state: SpecVersion::new(475),
-                },
+                spec: SpecAt::both(SpecVersion::new(475)),
             },
             ts: Timestamp(secs(number)),
         },

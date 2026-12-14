@@ -109,7 +109,6 @@ impl<S: BlockSource> Chain<S> {
 mod tests {
     use super::*;
     use crate::{Gate, RpcLimits, RuntimeCall, StoragePage, StorageQuery};
-    use bt_domain::{BlockHash, SpecAt};
     use std::sync::Mutex;
     use tokio_util::sync::CancellationToken;
 
@@ -198,15 +197,7 @@ mod tests {
     }
 
     fn head(n: u32, spec: u32) -> BlockRef {
-        let spec = SpecVersion::new(spec);
-        BlockRef {
-            number: BlockNumber::new(n),
-            hash: BlockHash([0; 32]),
-            spec: SpecAt {
-                executed_by: spec,
-                state: spec,
-            },
-        }
+        crate::zero_hash_block(BlockNumber::new(n), SpecVersion::new(spec))
     }
 
     async fn upgrades_to(

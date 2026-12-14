@@ -104,7 +104,7 @@ pub fn declares(md: &Metadata, item: Item) -> bool {
 mod tests {
     use super::*;
     use crate::decode::{decode_value, storage_key};
-    use bt_domain::{BlockHash, BlockNumber, BlockRef, SpecAt, SpecVersion};
+    use bt_domain::{BlockNumber, SpecVersion};
     use serde_json::Value;
     use std::collections::BTreeSet;
     use std::fs;
@@ -132,14 +132,7 @@ mod tests {
 
     #[test]
     fn every_committed_metadata_declares_network_registered_at_as_a_u64_by_netuid() {
-        let at = BlockRef {
-            number: BlockNumber::new(0),
-            hash: BlockHash([0; 32]),
-            spec: SpecAt {
-                executed_by: SpecVersion::new(0),
-                state: SpecVersion::new(0),
-            },
-        };
+        let at = crate::zero_hash_block(BlockNumber::new(0), SpecVersion::new(0));
         let mds = committed_metadata();
         assert_eq!(mds.len(), 17);
 

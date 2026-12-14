@@ -200,10 +200,7 @@ mod tests {
         BlockRef {
             number,
             hash: BlockHash([7; 32]),
-            spec: SpecAt {
-                executed_by: SpecVersion::new(233),
-                state: SpecVersion::new(233),
-            },
+            spec: SpecAt::both(SpecVersion::new(233)),
         }
     }
 

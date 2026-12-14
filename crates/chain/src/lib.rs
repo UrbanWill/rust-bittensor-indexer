@@ -234,6 +234,15 @@ impl<S: BlockSource> Chain<S> {
 }
 
 #[cfg(test)]
+fn zero_hash_block(number: BlockNumber, spec: SpecVersion) -> BlockRef {
+    BlockRef {
+        number,
+        hash: bt_domain::BlockHash([0; 32]),
+        spec: bt_domain::SpecAt::both(spec),
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use metrics_util::CompositeKey;

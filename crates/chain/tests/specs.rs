@@ -138,10 +138,7 @@ fn block_of(spec: u32) -> BlockRef {
     BlockRef {
         number: UPGRADE,
         hash: BlockHash([0; 32]),
-        spec: SpecAt {
-            executed_by: SpecVersion::new(spec),
-            state: SpecVersion::new(spec),
-        },
+        spec: SpecAt::both(SpecVersion::new(spec)),
     }
 }
 

@@ -204,10 +204,7 @@ fn snapshot_at(block: u32, hotkey: u8, stake: u128) -> Validators {
             at: BlockRef {
                 number: BlockNumber::new(block),
                 hash: BlockHash([7; 32]),
-                spec: SpecAt {
-                    executed_by: SpecVersion::new(490),
-                    state: SpecVersion::new(490),
-                },
+                spec: SpecAt::both(SpecVersion::new(490)),
             },
             ts: support::block_ts(BlockNumber::new(block)),
         },

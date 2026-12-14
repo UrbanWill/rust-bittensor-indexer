@@ -17,10 +17,7 @@ fn validators(block: u32, rows: Vec<ValidatorRow>, subnets: Vec<ValidatorSubnetR
             at: BlockRef {
                 number: BlockNumber::new(block),
                 hash: BlockHash([7; 32]),
-                spec: SpecAt {
-                    executed_by: SpecVersion::new(490),
-                    state: SpecVersion::new(490),
-                },
+                spec: SpecAt::both(SpecVersion::new(490)),
             },
             ts: Timestamp(DateTime::from_timestamp(1_762_000_000, 0).unwrap()),
         },

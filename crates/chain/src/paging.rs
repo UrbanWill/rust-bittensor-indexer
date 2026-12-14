@@ -155,7 +155,7 @@ pub(crate) async fn read_keys<S: BlockSource>(
 mod tests {
     use super::*;
     use crate::{Gate, RpcLimits, RuntimeCall, SpecVersion};
-    use bt_domain::{BlockHash, BlockNumber, SpecAt};
+    use bt_domain::BlockNumber;
     use std::sync::Mutex;
     use tokio_util::sync::CancellationToken;
 
@@ -244,14 +244,7 @@ mod tests {
     }
 
     fn at() -> BlockRef {
-        BlockRef {
-            number: BlockNumber::new(9_490_000),
-            hash: BlockHash([0; 32]),
-            spec: SpecAt {
-                executed_by: SpecVersion::new(490),
-                state: SpecVersion::new(490),
-            },
-        }
+        crate::zero_hash_block(BlockNumber::new(9_490_000), SpecVersion::new(490))
     }
 
     async fn read(map: Map) -> (Result<usize, ChainError>, Vec<Option<Vec<u8>>>) {

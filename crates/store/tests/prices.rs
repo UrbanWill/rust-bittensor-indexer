@@ -24,10 +24,7 @@ fn block(number: u32, ts: DateTime<Utc>, points: Vec<PricePoint>) -> Prices {
             at: BlockRef {
                 number: BlockNumber::new(number),
                 hash: BlockHash([7; 32]),
-                spec: SpecAt {
-                    executed_by: SpecVersion::new(300),
-                    state: SpecVersion::new(300),
-                },
+                spec: SpecAt::both(SpecVersion::new(300)),
             },
             ts: Timestamp(ts),
         },

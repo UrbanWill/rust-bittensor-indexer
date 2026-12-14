@@ -44,10 +44,7 @@ fn batch() -> Vec<Prices> {
                     at: BlockRef {
                         number: BlockNumber::new(FIRST_BLOCK + i),
                         hash: BlockHash([7; 32]),
-                        spec: SpecAt {
-                            executed_by: SpecVersion::new(490),
-                            state: SpecVersion::new(490),
-                        },
+                        spec: SpecAt::both(SpecVersion::new(490)),
                     },
                     ts: Timestamp(ts),
                 },
