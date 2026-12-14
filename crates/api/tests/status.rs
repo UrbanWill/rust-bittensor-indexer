@@ -5,7 +5,7 @@
 use bt_test_support::api as support;
 
 use axum::http::StatusCode;
-use bt_api::{ApiConfig, AppState, OPS_DB_CONNECTIONS, refresh_gauges, router};
+use bt_api::{ApiConfig, AppState, refresh_gauges, router};
 use bt_domain::{BlockNumber, Head, JobName, Timestamp};
 use bt_store::{PoolSettings, Store};
 use chrono::{DateTime, Utc};
@@ -420,8 +420,9 @@ async fn readyz_answers_200_while_a_flood_of_status_requests_waits_on_the_databa
     let (admin, url) = db::migrated().await;
     caught_up(&admin).await;
     let config = ApiConfig::default();
-    let ops = Store::connect_lazy(&url, config.pool(OPS_DB_CONNECTIONS)).unwrap();
-    support::open_connections(&ops, usize::try_from(OPS_DB_CONNECTIONS).unwrap()).await;
+    let ops_pool = config.ops_pool();
+    let ops = Store::connect_lazy(&url, ops_pool).unwrap();
+    support::open_connections(&ops, usize::try_from(ops_pool.max_connections).unwrap()).await;
     let app = router(AppState::new(admin.clone(), ops, config));
     let mut lock = admin.begin().await.unwrap();
     sqlx::query("LOCK TABLE checkpoint IN ACCESS EXCLUSIVE MODE")

@@ -5,7 +5,7 @@ use crate::lifecycle::{
 use crate::{COMMIT, config};
 use anyhow::Context;
 use bt_api::{AppState, Drained};
-use bt_store::{PoolSettings, RoleWrites, SchemaUse, Store};
+use bt_store::{RoleWrites, SchemaUse, Store};
 use std::process::ExitCode;
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
@@ -32,18 +32,14 @@ pub(crate) async fn run_serve(
     let listen_addr = config.api.listen_addr;
     let connecting = async {
         let url = config.database.exposed_read_url();
-        let db = Store::connect(url, config.api.pool(config.api.db_max_connections))
+        let db = Store::connect(url, config.api.data_pool())
             .await
             .context(Step::ConnectDatabase)?;
         db.check_version(SchemaUse::Read)
             .await
             .context(Step::CheckSchema)?;
         refuse_a_writer(&db).await?;
-        let ops = PoolSettings {
-            application_name: "bt-indexer serve ops",
-            ..config.api.pool(bt_api::OPS_DB_CONNECTIONS)
-        };
-        let ops_db = Store::connect(url, ops).await?;
+        let ops_db = Store::connect(url, config.api.ops_pool()).await?;
         anyhow::Ok((db, ops_db))
     };
     let Some(stores) = unless_cancelled(&token, connecting).await else {

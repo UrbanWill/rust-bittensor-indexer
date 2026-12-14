@@ -47,10 +47,8 @@ async fn seeded(server: &str) -> Router {
         response_cache_bytes: 0,
         ..ApiConfig::default()
     };
-    let db = Store::connect(&url, config.pool(config.db_max_connections))
-        .await
-        .unwrap();
-    let ops = Store::connect(&url, config.pool(2)).await.unwrap();
+    let db = Store::connect(&url, config.data_pool()).await.unwrap();
+    let ops = Store::connect(&url, config.ops_pool()).await.unwrap();
     router(AppState::new(db, ops, config))
 }
 

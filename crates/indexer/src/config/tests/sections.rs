@@ -214,11 +214,13 @@ fn config_serve_reads_its_timeouts_and_the_shutdown_deadline() {
         ("BT_API__REQUEST_TIMEOUT", "20s"),
         ("BT_API__STATEMENT_TIMEOUT", "8s"),
         ("BT_API__ACQUIRE_TIMEOUT", "3s"),
+        ("BT_API__DB_MAX_CONNECTIONS", "7"),
+        ("BT_API__MAX_CONCURRENT_REQUESTS", "7"),
         ("BT_SHUTDOWN_TIMEOUT", "45s"),
     ];
     with_env(&vars, |_| {
         let serve = load_serve().unwrap();
-        let pool = serve.api.pool(7);
+        let pool = serve.api.data_pool();
         assert_eq!(serve.api.request_timeout, Duration::from_secs(20));
         assert_eq!(
             (

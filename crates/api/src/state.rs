@@ -1,6 +1,7 @@
 //! What every handler can read.
 
 use crate::cache::ResponseCache;
+use crate::ops::OPS_DB_CONNECTIONS;
 use crate::respond;
 use bt_store::{PoolSettings, Store};
 use humantime_serde::re::humantime::format_duration;
@@ -11,6 +12,8 @@ use std::time::Duration;
 
 /// The most connections of the data pool that one request holds at a time.
 pub const CONNECTIONS_PER_REQUEST: u32 = 1;
+
+const OPS_APPLICATION_NAME: &str = "bt-indexer serve ops";
 
 /// The `api.*` settings. A key that is missing takes its default.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -53,15 +56,29 @@ impl Default for ApiConfig {
             header_read_timeout: Duration::from_secs(10),
             max_connections: 512,
             request_timeout: Duration::from_secs(10),
-            statement_timeout: PoolSettings::api(0).statement_timeout,
-            acquire_timeout: PoolSettings::api(0).acquire_timeout,
+            statement_timeout: PoolSettings::API_STATEMENT_TIMEOUT,
+            acquire_timeout: PoolSettings::API_ACQUIRE_TIMEOUT,
         }
     }
 }
 
 impl ApiConfig {
-    /// A pool of `max_connections` with the timeouts of these settings.
-    pub fn pool(&self, max_connections: u32) -> PoolSettings {
+    /// The pool of the data routes, `db_max_connections` connections with the timeouts of these
+    /// settings.
+    pub fn data_pool(&self) -> PoolSettings {
+        self.pool(self.db_max_connections)
+    }
+
+    /// The pool of the ops routes and the gauges, with the timeouts of these settings. Its
+    /// connections are named apart from the data pool.
+    pub fn ops_pool(&self) -> PoolSettings {
+        PoolSettings {
+            application_name: OPS_APPLICATION_NAME,
+            ..self.pool(OPS_DB_CONNECTIONS)
+        }
+    }
+
+    fn pool(&self, max_connections: u32) -> PoolSettings {
         PoolSettings {
             acquire_timeout: self.acquire_timeout,
             statement_timeout: self.statement_timeout,

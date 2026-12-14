@@ -390,10 +390,11 @@ async fn a_request_answers_504_after_the_request_timeout_it_is_given() {
 async fn a_statement_runs_no_longer_than_the_statement_timeout_it_is_given() {
     let (_, url) = db::migrated().await;
     let config = ApiConfig {
+        db_max_connections: 1,
         statement_timeout: Duration::from_millis(100),
         ..ApiConfig::default()
     };
-    let store = Store::connect(&url, config.pool(1)).await.unwrap();
+    let store = Store::connect(&url, config.data_pool()).await.unwrap();
     let app = Failing::with(store, config);
     let started = std::time::Instant::now();
 

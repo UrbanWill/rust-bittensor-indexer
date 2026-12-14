@@ -66,6 +66,12 @@ pub struct PoolSettings {
 }
 
 impl PoolSettings {
+    /// How long a caller of the API pool waits for a free connection by default.
+    pub const API_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
+
+    /// How long one statement of the API pool runs by default before the server cancels it.
+    pub const API_STATEMENT_TIMEOUT: Duration = Duration::from_secs(5);
+
     /// The settings of the ingest process.
     pub const fn ingest() -> Self {
         Self {
@@ -90,8 +96,8 @@ impl PoolSettings {
     pub const fn api(max_connections: u32) -> Self {
         Self {
             max_connections,
-            acquire_timeout: Duration::from_secs(2),
-            statement_timeout: Duration::from_secs(5),
+            acquire_timeout: Self::API_ACQUIRE_TIMEOUT,
+            statement_timeout: Self::API_STATEMENT_TIMEOUT,
             parallel_query: false,
             application_name: "bt-indexer serve",
         }

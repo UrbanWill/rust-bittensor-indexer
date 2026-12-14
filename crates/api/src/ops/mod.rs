@@ -11,8 +11,7 @@ use axum::response::Response;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-/// Connections in the pool of the ops routes.
-pub const OPS_DB_CONNECTIONS: u32 = 2;
+pub(crate) const OPS_DB_CONNECTIONS: u32 = 2;
 
 const RESERVED_FOR_PROBES: u32 = 1;
 

@@ -1355,7 +1355,7 @@ HTTP/2 over cleartext needs its own timeouts for streams and pings, and no clien
 
 - **`serve` reads `shutdown_timeout`,** the key that `ingest` reads, default 30 s. On a signal it stops accepting, closes the idle connections, and waits for the requests in flight up to that time. Past it, it logs one warning with the number of requests it dropped, and returns.
 - **A second SIGTERM or SIGINT ends the wait at once,** in `ingest` and in `serve`, with an error and exit code 1.
-- **The three timeouts of a request are settings:** `api.request_timeout` (10 s), `api.statement_timeout` (5 s), and `api.acquire_timeout` (2 s). `ApiConfig::pool` gives both pools of `serve` the last two.
+- **The three timeouts of a request are settings:** `api.request_timeout` (10 s), `api.statement_timeout` (5 s), and `api.acquire_timeout` (2 s). `ApiConfig::data_pool` and `ApiConfig::ops_pool` give both pools of `serve` the last two.
 - **Load refuses** a statement or acquire timeout that is 0 or not shorter than the request timeout, and `api.max_concurrent_requests = 0`.
 
 **Reason.** `axum::serve` waited for every request with no limit. A request that hung, or a client that read its answer slowly, held `serve` up until the orchestrator killed it with no log line. A deadline that logs the count tells the operator what was lost. A second signal is how an operator says "now", and it was ignored.
