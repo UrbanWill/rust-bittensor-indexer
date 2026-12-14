@@ -4,8 +4,7 @@
 use crate::{BatchSettings, Job, JobModes, RunnerError, ToWriter};
 use bt_chain::{Retried, RetryOutcome, RetryPolicy, Retrying, retry_with_backoff};
 use bt_domain::{
-    BlockNumber, BlockRef, Checkpoint, Ewma, Keeps, Mode, Schedule, Timestamp, ToF64, mode,
-    progress,
+    BlockNumber, BlockRef, Checkpoint, Ewma, Keeps, Mode, Schedule, Timestamp, mode, progress,
 };
 use bt_store::{CheckpointUpdate, Store, StoreError, lock_checkpoint};
 use std::mem;
@@ -291,7 +290,7 @@ pub(crate) fn report_start(worker: &'static str, cp: &Checkpoint, mode: Mode) {
     metrics::gauge!("bt_start_block", "worker" => worker).set(cp.start_block.get());
     metrics::gauge!("bt_checkpoint_block", "worker" => worker).set(cp.last_block.get());
     report_mode(worker, mode);
-    let updated_at = cp.updated_at.0.timestamp_micros().to_f64() / 1e6;
+    let updated_at = cp.updated_at.unix_secs();
     metrics::gauge!("bt_last_commit_timestamp_seconds", "worker" => worker).set(updated_at);
 }
 

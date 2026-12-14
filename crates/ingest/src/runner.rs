@@ -6,7 +6,7 @@ use crate::{
 };
 use bt_chain::{BlockSource, Chain, ChainError};
 use bt_domain::{
-    BlockNumber, BlockRef, Checkpoint, Start, Timestamp, first_readable, mode, newest_scheduled,
+    BlockNumber, BlockRef, Checkpoint, Start, first_readable, mode, newest_scheduled,
     retention_covers, start_block,
 };
 use bt_store::{Store, StoreError};
@@ -177,7 +177,7 @@ async fn past_what_is_kept<J: Job, S: BlockSource>(
         Some(ts) => ts,
         None => chain.timestamp(chain.block_ref(next).await?).await?.0,
     };
-    let behind = elapsed(next_ts, head_state.ts);
+    let behind = head_state.ts.since(next_ts);
     if behind <= window {
         return Ok(cp);
     }
@@ -269,13 +269,7 @@ async fn age<S: BlockSource>(
     let head = chain.block_state(head).await?;
     let (ts, _) = chain.timestamp(chain.block_ref(block).await?).await?;
 
-    Ok(elapsed(ts, head.ts))
-}
-
-fn elapsed(from: Timestamp, to: Timestamp) -> Duration {
-    to.0.signed_duration_since(from.0)
-        .to_std()
-        .unwrap_or_default()
+    Ok(head.ts.since(ts))
 }
 
 async fn open_at<J: Job>(

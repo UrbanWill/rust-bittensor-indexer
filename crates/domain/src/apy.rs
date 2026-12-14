@@ -72,12 +72,7 @@ impl Span {
 
     /// The whole seconds of the span. A span that starts at or after its end has 0.
     pub fn secs(&self) -> u64 {
-        let secs = self
-            .until
-            .0
-            .signed_duration_since(self.since.0)
-            .num_seconds();
-        u64::try_from(secs).unwrap_or(0)
+        self.until.since(self.since).as_secs()
     }
 }
 

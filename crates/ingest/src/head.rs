@@ -2,7 +2,7 @@
 
 use crate::RunnerError;
 use bt_chain::{BlockSource, Chain, ChainError, VersionTable};
-use bt_domain::{BlockNumber, BlockRef, Disposition, HasDisposition, Head, ToF64};
+use bt_domain::{BlockNumber, BlockRef, Disposition, HasDisposition, Head};
 use bt_store::Store;
 use std::future::Future;
 use std::sync::{Arc, PoisonError, RwLock};
@@ -85,7 +85,7 @@ async fn poll_head<S: BlockSource>(
     let stored = Head::from(chain.block_state(at).await?);
     if store.upsert_chain_head(&stored).await? {
         metrics::gauge!("bt_chain_finalized_block").set(at.number.get());
-        let chain_time = stored.ts.0.timestamp_micros().to_f64() / 1e6;
+        let chain_time = stored.ts.unix_secs();
         metrics::gauge!("bt_chain_finalized_timestamp_seconds").set(chain_time);
     } else {
         tracing::warn!(
