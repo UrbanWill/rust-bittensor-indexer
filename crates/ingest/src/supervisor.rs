@@ -3,8 +3,9 @@
 
 use crate::error::error_chain;
 use crate::gap::check_gaps;
-use crate::head::{store_fetched_metadata, track_head};
+use crate::head::track_head;
 use crate::read::report_concurrency;
+use crate::runtimes::store_fetched_metadata;
 use crate::{
     CommitRetry, Job, JobSettings, ReadPlan, RunnerError, Task, TaskFailed, read_stage, write_stage,
 };
