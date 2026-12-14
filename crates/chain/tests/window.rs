@@ -70,7 +70,7 @@ async fn a_window_on_a_steady_chain_costs_two_probes_of_two_calls_each() {
     let chain = chain(source(steady), &[488, 490]);
     let head = head(&chain, steady).await;
     let calls = chain.calls();
-    asked(&chain);
+    chain.source().take_asked();
 
     let first = chain.first_block_of_window(head, TWO_DAYS, FLOOR).await;
 
@@ -88,7 +88,7 @@ async fn a_window_on_a_chain_that_misses_slots_starts_at_the_first_block_inside_
     let chain = chain(source(with_missed_slots), &[488, 490]);
     let head = head(&chain, with_missed_slots).await;
     let calls = chain.calls();
-    asked(&chain);
+    chain.source().take_asked();
 
     let first = chain.first_block_of_window(head, TWO_DAYS, FLOOR).await;
 
@@ -107,7 +107,7 @@ async fn the_first_probe_with_a_spec_that_is_not_cached_fetches_its_metadata_in_
     let chain = chain(source(steady), &[490]);
     let head = head(&chain, steady).await;
     let calls = chain.calls();
-    asked(&chain);
+    chain.source().take_asked();
 
     let first = chain.first_block_of_window(head, TWO_DAYS, FLOOR).await;
 
