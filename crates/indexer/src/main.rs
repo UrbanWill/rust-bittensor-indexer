@@ -12,16 +12,12 @@ mod cli;
 mod config;
 mod dev;
 mod exit;
-mod fixture;
 mod ingest;
 mod lifecycle;
-mod metadata;
 mod node;
 mod serve;
-mod specs;
 mod status;
 mod text;
-mod validators;
 
 #[cfg(test)]
 mod observability_test;
@@ -33,7 +29,7 @@ use crate::exit::Exit;
 use anyhow::Context;
 use bt_store::{PoolSettings, SchemaUse, Store};
 use clap::Parser;
-use cli::{CheckpointCmd, Cli, Cmd};
+use cli::{CheckpointCmd, Cli, Cmd, FixtureCmd, MetadataCmd};
 use std::process::ExitCode;
 
 const COMMIT: &str = commit!();
@@ -52,8 +48,15 @@ async fn main() -> ExitCode {
 async fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
     match cmd {
         Cmd::Chain { cmd } => dev::chain(cmd).await?,
-        Cmd::Fixture { cmd } => dev::fixture(cmd).await?,
-        Cmd::Metadata { cmd } => dev::metadata(cmd).await?,
+        Cmd::Fixture {
+            cmd: FixtureCmd::Record { block, case, read },
+        } => {
+            let node = config::load::<config::Node>()?;
+            dev::fixture::record(&node.chain, block, &case, read).await?
+        }
+        Cmd::Metadata {
+            cmd: MetadataCmd::Diff,
+        } => dev::metadata::diff(&config::load::<config::Node>()).await?,
         Cmd::Checkpoint { cmd } => {
             let db = config::load::<config::Db>()?;
             let url = db.database.exposed_url();

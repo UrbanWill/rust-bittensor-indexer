@@ -1,5 +1,5 @@
+use crate::dev::fixture;
 use crate::exit::Exit;
-use crate::fixture;
 use bt_domain::{BlockNumber, JobName};
 use clap::builder::PossibleValuesParser;
 use clap::{Parser, Subcommand};

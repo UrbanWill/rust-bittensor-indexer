@@ -15,18 +15,23 @@ pub(crate) async fn source(
 }
 
 /// A chain over the node of `chain` as `wrap` shows it, for a subcommand that makes its calls and
-/// exits. It has the limits of `chain`, and nothing cancels its calls.
+/// exits. It has the limits of `chain`, and nothing cancels its calls. With `rpc_timeout`, its
+/// calls time out after that instead, and the connect still takes the timeout of `chain`.
 pub(crate) async fn chain_over<S: BlockSource>(
     chain: &ChainConfig,
     wrap: impl FnOnce(SubxtSource) -> S,
+    rpc_timeout: Option<Duration>,
 ) -> Result<Chain<S>, ConnectError> {
-    let limits = chain.limits();
+    let mut limits = chain.limits();
     let node = source(chain, limits.timeout).await?;
+    if let Some(timeout) = rpc_timeout {
+        limits.timeout = timeout;
+    }
 
     Ok(Chain::new(wrap(node), limits, CancellationToken::new()))
 }
 
 /// A chain over the node of `config`, as `chain_over` builds it.
 pub(crate) async fn chain(config: &ChainConfig) -> Result<Chain<SubxtSource>, ConnectError> {
-    chain_over(config, |node| node).await
+    chain_over(config, |node| node, None).await
 }

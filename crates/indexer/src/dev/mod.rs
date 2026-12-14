@@ -1,9 +1,13 @@
-use crate::cli::{ChainCmd, FixtureCmd, MetadataCmd};
-use crate::{config, fixture, metadata, node, specs, validators};
+pub(crate) mod fixture;
+pub(crate) mod metadata;
+mod specs;
+mod validators;
+
+use crate::cli::ChainCmd;
+use crate::{config, node};
 use bt_chain::{BlockSource, Chain, Decodes, Item, declares};
 use bt_domain::{BlockNumber, BlockRef};
 use std::time::Duration;
-use tokio_util::sync::CancellationToken;
 
 async fn block_at<S: BlockSource>(
     chain: &Chain<S>,
@@ -18,9 +22,10 @@ async fn block_at<S: BlockSource>(
 }
 
 pub(crate) async fn chain(cmd: ChainCmd) -> anyhow::Result<()> {
+    let node = config::load::<config::Node>()?;
     match cmd {
         ChainCmd::Spec { block } => {
-            let chain = node::chain(&config::load::<config::Node>()?.chain).await?;
+            let chain = node::chain(&node.chain).await?;
             let s = block_at(&chain, block).await?;
             println!(
                 "block={} hash={:?} executed_by={} state={}",
@@ -28,7 +33,7 @@ pub(crate) async fn chain(cmd: ChainCmd) -> anyhow::Result<()> {
             );
         }
         ChainCmd::Metadata { block } => {
-            let chain = node::chain(&config::load::<config::Node>()?.chain).await?;
+            let chain = node::chain(&node.chain).await?;
             let at = block_at(&chain, block).await?;
             let (spec, md) = chain.metadata(at, Decodes::RuntimeApi).await?;
             let yn = |b: bool| if b { "yes" } else { "no" };
@@ -45,13 +50,8 @@ pub(crate) async fn chain(cmd: ChainCmd) -> anyhow::Result<()> {
             block,
             rpc_timeout_ms,
         } => {
-            let node = config::load::<config::Node>()?;
-            let mut limits = node.chain.limits();
-            let source = node::source(&node.chain, limits.timeout).await?;
-            if let Some(ms) = rpc_timeout_ms {
-                limits.timeout = Duration::from_millis(ms);
-            }
-            let chain = Chain::new(source, limits, CancellationToken::new());
+            let rpc_timeout = rpc_timeout_ms.map(Duration::from_millis);
+            let chain = node::chain_over(&node.chain, |node| node, rpc_timeout).await?;
             let at = block_at(&chain, block).await?;
             let (ts, spec) = chain.timestamp(at).await?;
             println!(
@@ -60,7 +60,7 @@ pub(crate) async fn chain(cmd: ChainCmd) -> anyhow::Result<()> {
             )
         }
         ChainCmd::Prices { block } => {
-            let chain = node::chain(&config::load::<config::Node>()?.chain).await?;
+            let chain = node::chain(&node.chain).await?;
             let at = block_at(&chain, block).await?;
             let prices = chain.prices(at).await?;
             println!(
@@ -77,30 +77,10 @@ pub(crate) async fn chain(cmd: ChainCmd) -> anyhow::Result<()> {
             }
         }
         ChainCmd::Specs { from } => {
-            let chain = node::chain(&config::load::<config::Node>()?.chain).await?;
+            let chain = node::chain(&node.chain).await?;
             specs::run(&chain, from).await?
         }
-        ChainCmd::Validators { block, stake } => {
-            validators::run(&config::load::<config::Node>()?.chain, block, stake).await?
-        }
-    }
-
-    Ok(())
-}
-
-pub(crate) async fn fixture(cmd: FixtureCmd) -> anyhow::Result<()> {
-    match cmd {
-        FixtureCmd::Record { block, case, read } => {
-            fixture::record(&config::load::<config::Node>()?.chain, block, &case, read).await?
-        }
-    }
-
-    Ok(())
-}
-
-pub(crate) async fn metadata(cmd: MetadataCmd) -> anyhow::Result<()> {
-    match cmd {
-        MetadataCmd::Diff => metadata::diff(&config::load::<config::Node>()).await?,
+        ChainCmd::Validators { block, stake } => validators::run(&node.chain, block, stake).await?,
     }
 
     Ok(())

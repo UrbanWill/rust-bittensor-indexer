@@ -38,7 +38,7 @@ pub(crate) async fn record(
     case: &str,
     read: Read,
 ) -> anyhow::Result<()> {
-    let chain = node::chain_over(config, |node| Recorder::new(node, block)).await?;
+    let chain = node::chain_over(config, |node| Recorder::new(node, block), None).await?;
     let at = chain.block_ref(block).await?;
     chain.metadata(at, Decodes::Storage).await?;
     chain.metadata(at, Decodes::RuntimeApi).await?;

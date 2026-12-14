@@ -26,7 +26,7 @@ pub(crate) async fn run(
     block: BlockNumber,
     stake: bool,
 ) -> anyhow::Result<()> {
-    let chain = node::chain_over(config, Counted::new).await?;
+    let chain = node::chain_over(config, Counted::new, None).await?;
     let at = chain.block_ref(block).await?;
     chain.metadata(at, Decodes::Storage).await?;
 
