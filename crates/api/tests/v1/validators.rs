@@ -93,12 +93,6 @@ fn at(hotkey: &str, rank: u64) -> (String, u64) {
 
 const NOT_FOUND: &str = r#"{"detail":"validator not found","status":404,"title":"Not Found","type":"/problems/not-found"}"#;
 
-fn bad_request(name: &str, detail: &str) -> String {
-    format!(
-        r#"{{"detail":"{detail}","invalid_params":[{{"name":"{name}","reason":"{detail}"}}],"status":400,"title":"Bad Request","type":"/problems/invalid-parameter"}}"#
-    )
-}
-
 #[tokio::test]
 async fn validators_lists_the_ranked_validators_by_rank_and_leaves_out_a_stake_of_0() {
     let store = seeded(ROWS).await;
@@ -217,7 +211,7 @@ async fn validators_serves_100_rows_by_default_and_1000_at_most() {
         );
         assert_eq!(
             answer.body,
-            bad_request("limit", "limit must be a whole number from 1 to 1000"),
+            support::invalid_parameter("limit", "limit must be a whole number from 1 to 1000"),
             "{limit}"
         );
         assert_eq!(answer.header("etag"), None, "{limit}");
@@ -261,7 +255,11 @@ async fn validators_answers_400_for_a_cursor_or_a_filter_it_cannot_read() {
 
         assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{query}");
         let name = query.split('=').next().unwrap();
-        assert_eq!(answer.body, bad_request(name, detail), "{query}");
+        assert_eq!(
+            answer.body,
+            support::invalid_parameter(name, detail),
+            "{query}"
+        );
     }
 }
 
@@ -357,6 +355,6 @@ async fn validator_answers_404_for_an_unknown_hotkey_and_400_for_a_malformed_one
     assert_eq!(malformed.status, StatusCode::BAD_REQUEST);
     assert_eq!(
         malformed.body,
-        bad_request("hotkey", "the hotkey is not an SS58 address with prefix 42")
+        support::invalid_parameter("hotkey", "the hotkey is not an SS58 address with prefix 42")
     );
 }

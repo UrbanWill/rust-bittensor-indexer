@@ -167,6 +167,13 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for JsonLines {
     }
 }
 
+/// The body of a 400 for the query or path parameter `name`, with `detail` as its reason.
+pub fn invalid_parameter(name: &str, detail: &str) -> String {
+    format!(
+        r#"{{"detail":"{detail}","invalid_params":[{{"name":"{name}","reason":"{detail}"}}],"status":400,"title":"Bad Request","type":"/problems/invalid-parameter"}}"#
+    )
+}
+
 /// The rows in the `data` of a list body.
 pub fn data(body: &str) -> Vec<serde_json::Value> {
     let body: serde_json::Value = serde_json::from_str(body).unwrap();

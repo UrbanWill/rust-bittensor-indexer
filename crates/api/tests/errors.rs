@@ -14,7 +14,7 @@ use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
-use support::{Answer, Events, JsonLines, caught_up, db, no_database};
+use support::{Answer, Events, JsonLines, caught_up, db, invalid_parameter, no_database};
 use tower::ServiceExt;
 
 const HOUR: Duration = Duration::from_secs(3600);
@@ -112,12 +112,6 @@ async fn cut_by_statement_timeout(store: Store) -> Result<(), ApiError> {
     }
 
     Ok(())
-}
-
-fn invalid_parameter(name: &str, detail: &str) -> String {
-    format!(
-        r#"{{"detail":"{detail}","invalid_params":[{{"name":"{name}","reason":"{detail}"}}],"status":400,"title":"Bad Request","type":"/problems/invalid-parameter"}}"#
-    )
 }
 
 fn assert_problem(answer: &Answer, status: StatusCode, body: &str) {

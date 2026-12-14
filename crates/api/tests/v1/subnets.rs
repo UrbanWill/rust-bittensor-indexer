@@ -1,4 +1,4 @@
-use crate::support::{Events, no_database, one_connection, prepared_plan};
+use crate::support::{Events, data, no_database, one_connection, prepared_plan};
 use crate::{db, get};
 use axum::http::StatusCode;
 use bt_domain::Rao;
@@ -38,10 +38,6 @@ const ROWS: &[PriceRow] = &[
 ];
 
 const U128_MAX: &str = "340282366920938463463374607431768211455";
-
-fn listed(body: &str) -> Vec<serde_json::Value> {
-    crate::support::data(body)
-}
 
 const IDENTITIES: &str = "(10, 'Chutes', 'Serverless compute', 'https://chutes.ai', \
      'https://github.com/chutesai/chutes', 'https://discord.gg/chutes', 'support@chutes.ai', \
@@ -146,7 +142,7 @@ async fn subnets_serve_each_amount_as_an_integer_string_under_a_name_that_ends_i
 
     let answer = get(store, "/v1/subnets").await;
 
-    let subnets = listed(&answer.body);
+    let subnets = data(&answer.body);
     let amounts = |subnet: &serde_json::Value| -> Vec<(String, serde_json::Value)> {
         let fields = subnet.as_object().unwrap().iter();
         fields
@@ -239,7 +235,7 @@ async fn subnet_answers_one_row_of_the_list_and_404_for_a_netuid_with_no_pool() 
     let body: serde_json::Value = serde_json::from_str(&one.body).unwrap();
     let keys: Vec<&String> = body.as_object().unwrap().keys().collect();
     assert_eq!(keys, ["as_of", "data"]);
-    assert_eq!(body.get("data"), listed(&list.body).last());
+    assert_eq!(body.get("data"), data(&list.body).last());
     assert_eq!(body.pointer("/data/identity/name"), Some(&json!("Chutes")));
     for netuid in [0, 4, 6, 65_535] {
         let answer = get(store.clone(), &format!("/v1/subnets/{netuid}")).await;
@@ -264,7 +260,7 @@ async fn subnets_carry_the_identity_the_owner_set_and_null_without_one() {
 
     let answer = get(store, "/v1/subnets").await;
 
-    let identities: Vec<serde_json::Value> = listed(&answer.body)
+    let identities: Vec<serde_json::Value> = data(&answer.body)
         .iter()
         .map(|subnet| json!([subnet["netuid"], subnet["identity"]]))
         .collect();
@@ -314,7 +310,7 @@ async fn subnets_compares_a_subnet_only_with_rows_from_its_registration_block_on
 
     let answer = get(store, "/v1/subnets").await;
 
-    let changes: Vec<serde_json::Value> = listed(&answer.body)
+    let changes: Vec<serde_json::Value> = data(&answer.body)
         .iter()
         .map(|pool| {
             json!([
