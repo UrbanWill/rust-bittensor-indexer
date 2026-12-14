@@ -1,8 +1,8 @@
 //! The `basket_snapshot` rows.
 
 use crate::StoreError;
+use crate::column::wrote;
 use crate::column::{basket_snapshot, block_to_column, rao_to_column};
-use crate::wrote;
 use bigdecimal::BigDecimal;
 use bt_domain::Baskets;
 use chrono::{DateTime, Utc};

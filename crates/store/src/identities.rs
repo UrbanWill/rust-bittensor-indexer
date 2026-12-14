@@ -1,9 +1,9 @@
 //! The `subnet_identity` rows: the newest identity of each subnet.
 
 use crate::StoreError;
+use crate::column::wrote;
 use crate::column::{block_to_column, subnet_identity};
 use crate::queries::identities::read_identities;
-use crate::wrote;
 use bt_domain::{Identities, NetUid, SubnetIdentity};
 use sqlx::PgTransaction;
 use std::collections::BTreeMap;

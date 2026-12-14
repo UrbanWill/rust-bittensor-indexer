@@ -1,6 +1,7 @@
 use crate::StoreError;
 use bigdecimal::{BigDecimal, Signed, ToPrimitive};
-use bt_domain::{Alpha, BlockNumber, Rao, RaoSum, SpecVersion, Take};
+use bt_domain::{Alpha, BlockNumber, Rao, RaoSum, SpecVersion, Take, ToF64};
+use sqlx::postgres::PgQueryResult;
 
 pub(crate) mod basket_snapshot {
     pub(crate) const BLOCK_NUMBER: &str = "basket_snapshot.block_number";
@@ -182,4 +183,10 @@ where
         column,
         value: value.into(),
     })
+}
+
+pub(crate) fn wrote(table: &'static str) -> impl Fn(PgQueryResult) {
+    move |done| {
+        metrics::histogram!("bt_batch_rows", "table" => table).record(done.rows_affected().to_f64())
+    }
 }

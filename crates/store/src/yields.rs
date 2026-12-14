@@ -1,7 +1,7 @@
 use crate::StoreError;
 use crate::checkpoint::job_start;
+use crate::column::wrote;
 use crate::subnets::registered;
-use crate::wrote;
 use bt_domain::{JobName, JobStart, Span, Timestamp};
 use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;

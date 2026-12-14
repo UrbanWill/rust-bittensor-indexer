@@ -1,11 +1,12 @@
 //! The `validator` and `validator_subnet` rows: the newest validator snapshot.
 
+use crate::column::wrote;
 use crate::column::{
     account_from_column, alpha_from_column, alpha_to_column, block_from_column, block_to_column,
     fit, rao_sum_from_column, rao_sum_to_column, take_from_column, take_to_column, validator,
     validator_subnet,
 };
-use crate::{Store, StoreError, wrote};
+use crate::{Store, StoreError};
 use bigdecimal::BigDecimal;
 use bt_domain::{
     BlockNumber, Coldkey, Hotkey, NetUid, ValidatorRow, ValidatorSubnetRow, Validators,

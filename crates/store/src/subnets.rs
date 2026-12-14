@@ -1,6 +1,6 @@
 use crate::StoreError;
+use crate::column::wrote;
 use crate::column::{block_from_column, block_to_column, subnet};
-use crate::wrote;
 use bt_domain::{BlockNumber, Epochs, NetUid, Registered, Timestamp};
 use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;

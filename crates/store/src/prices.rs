@@ -1,10 +1,11 @@
 //! The `subnet_price` rows.
 
+use crate::column::wrote;
 use crate::column::{
     alpha_to_column, block_from_column, block_to_column, fit, rao_sum_to_column, rao_to_column,
     subnet_price,
 };
-use crate::{Store, StoreError, wrote};
+use crate::{Store, StoreError};
 use bigdecimal::BigDecimal;
 use bt_domain::{BlockNumber, JobName, Prices, Timestamp};
 use chrono::{DateTime, Utc};
