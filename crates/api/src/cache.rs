@@ -72,8 +72,13 @@ impl ResponseCache {
         F: Future<Output = Result<T, ApiError>>,
     {
         let bodies = self.at(resource, version);
+        let _unread = Unread {
+            cache: self,
+            resource,
+            bodies: &bodies,
+        };
         let mut encoded_here = false;
-        let read = bodies
+        let json = bodies
             .json
             .get_or_try_init(|| async {
                 encoded_here = true;
@@ -82,14 +87,7 @@ impl ResponseCache {
                     .map(Bytes::from)
                     .map_err(|err| ApiError::Internal(Box::new(err)))
             })
-            .await;
-        let json = match read {
-            Ok(json) => json,
-            Err(err) => {
-                self.unread(resource, &bodies);
-                return Err(err);
-            }
-        };
+            .await?;
         let body = if gzip {
             let compressed = bodies
                 .gzip
@@ -158,6 +156,20 @@ impl ResponseCache {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .bytes
+    }
+}
+
+struct Unread<'a> {
+    cache: &'a ResponseCache,
+    resource: Resource,
+    bodies: &'a Arc<Bodies>,
+}
+
+impl Drop for Unread<'_> {
+    fn drop(&mut self) {
+        if !self.bodies.json.initialized() {
+            self.cache.unread(self.resource, self.bodies);
+        }
     }
 }
 
@@ -325,6 +337,38 @@ mod tests {
 
         assert_eq!(cache.bytes(), 0);
         assert!(!cache.at(of(1), &version(100)).json.initialized());
+    }
+
+    #[tokio::test]
+    async fn a_read_dropped_before_it_ends_leaves_no_slot_and_the_next_read_runs_again() {
+        let cache = ResponseCache::new(1_000_000);
+        let at = version(100);
+        let mut dropped = Box::pin(cache.body(of(1), &at, false, || {
+            std::future::pending::<Result<Vec<u8>, ApiError>>()
+        }));
+        assert!(pending_after_a_poll(dropped.as_mut()).await);
+        assert_eq!(cache.bytes(), SLOT_BYTES);
+
+        drop(dropped);
+
+        assert_eq!(cache.bytes(), 0);
+        assert!(cache.held.lock().unwrap().slots.is_empty());
+        let Ok(Body::Json(json)) = cache
+            .body(of(1), &version(100), false, || async { Ok(vec![7]) })
+            .await
+        else {
+            panic!("the second read did not answer a JSON body");
+        };
+        assert_eq!(json, Bytes::from_static(b"[7]"));
+        assert!(holds(&cache, of(1), &version(100)));
+        assert_eq!(cache.bytes(), SLOT_BYTES + 3);
+    }
+
+    async fn pending_after_a_poll<F: Future + Unpin>(mut future: F) -> bool {
+        std::future::poll_fn(|cx| {
+            std::task::Poll::Ready(std::pin::Pin::new(&mut future).poll(cx).is_pending())
+        })
+        .await
     }
 
     #[test]
