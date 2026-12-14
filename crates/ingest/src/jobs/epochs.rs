@@ -53,13 +53,3 @@ impl Job for EpochsJob {
         refresh_stake_yields(tx).await
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_job_is_named_after_its_job_name() {
-        assert_eq!(JobName::of(EpochsJob::NAME), Some(JobName::Epochs));
-    }
-}

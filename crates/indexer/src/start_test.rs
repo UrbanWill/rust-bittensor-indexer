@@ -86,7 +86,7 @@ fn job_lines(events: &Events) -> Vec<String> {
 
 #[tokio::test]
 async fn a_start_logs_each_step_and_then_each_job_in_order() {
-    let (_store, url) = support::test_db_with_url().await;
+    let (_store, url) = support::db::migrated().await;
     let config = ingest_config(&url, &[]);
     let (events, _recording) = Events::record();
     let token = CancellationToken::new();
@@ -136,7 +136,7 @@ async fn a_start_logs_each_step_and_then_each_job_in_order() {
 
 #[tokio::test]
 async fn a_first_start_stores_each_job_s_start_setting_with_the_block_it_gave() {
-    let (store, url) = support::test_db_with_url().await;
+    let (store, url) = support::db::migrated().await;
 
     start_with(&url, &[("BT_JOBS__PRICES__START", "head")])
         .await
@@ -167,7 +167,7 @@ async fn a_first_start_stores_each_job_s_start_setting_with_the_block_it_gave() 
 
 #[tokio::test]
 async fn a_changed_start_setting_stops_the_start_and_keeps_the_checkpoint() {
-    let (store, url) = support::test_db_with_url().await;
+    let (store, url) = support::db::migrated().await;
     start_with(&url, &[]).await.unwrap();
     let created = store.checkpoint("prices").await.unwrap();
 
@@ -187,7 +187,7 @@ async fn a_changed_start_setting_stops_the_start_and_keeps_the_checkpoint() {
 
 #[tokio::test]
 async fn a_failed_start_names_the_step_that_failed() {
-    let (_store, url) = support::test_db_with_url().await;
+    let (_store, url) = support::db::migrated().await;
     let config = ingest_config(&url, &[]);
     let token = CancellationToken::new();
 
@@ -207,7 +207,7 @@ async fn a_failed_start_names_the_step_that_failed() {
 
 #[tokio::test]
 async fn the_head_tracker_runs_before_any_job_is_set_up() {
-    let (store, url) = support::test_db_with_url().await;
+    let (store, url) = support::db::migrated().await;
     let config = ingest_config(&url, &[]);
     let token = CancellationToken::new();
     let mut held = store.begin().await.unwrap();
@@ -248,7 +248,7 @@ async fn the_head_tracker_runs_before_any_job_is_set_up() {
 
 #[tokio::test]
 async fn no_job_is_set_up_before_the_head_tracker_publishes_a_head() {
-    let (store, url) = support::test_db_with_url().await;
+    let (store, url) = support::db::migrated().await;
     let config = ingest_config(&url, &[]);
     let token = CancellationToken::new();
     let mut held = store.begin().await.unwrap();
@@ -280,7 +280,7 @@ async fn no_job_is_set_up_before_the_head_tracker_publishes_a_head() {
 
 #[tokio::test]
 async fn a_start_after_a_reset_takes_the_new_start_setting() {
-    let (store, url) = support::test_db_with_url().await;
+    let (store, url) = support::db::migrated().await;
     start_with(&url, &[]).await.unwrap();
 
     checkpoint::reset(&url, "prices", true).await.unwrap();
@@ -295,7 +295,7 @@ async fn a_start_after_a_reset_takes_the_new_start_setting() {
 
 #[tokio::test]
 async fn a_disabled_job_does_not_start_and_is_recorded_as_off() {
-    let (store, url) = support::test_db_with_url().await;
+    let (store, url) = support::db::migrated().await;
     let (events, _recording) = Events::record();
     let off = [
         ("BT_JOBS__EPOCHS__ENABLED", "false"),
@@ -336,7 +336,7 @@ async fn a_disabled_job_does_not_start_and_is_recorded_as_off() {
 
 #[tokio::test]
 async fn a_job_turned_on_again_starts_and_is_no_longer_recorded_as_off() {
-    let (store, url) = support::test_db_with_url().await;
+    let (store, url) = support::db::migrated().await;
     start_with(&url, &[("BT_JOBS__EPOCHS__ENABLED", "false")])
         .await
         .unwrap();
@@ -399,7 +399,7 @@ async fn a_short_run_exports_every_documented_metric_and_no_other() {
     let recorder = bt_telemetry::exporter().unwrap().build_recorder();
     let rendered = recorder.handle();
     let _local = metrics::set_default_local_recorder(&recorder);
-    let (store, url) = support::test_db_with_url().await;
+    let (store, url) = support::db::migrated().await;
     let config = ingest_config(&url, &[("BT_JOBS__PRICES__START", "head")]);
     let token = CancellationToken::new();
 
@@ -516,7 +516,7 @@ async fn reader_url(url: &str) -> String {
 
 #[tokio::test]
 async fn serve_refuses_a_role_that_can_write() {
-    let (_store, url) = support::test_db_with_url().await;
+    let (_store, url) = support::db::migrated().await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
 
     let refused = run_serve(serve_config(&url), listener, CancellationToken::new()).await;
@@ -543,7 +543,7 @@ async fn sessions(store: &Store) -> Vec<String> {
 
 #[tokio::test]
 async fn ingest_and_serve_name_each_of_their_sessions() {
-    let (ingest_observer, url) = support::test_db_with_url().await;
+    let (ingest_observer, url) = support::db::migrated().await;
     let token = CancellationToken::new();
     let source = recorded();
     let config = ingest_config(&url, &[]);
@@ -555,7 +555,7 @@ async fn ingest_and_serve_name_each_of_their_sessions() {
     let _ = within(supervisor.run(Duration::from_secs(5))).await;
     drop(lock);
 
-    let (serve_observer, url) = support::test_db_with_url().await;
+    let (serve_observer, url) = support::db::migrated().await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let token = CancellationToken::new();
     let serving = tokio::spawn(run_serve(

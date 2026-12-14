@@ -43,11 +43,6 @@ pub async fn test_db() -> Store {
     db::migrated().await.0
 }
 
-/// A migrated database of its own, with its URL.
-pub async fn test_db_with_url() -> (Store, String) {
-    db::migrated().await
-}
-
 /// Every table in `public`, each as its rows in primary key order, a row as the JSON text of
 /// its columns without the `VOLATILE` ones. A table without a primary key fails the dump.
 pub async fn dump_tables(store: &Store) -> BTreeMap<String, Vec<String>> {

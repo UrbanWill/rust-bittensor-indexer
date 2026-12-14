@@ -30,16 +30,6 @@ pub use subnets::upsert_subnets;
 pub use validators::replace_validators;
 pub use yields::refresh_stake_yields;
 
-/// The role of a connection, with a table it may write.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RoleWrites {
-    /// The role, `current_user`.
-    pub role: String,
-    /// The first table of `public` the role may insert into, update, delete from or truncate.
-    /// `None` when it may write none.
-    pub table: Option<String>,
-}
-
 use bt_domain::{Timestamp, ToF64};
 use sqlx::migrate::{AppliedMigration, Migrate, MigrateError, Migration, Migrator};
 use sqlx::pool::PoolConnection;
@@ -49,6 +39,16 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 static MIGRATOR: Migrator = sqlx::migrate!();
+
+/// The role of a connection, with a table it may write.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoleWrites {
+    /// The role, `current_user`.
+    pub role: String,
+    /// The first table of `public` the role may insert into, update, delete from or truncate.
+    /// `None` when it may write none.
+    pub table: Option<String>,
+}
 
 /// How a pool connects and how long its calls may run.
 #[derive(Clone, Copy, Debug)]
@@ -235,7 +235,7 @@ impl Store {
         .fetch_one(&self.pool)
         .await?;
 
-        Ok(u64::try_from(dropped).unwrap_or_default())
+        column::fit("dropped chunks", dropped)
     }
 
     /// Begins a transaction. Dropping it without `commit` rolls it back.

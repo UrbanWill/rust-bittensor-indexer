@@ -151,7 +151,7 @@ mod tests {
     const LAST: u32 = 9_490_003;
 
     async fn database() -> (Store, String) {
-        let (store, url) = support::test_db_with_url().await;
+        let (store, url) = support::db::migrated().await;
         let window: Start = "window:31d".parse().unwrap();
         let start = BlockNumber::new(START);
         store

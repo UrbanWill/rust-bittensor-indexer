@@ -6,7 +6,7 @@ use crate::column::{
 };
 use crate::{Store, StoreError, wrote};
 use bigdecimal::BigDecimal;
-use bt_domain::{BlockNumber, Prices, Timestamp};
+use bt_domain::{BlockNumber, JobName, Prices, Timestamp};
 use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;
 
@@ -64,7 +64,7 @@ impl Store {
     /// block before `start_block` is ignored. No checkpoint or no row to look at finds nothing
     /// and returns `after` as it is.
     pub async fn price_gaps(&self, after: Option<Scanned>) -> Result<PriceGaps, StoreError> {
-        let cp = match self.checkpoint("prices").await {
+        let cp = match self.checkpoint(JobName::Prices.as_str()).await {
             Ok(cp) => cp,
             Err(StoreError::NotFound) => {
                 return Ok(PriceGaps {

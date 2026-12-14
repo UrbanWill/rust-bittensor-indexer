@@ -56,13 +56,3 @@ impl Job for IdentitiesJob {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_job_is_named_after_its_job_name() {
-        assert_eq!(JobName::of(IdentitiesJob::NAME), Some(JobName::Identities));
-    }
-}

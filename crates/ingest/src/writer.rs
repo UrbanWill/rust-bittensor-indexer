@@ -171,24 +171,26 @@ pub async fn write_stage<J: Job>(
     let mut draining = false;
     loop {
         let ended = match next_event(&mut rx, held.deadline, &token, draining).await {
-            Event::Rows(rows) => match skipped(keeps, schedule, taken, J::block(&rows).0) {
-                Some(err) => Some(Err(err)),
-                None => {
-                    let (n, _) = J::block(&rows);
-                    taken = taken.max(n);
-                    let now_head = head
-                        .borrow()
-                        .map(|head| head.number)
-                        .or(cp.target_block)
-                        .unwrap_or(cp.last_block);
-                    let mode_now =
-                        *current.get_or_insert_with(|| mode(schedule, cp.last_block, now_head));
-                    if !held.push(n, rows, &modes.settings(mode_now).batch) {
-                        continue;
+            Event::Rows(rows) => {
+                let (n, _) = J::block(&rows);
+                match skipped(keeps, schedule, taken, n) {
+                    Some(err) => Some(Err(err)),
+                    None => {
+                        taken = taken.max(n);
+                        let now_head = head
+                            .borrow()
+                            .map(|head| head.number)
+                            .or(cp.target_block)
+                            .unwrap_or(cp.last_block);
+                        let mode_now =
+                            *current.get_or_insert_with(|| mode(schedule, cp.last_block, now_head));
+                        if !held.push(n, rows, &modes.settings(mode_now).batch) {
+                            continue;
+                        }
+                        None
                     }
-                    None
                 }
-            },
+            }
             Event::Deadline => None,
             Event::Cancelled => {
                 rx.close();

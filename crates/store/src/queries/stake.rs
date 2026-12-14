@@ -90,10 +90,6 @@ impl TryFrom<StakeRow> for Stake {
     }
 }
 
-fn last_block(anchor: &Checkpoint) -> Result<i32, StoreError> {
-    block_to_column(checkpoint::LAST_BLOCK, anchor.last_block)
-}
-
 impl Store {
     /// Reads the stakes on `netuid` of `page`, the largest first, and equal ones by
     /// hotkey. `page.after` is the stake and the hotkey of the row the page comes after.
@@ -239,7 +235,7 @@ impl Store {
                ) w"#,
             &hotkeys,
             since.0,
-            last_block(anchor)?,
+            block_to_column(checkpoint::LAST_BLOCK, anchor.last_block)?,
         )
         .fetch_all(&mut *self.conn().await?)
         .await?;

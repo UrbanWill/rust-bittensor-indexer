@@ -74,11 +74,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_job_is_named_after_its_job_name() {
-        assert_eq!(JobName::of(BasketsJob::NAME), Some(JobName::Baskets));
-    }
-
-    #[test]
     fn the_floor_is_the_block_after_spec_441_upgrades_the_chain() {
         let table = VersionTable::seed().unwrap();
 

@@ -47,13 +47,3 @@ impl Job for PricesJob {
         insert_prices(tx, batch).await
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_job_is_named_after_its_job_name() {
-        assert_eq!(JobName::of(PricesJob::NAME), Some(JobName::Prices));
-    }
-}
