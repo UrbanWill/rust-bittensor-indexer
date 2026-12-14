@@ -90,6 +90,12 @@ impl fmt::Display for Kept {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Retention {
+    table: &'static str,
+    kept: Duration,
+}
+
 /// Returns `job`'s checkpoint. The first run creates it from `start`, `jobs.<name>.start`,
 /// never below `spec_floor`.
 ///
@@ -104,43 +110,41 @@ pub async fn open_checkpoint<J: Job, S: BlockSource>(
     head: BlockRef,
     spec_floor: Option<BlockNumber>,
 ) -> Result<Checkpoint, StartError> {
-    let mut kept: Option<(&'static str, Duration)> = None;
+    let mut retention: Option<Retention> = None;
     for &table in J::HISTORY_TABLES {
-        if let Some(age) = store.retention(table).await?
-            && kept.is_none_or(|(_, shortest)| age < shortest)
+        if let Some(kept) = store.retention(table).await?
+            && retention.is_none_or(|shortest| kept < shortest.kept)
         {
-            kept = Some((table, age));
+            retention = Some(Retention { table, kept });
         }
     }
-    let past_retention = |(table, kept)| StartError::PastRetention {
+    let past_retention = |retention: Retention| StartError::PastRetention {
         worker: J::NAME,
         start,
-        table,
-        kept: Kept(kept),
+        table: retention.table,
+        kept: Kept(retention.kept),
     };
-    if let Some(policy) = kept.filter(|&(_, kept)| !retention_covers(start, Some(kept))) {
-        return Err(past_retention(policy));
+    if let Some(retention) = retention.filter(|r| !retention_covers(start, Some(r.kept))) {
+        return Err(past_retention(retention));
     }
 
     let cp = match store.checkpoint(J::NAME).await {
         Ok(cp) => {
             let cp = stored_start::<J>(store, cp, start).await?;
-            match kept {
-                Some((table, kept)) => {
-                    let kept = Kept(kept);
-                    past_what_is_kept(store, chain, job, cp, (table, kept), head, spec_floor)
-                        .await?
+            match retention {
+                Some(retention) => {
+                    past_what_is_kept(store, chain, job, cp, retention, head, spec_floor).await?
                 }
                 None => cp,
             }
         }
         Err(StoreError::NotFound) => {
             let block = resolve(chain, job, start, head, spec_floor).await?;
-            if let (Start::Block(_), Some(policy)) = (start, kept)
+            if let (Start::Block(_), Some(retention)) = (start, retention)
                 && block < head.number
-                && age(chain, head, block).await? > policy.1
+                && age(chain, head, block).await? > retention.kept
             {
-                return Err(past_retention(policy));
+                return Err(past_retention(retention));
             }
             store.create_checkpoint(J::NAME, block, start).await?;
             store.checkpoint(J::NAME).await?
@@ -161,7 +165,7 @@ async fn past_what_is_kept<J: Job, S: BlockSource>(
     chain: &Chain<S>,
     job: &J,
     cp: Checkpoint,
-    (table, kept): (&'static str, Kept),
+    retention: Retention,
     head: BlockRef,
     spec_floor: Option<BlockNumber>,
 ) -> Result<Checkpoint, StartError> {
@@ -169,8 +173,8 @@ async fn past_what_is_kept<J: Job, S: BlockSource>(
         return Ok(cp);
     };
     let window = match cp.start {
-        Some(Start::Window(window)) => window.min(kept.0),
-        _ => kept.0,
+        Some(Start::Window(window)) => window.min(retention.kept),
+        _ => retention.kept,
     };
     let head_state = chain.block_state(head).await?;
     let next_ts = match cp.last_block_ts {
@@ -193,8 +197,8 @@ async fn past_what_is_kept<J: Job, S: BlockSource>(
         worker = J::NAME,
         from = next.get(),
         to = moved_to.get(),
-        table,
-        kept = %kept,
+        table = retention.table,
+        kept = %Kept(retention.kept),
         "the job stopped longer than its window, and skips to the window's first block, \
          because retention would drop the rows of the blocks before it. Its history starts \
          there now"
