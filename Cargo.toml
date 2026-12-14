@@ -42,7 +42,7 @@ hyper = { version = "1.13.0", features = ["server", "http1"] }
 hyper-util = { version = "0.1.21", features = ["server", "server-graceful", "http1", "tokio", "service"] }
 insta = "1.49.0"
 jsonschema = { version = "0.65.0", default-features = false }
-metrics = "=0.24.6"
+metrics = "=0.25.1"
 metrics-exporter-prometheus = { version = "=0.18.3", default-features = false, features = ["http-listener"] }
 metrics-util = { version = "0.20.4", default-features = false, features = ["debugging"] }
 opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"] }
