@@ -7,6 +7,7 @@ mod job;
 mod jobs;
 mod read;
 mod runner;
+mod settings;
 mod supervisor;
 mod writer;
 
@@ -16,10 +17,10 @@ pub use head::{HEAD_POLL_INTERVAL, load_specs};
 pub use job::{Job, ToWriter};
 pub use jobs::{BasketsJob, EpochsJob, IdentitiesJob, PricesJob, ValidatorsJob, basket_floor};
 pub use read::{ReadPlan, read_stage};
-pub use runner::{
-    DEFAULT_CHANNEL_CAPACITY, JobModes, Kept, ModeSettings, StartError, open_checkpoint, run_range,
+pub use runner::{Kept, StartError, open_checkpoint, run_range};
+pub use settings::{
+    BatchSettings, DEFAULT_CHANNEL_CAPACITY, DEFAULT_COMMIT_RETRY_FOR, JobModes, JobSettings,
+    ModeSettings, commit_policy,
 };
 pub use supervisor::{DEFAULT_SHUTDOWN_TIMEOUT, RunnerDeps, Stopped, Supervisor};
-pub use writer::{
-    BatchSettings, CommitRetry, DEFAULT_COMMIT_RETRY_FOR, commit_policy, write_stage,
-};
+pub use writer::{CommitRetry, write_stage};

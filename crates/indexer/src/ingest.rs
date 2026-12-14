@@ -4,15 +4,14 @@ use crate::lifecycle::{
 };
 use crate::{config, node};
 use anyhow::Context;
-use bt_chain::{BlockSource, Chain, RetryPolicy, VersionTable};
+use bt_chain::{BlockSource, Chain, VersionTable};
 use bt_domain::{BlockNumber, BlockRef, mode, next_range};
 use bt_ingest::{
     BasketsJob, EpochsJob, GAP_CHECK_INTERVAL, HEAD_POLL_INTERVAL, IdentitiesJob, Job, JobModes,
-    PricesJob, ReadPlan, RunnerDeps, Stopped, Supervisor, ValidatorsJob, basket_floor, load_specs,
-    open_checkpoint,
+    JobSettings, PricesJob, ReadPlan, RunnerDeps, Stopped, Supervisor, ValidatorsJob, basket_floor,
+    load_specs, open_checkpoint,
 };
 use bt_store::{IngestLock, SchemaUse, Store};
-use std::num::NonZeroUsize;
 use std::process::ExitCode;
 use std::sync::{Arc, PoisonError, RwLock};
 use tokio::sync::watch;
@@ -119,10 +118,9 @@ pub(crate) async fn start_ingest<S: BlockSource>(
         table,
         chain,
         heads,
-        channel_capacity: config.ingest.channel_capacity(),
-        commit_retry: config.ingest.commit_retry(),
+        run: config.ingest.job_settings(),
     };
-    let modes = config.ingest.modes();
+    let modes = jobs.run.modes;
     let basket_modes = modes.capped(settings.basket_reads());
     jobs.start(&mut supervisor, PricesJob, settings.prices, modes, None)
         .await?;
@@ -165,8 +163,7 @@ struct JobStarter<S: BlockSource> {
     table: Arc<RwLock<VersionTable>>,
     chain: Chain<S>,
     heads: watch::Receiver<Option<BlockRef>>,
-    channel_capacity: NonZeroUsize,
-    commit_retry: RetryPolicy,
+    run: JobSettings,
 }
 
 impl<S: BlockSource> JobStarter<S> {
@@ -214,14 +211,11 @@ impl<S: BlockSource> JobStarter<S> {
             "started a job"
         );
         let plan = ReadPlan { from, until: None };
-        supervisor.spawn_job(
-            job,
-            deps,
-            plan,
+        let run = JobSettings {
             modes,
-            self.channel_capacity,
-            self.commit_retry.clone(),
-        );
+            ..self.run.clone()
+        };
+        supervisor.spawn_job(job, deps, plan, run);
 
         Ok(())
     }

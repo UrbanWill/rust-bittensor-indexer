@@ -166,7 +166,7 @@ fn config_layers_override_in_order() {
             let ingest = load::<Ingest>().unwrap();
             assert_eq!(ingest.shutdown_timeout, Duration::from_secs(7));
             assert_eq!(ingest.ingest.pool().acquire_timeout, Duration::from_secs(3));
-            assert_eq!(ingest.ingest.channel_capacity().get(), 11);
+            assert_eq!(ingest.ingest.job_settings().channel_capacity.get(), 11);
             assert_eq!(ingest.ingest.pool().max_connections, 10);
             Ok(())
         },

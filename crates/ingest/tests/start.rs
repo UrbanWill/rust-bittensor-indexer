@@ -2,11 +2,11 @@
 //! Where a job starts, and what a later run does with a changed start setting.
 use bt_test_support::ingest as support;
 
-use bt_chain::{Chain, FixtureSource, RetryPolicy};
+use bt_chain::{Chain, FixtureSource};
 use bt_domain::{BlockNumber, Checkpoint, Keeps, Schedule, Start};
 use bt_ingest::{
-    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, Job, PricesJob, ReadPlan, RunnerDeps, StartError,
-    Supervisor, open_checkpoint, run_range,
+    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, Job, JobSettings, PricesJob, ReadPlan, RunnerDeps,
+    StartError, Supervisor, open_checkpoint, run_range,
 };
 use bt_store::Store;
 use std::num::{NonZeroU32, NonZeroUsize};
@@ -496,14 +496,11 @@ async fn a_snapshot_job_that_follows_the_head_reads_each_newest_scheduled_block_
         head,
     };
     let mut supervisor = Supervisor::new(CancellationToken::new());
-    supervisor.spawn_job(
-        job,
-        deps,
-        plan,
-        support::in_every_mode(NonZeroUsize::MIN, BatchSettings::LIVE),
-        NonZeroUsize::MIN,
-        RetryPolicy::default(),
-    );
+    let settings = JobSettings {
+        modes: support::in_every_mode(NonZeroUsize::MIN, BatchSettings::LIVE),
+        ..JobSettings::default()
+    };
+    supervisor.spawn_job(job, deps, plan, settings);
 
     within(reads.wait_for(|reads| !reads.is_empty()))
         .await

@@ -6,13 +6,12 @@ use crate::gap::check_gaps;
 use crate::head::{store_fetched_metadata, track_head};
 use crate::read::report_concurrency;
 use crate::{
-    CommitRetry, Job, JobModes, ReadPlan, RunnerError, Task, TaskFailed, read_stage, write_stage,
+    CommitRetry, Job, JobSettings, ReadPlan, RunnerError, Task, TaskFailed, read_stage, write_stage,
 };
-use bt_chain::{BlockSource, Chain, FetchedMetadata, RetryPolicy, VersionTable};
+use bt_chain::{BlockSource, Chain, FetchedMetadata, VersionTable};
 use bt_domain::{BlockRef, mode};
 use bt_store::Store;
 use std::future::Future;
-use std::num::NonZeroUsize;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
@@ -96,18 +95,21 @@ impl Supervisor {
         self.spawn(Task::GapCheck, checking);
     }
 
-    /// Starts `job`'s read stage and its writer, with `channel_capacity` blocks between them.
-    /// Each stage takes its settings from `modes`, and a failed commit is made again as
-    /// `commit_retry` says.
+    /// Starts `job`'s read stage and its writer, with `settings.channel_capacity` blocks between
+    /// them. Each stage takes its settings from `settings.modes`, and a failed commit is made
+    /// again as `settings.commit_retry` says.
     pub fn spawn_job<J: Job, S: BlockSource>(
         &mut self,
         job: J,
         deps: RunnerDeps<S>,
         plan: ReadPlan,
-        modes: JobModes,
-        channel_capacity: NonZeroUsize,
-        commit_retry: RetryPolicy,
+        settings: JobSettings,
     ) {
+        let JobSettings {
+            modes,
+            channel_capacity,
+            commit_retry,
+        } = settings;
         let interval = job.schedule().interval();
         metrics::gauge!("bt_job_interval_blocks", "worker" => J::NAME).set(interval);
         let from = &plan.from;

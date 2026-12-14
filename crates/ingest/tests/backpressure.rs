@@ -9,8 +9,8 @@ use bt_chain::{
 };
 use bt_domain::{BlockNumber, BlockRef, Keeps, Schedule, Start, Timestamp};
 use bt_ingest::{
-    BatchSettings, DEFAULT_CHANNEL_CAPACITY, DEFAULT_SHUTDOWN_TIMEOUT, Job, ReadPlan, RunnerDeps,
-    Supervisor,
+    BatchSettings, DEFAULT_CHANNEL_CAPACITY, DEFAULT_SHUTDOWN_TIMEOUT, Job, JobSettings, ReadPlan,
+    RunnerDeps, Supervisor,
 };
 use bt_store::{Store, StoreError};
 use sqlx::PgTransaction;
@@ -117,9 +117,13 @@ async fn follow<J: Job>(
 ) -> Supervisor {
     let from = support::open(&deps.store, &job, Start::Full, HEAD).await;
     let plan = ReadPlan { from, until: None };
-    let modes = support::in_every_mode(concurrency, BatchSettings::LIVE);
+    let settings = JobSettings {
+        modes: support::in_every_mode(concurrency, BatchSettings::LIVE),
+        channel_capacity: capacity,
+        ..JobSettings::default()
+    };
     let mut supervisor = Supervisor::new(token);
-    supervisor.spawn_job(job, deps, plan, modes, capacity, RetryPolicy::default());
+    supervisor.spawn_job(job, deps, plan, settings);
 
     supervisor
 }

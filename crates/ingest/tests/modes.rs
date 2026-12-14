@@ -3,11 +3,11 @@
 
 use bt_test_support::ingest as support;
 
-use bt_chain::{Chain, FixtureSource, RetryPolicy};
+use bt_chain::{Chain, FixtureSource};
 use bt_domain::{BlockNumber, BlockRef, Keeps, Mode, Schedule, Start, progress};
 use bt_ingest::{
-    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, JobModes, ModeSettings, ReadPlan, RunnerDeps,
-    Supervisor,
+    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, JobModes, JobSettings, ModeSettings, ReadPlan,
+    RunnerDeps, Supervisor,
 };
 use bt_store::Store;
 use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
@@ -19,7 +19,6 @@ use support::{Events, Recorder, WORKER, blocks, recorded, within};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-const CAPACITY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const HOUR: Duration = Duration::from_secs(3600);
 const EVERY_100: Schedule = Schedule::Every(NonZeroU32::new(100).unwrap());
 
@@ -52,7 +51,11 @@ fn follow(
         store: store.clone(),
         head,
     };
-    supervisor.spawn_job(job, deps, plan, modes, CAPACITY, RetryPolicy::default());
+    let settings = JobSettings {
+        modes,
+        ..JobSettings::default()
+    };
+    supervisor.spawn_job(job, deps, plan, settings);
     supervisor
 }
 

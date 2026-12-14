@@ -6,8 +6,8 @@ use bt_test_support::ingest as support;
 use bt_chain::{Chain, FixtureError, FixtureSource, RetryPolicy, RpcLimits, VersionTable};
 use bt_domain::{BlockNumber, Checkpoint, Schedule, Start};
 use bt_ingest::{
-    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, HEAD_POLL_INTERVAL, PricesJob, ReadPlan, RunnerDeps,
-    RunnerError, Supervisor, Task, TaskFailed, ToWriter, read_stage, write_stage,
+    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, HEAD_POLL_INTERVAL, JobSettings, PricesJob, ReadPlan,
+    RunnerDeps, RunnerError, Supervisor, Task, TaskFailed, ToWriter, read_stage, write_stage,
 };
 use std::num::NonZeroUsize;
 use std::path::Path;
@@ -41,6 +41,13 @@ fn recorded() -> Result<FixtureSource, FixtureError> {
 
 fn follow(from: Checkpoint) -> ReadPlan {
     ReadPlan { from, until: None }
+}
+
+fn settings() -> JobSettings {
+    JobSettings {
+        modes: support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
+        ..JobSettings::default()
+    }
 }
 
 async fn until(ready: impl Fn() -> bool) {
@@ -169,14 +176,7 @@ async fn shutdown_failed_job_cancels_the_rest() {
         store: store.clone(),
         head: head.clone(),
     };
-    supervisor.spawn_job(
-        prices,
-        deps,
-        follow(prices_from),
-        support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
-        CAPACITY,
-        RetryPolicy::default(),
-    );
+    supervisor.spawn_job(prices, deps, follow(prices_from), settings());
     within(until(|| slow.source().in_flight() == 1)).await;
 
     let deps = RunnerDeps {
@@ -188,9 +188,7 @@ async fn shutdown_failed_job_cancels_the_rest() {
         Recorder::new(Schedule::EveryBlock),
         deps,
         follow(failing_from),
-        support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
-        CAPACITY,
-        RetryPolicy::default(),
+        settings(),
     );
     let stopped = time::timeout(LIMIT, supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT)).await;
 
@@ -234,14 +232,7 @@ async fn shutdown_stuck_task_is_aborted_at_timeout() {
         store: store.clone(),
         head,
     };
-    supervisor.spawn_job(
-        job,
-        deps,
-        follow(from),
-        support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
-        CAPACITY,
-        RetryPolicy::default(),
-    );
+    supervisor.spawn_job(job, deps, follow(from), settings());
     within(writes.wait_for(|writes| !writes.is_empty()))
         .await
         .unwrap();

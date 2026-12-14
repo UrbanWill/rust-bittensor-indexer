@@ -2,11 +2,11 @@
 
 use bt_test_support::ingest as support;
 
-use bt_chain::{Chain, ChainError, FixtureSource, RetryPolicy};
+use bt_chain::{Chain, ChainError, FixtureSource};
 use bt_domain::{BlockNumber, BlockRef, Schedule, Start};
 use bt_ingest::{
-    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, ReadPlan, RunnerDeps, RunnerError, Supervisor, Task,
-    TaskFailed, ToWriter, run_range, write_stage,
+    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, JobSettings, ReadPlan, RunnerDeps, RunnerError,
+    Supervisor, Task, TaskFailed, ToWriter, run_range, write_stage,
 };
 use bt_store::{Store, StoreError};
 use std::num::{NonZeroU32, NonZeroUsize};
@@ -41,14 +41,11 @@ fn supervise(
         store: store.clone(),
         head,
     };
-    supervisor.spawn_job(
-        job,
-        deps,
-        plan,
-        support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
-        CAPACITY,
-        RetryPolicy::default(),
-    );
+    let settings = JobSettings {
+        modes: support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
+        ..JobSettings::default()
+    };
+    supervisor.spawn_job(job, deps, plan, settings);
     supervisor
 }
 
@@ -375,8 +372,12 @@ async fn a_stalled_writer_stops_the_reads_at_the_batch_the_channel_and_the_concu
         store: store.clone(),
         head,
     };
-    let modes = support::in_every_mode(CONCURRENCY, batch);
-    supervisor.spawn_job(job, deps, plan, modes, CAPACITY, RetryPolicy::default());
+    let settings = JobSettings {
+        modes: support::in_every_mode(CONCURRENCY, batch),
+        channel_capacity: CAPACITY,
+        ..JobSettings::default()
+    };
+    supervisor.spawn_job(job, deps, plan, settings);
 
     let stalled = within(writes.wait_for(|writes| !writes.is_empty()));
     let stalled = stalled.await.unwrap().clone();

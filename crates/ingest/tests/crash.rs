@@ -5,8 +5,8 @@ use bt_test_support::ingest as support;
 use bt_chain::{BlockSource, Chain, ChainError, FixtureSource, RetryPolicy};
 use bt_domain::{BlockNumber, BlockRef, Checkpoint, Keeps, Schedule, Timestamp};
 use bt_ingest::{
-    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, Job, ReadPlan, RunnerDeps, RunnerError, Stopped,
-    Supervisor, run_range,
+    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, Job, JobSettings, ReadPlan, RunnerDeps, RunnerError,
+    Stopped, Supervisor, run_range,
 };
 use bt_store::{Store, StoreError};
 use sqlx::PgTransaction;
@@ -132,14 +132,12 @@ fn follow_from(
         head,
     };
     let mut supervisor = Supervisor::new(token);
-    supervisor.spawn_job(
-        job,
-        deps,
-        plan,
-        support::in_every_mode(NonZeroUsize::MIN, BatchSettings::LIVE),
-        NonZeroUsize::MIN,
-        retry,
-    );
+    let settings = JobSettings {
+        modes: support::in_every_mode(NonZeroUsize::MIN, BatchSettings::LIVE),
+        commit_retry: retry,
+        ..JobSettings::default()
+    };
+    supervisor.spawn_job(job, deps, plan, settings);
 
     supervisor
 }

@@ -1,84 +1,21 @@
 //! Running one job: the checkpoint its reads go on from, and a run over a range with an end.
 
-use crate::writer::{DEFAULT_COMMIT_RETRY_FOR, commit_policy, report_start};
+use crate::writer::report_start;
 use crate::{
-    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, Job, ReadPlan, RunnerDeps, RunnerError, Supervisor,
+    DEFAULT_SHUTDOWN_TIMEOUT, Job, JobSettings, ReadPlan, RunnerDeps, RunnerError, Supervisor,
 };
 use bt_chain::{BlockSource, Chain, ChainError};
 use bt_domain::{
-    BlockNumber, BlockRef, Checkpoint, Mode, Start, Timestamp, first_readable, mode,
-    newest_scheduled, retention_covers, start_block,
+    BlockNumber, BlockRef, Checkpoint, Start, Timestamp, first_readable, mode, newest_scheduled,
+    retention_covers, start_block,
 };
 use bt_store::{Store, StoreError};
 use std::fmt;
-use std::num::NonZeroUsize;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
-
-/// The default number of blocks in the channel from a job's reads to its writer,
-/// `ingest.channel_capacity`.
-pub const DEFAULT_CHANNEL_CAPACITY: NonZeroUsize = NonZeroUsize::new(256).unwrap();
-
-/// What a job reads and commits with in one mode.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ModeSettings {
-    /// The blocks the job reads at once.
-    pub concurrency: NonZeroUsize,
-    /// When the job's writer commits.
-    pub batch: BatchSettings,
-}
-
-impl ModeSettings {
-    /// The defaults of `ingest.backfill.*`.
-    pub const BACKFILL: ModeSettings = ModeSettings {
-        concurrency: NonZeroUsize::new(8).unwrap(),
-        batch: BatchSettings::BACKFILL,
-    };
-
-    /// The defaults of `ingest.live.*`.
-    pub const LIVE: ModeSettings = ModeSettings {
-        concurrency: NonZeroUsize::new(4).unwrap(),
-        batch: BatchSettings::LIVE,
-    };
-}
-
-/// A job's settings in each mode. `mode` says which mode a job is in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct JobModes {
-    /// The settings of a job that is behind, `ingest.backfill.*`.
-    pub backfill: ModeSettings,
-    /// The settings of a job that follows the head, `ingest.live.*`.
-    pub live: ModeSettings,
-}
-
-impl JobModes {
-    /// The settings of `mode`.
-    pub fn settings(&self, mode: Mode) -> ModeSettings {
-        match mode {
-            Mode::Backfill => self.backfill,
-            Mode::Live => self.live,
-        }
-    }
-
-    /// These settings with at most `reads` blocks read at once in either mode.
-    pub fn capped(mut self, reads: NonZeroUsize) -> JobModes {
-        self.backfill.concurrency = self.backfill.concurrency.min(reads);
-        self.live.concurrency = self.live.concurrency.min(reads);
-        self
-    }
-}
-
-impl Default for JobModes {
-    fn default() -> Self {
-        JobModes {
-            backfill: ModeSettings::BACKFILL,
-            live: ModeSettings::LIVE,
-        }
-    }
-}
 
 /// Why a job cannot start.
 #[derive(Debug, thiserror::Error)]
@@ -378,14 +315,7 @@ pub async fn run_range<J: Job, S: BlockSource>(
     };
 
     let mut supervisor = Supervisor::new(CancellationToken::new());
-    supervisor.spawn_job(
-        job,
-        deps,
-        plan,
-        JobModes::default(),
-        DEFAULT_CHANNEL_CAPACITY,
-        commit_policy(DEFAULT_COMMIT_RETRY_FOR),
-    );
+    supervisor.spawn_job(job, deps, plan, JobSettings::default());
     supervisor
         .run(DEFAULT_SHUTDOWN_TIMEOUT)
         .await
@@ -397,36 +327,9 @@ pub async fn run_range<J: Job, S: BlockSource>(
 mod tests {
     use super::*;
 
-    fn reads(modes: JobModes) -> (usize, usize) {
-        (
-            modes.backfill.concurrency.get(),
-            modes.live.concurrency.get(),
-        )
-    }
-
-    #[test]
-    fn a_cap_lowers_the_reads_at_once_of_each_mode_above_it() {
-        let modes = JobModes::default();
-        let cap = |n| modes.capped(NonZeroUsize::new(n).unwrap());
-
-        assert_eq!(reads(modes), (8, 4));
-        assert_eq!(reads(cap(2)), (2, 2));
-        assert_eq!(reads(cap(6)), (6, 4));
-        assert_eq!(reads(cap(16)), (8, 4));
-    }
-
     #[test]
     fn a_retention_age_prints_in_days_or_in_seconds() {
         assert_eq!(Kept(Duration::from_secs(4 * 86_400)).to_string(), "4 days");
         assert_eq!(Kept(Duration::from_secs(90_000)).to_string(), "90000 s");
-    }
-
-    #[test]
-    fn a_cap_changes_only_the_reads_at_once() {
-        let modes = JobModes::default();
-        let capped = modes.capped(NonZeroUsize::MIN);
-
-        assert_eq!(capped.backfill.batch, modes.backfill.batch);
-        assert_eq!(capped.live.batch, modes.live.batch);
     }
 }

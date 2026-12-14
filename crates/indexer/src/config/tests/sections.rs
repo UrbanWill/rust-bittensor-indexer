@@ -264,7 +264,10 @@ fn config_node_calls_and_commits_each_have_their_own_retry_time() {
     let retry_for = || {
         let ingest = load::<Ingest>().unwrap();
         let node = ingest.chain.limits().retry.give_up_after;
-        (node, ingest.ingest.commit_retry().give_up_after)
+        (
+            node,
+            ingest.ingest.job_settings().commit_retry.give_up_after,
+        )
     };
     let minutes = |n: u64| Duration::from_secs(60 * n);
     with_env(&vars, |jail| {
@@ -282,7 +285,7 @@ fn config_node_calls_and_commits_each_have_their_own_retry_time() {
 #[test]
 fn config_modes_come_from_the_ingest_keys() {
     let vars = [("BT_DATABASE__URL", DATABASE), ("BT_CHAIN__URLS", NODE)];
-    let modes = || load::<Ingest>().unwrap().ingest.modes();
+    let modes = || load::<Ingest>().unwrap().ingest.job_settings().modes;
     with_env(&vars, |jail| {
         assert_eq!(modes(), JobModes::default());
 

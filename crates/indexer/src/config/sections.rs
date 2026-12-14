@@ -3,8 +3,8 @@ use bt_chain::{
     RpcLimits,
 };
 use bt_ingest::{
-    BatchSettings, DEFAULT_CHANNEL_CAPACITY, DEFAULT_COMMIT_RETRY_FOR, JobModes, ModeSettings,
-    commit_policy,
+    BatchSettings, DEFAULT_CHANNEL_CAPACITY, DEFAULT_COMMIT_RETRY_FOR, JobModes, JobSettings,
+    ModeSettings, commit_policy,
 };
 use bt_store::PoolSettings;
 use secrecy::{ExposeSecret, SecretString};
@@ -222,15 +222,15 @@ impl IngestConfig {
         }
     }
 
-    pub(crate) fn commit_retry(&self) -> RetryPolicy {
-        commit_policy(self.commit_retry_for)
+    pub(crate) fn job_settings(&self) -> JobSettings {
+        JobSettings {
+            modes: self.modes(),
+            channel_capacity: self.channel_capacity,
+            commit_retry: commit_policy(self.commit_retry_for),
+        }
     }
 
-    pub(crate) fn channel_capacity(&self) -> NonZeroUsize {
-        self.channel_capacity
-    }
-
-    pub(crate) fn modes(&self) -> JobModes {
+    fn modes(&self) -> JobModes {
         JobModes {
             backfill: ModeSettings {
                 concurrency: self.backfill.concurrency,

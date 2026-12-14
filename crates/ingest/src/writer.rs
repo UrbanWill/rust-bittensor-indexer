@@ -1,7 +1,7 @@
 //! The write stage: the one task that commits a job's rows and its checkpoint, a batch of blocks
 //! at a time.
 
-use crate::{Job, JobModes, RunnerError, ToWriter};
+use crate::{BatchSettings, Job, JobModes, RunnerError, ToWriter};
 use bt_chain::{Retried, RetryOutcome, RetryPolicy, Retrying, retry_with_backoff};
 use bt_domain::{
     BlockNumber, BlockRef, Checkpoint, Ewma, Keeps, Mode, Schedule, Timestamp, ToF64, mode,
@@ -9,41 +9,12 @@ use bt_domain::{
 };
 use bt_store::{CheckpointUpdate, Store, StoreError, lock_checkpoint};
 use std::mem;
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use tokio::sync::{mpsc, watch};
 use tokio::time::{self, Instant};
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
-
-/// When the writer commits: once a batch holds `blocks` blocks, or `max_wait` after its first
-/// block arrived, whichever comes first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BatchSettings {
-    /// The most blocks one transaction commits.
-    pub blocks: NonZeroUsize,
-    /// The longest a block waits in the batch before it commits.
-    pub max_wait: Duration,
-}
-
-impl BatchSettings {
-    /// The defaults of `ingest.backfill.batch_blocks` and `ingest.backfill.batch_max_wait`.
-    pub const BACKFILL: BatchSettings = BatchSettings {
-        blocks: NonZeroUsize::new(500).unwrap(),
-        max_wait: Duration::from_secs(5),
-    };
-
-    /// The default of `ingest.live.batch_blocks`, with the live wait of 0, which is a constant
-    /// and not a key. Each block commits as soon as it arrives.
-    pub const LIVE: BatchSettings = BatchSettings {
-        blocks: NonZeroUsize::MIN,
-        max_wait: Duration::ZERO,
-    };
-}
-
-/// The default of `ingest.commit_retry_for`.
-pub const DEFAULT_COMMIT_RETRY_FOR: Duration = Duration::from_secs(2 * 60);
 
 /// How a writer makes a failed commit again.
 #[derive(Clone)]
@@ -52,14 +23,6 @@ pub struct CommitRetry {
     pub policy: RetryPolicy,
     /// The job's count of waits, shared with its `Chain`.
     pub retrying: Retrying,
-}
-
-/// The waits of a node call, with `give_up_after` as the time a commit may go without a success.
-pub fn commit_policy(give_up_after: Duration) -> RetryPolicy {
-    RetryPolicy {
-        give_up_after,
-        ..RetryPolicy::default()
-    }
 }
 
 struct Batch<R> {
@@ -433,6 +396,7 @@ mod tests {
     use chrono::{TimeZone, Utc};
     use serde_json::{Value, json};
     use std::io;
+    use std::num::NonZeroUsize;
     use std::sync::Mutex;
     use tracing_subscriber::fmt::MakeWriter;
 

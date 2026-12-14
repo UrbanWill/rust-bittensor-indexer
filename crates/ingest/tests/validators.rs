@@ -10,12 +10,11 @@ use bt_domain::{
     validator_snapshot,
 };
 use bt_ingest::{
-    DEFAULT_SHUTDOWN_TIMEOUT, Job, JobModes, ReadPlan, RunnerDeps, RunnerError, Supervisor, Task,
-    TaskFailed, ValidatorsJob, run_range,
+    DEFAULT_SHUTDOWN_TIMEOUT, Job, JobSettings, ReadPlan, RunnerDeps, RunnerError, Supervisor,
+    Task, TaskFailed, ValidatorsJob, run_range,
 };
 use bt_store::{Store, StoreError};
 use std::collections::BTreeSet;
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -181,14 +180,7 @@ async fn a_writer_that_fell_behind_fails_and_the_newer_snapshot_stays() {
         until: Some(behind),
     };
     let mut first = Supervisor::new(CancellationToken::new());
-    first.spawn_job(
-        ValidatorsJob,
-        deps,
-        plan,
-        JobModes::default(),
-        NonZeroUsize::MIN,
-        support::quick_retry(),
-    );
+    first.spawn_job(ValidatorsJob, deps, plan, JobSettings::default());
     let ended = support::within(first.run(DEFAULT_SHUTDOWN_TIMEOUT)).await;
 
     assert!(
