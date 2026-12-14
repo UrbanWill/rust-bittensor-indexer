@@ -19,7 +19,7 @@ $$;
 SET LOCAL work_mem = '256MB';
 
 CREATE TEMP TABLE k ON COMMIT DROP AS
-SELECT 9700000 AS tip, date_trunc('second', now()) AS tip_ts, 9700000 - 223200 AS history_start;
+SELECT 500 * 19400 AS tip, date_trunc('second', now()) AS tip_ts, 500 * 19400 - 223200 AS history_start;
 
 CREATE FUNCTION pg_temp.ts(integer) RETURNS timestamptz
 LANGUAGE sql STABLE AS $$ SELECT tip_ts - (tip - $1) * INTERVAL '12 seconds' FROM k $$;

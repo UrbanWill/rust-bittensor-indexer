@@ -8,16 +8,10 @@ use clap::{Parser, Subcommand};
 const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (commit ", commit!(), ")");
 
 /// Where the settings come from, for the help of each command that reads them.
-macro_rules! settings_help {
-    () => {
-        "Settings come from four layers, each over the one before: the defaults built in, \
-         config/default.toml, the file that BT_CONFIG names, and BT_ variables, where __ \
-         separates the levels, as in BT_DATABASE__URL for database.url. The node and database \
-         URLs come only from BT_CHAIN__URLS, BT_DATABASE__URL and BT_DATABASE__READ_URL."
-    };
-}
-
-pub(crate) const SETTINGS: &str = settings_help!();
+pub(crate) const SETTINGS: &str = "Settings come from four layers, each over the one before: the \
+    defaults built in, config/default.toml, the file that BT_CONFIG names, and BT_ variables, \
+    where __ separates the levels, as in BT_DATABASE__URL for database.url. The node and \
+    database URLs come only from BT_CHAIN__URLS, BT_DATABASE__URL and BT_DATABASE__READ_URL.";
 
 /// The text after `bt-indexer --help`: the settings and the exit codes.
 fn help() -> String {

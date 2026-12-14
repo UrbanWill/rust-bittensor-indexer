@@ -174,15 +174,14 @@ fn shown(value: &Value) -> String {
 fn edit_distance(a: &str, b: &str) -> usize {
     let mut row: Vec<usize> = (0..=b.chars().count()).collect();
     for (i, ca) in a.chars().enumerate() {
+        let mut left = i + 1;
         let mut next = Vec::with_capacity(row.len());
-        next.push(i + 1);
+        next.push(left);
         for ((cb, diagonal), above) in b.chars().zip(&row).zip(row.iter().skip(1)) {
-            let left = next.last().copied().unwrap_or(i + 1);
-            next.push(
-                (above + 1)
-                    .min(left + 1)
-                    .min(diagonal + usize::from(ca != cb)),
-            );
+            left = (above + 1)
+                .min(left + 1)
+                .min(diagonal + usize::from(ca != cb));
+            next.push(left);
         }
         row = next;
     }

@@ -1,11 +1,9 @@
 #![allow(clippy::indexing_slicing)]
 
-use crate::db;
 use crate::stake::{FULL_TAKE, ROOT_FALLING_PRICE, seeded, stakes_of};
 use crate::support::{self, Answer, caught_up, no_database};
-use axum::Router;
+use crate::{app, db};
 use axum::http::StatusCode;
-use bt_api::{ApiConfig, router};
 use bt_domain::Hotkey;
 use bt_store::Store;
 use serde_json::{Value, json};
@@ -171,14 +169,10 @@ async fn every_route_seeded() -> Store {
     store
 }
 
-fn app(store: Store) -> Router {
-    router(support::state(store, ApiConfig::default()))
-}
-
 #[tokio::test]
 async fn every_answer_of_every_route_matches_the_document() {
     let mut document = Document::new();
-    let seeded = app(every_route_seeded().await);
+    let seeded = app(&every_route_seeded().await);
     let one = stakes_of(ROOT_FALLING_PRICE).replace("/stakes", "");
     let unknown = stakes_of(Hotkey::new([20; 32]));
     let found = [
@@ -250,13 +244,13 @@ async fn every_answer_of_every_route_matches_the_document() {
         document.check(template, &support::get(seeded.clone(), path).await);
     }
 
-    let down = app(no_database());
+    let down = app(&no_database());
     for (template, path) in found.iter().chain([&("/status", "/status".to_owned())]) {
         document.check(template, &support::get(down.clone(), path).await);
     }
     let (ready, _) = db::migrated().await;
     caught_up(&ready).await;
-    document.check("/readyz", &support::get(app(ready), "/readyz").await);
+    document.check("/readyz", &support::get(app(&ready), "/readyz").await);
 
     let no_failure_on_purpose: BTreeSet<(String, String)> = document
         .listed()
@@ -274,7 +268,7 @@ async fn every_answer_of_every_route_matches_the_document() {
 #[tokio::test]
 async fn a_body_with_a_key_added_dropped_or_retyped_does_not_match() {
     let document = Document::new();
-    let answer = support::get(app(every_route_seeded().await), "/v1/subnets/7").await;
+    let answer = support::get(app(&every_route_seeded().await), "/v1/subnets/7").await;
     let schema = json!({"$ref": "#/components/schemas/Item_SubnetDto"});
     let served: Value = serde_json::from_str(&answer.body).unwrap();
     assert_eq!(document.errors(&schema, &served), Vec::<String>::new());

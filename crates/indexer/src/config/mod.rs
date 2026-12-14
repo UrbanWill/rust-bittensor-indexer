@@ -80,12 +80,13 @@ pub(crate) fn load_serve() -> Result<Serve, ConfigError> {
         SERVE_METRICS_ADDR,
     ));
     let serve: Serve = extract(defaults, DEFAULT_FILE)?;
-    serve
-        .api
-        .validate()
-        .map_err(|message| Box::new(figment::Error::from(message)))?;
+    serve.api.validate().map_err(invalid)?;
 
     Ok(serve)
+}
+
+fn invalid(message: String) -> ConfigError {
+    Box::new(figment::Error::from(message))
 }
 
 const NOT_SETTINGS: &[&str] = &["config", "test_database_url", "test_db_name"];
@@ -98,20 +99,20 @@ fn extract<T: DeserializeOwned>(
     if let Some(path) = env::var_os("BT_CONFIG") {
         if !std::path::Path::new(&path).is_file() {
             let message = format!("BT_CONFIG names {path:?}, which is not a file");
-            return Err(Box::new(figment::Error::from(message)));
+            return Err(invalid(message));
         }
         layers = layers.merge(Toml::file(path));
     }
     if let Some(key) = SECRETS.iter().find(|key| layers.contains(key)) {
         let message =
             format!("{key} is a secret, so no file may hold it. Set it in the environment");
-        return Err(Box::new(figment::Error::from(message)));
+        return Err(invalid(message));
     }
     let layers = layers.merge(Env::prefixed("BT_").split("__").ignore(NOT_SETTINGS));
     if let Some((removed, instead)) = REMOVED.iter().find(|(key, _)| layers.contains(key)) {
         let message = format!("{removed} was removed. {instead}");
-        return Err(Box::new(figment::Error::from(message)));
+        return Err(invalid(message));
     }
-    check_keys(&layers).map_err(|message| Box::new(figment::Error::from(message)))?;
+    check_keys(&layers).map_err(invalid)?;
     layers.extract().map_err(Box::new)
 }

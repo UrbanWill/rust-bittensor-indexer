@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::result_large_err)]
+#![allow(clippy::result_large_err)]
 
 use super::*;
 use crate::ingest::start_ingest;

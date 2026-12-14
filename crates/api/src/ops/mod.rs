@@ -14,13 +14,18 @@ use utoipa_axum::routes;
 /// Connections in the pool of the ops routes.
 pub const OPS_DB_CONNECTIONS: u32 = 2;
 
-const STATUS_REQUESTS: u32 = OPS_DB_CONNECTIONS - 1;
+const RESERVED_FOR_PROBES: u32 = 1;
+
+#[expect(
+    clippy::as_conversions,
+    reason = "a u32 widens to usize on every target that runs the server"
+)]
+const STATUS_REQUESTS: usize = (OPS_DB_CONNECTIONS - RESERVED_FOR_PROBES) as usize;
 
 pub(crate) fn routes(config: &ApiConfig) -> OpenApiRouter<AppState> {
-    let status_limit = usize::try_from(STATUS_REQUESTS).unwrap_or(1);
     let status = OpenApiRouter::new()
         .routes(routes!(status::status))
-        .layer(middleware::shed(status_limit, config.request_timeout));
+        .layer(middleware::shed(STATUS_REQUESTS, config.request_timeout));
     OpenApiRouter::new()
         .merge(status)
         .routes(routes!(health::healthz))

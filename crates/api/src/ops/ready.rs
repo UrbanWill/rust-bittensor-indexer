@@ -54,9 +54,8 @@ pub async fn refresh_gauges(state: AppState, token: CancellationToken) {
             every.tick().await;
             check(&state).await
         };
-        let checked = tokio::select! {
-            () = token.cancelled() => return,
-            checked = refresh => checked,
+        let Some(checked) = token.run_until_cancelled(refresh).await else {
+            return;
         };
         let jobs = checked.ok();
         for cp in jobs.iter().flat_map(|jobs| &jobs.checkpoints) {

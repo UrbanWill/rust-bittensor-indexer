@@ -1,7 +1,6 @@
 use crate::support::{self, caught_up};
-use crate::{db, get};
+use crate::{app, db, get};
 use axum::http::StatusCode;
-use bt_api::{ApiConfig, router};
 use bt_store::Store;
 use serde_json::{Value, json};
 
@@ -86,10 +85,6 @@ fn ranked(pages: &[Vec<Value>]) -> Vec<Vec<(String, u64)>> {
         .iter()
         .map(|page| page.iter().map(ranked).collect())
         .collect()
-}
-
-fn app(store: &Store) -> axum::Router {
-    router(support::state(store.clone(), ApiConfig::default()))
 }
 
 fn at(hotkey: &str, rank: u64) -> (String, u64) {

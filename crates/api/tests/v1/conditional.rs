@@ -1,7 +1,6 @@
 use crate::admission::{until, waiting_for_a_lock};
-use crate::db;
 use crate::support::{self, Answer, caught_up, no_database};
-use axum::Router;
+use crate::{app, db};
 use axum::http::StatusCode;
 use bt_api::{ApiConfig, router};
 use bt_domain::ToF64;
@@ -17,10 +16,6 @@ const SUBNET_7: &str = "/v1/subnets/7/stakes";
 const SUBNET_8: &str = "/v1/subnets/8/stakes";
 const HOTKEY_3: &str = "/v1/validators/5C8etthaGJi5SkQeEDSaK32ABBjkhwDeK9ksQCTLEGM3EH14/stakes";
 const HOTKEY_2: &str = "/v1/validators/5C7LYpP2ZH3tpKbvVvwiVe54AapxErdPBbvkYhe6y9ZBkqWt/stakes";
-
-async fn serving(store: &Store) -> Router {
-    router(support::state(store.clone(), ApiConfig::default()))
-}
 
 async fn seeded() -> Store {
     seeded_at().await.0
@@ -81,7 +76,7 @@ fn validator_stakes(answer: &Answer) -> Vec<String> {
 
 #[tokio::test]
 async fn a_success_carries_a_weak_tag_and_says_that_it_varies_by_encoding() {
-    let app = serving(&seeded().await).await;
+    let app = app(&seeded().await);
 
     for path in ["/v1/subnets", "/v1/validators", SUBNET_7, HOTKEY_2] {
         let answer = support::get(app.clone(), path).await;
@@ -106,7 +101,7 @@ async fn a_success_carries_a_weak_tag_and_says_that_it_varies_by_encoding() {
 
 #[tokio::test]
 async fn a_request_with_the_tag_of_the_newest_answer_gets_304_and_no_body() {
-    let app = serving(&seeded().await).await;
+    let app = app(&seeded().await);
     let first = support::get(app.clone(), "/v1/validators").await;
     let tag = tag(&first);
     let strong = tag.trim_start_matches("W/");
@@ -135,7 +130,7 @@ async fn a_request_with_the_tag_of_the_newest_answer_gets_304_and_no_body() {
 
 #[tokio::test]
 async fn a_request_for_any_answer_of_a_resource_that_does_not_exist_gets_404() {
-    let app = serving(&seeded().await).await;
+    let app = app(&seeded().await);
     let unknown_hotkey = "/v1/validators/5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
 
     for path in ["/v1/subnets/99", "/v1/subnets/99/stakes", unknown_hotkey] {
@@ -148,7 +143,7 @@ async fn a_request_for_any_answer_of_a_resource_that_does_not_exist_gets_404() {
 
 #[tokio::test]
 async fn a_request_with_another_tag_gets_the_body() {
-    let app = serving(&seeded().await).await;
+    let app = app(&seeded().await);
     let first = support::get(app.clone(), "/v1/validators").await;
 
     for held in ["\"an-older-answer\"", "W/\"0000000000000000\"", ""] {
@@ -164,7 +159,7 @@ async fn a_request_with_another_tag_gets_the_body() {
 #[tokio::test]
 async fn a_commit_of_the_feeding_job_gives_a_new_tag_and_the_new_body() {
     let store = seeded().await;
-    let app = serving(&store).await;
+    let app = app(&store);
     let before = support::get(app.clone(), "/v1/validators").await;
     assert_eq!(validator_stakes(&before), ["1000"]);
 
@@ -184,7 +179,7 @@ async fn a_commit_of_the_feeding_job_gives_a_new_tag_and_the_new_body() {
 #[tokio::test]
 async fn a_job_that_comes_back_to_a_block_gives_a_tag_it_has_not_given_before() {
     let store = seeded().await;
-    let app = serving(&store).await;
+    let app = app(&store);
     let first = support::get(app.clone(), "/v1/validators").await;
 
     commit(&store, "validators", 100).await;
@@ -199,7 +194,7 @@ async fn a_job_that_comes_back_to_a_block_gives_a_tag_it_has_not_given_before() 
 #[tokio::test]
 async fn the_tag_changes_with_each_job_the_route_reads_and_with_no_other() {
     let store = seeded().await;
-    let app = serving(&store).await;
+    let app = app(&store);
     let all = ["prices", "validators", "epochs", "baskets", "identities"];
     let stakes = ["validators", "epochs", "baskets", "prices"];
     let on_a_subnet = ["validators", "epochs", "prices"];
@@ -234,7 +229,7 @@ async fn the_tag_changes_with_each_job_the_route_reads_and_with_no_other() {
 
 #[tokio::test]
 async fn each_answer_has_a_tag_of_its_own() {
-    let app = serving(&seeded().await).await;
+    let app = app(&seeded().await);
     let paths = [
         "/v1/subnets",
         "/v1/validators",
@@ -259,7 +254,7 @@ async fn each_answer_has_a_tag_of_its_own() {
 
 #[tokio::test]
 async fn each_page_and_each_filter_has_a_tag_of_its_own() {
-    let app = serving(&seeded().await).await;
+    let app = app(&seeded().await);
     let paths = [
         "/v1/validators",
         "/v1/validators?limit=1",
@@ -291,7 +286,7 @@ async fn each_page_and_each_filter_has_a_tag_of_its_own() {
 
 #[tokio::test]
 async fn a_query_parameter_the_route_does_not_take_gets_no_answer_and_no_tag() {
-    let app = serving(&seeded().await).await;
+    let app = app(&seeded().await);
     let plain = support::get(app.clone(), SUBNET_7).await;
 
     let with_a_query = support::get(app.clone(), "/v1/subnets/7/stakes?page=2").await;
@@ -307,10 +302,10 @@ async fn a_query_parameter_the_route_does_not_take_gets_no_answer_and_no_tag() {
 #[tokio::test]
 async fn a_tag_of_another_server_process_of_the_same_release_matches() {
     let store = seeded().await;
-    let one_replica = support::get(serving(&store).await, "/v1/validators").await;
+    let one_replica = support::get(app(&store), "/v1/validators").await;
 
     let held = [("if-none-match", tag(&one_replica))];
-    let another = support::get_with(serving(&store).await, "/v1/validators", &held).await;
+    let another = support::get_with(app(&store), "/v1/validators", &held).await;
 
     assert_eq!(another.status, StatusCode::NOT_MODIFIED);
     assert_eq!(tag(&another), tag(&one_replica));
@@ -333,14 +328,14 @@ async fn the_tag_changes_with_the_commit_of_the_build_and_not_between_its_proces
     assert_eq!(next_build.status, StatusCode::OK);
     assert_ne!(tag(&next_build), tag(&first));
     assert_eq!(validator_stakes(&next_build), ["1000"]);
-    let default = support::get(serving(&store).await, "/v1/validators").await;
+    let default = support::get(app(&store), "/v1/validators").await;
     assert_eq!(tag(&outside_git), tag(&default));
 }
 
 #[tokio::test]
 async fn an_error_carries_no_tag_and_no_cache_control() {
     let store = seeded().await;
-    let app = serving(&store).await;
+    let app = app(&store);
     let held = tag(&support::get(app.clone(), SUBNET_7).await).to_owned();
     let without_a_database = router(support::state(no_database(), ApiConfig::default()));
 
@@ -369,7 +364,7 @@ async fn an_error_carries_no_tag_and_no_cache_control() {
 #[tokio::test]
 async fn a_read_that_fails_is_not_kept_and_the_next_request_reads_again() {
     let store = seeded().await;
-    let app = serving(&store).await;
+    let app = app(&store);
 
     db::execute(&store, "ALTER TABLE validator RENAME TO validator_away").await;
     let failed = support::get(app.clone(), "/v1/validators").await;
@@ -386,7 +381,7 @@ async fn a_read_that_fails_is_not_kept_and_the_next_request_reads_again() {
 #[tokio::test]
 async fn a_second_request_at_the_same_version_gets_the_kept_body_until_the_next_commit() {
     let store = seeded().await;
-    let app = serving(&store).await;
+    let app = app(&store);
     let first = support::get(app.clone(), "/v1/validators").await;
 
     validator(&store, 2, "2000").await;
@@ -419,7 +414,7 @@ fn counted(recorder: &DebuggingRecorder) -> ((u64, u64), f64) {
 #[tokio::test]
 async fn the_cache_counts_each_answer_it_encoded_and_each_it_kept() {
     let store = seeded().await;
-    let app = serving(&store).await;
+    let app = app(&store);
     let recorder = DebuggingRecorder::new();
     let _local = metrics::set_default_local_recorder(&recorder);
 
@@ -499,7 +494,7 @@ async fn a_client_that_reads_gzip_gets_the_same_body_and_tag_compressed() {
     for byte in 3..40 {
         validator(&store, byte, "7").await;
     }
-    let app = serving(&store).await;
+    let app = app(&store);
     let plain = support::get(app.clone(), "/v1/validators").await;
     assert_eq!(plain.header("content-encoding"), None);
 
@@ -530,7 +525,7 @@ async fn a_client_that_reads_gzip_gets_the_same_body_and_tag_compressed() {
 
 #[tokio::test]
 async fn a_client_that_does_not_read_gzip_gets_no_encoding() {
-    let app = serving(&seeded().await).await;
+    let app = app(&seeded().await);
     let plain = support::get(app.clone(), "/v1/validators").await;
 
     for refused in ["gzip;q=0", "br", "identity, gzip;q=0.5", "gzip;q=2", ""] {
@@ -568,7 +563,7 @@ async fn max_age_runs_until_the_next_block_the_feeding_job_reads_is_due() {
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    let app = serving(&store).await;
+    let app = app(&store);
 
     let answer = support::get(app.clone(), "/v1/validators").await;
     let held = [("if-none-match", tag(&answer))];
@@ -589,7 +584,7 @@ async fn max_age_is_one_block_time_for_a_route_that_an_every_block_job_feeds() {
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    let app = serving(&store).await;
+    let app = app(&store);
 
     for path in ["/v1/subnets", SUBNET_7, HOTKEY_2] {
         assert_eq!(
@@ -606,7 +601,7 @@ async fn max_age_is_one_block_time_while_the_next_block_is_overdue_or_no_job_has
     let (empty, _) = db::migrated().await;
 
     for store in [lagging, empty] {
-        let answer = support::get(serving(&store).await, "/v1/validators").await;
+        let answer = support::get(app(&store), "/v1/validators").await;
 
         assert_eq!(answer.status, StatusCode::OK);
         assert_eq!(max_age(&answer), 12);
@@ -636,7 +631,7 @@ async fn a_server_that_keeps_no_bodies_answers_the_same() {
 #[tokio::test]
 async fn the_ops_routes_say_no_store_whatever_they_answer() {
     let store = seeded().await;
-    let ready = serving(&store).await;
+    let ready = app(&store);
     let not_ready = router(support::state(no_database(), ApiConfig::default()));
 
     for (app, path, status) in [

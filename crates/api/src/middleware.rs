@@ -98,13 +98,10 @@ fn plain_request_id(mut req: Request) -> Request {
 }
 
 fn request_span(req: &Request) -> tracing::Span {
-    let route = req
-        .extensions()
-        .get::<MatchedPath>()
-        .map_or("unmatched", MatchedPath::as_str);
+    let route = route(req);
     let request_id = req
         .headers()
-        .get("x-request-id")
+        .get(X_REQUEST_ID)
         .and_then(|id| id.to_str().ok());
     tracing::info_span!(
         "request",
@@ -112,6 +109,12 @@ fn request_span(req: &Request) -> tracing::Span {
         route,
         request_id
     )
+}
+
+fn route(req: &Request) -> &str {
+    req.extensions()
+        .get::<MatchedPath>()
+        .map_or("unmatched", MatchedPath::as_str)
 }
 
 /// What a request answers when a layer of `shed` fails it before or instead of its handler.
@@ -139,11 +142,7 @@ fn panic_response(payload: Box<dyn Any + Send + 'static>) -> Response {
 /// Counts the request and records how long it took, by route template, so that a path with a
 /// netuid or a hotkey in it does not make a time series of its own.
 async fn http_metrics(req: Request, next: Next) -> Response {
-    let route = req
-        .extensions()
-        .get::<MatchedPath>()
-        .map_or("unmatched", MatchedPath::as_str)
-        .to_owned();
+    let route = route(&req).to_owned();
     let method = method_label(req.method());
     let started = Instant::now();
 

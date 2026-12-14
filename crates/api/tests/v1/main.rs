@@ -10,12 +10,15 @@ mod subnets;
 use bt_test_support::api as support;
 mod validators;
 
+use axum::Router;
 use bt_api::{ApiConfig, router};
 use bt_store::Store;
 use support::{Answer, db};
 
-async fn get(store: Store, path: &str) -> Answer {
-    let app = router(support::state(store, ApiConfig::default()));
+fn app(store: &Store) -> Router {
+    router(support::state(store.clone(), ApiConfig::default()))
+}
 
-    support::get(app, path).await
+async fn get(store: Store, path: &str) -> Answer {
+    support::get(app(&store), path).await
 }

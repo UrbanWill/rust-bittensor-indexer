@@ -9,7 +9,7 @@ use crate::{ApiError, AppState};
 use axum::extract::State;
 use axum::response::Response;
 use bt_domain::{BlockNumber, NetUid, SubnetIdentity, alpha_value, price_change_1d, volume_1d};
-use bt_store::{Page, PoolRow, Store, StoreError, SubnetRow};
+use bt_store::{Page, Store, StoreError, SubnetRow};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -110,7 +110,8 @@ impl SubnetIdentityDto {
 }
 
 fn subnet_dto(row: &SubnetRow) -> SubnetDto {
-    let (cur, day_ago): (&PoolRow, Option<&PoolRow>) = (&row.pool, row.day_ago.as_ref());
+    let cur = &row.pool;
+    let day_ago = row.day_ago.as_ref();
     let total_alpha = cur.alpha_reserve.strict_add(cur.alpha_out);
     let day_ago_volume = day_ago.map(|row| row.lifetime_volume);
     let volume = volume_1d(cur.lifetime_volume, day_ago_volume).unwrap_or_else(|went_down| {
