@@ -37,7 +37,7 @@ $ echo $?
      -v writer=bt_writer -v reader=bt_reader -v database=bt -f deploy/roles.sql
    ```
 
-   `roles.sql` reads the two passwords from `DB_WRITER_PASSWORD` and `DB_READER_PASSWORD`, the names that `.env.example` uses, so that no process list or shell history shows them. It needs psql 15 or later. A role that exists keeps its password, and its variable may be unset. A role that is missing and has no password stops the script with an error that names the variable.
+   `roles.sql` reads the two passwords from `DB_WRITER_PASSWORD` and `DB_READER_PASSWORD`, the names that `.env.example` uses, so that no process list or shell history shows them. It needs psql 15 or later. A role that exists keeps its password, and its variable may be unset. A role that is missing and has no password stops the script with an error that names the variable. The server receives a new password inside a `CREATE ROLE` statement, and a server with `log_statement` set to `ddl` or `all` writes that statement to its log.
 
    The writer owns the database and runs `migrate`, `ingest` and `checkpoint`. `migrate` refuses to run as any other role once the migrations table exists, and names the role that owns it. The reader only reads, and runs `serve` and `status`. You can run `roles.sql` again at any time. It creates only what is missing.
 
@@ -310,32 +310,49 @@ Every port is published on `127.0.0.1`: the database on 55432, Prometheus on 909
 
 Each service restarts after a crash and after the Docker daemon restarts, unless you stopped it. `docker compose ps` shows each service as `healthy` once it answers.
 
-### Update a stack that ran an older compose file
+### Update a stack from before the two roles
 
-Before this release, `deploy/compose.yaml` set the passwords itself: `bt` for the superuser, `bt_writer` and `bt_reader` for the two roles, and `admin` for Grafana. The new file refuses to start without `.env`. The volumes keep the old passwords and the data.
+Before this release, `deploy/compose.yaml` set the passwords itself: `bt` for the superuser `bt`, and `admin` for Grafana. Every command connected as the superuser, and no writer or reader role existed. The new file refuses to start without `.env`. The volumes keep the old passwords and the data.
 
-The next `up` with the new file recreates all three containers, because their settings changed. The database is down for a few seconds. `ingest` retries a commit for `ingest.commit_retry_for`, 2 minutes by default, and `serve` answers 503 until its pool reconnects. To leave no doubt, stop `ingest` and `serve` first and start them again after the `up`.
+The first `up` with the new file recreates all three containers, because their settings changed.
 
-1. Create `.env` with the passwords that the volumes hold, so that the next `up` works:
+1. Stop `ingest` and `serve`.
+
+2. Create `.env`. Give the superuser and Grafana the passwords that the volumes hold, and choose the passwords of the two new roles:
 
    ```sh
    DB_SUPERUSER_PASSWORD=bt
-   DB_WRITER_PASSWORD=bt_writer
-   DB_READER_PASSWORD=bt_reader
+   DB_WRITER_PASSWORD=...
+   DB_READER_PASSWORD=...
    GRAFANA_ADMIN_PASSWORD=admin
    ```
 
-2. Change each password in the database and in Grafana. Replace each `...` with a new password.
+3. Start the stack.
+
+   ```sh
+   docker compose --env-file .env -f deploy/compose.yaml up -d --wait
+   ```
+
+4. Create the two roles. The `db` container holds the two new passwords from `.env`, and `roles.sql` reads them there. The script also gives the writer every table that the superuser created.
 
    ```sh
    docker compose --env-file .env -f deploy/compose.yaml exec db psql -U bt -d postgres \
-     -c "ALTER ROLE bt PASSWORD '...'" \
-     -c "ALTER ROLE bt_writer PASSWORD '...'" \
-     -c "ALTER ROLE bt_reader PASSWORD '...'"
+     -v writer=bt_writer -v reader=bt_reader -v database=bt -f /bt/roles.sql
+   ```
+
+5. Change the password of the superuser and of Grafana. Replace each `...` with a new password, and put the new passwords in `.env`.
+
+   ```sh
+   docker compose --env-file .env -f deploy/compose.yaml exec db psql -U bt -d postgres \
+     -c "ALTER ROLE bt PASSWORD '...'"
    docker compose --env-file .env -f deploy/compose.yaml exec grafana grafana cli admin reset-admin-password '...'
    ```
 
-3. Put the new passwords in `.env`, and restart `ingest` and `serve` with the new `BT_DATABASE__URL` and `BT_DATABASE__READ_URL`. A running process keeps its open connections until it reconnects.
+6. Set `BT_DATABASE__URL` to the writer's URL and `BT_DATABASE__READ_URL` to the reader's URL, as `.env.example` shows. Then run `bt-indexer migrate`. With the superuser's URL, `migrate` stops and names the role that owns the migrations table.
+
+7. Start `ingest` and `serve`.
+
+To change a password later, run `ALTER ROLE ... PASSWORD` as in step 5, put the new password in `.env`, and restart `ingest` and `serve`. A running process keeps its open connections until it reconnects.
 
 ## Read an exit code
 
