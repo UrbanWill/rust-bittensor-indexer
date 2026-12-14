@@ -1,6 +1,3 @@
-//! `GET /v1/validators` and `GET /v1/validators/{hotkey}`: the validators, by the rank their
-//! snapshot gave them.
-
 use crate::amount::AmountString;
 use crate::envelope::{Item, List};
 use crate::error::Problem;
@@ -61,7 +58,6 @@ impl From<RankedValidator> for ValidatorDto {
     }
 }
 
-/// The query of `GET /v1/validators`, as the client sent it.
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub(crate) struct ValidatorsQuery {
@@ -124,7 +120,6 @@ pub(super) async fn list(
             limit: limit.saturating_add(1),
         };
         let rows = s.db.staked_validators(one_more, min_stake).await?;
-        // Every row of the list has a rank. The cursor of one that had none would start over.
         let (rows, next_cursor) =
             page::split(rows, limit, |row| Cursor::Validator(row.rank.unwrap_or(0)));
         let rows = rows.into_iter().map(ValidatorDto::from).collect();

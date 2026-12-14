@@ -22,13 +22,12 @@ pub enum RunnerError {
     /// end of its range.
     #[error("the read stage closed its channel before End")]
     UpstreamClosed,
-    /// A block reached the writer of a job that keeps a history before a block its schedule
-    /// selects below it. Committing it would leave that block without rows.
+    /// The writer of a history job got `block` before `due`, a block its schedule selects.
     #[error("block {block} reached the writer before block {due}, which the job never read")]
     Skipped {
         /// The block that arrived.
         block: BlockNumber,
-        /// The first block after the last one the writer took that the job's schedule selects.
+        /// The scheduled block that did not arrive.
         due: BlockNumber,
     },
     /// The task that read a block panicked.
@@ -126,7 +125,6 @@ impl HasDisposition for RunnerError {
     }
 }
 
-/// The text of `err` and of each error under it, joined by `: `.
 pub(crate) fn error_chain(err: &dyn std::error::Error) -> String {
     let mut text = err.to_string();
     let mut source = err.source();

@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Starts one TimescaleDB server for test runs, so that the test binaries share it instead of
-# starting a container each.
+# Starts one TimescaleDB server that every test binary shares.
 #
 #   eval "$(scripts/test-db.sh)"   Start the server, or find it running, and export its URL.
 #   scripts/test-db.sh stop        Remove the server and every database the tests made in it.
@@ -34,10 +33,6 @@ start)
 		sleep 1
 	done
 	docker exec "$name" pg_isready --quiet --host 127.0.0.1 --username postgres
-	# deploy/initdb/roles.sh runs deploy/roles.sql as the db service of deploy/compose.yaml does,
-	# for postgres://bt_writer:bt_writer@.../bt and postgres://bt_reader:bt_reader@.../bt, which a
-	# local `ingest` or `serve` takes. The passwords go to this command alone, because the tests
-	# run deploy/roles.sql in the container with passwords of their own, or with none.
 	docker exec --interactive --env POSTGRES_USER=postgres --env POSTGRES_DB=bt \
 		--env DB_WRITER_PASSWORD=bt_writer --env DB_READER_PASSWORD=bt_reader \
 		"$name" sh -s <"$deploy/initdb/roles.sh" >/dev/null

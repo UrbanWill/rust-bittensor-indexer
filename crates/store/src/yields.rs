@@ -1,6 +1,3 @@
-//! The `stake_yield` and `yield_span` rows: the sums behind the epoch APY of every stake, which
-//! the `epochs` job keeps equal to the rows of the covered span.
-
 use crate::StoreError;
 use crate::checkpoint::job_start;
 use crate::subnets::registered;
@@ -10,20 +7,8 @@ use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;
 
 /// Brings `stake_yield` and `yield_span` up to the `epochs` checkpoint, in the caller's
-/// transaction. The caller commits, and has moved the checkpoint to the batch's last block
-/// before the call.
-///
-/// A subnet's sums change when the set of its epochs in the covered span changes: a new epoch
-/// lands, an old one leaves the 30 days, the netuid is registered again, or the checkpoint
-/// moves. The gross sums also change with a validator's take. The call finds each subnet whose
-/// set differs from the one its sums were computed from, by the count of its epochs and the
-/// times of the first and the last, and each subnet with a sum that used another take than
-/// `validator` holds. It sums that subnet's dividends again. Any other subnet is not touched.
-///
-/// The job writes the dividends of an epoch with the epoch's `subnet_epoch` row, so a set of
-/// epochs names its dividends. The result depends only on the rows the database holds, so a
-/// second call changes nothing. With no `start_block_ts` in the checkpoint there is no span, and
-/// the call writes nothing.
+/// transaction, after the caller has moved the checkpoint to the batch's last block. Only the
+/// subnets whose epochs in the span or whose validator take changed are summed again.
 pub async fn refresh_stake_yields(tx: &mut PgTransaction<'_>) -> Result<(), StoreError> {
     let Some(history) = history(tx).await? else {
         return Ok(());
@@ -57,7 +42,6 @@ pub async fn refresh_stake_yields(tx: &mut PgTransaction<'_>) -> Result<(), Stor
     Ok(())
 }
 
-/// Where the history of the `epochs` job starts and ends.
 struct History {
     start: JobStart,
     last_block: i32,
@@ -87,14 +71,12 @@ async fn history(tx: &mut PgTransaction<'_>) -> Result<Option<History>, StoreErr
     }))
 }
 
-/// The rows of one subnet that a yield counts: those after `since`, from `from_block` on.
 struct Bounds {
     netuid: i32,
     since: DateTime<Utc>,
     from_block: i32,
 }
 
-/// The bounds of every subnet with a stored registration, from `Span::covered`.
 async fn bounds(tx: &mut PgTransaction<'_>, history: &History) -> Result<Vec<Bounds>, StoreError> {
     let rows = sqlx::query!("SELECT netuid, registered_block, seen_ts FROM subnet")
         .fetch_all(&mut **tx)
@@ -113,8 +95,6 @@ async fn bounds(tx: &mut PgTransaction<'_>, history: &History) -> Result<Vec<Bou
         .collect()
 }
 
-/// A subnet whose stored sums are not those of its rows: its bounds, and the epochs within
-/// them up to the checkpoint.
 struct Stale {
     netuid: i32,
     since: DateTime<Utc>,
@@ -124,8 +104,6 @@ struct Stale {
     last_epoch_ts: Option<DateTime<Utc>>,
 }
 
-/// Finds the subnets of `bounds` whose epochs up to `last_block` are not the epochs that
-/// `yield_span` holds, and those with a sum that used another take than `validator` holds.
 async fn stale_subnets(
     tx: &mut PgTransaction<'_>,
     bounds: &[Bounds],
@@ -167,9 +145,6 @@ async fn stale_subnets(
     Ok(rows)
 }
 
-/// Replaces the `stake_yield` rows of `subnet` with the sums over its dividends within its
-/// bounds, up to `last_block`. The gross sum divides by the take that `validator` holds now,
-/// or by 0 for a hotkey with no `validator` row.
 async fn sum_again(
     tx: &mut PgTransaction<'_>,
     subnet: &Stale,

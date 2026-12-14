@@ -1,5 +1,3 @@
-//! What a handler reads from the request's path and query.
-
 use crate::ApiError;
 use axum::extract::{FromRequestParts, Path, Query};
 use axum::http::request::Parts;
@@ -12,8 +10,7 @@ use url::form_urlencoded;
 use utoipa::IntoParams;
 use utoipa::openapi::path::ParameterIn;
 
-/// The one parameter of the path, named `name`, as the text the client sent. A path that does
-/// not decode answers 400 as a problem body, where axum's `Path` answers in plain text.
+/// axum's `Path` rejects an undecodable path in plain text; this answers 400 as a problem body.
 async fn path_text<S: Send + Sync>(
     parts: &mut Parts,
     state: &S,
@@ -25,14 +22,12 @@ async fn path_text<S: Send + Sync>(
             name,
             format!("the {name} is not valid UTF-8 once percent-decoded"),
         )),
-        // The route's template has no single parameter, which no client can cause.
         Err(rejection) => Err(ApiError::Internal(Box::new(rejection))),
     }
 }
 
-/// The query parameters, parsed into `T`. A parameter that `T` does not document, a parameter
-/// given twice, or a query that does not parse answers 400 as a problem body. axum's `Query`
-/// ignores the first two and answers the third in plain text.
+/// axum's `Query` ignores unknown and repeated parameters and rejects a bad query in plain
+/// text. This answers 400 as a problem body for all three.
 pub(crate) struct ApiQuery<T>(pub T);
 
 impl<T: DeserializeOwned + IntoParams + Send, S: Send + Sync> FromRequestParts<S> for ApiQuery<T> {
@@ -74,13 +69,10 @@ fn unknown_parameter(name: &str, taken: &[String]) -> String {
     }
 }
 
-/// The query of a route that takes no query parameter.
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub(crate) struct NoQuery {}
 
-/// The `{netuid}` of the path. Anything but the decimal digits of a number from 0 to 65535
-/// answers 400.
 pub(crate) struct NetuidPath(pub NetUid);
 
 impl<S: Send + Sync> FromRequestParts<S> for NetuidPath {
@@ -97,8 +89,7 @@ impl<S: Send + Sync> FromRequestParts<S> for NetuidPath {
     }
 }
 
-/// `text` as a number, when it is only decimal digits. `str::parse` also takes a leading `+`,
-/// which the documented pattern `^[0-9]+$` does not.
+/// `str::parse` takes a leading `+`, which the documented pattern `^[0-9]+$` does not.
 pub(crate) fn whole_number<T: FromStr>(text: &str) -> Option<T> {
     text.bytes()
         .all(|byte| byte.is_ascii_digit())
@@ -106,8 +97,6 @@ pub(crate) fn whole_number<T: FromStr>(text: &str) -> Option<T> {
         .flatten()
 }
 
-/// The schema of a hotkey: an SS58 address with prefix 42, which is 48 base58 characters
-/// starting with `5`.
 pub(crate) struct Ss58Address;
 
 impl utoipa::PartialSchema for Ss58Address {
@@ -125,7 +114,6 @@ impl utoipa::PartialSchema for Ss58Address {
 
 impl utoipa::ToSchema for Ss58Address {}
 
-/// The `{hotkey}` of the path. A string that is not an SS58 address with prefix 42 answers 400.
 pub(crate) struct HotkeyPath(pub Hotkey);
 
 impl<S: Send + Sync> FromRequestParts<S> for HotkeyPath {

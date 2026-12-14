@@ -34,15 +34,12 @@ use clap::Parser;
 use cli::{CheckpointCmd, Cli, Cmd};
 use std::process::ExitCode;
 
-/// The commit the binary is built from, or `unknown` when it was built outside a git checkout.
 const COMMIT: &str = commit!();
 
 #[tokio::main]
 async fn main() -> ExitCode {
     match run(Cli::parse().cmd).await {
         Ok(code) => code,
-        // `ingest` and `serve` log their own errors once the logs have started. What reaches
-        // here came before, such as a config error, or from a command that writes no log.
         Err(err) => {
             eprintln!("Error: {err:?}");
             Exit::of(&err).into()

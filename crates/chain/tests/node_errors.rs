@@ -1,8 +1,5 @@
-#![allow(clippy::unwrap_used)]
 //! The `ChainError` each answer of a JSON-RPC server becomes.
-//!
-//! The error messages are written by hand after the answers that finding B1 of
-//! `docs/improvements.md` quotes. No answer of a real node was recorded.
+#![allow(clippy::unwrap_used)]
 
 mod jsonrpc;
 mod node;
@@ -13,8 +10,6 @@ use jsonrpc::{Node, Reply, Request};
 use node::*;
 use serde_json::{Value, json};
 
-/// A node answers every key it was asked for, with `null` for a key that has no value. A key
-/// that the answer leaves out is not such a key, and its value is not the item's default.
 #[tokio::test]
 async fn a_storage_answer_that_leaves_a_key_out_is_an_error_and_retryable() {
     let node = Node::start().await;
@@ -227,8 +222,6 @@ async fn an_unknown_block_answer_about_the_finalized_head_is_head_not_found() {
     assert_eq!(err.disposition(), Disposition::Retry);
 }
 
-/// Makes one call about `HEAD` on a node that reported `HEAD` as finalized and answers `null`
-/// to `method`. Returns the error and the requests of the call.
 async fn null_answer<T: std::fmt::Debug>(
     method: &'static str,
     call: impl AsyncFn(&SubxtSource) -> Result<T, ChainError>,

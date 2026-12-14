@@ -1,6 +1,5 @@
 version: 2
 updates:
-  # Moves each pinned commit of an action to its newest release, with the tag in the comment.
   - package-ecosystem: github-actions
     directory: /
     schedule:

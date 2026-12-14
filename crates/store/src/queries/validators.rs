@@ -1,5 +1,3 @@
-//! The `validator` rows of `GET /v1/validators` and `GET /v1/validators/{hotkey}`.
-
 use crate::column::{
     account_from_column, fit, rao_sum_from_column, rao_sum_to_column, take_from_column, validator,
 };
@@ -54,12 +52,8 @@ impl TryFrom<ValidatorRecord> for RankedValidator {
 }
 
 impl Store {
-    /// Reads the ranked validators of `page` whose `weighted_stake` is `min_stake` or
-    /// more, by rank. `page.after` is the rank the page comes after.
-    ///
-    /// The `validators` job writes a snapshot in one transaction, and one statement reads the
-    /// page through the index of `validator_rank_key`, so the rows all come from one snapshot. A rank
-    /// follows the stake, so the rows that pass `min_stake` are the first ranks.
+    /// Reads the ranked validators of `page` whose `weighted_stake` is `min_stake` or more, by
+    /// rank, all from one snapshot. `page.after` is the rank the page comes after.
     pub async fn staked_validators(
         &self,
         page: Page<u32>,

@@ -1,10 +1,8 @@
-//! What the store computes in SQL for an APY or an APR, computed in Rust from the rows, for a
-//! test that has the rows.
+//! The APY and APR sums the store computes in SQL, computed in Rust from the rows.
 
 use bt_domain::{Alpha, EpochSums, Rao, RootWindow, Take, Timestamp, ToF64};
 use std::num::NonZeroU64;
 
-/// One whole unit in the raw bits of an `I96F32`, 2^32.
 const I96F32_ONE: f64 = 4_294_967_296.0;
 
 /// One hotkey's dividend at one epoch of a subnet.
@@ -64,7 +62,6 @@ pub fn root_window(points: &[BasketPoint]) -> Option<RootWindow> {
     let mut max_price_step: f64 = 1.0;
     let mut window_yield = 0.0;
     for (prev, point) in points.iter().zip(points.iter().skip(1)) {
-        // The difference is taken in `i128` because an `f64` holds only 53 of the 128 bits.
         let rate_delta = point.rate_bits.checked_sub(prev.rate_bits)?.to_f64() / I96F32_ONE;
         let Some(price) = share_price(point) else {
             continue;

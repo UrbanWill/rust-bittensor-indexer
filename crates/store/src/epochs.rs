@@ -1,5 +1,3 @@
-//! The `subnet_epoch` and `epoch_dividend` rows.
-
 use crate::StoreError;
 use crate::column::{alpha_to_column, block_to_column, epoch_dividend, subnet_epoch};
 use crate::wrote;
@@ -38,9 +36,8 @@ pub async fn insert_epoch_dividends(
     Ok(())
 }
 
-/// Writes one row per epoch that a subnet ran in the batch, in the caller's transaction. A row
-/// that already exists is kept. A block whose spec does not declare the epochs writes none. The
-/// caller commits.
+/// Writes one row per epoch that a subnet ran in the batch, in the caller's transaction,
+/// keeping rows that exist.
 pub async fn insert_subnet_epochs(
     tx: &mut PgTransaction<'_>,
     batch: &[Epochs],

@@ -1,5 +1,3 @@
-//! Where `Chain` gets raw block data: a live node, or recorded bytes in tests.
-
 use bt_domain::{BlockNumber, BlockRef, SpecVersion};
 use std::collections::HashMap;
 use std::future::Future;
@@ -81,7 +79,6 @@ pub enum StorageQuery {
 }
 
 impl StorageQuery {
-    /// The JSON-RPC method that serves the query.
     pub(crate) fn method(&self) -> &'static str {
         match self {
             StorageQuery::Keys(_) => method::QUERY_STORAGE_AT,
@@ -98,7 +95,6 @@ pub struct StoragePage {
 }
 
 impl StoragePage {
-    /// The values of the page, to look up by storage key.
     pub(crate) fn by_key(&self) -> ByKey<'_> {
         let values = self
             .entries
@@ -108,13 +104,9 @@ impl StoragePage {
     }
 }
 
-/// The values of a storage answer by their storage key. A value belongs to the key it came
-/// with, whatever its place in the answer.
 pub(crate) struct ByKey<'a>(HashMap<&'a [u8], Option<&'a [u8]>>);
 
 impl<'a> ByKey<'a> {
-    /// The value of `key`, a storage key of `entry`. `None` when the node holds no value for the
-    /// key. A key the answer does not hold is an error, never a key with no value.
     pub(crate) fn get(
         &self,
         at: BlockRef,

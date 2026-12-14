@@ -69,8 +69,6 @@ async fn price_rows(url: &str) -> Result<i64, sqlx::Error> {
         .await
 }
 
-/// Commits `cp` with no rows, as the writer commits a batch. `false` when the row was already
-/// at the batch's last block, so there was nothing to commit.
 async fn commit(store: &Store, cp: CheckpointUpdate) -> Result<bool, StoreError> {
     let mut tx = store.begin().await?;
     let Some(locked) = lock_checkpoint(&mut tx, cp).await? else {
@@ -139,9 +137,6 @@ async fn the_first_commit_sets_the_start_time_and_no_later_commit_moves_it() {
     assert_eq!(after_the_rest.last_block, BlockNumber::new(106));
 }
 
-/// Migration 0008 leaves `start_block_ts` empty for a job that committed blocks but kept no row
-/// at or after its start block. Its next commit gives it the time of that commit's first block,
-/// which is later than the true start, so a span from it is never too long.
 #[tokio::test]
 async fn a_commit_sets_the_start_time_that_a_row_with_committed_blocks_lacks() {
     let (store, url) = support::migrated().await;
@@ -273,7 +268,6 @@ async fn a_commit_of_a_job_that_never_ran_is_not_found() {
     assert_eq!(err.disposition(), Disposition::StopProcess);
 }
 
-/// PostgreSQL reports a wait that outlasts `lock_timeout` as SQLSTATE 55P03.
 #[tokio::test]
 async fn a_second_commit_waits_for_the_first_and_then_compares_with_its_row() {
     let (store, _) = support::migrated().await;
@@ -556,8 +550,6 @@ async fn a_rewind_moves_the_row_back_inside_its_history_and_nowhere_else() {
     assert_eq!(cp.start, Some(Start::Block(block)));
 }
 
-/// A rewind to the block before `start_block` empties the row, which then holds no target and
-/// no start time, as a row that never committed.
 #[tokio::test]
 async fn a_rewind_to_before_the_start_block_leaves_the_row_as_a_new_one() {
     let (store, _) = support::migrated().await;
@@ -582,7 +574,6 @@ async fn a_rewind_to_before_the_start_block_leaves_the_row_as_a_new_one() {
     assert_eq!(cp.start_block_ts, new.start_block_ts);
 }
 
-/// The next commit after a rewind sets the time that the rewind took away.
 #[tokio::test]
 async fn a_commit_after_a_rewind_moves_the_row_forward_again() {
     let (store, _) = support::migrated().await;
@@ -639,8 +630,6 @@ async fn the_disabled_jobs_are_the_ones_the_last_start_recorded_as_off() {
     assert_eq!(second, [JobName::Baskets, JobName::Prices]);
 }
 
-/// A newer binary may record a job that this one lacks. This binary runs no such job, so it
-/// reports none as off.
 #[tokio::test]
 async fn a_disabled_job_of_a_name_no_job_has_is_not_reported() {
     let (store, _) = support::migrated().await;

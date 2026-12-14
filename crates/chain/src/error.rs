@@ -216,7 +216,6 @@ fn code_text(code: Option<i32>) -> String {
 }
 
 impl ChainError {
-    /// Builds an `Unexpected` error that says `what` went wrong.
     pub(crate) fn unexpected(what: impl Into<String>) -> Self {
         Self::Unexpected(what.into())
     }
@@ -232,8 +231,6 @@ impl HasDisposition for ChainError {
             | Self::BlockNotFound { .. }
             | Self::BlockNotFinalized { .. }
             | Self::HeadNotFound { .. }
-            // The request is right and the answer is not whole, so the next attempt sends the
-            // same request and can get a whole answer.
             | Self::StorageKeysMismatch { .. } => Disposition::Retry,
             Self::Decode(DecodeError {
                 kind: DecodeKind::State,
@@ -243,8 +240,6 @@ impl HasDisposition for ChainError {
                 kind: DecodeKind::Event,
                 ..
             }) => Disposition::StopProcess,
-            // A retry asks the same node, which answers the same. The operator changes
-            // `chain.urls`, or the block number, and starts again.
             Self::StatePruned { .. } | Self::BlockPastHead { .. } => Disposition::StopProcess,
             Self::MetadataMissing(_)
             | Self::SpecMismatch { .. }

@@ -7,8 +7,6 @@ use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;
 use std::cmp::Ordering;
 
-/// The `checkpoint` rows that `$tail` selects, as `CheckpointRow`s. The macro keeps the one
-/// column list in a literal that `sqlx::query_as!` checks.
 macro_rules! select_checkpoints {
     ($tail:tt $(, $arg:expr)* $(,)?) => {
         sqlx::query_as!(
@@ -21,8 +19,6 @@ macro_rules! select_checkpoints {
     };
 }
 
-/// The `JobStart` of a checkpoint row's `start_block` and `start_block_ts`. `None` when either
-/// is `NULL`, as `start_block_ts` is until the job's first commit.
 pub(crate) fn job_start(
     start_block: Option<i32>,
     start_block_ts: Option<DateTime<Utc>>,
@@ -60,19 +56,12 @@ pub struct CheckpointUpdate {
 pub struct LockedCheckpoint(CheckpointUpdate);
 
 /// Locks the job's row until the caller's transaction ends, and compares it with the batch that
-/// ends at `cp.last_block`. It must be the first statement of the transaction, so that no row of
-/// the batch is written before the comparison.
+/// ends at `cp.last_block`. Call it before the batch writes any row.
 ///
-/// - `Some` when the row is below `cp.last_block`. The caller calls `LockedCheckpoint::advance`
-///   and writes the batch's rows, in either order.
-/// - `None` when the row is at `cp.last_block`. An earlier attempt committed this batch and its
-///   reply was lost, so the caller writes nothing.
-/// - `StoreError::StaleCommit` when the row is above `cp.last_block`. Another process has
-///   committed newer blocks of the job, and this batch would put older rows over them.
+/// - `Some` when the row is below `cp.last_block`: advance it and write the batch.
+/// - `None` when the row is at `cp.last_block`: the batch is already committed.
+/// - `StoreError::StaleCommit` when the row is above `cp.last_block`.
 /// - `StoreError::NotFound` when the job has no row.
-///
-/// The lock makes a second commit of the same job wait for this one, so the second compares
-/// with the row this one leaves.
 pub async fn lock_checkpoint(
     tx: &mut PgTransaction<'_>,
     cp: CheckpointUpdate,
@@ -97,13 +86,8 @@ pub async fn lock_checkpoint(
 }
 
 impl LockedCheckpoint {
-    /// Moves the row to the batch's last block, in the transaction that locked it. The statement
-    /// itself never moves a row back.
-    ///
-    /// The job's first commit also sets `start_block_ts`, to the batch's `first_block_ts`. No
-    /// later commit changes it, unless the row has none. A row that migration 0008 found with
-    /// committed blocks and no stored row since its start has none, and takes the time of the
-    /// batch's first block, which is later than its start, so a span from it is never too long.
+    /// Moves the row to the batch's last block, never back. The job's first commit also sets
+    /// `start_block_ts` to the batch's `first_block_ts`.
     pub async fn advance(self, tx: &mut PgTransaction<'_>) -> Result<(), StoreError> {
         let cp = self.0;
         sqlx::query!(
@@ -128,10 +112,8 @@ impl LockedCheckpoint {
 }
 
 impl Store {
-    /// Creates the job's row on its first run, with nothing committed: `last_block` is the block
-    /// before `start_block`, and `start_block_ts`, `last_block_ts`, and `target_block` are
-    /// `NULL`. `start` is the setting that gave the block. A row that exists is
-    /// kept, so a restart never moves `start_block`.
+    /// Creates the job's row with nothing committed, at `start_block` with `start` as its
+    /// setting. A row that exists is kept.
     pub async fn create_checkpoint(
         &self,
         worker: &str,
@@ -169,8 +151,7 @@ impl Store {
         Ok(adopted.rows_affected() > 0)
     }
 
-    /// Deletes the job's row, so that the next start of `ingest` creates it again from the
-    /// configured start. The rows the job stored stay. Returns whether a row existed.
+    /// Deletes the job's row, keeping the rows it stored. Returns whether a row existed.
     pub async fn delete_checkpoint(&self, worker: &str) -> Result<bool, StoreError> {
         let deleted = sqlx::query!("DELETE FROM checkpoint WHERE worker = $1", worker)
             .execute(&self.pool)
@@ -179,13 +160,9 @@ impl Store {
         Ok(deleted.rows_affected() > 0)
     }
 
-    /// Moves the job's `last_block` back to `to`, so that the job reads again from the block
-    /// after it. `to` is below the row's `last_block` and not below the block before its
-    /// `start_block`. Returns whether the row was moved, which it is not for any other `to`.
-    ///
-    /// The row loses its `last_block_ts`, which is `NULL` until the next commit, because the
-    /// time of `to` is not stored. A `to` below `start_block` leaves nothing committed, so the
-    /// row also loses its `target_block` and its `start_block_ts`, as a new row has none.
+    /// Moves the job's `last_block` back to `to`, which is below it and not below the block
+    /// before `start_block`. Returns whether the row moved. The row loses its `last_block_ts`,
+    /// and below `start_block` also its `target_block` and `start_block_ts`.
     pub async fn rewind_checkpoint(
         &self,
         worker: &str,
@@ -206,9 +183,8 @@ impl Store {
         Ok(moved.rows_affected() > 0)
     }
 
-    /// Moves the job's history to start at `start_block`, which is above its next block, with
-    /// nothing committed and no `start_block_ts`. The start setting stays. The rows the job
-    /// stored stay too, below the new `start_block`. Returns whether the row moved.
+    /// Moves the job's history to start at `start_block`, above its next block, with nothing
+    /// committed. The stored rows stay. Returns whether the row moved.
     pub async fn skip_to(
         &self,
         worker: &str,
@@ -248,9 +224,7 @@ impl Store {
         Ok(())
     }
 
-    /// The jobs that the last start of `ingest` did not run, ordered by worker. A job that no
-    /// start has recorded is not among them, and neither is a row of a name no job of this
-    /// binary has, as a newer binary may write.
+    /// The jobs of this binary that the last start of `ingest` did not run, ordered by worker.
     pub async fn disabled_jobs(&self) -> Result<Vec<JobName>, StoreError> {
         let workers =
             sqlx::query_scalar!("SELECT worker FROM job WHERE NOT enabled ORDER BY worker")

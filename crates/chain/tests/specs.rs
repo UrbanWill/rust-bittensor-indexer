@@ -1,6 +1,5 @@
 //! Learns runtime upgrades from the head, and fetches a spec's metadata when a read first needs
 //! it, offline.
-
 use bt_chain::{
     Chain, Decodes, FetchedMetadata, FixtureSource, RpcLimits, Runtimes, Subtensor, VersionTable,
 };
@@ -16,7 +15,6 @@ use tokio_util::sync::CancellationToken;
 type TestResult = Result<(), Box<dyn Error>>;
 
 const CASE: &str = "prices_upgrade_block_9478217";
-/// The upgrade block of spec 490, which spec 488 executed.
 const UPGRADE: BlockNumber = BlockNumber::new(9_478_217);
 
 fn fixtures() -> PathBuf {
@@ -136,7 +134,6 @@ async fn reads_that_miss_one_spec_at_the_same_time_fetch_it_once() -> TestResult
     Ok(())
 }
 
-/// A block whose two specs are both `spec`. Its stored metadata is all a read of it decodes.
 fn block_of(spec: u32) -> BlockRef {
     BlockRef {
         number: UPGRADE,
@@ -148,8 +145,6 @@ fn block_of(spec: u32) -> BlockRef {
     }
 }
 
-/// The stored runtimes are decoded when a read needs one, and the cache holds at most its
-/// capacity, dropping the spec used least recently.
 #[tokio::test]
 async fn the_cache_decodes_a_stored_runtime_on_a_miss_and_keeps_at_most_its_capacity() -> TestResult
 {
@@ -185,8 +180,6 @@ async fn the_cache_decodes_a_stored_runtime_on_a_miss_and_keeps_at_most_its_capa
     Ok(())
 }
 
-/// The event decoder reads the one spec table, so a spec the head tracker adds later decodes
-/// the blocks it executed.
 #[test]
 fn the_event_decoder_sees_a_spec_added_to_the_table_after_it_was_built() -> TestResult {
     use subxt::config::Config;
@@ -207,8 +200,6 @@ fn the_event_decoder_sees_a_spec_added_to_the_table_after_it_was_built() -> Test
     Ok(())
 }
 
-/// An earlier run could store a spec's metadata under the spec before it. The metadata declares
-/// its own spec, so a read refuses it before it decodes anything with it.
 #[tokio::test]
 async fn stored_metadata_that_declares_another_spec_is_refused() -> TestResult {
     let stored = StoredRuntime {
@@ -234,8 +225,6 @@ async fn stored_metadata_that_declares_another_spec_is_refused() -> TestResult {
     Ok(())
 }
 
-/// A read that retries the fetch of one spec's metadata, here because the node keeps dropping
-/// the call at the parent block, holds up no fetch of another spec, such as the head tracker's.
 #[tokio::test]
 async fn a_fetch_that_retries_does_not_hold_up_the_fetch_of_another_spec() -> TestResult {
     let parent = UPGRADE.prev().ok_or("block 0")?;

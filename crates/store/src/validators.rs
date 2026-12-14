@@ -13,16 +13,8 @@ use bt_domain::{
 use sqlx::PgTransaction;
 
 /// Makes the `validator` and `validator_subnet` rows equal to the snapshot of `v`, in the
-/// caller's transaction. A reader sees the old set until the caller commits.
-///
-/// Only the rows that differ are written: a new or changed row is upserted with `updated_block`
-/// at `v`'s block, and the row of a validator or a stake that left the snapshot is deleted. An
-/// unchanged row keeps its `updated_block`.
-///
-/// Each validator with a stake above 0 has its `rank`: its position from 1 by
-/// `weighted_stake`, the largest first, and equal ones by hotkey. The rank is computed over
-/// the whole snapshot and compared like any other column, so a validator whose stake moved past
-/// another's is written with its new rank.
+/// caller's transaction, writing only the rows that differ. Each validator with a stake above
+/// 0 ranks from 1 by `weighted_stake`, the largest first, and equal ones by hotkey.
 pub async fn replace_validators(
     tx: &mut PgTransaction<'_>,
     v: &Validators,

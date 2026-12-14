@@ -13,7 +13,7 @@ use utoipa::ToSchema;
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
     /// A value of the request's path or query cannot be read, or the query holds a parameter the
-    /// route does not take. `detail` says why, and the handler writes it.
+    /// route does not take.
     #[error("{detail}")]
     InvalidParameter {
         /// The parameter, such as `"netuid"` or `"limit"`.
@@ -47,7 +47,6 @@ pub enum ApiError {
 }
 
 impl ApiError {
-    /// An `InvalidParameter` for `name`, with `detail` as the sentence the client gets.
     pub(crate) fn invalid(name: impl Into<String>, detail: impl Into<String>) -> ApiError {
         ApiError::InvalidParameter {
             name: name.into(),
@@ -81,9 +80,6 @@ impl From<StoreError> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        // The one line of a failed request. It runs in the request's span, which names the
-        // route and the request id. A 503 or a 504 clears once the load or the database
-        // recovers, so only a 500, a bug, is an error.
         match &self {
             Self::Internal(source) => tracing::error!(error = ?source, "a request failed: {self}"),
             Self::Unavailable(source) => {
@@ -120,28 +116,20 @@ impl IntoResponse for ApiError {
 /// - `/problems/internal`: 500. Anything else. The log holds the cause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
 pub(crate) enum ProblemType {
-    /// 400.
     #[serde(rename = "/problems/invalid-parameter")]
     InvalidParameter,
-    /// 404.
     #[serde(rename = "/problems/not-found")]
     NotFound,
-    /// 405.
     #[serde(rename = "/problems/method-not-allowed")]
     MethodNotAllowed,
-    /// 503, with `Retry-After`.
     #[serde(rename = "/problems/overloaded")]
     Overloaded,
-    /// 503, with `Retry-After`.
     #[serde(rename = "/problems/unavailable")]
     Unavailable,
-    /// 503 from `/readyz`.
     #[serde(rename = "/problems/not-ready")]
     NotReady,
-    /// 504.
     #[serde(rename = "/problems/timeout")]
     Timeout,
-    /// 500.
     #[serde(rename = "/problems/internal")]
     Internal,
 }
@@ -160,8 +148,6 @@ impl ProblemType {
         }
     }
 
-    /// A client may try again after one second. A probe that is not ready is asked again on
-    /// its own schedule.
     fn retry_after(self) -> bool {
         matches!(self, Self::Overloaded | Self::Unavailable)
     }
@@ -201,8 +187,6 @@ pub(crate) struct InvalidParam {
     reason: String,
 }
 
-/// A response of the status of `kind`, with an `application/problem+json` body whose `detail` is
-/// `detail`.
 pub(crate) fn problem(
     kind: ProblemType,
     detail: &str,

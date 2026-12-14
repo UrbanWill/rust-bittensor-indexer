@@ -1,6 +1,3 @@
-//! Where a job starts on its first run: the `jobs.<name>.start` setting, the block it resolves
-//! to, and the search for the first block of a window of chain time.
-
 use crate::plan::{BLOCK_SECS, FIRST_DTAO_BLOCK, first_scheduled};
 use crate::{BlockNumber, Head, Keeps, Schedule, Timestamp};
 use chrono::{DateTime, TimeDelta, Utc};
@@ -27,8 +24,6 @@ pub enum Start {
 const UNITS: [(char, u64); 4] = [('d', 86_400), ('h', 3_600), ('m', 60), ('s', 1)];
 
 impl fmt::Display for Start {
-    /// Prints the text that `FromStr` reads, with a window in the largest unit that holds it
-    /// in a whole number, such as `window:31d` or `window:36h`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Head => f.write_str("head"),
@@ -168,7 +163,6 @@ pub enum Step {
     Found(BlockNumber),
 }
 
-/// The probes that guess the block from the block time, before the search halves what is left.
 const GUESSED_PROBES: u32 = 6;
 
 /// The search for the first block of a window: the lowest block, not below a floor, whose chain
@@ -187,11 +181,8 @@ const GUESSED_PROBES: u32 = 6;
 pub struct WindowSearch {
     target: Timestamp,
     floor: BlockNumber,
-    /// The highest probed block whose time is before the target.
     before: Option<BlockNumber>,
-    /// The lowest probed block whose time is at or after the target. The head at first.
     at_or_after: BlockNumber,
-    /// The last block read, and the one read before it. The head is the first.
     last: (BlockNumber, Timestamp),
     previous: Option<(BlockNumber, Timestamp)>,
     probes: u32,
@@ -249,8 +240,6 @@ impl WindowSearch {
         self.probes = self.probes.saturating_add(1);
     }
 
-    /// The block where the target time falls, counted from the last block read at the block
-    /// time between the last two. It is never the last block itself.
     fn guess(&self) -> BlockNumber {
         let (block, ts) = self.last;
         let ahead_ms = self.target.0.signed_duration_since(ts.0).num_milliseconds();
@@ -264,8 +253,6 @@ impl WindowSearch {
         BlockNumber::new(guess)
     }
 
-    /// The blocks that `ms` of chain time hold, rounded up, at the block time between the last
-    /// two blocks read, or at 12 s a block before the second one.
     fn blocks_in(&self, ms: u64) -> u32 {
         let nominal = (1, BLOCK_SECS.saturating_mul(1_000));
         let (span_blocks, span_ms) = self
@@ -478,8 +465,6 @@ mod tests {
         Timestamp(DateTime::from_timestamp_millis(ms).unwrap())
     }
 
-    /// Runs the search over a chain whose block `n` has the time `ms_at(n)`, and returns the
-    /// block it found with the blocks it probed.
     fn search(window: Duration, floor: u32, ms_at: impl Fn(u32) -> i64) -> (BlockNumber, Vec<u32>) {
         let head = Head {
             number: block(HEAD),
@@ -498,7 +483,6 @@ mod tests {
         }
     }
 
-    /// A chain with a block every 12 s.
     fn steady(n: u32) -> i64 {
         HEAD_MS - 12_000 * i64::from(HEAD - n)
     }
@@ -514,7 +498,6 @@ mod tests {
         assert_eq!(epochs_probes, [9_267_662, 9_267_661]);
     }
 
-    /// A chain that misses one slot in 200, so that 201 slots hold 200 blocks.
     fn with_missed_slots(n: u32) -> i64 {
         let back = i64::from(HEAD - n);
         HEAD_MS - 12_000 * (back + back / 200)
@@ -531,7 +514,6 @@ mod tests {
         assert_eq!(probes, [9_267_662, 9_268_773, 9_268_772, 9_268_771]);
     }
 
-    /// A chain that stood still for 3 days, 10 days before the head.
     fn with_a_halt(n: u32) -> i64 {
         let halted_at = HEAD - 72_000;
         let halt = if n < halted_at { 3 * 86_400_000 } else { 0 };
@@ -564,8 +546,6 @@ mod tests {
     }
 
     proptest! {
-        /// Over any chain whose times rise, the search finds the first block at or after the
-        /// target, within its bound on probes.
         #[test]
         fn the_search_finds_the_first_block_of_the_window_within_its_bound(
             gaps in proptest::collection::vec(

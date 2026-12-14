@@ -1,5 +1,3 @@
-//! The `subnet_identity` rows, for the tests that check what the `identities` job stored.
-
 use crate::column::{block_from_column, fit, subnet_identity};
 use crate::{Store, StoreError};
 use bt_domain::{BlockNumber, NetUid, SubnetIdentity};

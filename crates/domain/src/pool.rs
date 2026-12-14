@@ -1,5 +1,3 @@
-//! The numbers of a pool in `GET /v1/subnets`, and the TAO value of an amount of alpha.
-
 use crate::{Alpha, Rao, RaoSum, ToF64};
 use std::num::NonZeroU128;
 
@@ -143,7 +141,6 @@ mod tests {
         assert_eq!(price_change_1d(Rao::new(0), Some(Rao::new(0))), None);
     }
 
-    /// `cur / old − 1` in `f64` gives 1.000000082740371e-9 for the first case.
     #[test]
     fn price_change_subtracts_the_integers_before_it_divides() {
         assert_eq!(

@@ -1,6 +1,5 @@
 #![allow(clippy::unwrap_used)]
-//! The two roles of a deployment: a writer that owns the database, and a reader that only
-//! connects.
+//! The writer and reader roles of a deployment.
 
 use bt_test_support::db as support;
 
@@ -9,10 +8,8 @@ use sqlx::{Connection, PgConnection};
 
 const WRITER: &str = "bt_test_writer";
 const READER: &str = "bt_test_reader";
-/// `insufficient_privilege`.
 const DENIED: &str = "42501";
 
-/// The SQLSTATE that `sql` fails with on `conn`, or `None` when it succeeds.
 async fn refused(conn: &mut PgConnection, sql: &str) -> Option<String> {
     match sqlx::raw_sql(sql).execute(&mut *conn).await {
         Ok(_) => None,
@@ -21,8 +18,6 @@ async fn refused(conn: &mut PgConnection, sql: &str) -> Option<String> {
     }
 }
 
-/// The writer is no superuser. It migrates the database it owns, writes, runs the policy jobs
-/// of the tables it owns, and holds the ingest lock, which the reader sees and cannot take.
 #[tokio::test]
 async fn a_writer_that_owns_the_database_migrates_writes_and_runs_its_policies() {
     let url = support::empty_owned_by(WRITER).await;
@@ -86,8 +81,6 @@ async fn a_writer_that_owns_the_database_migrates_writes_and_runs_its_policies()
     );
 }
 
-/// The reader reads what `serve` and `status` read, also from a compressed chunk, and nothing
-/// else. It writes nothing and creates nothing.
 #[tokio::test]
 async fn a_role_that_only_connects_reads_what_serve_reads_and_nothing_else() {
     let (admin, url) = support::migrated().await;
@@ -173,8 +166,6 @@ async fn a_role_that_only_connects_reads_what_serve_reads_and_nothing_else() {
     );
 }
 
-/// A database that a superuser migrated, and that `deploy/roles.sql` then gave to the writer.
-/// A table that a later migration of the writer creates is read like the others.
 #[tokio::test]
 async fn a_table_the_writer_creates_after_deploy_roles_sql_is_read_by_the_reader() {
     let (_admin, url) = support::migrated().await;
@@ -197,8 +188,6 @@ async fn a_table_the_writer_creates_after_deploy_roles_sql_is_read_by_the_reader
     assert!(migrated.is_ok(), "{migrated:?}");
 }
 
-/// `migrate` as a role that does not own `_sqlx_migrations` would create tables that belong to
-/// that role, so it refuses before it applies anything.
 #[tokio::test]
 async fn migrate_refuses_a_role_that_does_not_own_the_migration_table() {
     let (_admin, url) = support::migrated().await;
@@ -218,7 +207,6 @@ async fn migrate_refuses_a_role_that_does_not_own_the_migration_table() {
     );
 }
 
-/// Roles of their own, so that `deploy/roles.sql` creates them on a server that other runs share.
 fn new_roles() -> (String, String) {
     let run = std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0_u8) >> 32;
     (
@@ -227,8 +215,6 @@ fn new_roles() -> (String, String) {
     )
 }
 
-/// `deploy/roles.sql` reads the passwords from the environment, and no `psql` argument holds
-/// them. Each role it creates logs in with its password.
 #[tokio::test]
 async fn deploy_roles_sql_creates_each_role_with_the_password_in_the_environment() {
     let url = support::empty().await;

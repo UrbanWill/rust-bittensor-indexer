@@ -1,6 +1,3 @@
-//! `GET /v1/validators/{hotkey}/stakes`: every subnet one hotkey has stake on, from
-//! `validator_subnet`, with its yield.
-
 use super::yields::{YieldDto, Yields, stake_value};
 use crate::amount::AmountString;
 use crate::envelope::List;
@@ -70,8 +67,6 @@ pub(super) async fn list(
     answer(&s, resource, &asked, |reading| rows(&s.db, reading, hotkey)).await
 }
 
-/// The body: the stakes of `hotkey`, each with its yield as of the checkpoints of `reading`. No
-/// stake of a hotkey that `GET /v1/validators/{hotkey}` does not serve is `NotFound`.
 async fn rows(
     db: &Store,
     reading: Reading,

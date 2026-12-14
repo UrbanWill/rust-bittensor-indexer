@@ -1,5 +1,3 @@
-//! What the node tests share: a node scripted to serve one finalized head, and sources and
-//! chains over it.
 #![allow(dead_code, reason = "each test binary uses some of these helpers")]
 
 use crate::jsonrpc::{Node, Reply, Request};
@@ -94,7 +92,6 @@ pub(crate) fn variant(err: &ChainError) -> &'static str {
     }
 }
 
-/// Block `HEAD` as the node below serves it: spec 501 executed it, and its state runs spec 502.
 pub(crate) fn head() -> BlockRef {
     BlockRef {
         number: HEAD,
@@ -106,7 +103,6 @@ pub(crate) fn head() -> BlockRef {
     }
 }
 
-/// Scripts `node` to serve `head()` as its finalized head and as block `HEAD`.
 pub(crate) fn serve_head(node: &Node) {
     node.answer("chain_getFinalizedHead", json!(hash(HEAD_HASH)));
     node.answer("chain_getBlockHash", json!(hash(HEAD_HASH)));
@@ -130,8 +126,6 @@ pub(crate) async fn source(node: &Node) -> SubxtSource {
         .unwrap()
 }
 
-/// A source over `node` that has read the node's finalized head, as the head tracker does
-/// before any job reads a block. The node's requests so far are dropped.
 pub(crate) async fn source_at_head(node: &Node) -> SubxtSource {
     let source = source(node).await;
     source.finalized_head(&gate()).await.unwrap();
@@ -140,13 +134,11 @@ pub(crate) async fn source_at_head(node: &Node) -> SubxtSource {
     source
 }
 
-/// Scripts `node` to report block `number` as its finalized head.
 pub(crate) fn report_head(node: &Node, number: BlockNumber, hash_byte: u8) {
     node.answer("chain_getFinalizedHead", json!(hash(hash_byte)));
     node.answer("chain_getHeader", header(number, PARENT_HASH));
 }
 
-/// A gate under the default limits, for a call made on a source with no `Chain`.
 pub(crate) fn gate() -> Gate {
     Gate::new(RpcLimits::default(), "test")
 }
@@ -158,8 +150,6 @@ pub(crate) fn with_seed_specs(source: SubxtSource) -> SubxtSource {
 pub(crate) const FORK_HASH: u8 = 0x66;
 pub(crate) const LAGGING_HASH: u8 = 0x0b;
 
-/// A node whose finalized head is 5 blocks below `HEAD`, and which answers `chain_getBlockHash`
-/// for any number with the hash of a block on its best chain.
 pub(crate) fn lag_five_blocks(node: &Node) -> BlockNumber {
     let lagging = BlockNumber::new(HEAD.get() - 5);
     report_head(node, lagging, LAGGING_HASH);
@@ -179,12 +169,10 @@ pub(crate) fn chain(source: SubxtSource) -> Chain<SubxtSource> {
     Chain::new(source, RpcLimits::default(), CancellationToken::new())
 }
 
-/// A spec table whose last row is spec 501, far below `HEAD`.
 pub(crate) fn table_at_501() -> VersionTable {
     VersionTable::parse("spec,first_block\n499,9679903\n501,9693957\n").unwrap()
 }
 
-/// The block numbers of the `chain_getBlockHash` requests, in order.
 pub(crate) fn looked_up(requests: &[Request]) -> Vec<u64> {
     requests
         .iter()
@@ -193,8 +181,6 @@ pub(crate) fn looked_up(requests: &[Request]) -> Vec<u64> {
         .collect()
 }
 
-/// The answer of a node to `state_queryStorageAt`: one change set at the head, which holds
-/// `changes`.
 pub(crate) fn storage_answer(changes: Value) -> Reply {
     Reply::Result(json!([{"block": hash(HEAD_HASH), "changes": changes}]))
 }

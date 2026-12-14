@@ -30,8 +30,7 @@ pub struct RunnerDeps<S: BlockSource> {
     pub chain: Arc<Chain<S>>,
     /// The database the job writes.
     pub store: Store,
-    /// The finalized head, with the hash the node finalized. The job never reads past it, and
-    /// reads the head block itself at this hash.
+    /// The finalized head. The job never reads past it.
     pub head: watch::Receiver<Option<BlockRef>>,
 }
 
@@ -58,19 +57,12 @@ impl Supervisor {
         self.tasks.spawn(task, running);
     }
 
-    /// Starts the head tracker, which asks the node for its finalized head at once and then
-    /// `every` interval. It publishes each new head on `tx`, as the block the node finalized with
-    /// its time, and records its number and time in `chain_head`.
+    /// Starts the head tracker, which polls the node's finalized head every `every`, stores each
+    /// runtime upgrade at or below a new head in `table` and `runtime_version`, and then
+    /// publishes the head on `tx` and in `chain_head`.
     ///
-    /// It is the only writer of `table` and of the rows of `runtime_version`. Before it
-    /// publishes a head it stores every runtime upgrade at or below that head, so `table` is
-    /// complete through the published head. A head whose state reports the spec that `table`
-    /// expects costs no request. Otherwise the tracker searches for the upgrade between the
-    /// last head it stored and the new one, and reads no older state.
-    ///
-    /// A poll that fails with a retryable error logs a warning, and the next tick polls again.
-    /// The tracker fails, which stops the run, on an error that is not retryable, or once no
-    /// poll has succeeded for `give_up_after`.
+    /// A retryable poll failure waits for the next tick. Any other failure, or no success for
+    /// `give_up_after`, stops the run.
     pub fn spawn_head<S: BlockSource>(
         &mut self,
         chain: Arc<Chain<S>>,
@@ -96,22 +88,17 @@ impl Supervisor {
         self.spawn(Task::MetadataStore, storing);
     }
 
-    /// Starts the gap check, which counts the blocks missing below the `prices` checkpoint at
-    /// once, over the history that retention keeps, and then every `every` over the blocks
-    /// committed since the check before. It sets `bt_gap_blocks{worker="prices"}` to the count
-    /// since the start, and logs an error with the first missing block and the command that
-    /// repairs it when a check finds one. A check that fails with a retryable error logs a
-    /// warning and waits for the next one. Any other error stops the run.
+    /// Starts the gap check of `prices`, which runs now and then every `every`, sets
+    /// `bt_gap_blocks{worker="prices"}`, and logs the first missing block. A failure that is not
+    /// retryable stops the run.
     pub fn spawn_gap_check(&mut self, store: Store, every: Duration) {
         let checking = check_gaps(store, every, self.token.clone());
         self.spawn(Task::GapCheck, checking);
     }
 
-    /// Starts `job`'s read stage and its writer, with `channel_capacity` blocks between them, and
-    /// sets `bt_job_interval_blocks{worker}` and `bt_job_concurrency{worker}`.
-    /// Each stage takes the settings of the job's mode from `modes`, and a commit that fails
-    /// with a retryable error is made again as `commit_retry` says. The waits of those commits
-    /// and of the job's node calls show in one `bt_job_retrying` gauge, that of `deps.chain`.
+    /// Starts `job`'s read stage and its writer, with `channel_capacity` blocks between them.
+    /// Each stage takes its settings from `modes`, and a failed commit is made again as
+    /// `commit_retry` says.
     pub fn spawn_job<J: Job, S: BlockSource>(
         &mut self,
         job: J,
@@ -155,22 +142,13 @@ impl Supervisor {
         self.spawn(Task::Write { job: J::NAME }, writing);
     }
 
-    /// Waits until every task has ended, and returns `Ok` when each of them returned `Ok`.
+    /// Waits until every task has ended. A task with no end of its own ends on a cancel of the
+    /// token or a failure.
     ///
-    /// The head tracker, the metadata store, the gap check, and a job whose plan has no `until`,
-    /// end only on a cancel or a failure.
-    /// A run with such a task is therefore `Ok` only after the token was cancelled from outside.
-    /// A job whose plan has an `until` ends by itself once its last block is committed.
-    ///
-    /// The first task that fails or panics is logged at `error`, with the task, its worker, and
-    /// its error chain, and then cancels the token. Each task that fails after it is logged at
-    /// `warn`. `run` returns the first error, with its task, once the other tasks have stopped,
-    /// unless it was `RunnerError::UpstreamClosed`, which a failed read stage causes in its
-    /// writer, and a later error is the cause. A panic is `RunnerError::TaskPanicked`.
-    ///
-    /// From the cancel on, the tasks have `shutdown_timeout` to stop. `run` then aborts the ones
-    /// still running, logs how many as a warning, and returns `Stopped::CutOff`. An abort is not
-    /// an error, because writes are idempotent and the next run reads the same blocks again.
+    /// The first task that fails or panics cancels the token, and `run` returns its error once
+    /// the others have stopped. A `RunnerError::UpstreamClosed` gives way to the error that
+    /// caused it. After a cancel the tasks have `shutdown_timeout` to stop, and the ones still
+    /// running are aborted with `Stopped::CutOff`.
     pub async fn run(self, shutdown_timeout: Duration) -> Result<Stopped, TaskFailed> {
         let Supervisor { token, mut tasks } = self;
         let mut failed = loop {
@@ -280,7 +258,6 @@ mod tests {
         .into()
     }
 
-    /// The JSON log lines written while it is the default subscriber of this thread.
     #[derive(Clone, Default)]
     struct Lines(Arc<Mutex<Vec<u8>>>);
 
@@ -302,7 +279,6 @@ mod tests {
             (lines, (default, second))
         }
 
-        /// Each line's level, `task`, `worker`, `error`, and `message`.
         fn written(&self) -> Vec<Value> {
             let bytes = self.0.lock().unwrap().clone();
             String::from_utf8(bytes)

@@ -11,20 +11,14 @@ use crate::{BlockSource, Chain, ChainError};
 
 const NETWORKS_ADDED: &str = "NetworksAdded";
 
-/// The blocks whose netuid set is kept. The jobs that read one block read it within a few
-/// seconds of each other, and a backfill reads up to `concurrency` blocks at once per job.
 const KEPT: usize = 32;
 
-/// The netuid sets of the blocks read last, shared by every worker of one `Chain`. A block's
-/// state never changes, so a set read once at a block hash is the set at that hash.
 #[derive(Default)]
 pub(crate) struct NetuidSets(Mutex<VecDeque<(BlockRef, SetCell)>>);
 
-/// The netuid set of one block, filled by the first read of the block.
 type SetCell = Arc<OnceCell<Vec<NetUid>>>;
 
 impl NetuidSets {
-    /// The cell of `at`, which one read fills and every other read of `at` waits for.
     fn cell(&self, at: BlockRef) -> SetCell {
         let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((_, cell)) = kept.iter().find(|(block, _)| *block == at) {
@@ -40,8 +34,6 @@ impl NetuidSets {
 }
 
 impl<S: BlockSource> Chain<S> {
-    /// The subnets in `NetworksAdded` at `at` except root, sorted. The workers of one `Chain`
-    /// read the map once per block.
     pub(super) async fn netuids(
         &self,
         at: BlockRef,

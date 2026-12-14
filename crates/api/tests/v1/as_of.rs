@@ -1,5 +1,3 @@
-//! The envelope of every data route, and the `as_of` in it.
-
 use crate::support::{caught_up, pools, unranked_validator};
 use crate::{db, get};
 use axum::http::StatusCode;
@@ -14,8 +12,6 @@ fn as_of(body: &str) -> Value {
     body.get("as_of").unwrap().clone()
 }
 
-/// `caught_up` leaves `prices` and `epochs` at block 9,491,345, `validators` and `identities` at
-/// 9,491,300, and `baskets` at 9,491,000.
 #[tokio::test]
 async fn as_of_names_each_job_the_answer_reads_and_takes_the_oldest_of_them() {
     let (store, _) = db::migrated().await;
@@ -105,8 +101,6 @@ async fn as_of_is_null_for_a_job_that_has_committed_no_block() {
     );
 }
 
-/// `bt-indexer checkpoint set` leaves the row without the time of its block until the job
-/// commits again.
 #[tokio::test]
 async fn as_of_has_a_block_and_no_time_while_the_time_of_the_block_is_not_stored() {
     let (store, _) = db::migrated().await;

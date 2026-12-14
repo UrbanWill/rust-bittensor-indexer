@@ -37,13 +37,9 @@ pub(crate) fn identity_changes(old: &[SubnetIdentity], new: &[SubnetIdentity]) -
     }
 }
 
-/// Makes the stored set equal to the identities of `newest`, in the caller's transaction. Reads
-/// the stored rows in that transaction, writes only the rows that changed with `updated_block` at
-/// `newest`'s block, and deletes the rows of subnets that lost their identity. An unchanged row
-/// keeps its `updated_block`. Returns the changes it wrote.
-///
-/// A block whose spec does not declare the identities changes nothing. The stored set stays, and
-/// no row is deleted for a subnet the block says nothing about.
+/// Makes the stored identities equal to those of `newest`, in the caller's transaction,
+/// writing only the rows that changed, and returns the changes. A block whose spec does not
+/// declare the identities changes nothing.
 pub async fn sync_identities(
     tx: &mut PgTransaction<'_>,
     newest: &Identities,

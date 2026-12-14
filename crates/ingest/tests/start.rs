@@ -1,6 +1,5 @@
 #![allow(clippy::unwrap_used)]
-//! Where a job starts on its first run, what a later run does with a changed start setting, and
-//! which blocks a snapshot job reads.
+//! Where a job starts, and what a later run does with a changed start setting.
 use bt_test_support::ingest as support;
 
 use bt_chain::{Chain, FixtureSource, RetryPolicy};
@@ -41,7 +40,6 @@ fn block(n: u32) -> BlockNumber {
     BlockNumber::new(n)
 }
 
-/// Opens `job`'s checkpoint at block `head` of a chain with a block every 12 s.
 async fn open<J: Job>(
     store: &Store,
     job: &J,
@@ -273,7 +271,6 @@ async fn a_row_from_before_the_setting_was_stored_takes_the_configured_one_and_l
     );
 }
 
-/// `subnet_price` keeps rows for 4 days.
 #[tokio::test]
 async fn a_start_that_reaches_back_further_than_the_table_keeps_rows_is_refused() {
     let store = support::test_db().await;
@@ -326,8 +323,6 @@ async fn a_start_inside_what_the_table_keeps_is_taken() {
     assert_eq!(from_block.unwrap().start_block, block(four_days_back));
 }
 
-/// A later run checks the policy again, because a row from before the setting was stored takes
-/// whatever is configured.
 #[tokio::test]
 async fn a_stored_row_does_not_let_a_start_past_the_retention_through() {
     let store = support::test_db().await;
@@ -352,7 +347,6 @@ async fn a_stored_row_does_not_let_a_start_past_the_retention_through() {
 
 const BLOCKS_A_DAY: u32 = 7_200;
 
-/// Gives `prices` a commit at block `n`, as a run that reached it would leave the row.
 async fn committed_at(store: &Store, n: u32) {
     let mut tx = store.begin().await.unwrap();
     sqlx::query(
@@ -366,8 +360,6 @@ async fn committed_at(store: &Store, n: u32) {
     tx.commit().await.unwrap();
 }
 
-/// `prices` keeps a window of 2 days in a table that keeps 4. After a stop of 10 days it goes on
-/// at the first block of the window, and not at blocks whose rows retention would drop.
 #[tokio::test]
 async fn a_windowed_job_back_after_a_stop_longer_than_its_window_skips_to_the_window() {
     let (events, _recording) = Events::record();
@@ -395,8 +387,6 @@ async fn a_windowed_job_back_after_a_stop_longer_than_its_window_skips_to_the_wi
     );
 }
 
-/// A start that is no window is bounded by what the table keeps, 4 days for `prices`, also
-/// when the job never committed a block.
 #[tokio::test]
 async fn a_job_with_no_window_back_after_a_long_stop_skips_to_what_its_table_keeps() {
     let store = support::test_db().await;
@@ -413,8 +403,6 @@ async fn a_job_with_no_window_back_after_a_long_stop_skips_to_what_its_table_kee
     assert_eq!(resumed.last_block, block(back - 4 * BLOCKS_A_DAY - 1));
 }
 
-/// `checkpoint set` moves a row back with no time, and the start reads the time of the next
-/// block from the node instead of taking the row for one that is 56 years old.
 #[tokio::test]
 async fn a_row_moved_back_inside_the_window_goes_on_from_where_it_was_moved() {
     let store = support::test_db().await;

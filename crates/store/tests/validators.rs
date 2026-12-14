@@ -104,7 +104,6 @@ async fn stored(store: &Store) -> (Vec<BlockNumber>, ValidatorSnapshot) {
     (blocks, ValidatorSnapshot { rows, subnets })
 }
 
-/// A validator with `stake` and no other value.
 fn staked(hotkey: u8, stake: u128) -> ValidatorRow {
     ValidatorRow {
         weighted_stake: RaoSum::new(stake),
@@ -112,7 +111,6 @@ fn staked(hotkey: u8, stake: u128) -> ValidatorRow {
     }
 }
 
-/// The rank of each stored validator, by the first byte of its hotkey.
 async fn ranks(store: &Store) -> Vec<(i32, Option<i32>)> {
     let mut tx = store.begin().await.unwrap();
 
@@ -122,8 +120,6 @@ async fn ranks(store: &Store) -> Vec<(i32, Option<i32>)> {
         .unwrap()
 }
 
-/// Four stakes tie at 7 and rank by hotkey, whatever order the snapshot holds them in. The
-/// stake of 0 has no rank.
 #[tokio::test]
 async fn a_snapshot_ranks_its_validators_by_stake_and_equal_ones_by_hotkey() {
     let (store, _) = support::migrated().await;
@@ -169,8 +165,6 @@ async fn the_next_snapshot_ranks_its_own_validators_from_1() {
     assert_eq!(ranks(&store).await, [(3, Some(2)), (4, Some(1)), (6, None)]);
 }
 
-/// The first and the last validator change places, and each takes the rank the other held in
-/// one write.
 #[tokio::test]
 async fn validators_that_pass_each_other_swap_ranks() {
     let (store, _) = support::migrated().await;
@@ -190,8 +184,6 @@ async fn validators_that_pass_each_other_swap_ranks() {
     );
 }
 
-/// The rows each table inserted, updated, and deleted in the transaction so far, for each table
-/// that wrote one.
 async fn written(tx: &mut sqlx::PgConnection) -> Vec<(String, i64)> {
     sqlx::query_as(
         "SELECT relname::text, n_tup_ins + n_tup_upd + n_tup_del FROM pg_stat_xact_user_tables \
@@ -204,9 +196,6 @@ async fn written(tx: &mut sqlx::PgConnection) -> Vec<(String, i64)> {
     .unwrap()
 }
 
-/// The next snapshot changes the take of one validator, the stake of another, removes a third
-/// with its stake, and adds a fourth. Only those rows are written, and every other row keeps the
-/// block it was written at.
 #[tokio::test]
 async fn a_snapshot_writes_only_the_rows_that_changed() {
     let (store, _) = support::migrated().await;
@@ -273,7 +262,6 @@ async fn a_snapshot_writes_only_the_rows_that_changed() {
     );
 }
 
-/// A second write of the same snapshot writes no row.
 #[tokio::test]
 async fn the_same_snapshot_again_writes_nothing() {
     let (store, _) = support::migrated().await;
@@ -398,8 +386,6 @@ fn sqlstate(err: &StoreError) -> Option<String> {
     }
 }
 
-/// A stake row needs the row of its validator and a stake above 0. The schema refuses a snapshot
-/// that breaks either, and the stored snapshot stays.
 #[tokio::test]
 async fn a_stake_without_its_validator_or_of_0_is_refused() {
     let (store, _) = support::migrated().await;

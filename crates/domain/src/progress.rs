@@ -207,8 +207,6 @@ mod tests {
         Schedule::Every(NonZeroU32::new(k).unwrap())
     }
 
-    /// A row whose last block has the time 1,739,482,836, and whose first block was committed
-    /// at `first_block_secs`.
     fn first_committed_at(first_block_secs: i64) -> Checkpoint {
         let first = Utc.timestamp_opt(first_block_secs, 0).unwrap();
         Checkpoint {
@@ -233,7 +231,6 @@ mod tests {
         assert_eq!(fresh.history(), None);
     }
 
-    /// `checkpoint set` clears `last_block_ts` until the next commit.
     #[test]
     fn a_row_moved_back_has_no_history_until_its_next_commit() {
         let moved_back = Checkpoint {

@@ -62,8 +62,6 @@ fn config_commands_that_read_no_node_load_without_one() {
     });
 }
 
-/// `serve` and `status` read with the role of `database.read_url`, and never fall back to
-/// the writer's URL.
 #[test]
 fn config_serve_and_status_need_the_read_url() {
     Jail::expect_with(|jail| {
@@ -235,8 +233,6 @@ fn config_serve_reads_its_timeouts_and_the_shutdown_deadline() {
     });
 }
 
-/// A first run binds the API and both metrics listeners to loopback only. A deployment
-/// names another address.
 #[test]
 fn config_binds_every_listener_to_loopback_unless_told_otherwise() {
     let vars = [("BT_DATABASE__URL", DATABASE), ("BT_CHAIN__URLS", NODE)];

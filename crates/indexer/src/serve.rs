@@ -1,5 +1,3 @@
-//! The `serve` command: its start, and its run until a signal or a failure.
-
 use crate::exit::{Step, StopCut, WrongRole};
 use crate::lifecycle::{
     log_start, logged, report_build, report_pools, unless_cancelled, until_signalled,
@@ -12,7 +10,6 @@ use std::process::ExitCode;
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
-/// Runs `serve` until a signal or a failure, and logs its error as `ingest` does.
 pub(crate) async fn serve(config: config::Serve) -> anyhow::Result<ExitCode> {
     let listen_addr = config.api.listen_addr;
     let listener = TcpListener::bind(listen_addr)
@@ -69,8 +66,6 @@ pub(crate) async fn run_serve(
     Ok(())
 }
 
-/// Fails when the role of `db` may write a table, so that a bug in a handler cannot change
-/// indexed data.
 async fn refuse_a_writer(db: &Store) -> anyhow::Result<()> {
     if let RoleWrites {
         role,

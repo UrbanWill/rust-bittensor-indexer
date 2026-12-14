@@ -285,7 +285,6 @@ async fn epochs_without_alpha_dividends_declared() -> TestResult {
     Ok(())
 }
 
-/// Netuid 92 is one subnet at block 8,636,145 and another at block 9,260,479.
 #[tokio::test]
 async fn epochs_report_a_netuid_registered_again_at_its_new_block() -> TestResult {
     let registered_block_of_92 = |epochs: &Epochs| {
@@ -649,8 +648,6 @@ async fn delegates_at_432_first() -> TestResult {
     Ok(())
 }
 
-/// A node returns full pages until a map ends. A provider that caps a page below the size the
-/// read asks for returns short pages before the end, and a short page does not end the read.
 #[tokio::test]
 async fn a_source_that_caps_each_page_loses_no_entry_of_a_paged_read() -> TestResult {
     const CASE: &str = "delegates_u16_at_424";
@@ -667,7 +664,6 @@ async fn a_source_that_caps_each_page_loses_no_entry_of_a_paged_read() -> TestRe
     Ok(())
 }
 
-/// A source that answers a keyed read with its entries in the reverse of the order asked for.
 struct Reversed(FixtureSource);
 
 impl BlockSource for Reversed {
@@ -720,7 +716,6 @@ fn reversed(case: &str) -> Result<Chain<Reversed>, FixtureError> {
     ))
 }
 
-/// A value belongs to the key it came with. Its place in the answer says nothing.
 #[tokio::test]
 async fn a_keyed_read_answered_in_another_order_decodes_to_the_same_rows() -> TestResult {
     let at = |block: u32| BlockNumber::new(block);
@@ -745,8 +740,6 @@ async fn a_keyed_read_answered_in_another_order_decodes_to_the_same_rows() -> Te
     Ok(())
 }
 
-/// Every job that reads a block shares one read of its `NetworksAdded`, so the second job to
-/// read the block sends only the requests of its own items.
 #[tokio::test]
 async fn a_second_job_at_a_block_reads_no_networks_added() -> TestResult {
     let chain = chain(&["prices_head"])?;
@@ -763,10 +756,6 @@ async fn a_second_job_at_a_block_reads_no_networks_added() -> TestResult {
     Ok(())
 }
 
-/// The validator snapshot reads its maps at once, and lists the next page of a map while it
-/// fetches the values of the page before. On the recorded block in pages of 1 key, every call
-/// taking 100 ms, its 96 calls take 11 round trips, where one after another they took 61, with
-/// no more calls in flight than `chain.rpc_max_in_flight`.
 #[tokio::test(start_paused = true)]
 async fn the_validator_snapshot_overlaps_its_round_trips() -> TestResult {
     const CASE: &str = "validators_head";

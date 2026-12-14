@@ -68,7 +68,6 @@ fn config_rejects_the_removed_prices_history_and_names_its_replacement() {
     });
 }
 
-/// Each value `takes` accepts at its ends, and each just outside them.
 fn ends(takes: Takes) -> Option<([String; 2], Vec<String>)> {
     let ms = Duration::from_millis(1);
     let shown = |t: Duration| humantime_serde::re::humantime::format_duration(t).to_string();

@@ -1,5 +1,3 @@
-//! Opens the client of a `SubxtSource`, and keeps the node's URL out of every error text.
-
 use std::cmp::Reverse;
 use std::time::Duration;
 use subxt::rpcs::RpcClient;
@@ -58,8 +56,6 @@ pub async fn connect(
     let url = urls
         .get(index)
         .ok_or_else(|| failed(format!("chain.urls holds {} URLs", urls.len())))?;
-    // The reconnecting client connects to any URL. The URL carries the node's key, so it must
-    // not travel in the clear.
     match url_is_secure(url) {
         Ok(true) => {}
         Ok(false) => return Err(failed(INSECURE_URL.to_owned())),
@@ -91,7 +87,6 @@ async fn plain_connect(url: &str, timeout: Duration) -> String {
     }
 }
 
-/// A connect error can quote the URL whole, its host, or a redirect to a URL with the same key.
 pub(super) fn redact(text: &str, url: &str) -> String {
     let after_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
     let path_starts = after_scheme

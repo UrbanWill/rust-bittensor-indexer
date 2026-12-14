@@ -16,15 +16,8 @@ use crate::{BlockSource, Chain, ChainError, DecodeError, Decodes, StoragePage, S
 /// The default page size. The node rejects a `state_getKeysPaged` count above 1000.
 pub(crate) const PAGE: NonZeroU32 = NonZeroU32::new(1000).unwrap();
 
-/// Reads every key under `prefix` with its value, in the node's key order.
-///
-/// Only a page with no key ends the read. A node returns full pages until the map ends, and a
-/// provider that caps a page below the size asked for returns short ones before that, so a short
-/// page says nothing. Each page must start after the last key of the page before it. A page that
-/// does not would repeat without end.
-///
-/// The keys of the next page are listed while the values of the page before are fetched, so a
-/// read of `n` pages takes about `n + 2` round trips, not `2n + 1`. Every page is read at `at`.
+/// A provider that caps a page below the size asked for returns short pages before the map
+/// ends, so only an empty page ends the read.
 pub(crate) async fn read_all_pages<S: BlockSource>(
     chain: &Chain<S>,
     at: BlockRef,
@@ -300,8 +293,6 @@ mod tests {
         assert_eq!(starts, [None]);
     }
 
-    /// A source that returns the start key again would otherwise be asked for the same page
-    /// without end.
     #[tokio::test]
     async fn read_all_pages_fails_on_a_page_that_starts_at_its_start_key() {
         let map = Map {

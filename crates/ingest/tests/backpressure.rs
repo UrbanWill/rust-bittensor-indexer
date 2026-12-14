@@ -1,6 +1,5 @@
 #![allow(clippy::unwrap_used)]
-//! Backpressure between jobs: a job whose writer never returns gives its node permits back, so
-//! another job that shares the permits and the rate cap still reads.
+//! A job whose writer never returns gives its node permits back to the other jobs.
 
 use bt_test_support::ingest as support;
 
@@ -141,9 +140,6 @@ async fn committed(store: &Store, worker: &str) -> u32 {
     store.checkpoint(worker).await.unwrap().last_block.get()
 }
 
-/// A stalls in its first write, and its reads end once its channel is full. B then starts,
-/// and commits `B_BLOCKS` blocks only if A gave every permit back, because A reads 8 blocks at
-/// once and the two share 8 permits.
 #[tokio::test]
 async fn stalled_writer_does_not_starve_other_job() {
     let store = support::test_db().await;

@@ -1,6 +1,3 @@
-//! The rows of `GET /v1/subnets`: each subnet's pool at the tip block and a day before it, from
-//! `subnet_price`, with the subnet's identity, from `subnet_identity`.
-
 use crate::column::{
     alpha_from_column, block_from_column, fit, rao_from_column, rao_sum_from_column,
     subnet_identity, subnet_price,
@@ -63,16 +60,9 @@ pub struct SubnetsAtTip {
 }
 
 impl Store {
-    /// Reads the pool of each subnet of `page` at the tip block and a day before it, with the
-    /// subnet's identity. The subnets are in the order of their netuid, and `page.after` is the
-    /// netuid the page comes after. `None` when the page has no subnet.
-    ///
-    /// One statement reads the tip and both sets of rows, so a commit of the `prices` job cannot
-    /// fall between them. The day-ago window ends at the tip's time, not at the clock.
-    ///
-    /// A day-ago row counts only at or after the netuid's `subnet.registered_block`, so a subnet
-    /// is never compared with the subnet that held its netuid before. A netuid with no `subnet`
-    /// row has no day-ago row.
+    /// Reads the pool of each subnet of `page` at the tip block and a day before it, with its
+    /// identity, in netuid order. `page.after` is the netuid the page comes after. `None` when
+    /// the page has no subnet. A day-ago row counts only at or after the netuid's registration.
     pub async fn subnets_at_tip(
         &self,
         page: Page<NetUid>,

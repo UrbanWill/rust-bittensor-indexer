@@ -1,10 +1,3 @@
-//! Every route's answers, its successes and its failures, checked against the schemas, the
-//! statuses, the content types, and the headers that `openapi.json` gives for them.
-//!
-//! The check closes every object schema with `additionalProperties: false`, so a key that a
-//! handler adds without the document fails it, and so do a key it drops and a key whose type
-//! changes.
-
 #![allow(clippy::indexing_slicing)]
 
 use crate::db;
@@ -18,7 +11,6 @@ use bt_store::Store;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-/// The document, and each route and status that an answer has shown.
 struct Document {
     doc: Value,
     seen: BTreeSet<(String, String)>,
@@ -32,7 +24,6 @@ impl Document {
         }
     }
 
-    /// `value`, or what it names when it is a `$ref` into this document.
     fn resolved<'a>(&'a self, value: &'a Value) -> &'a Value {
         match value.get("$ref").and_then(Value::as_str) {
             Some(pointer) => self.doc.pointer(pointer.trim_start_matches('#')).unwrap(),
@@ -40,7 +31,6 @@ impl Document {
         }
     }
 
-    /// The validator of `schema`, with every object schema closed.
     fn validator(&self, schema: &Value) -> jsonschema::Validator {
         let mut root = closed(schema.clone());
         root.as_object_mut().unwrap().insert(
@@ -51,7 +41,6 @@ impl Document {
         jsonschema::validator_for(&root).unwrap()
     }
 
-    /// Asserts that `answer` is one that the document lists for the `GET` of `template`.
     fn check(&mut self, template: &str, answer: &Answer) {
         let status = answer.status.as_u16().to_string();
         let operation = &self.doc["paths"][template]["get"];
@@ -100,7 +89,6 @@ impl Document {
         self.seen.insert((template.to_owned(), status));
     }
 
-    /// What does not match `schema` in `body`, one line per error.
     fn errors(&self, schema: &Value, body: &Value) -> Vec<String> {
         self.validator(schema)
             .iter_errors(body)
@@ -108,7 +96,6 @@ impl Document {
             .collect()
     }
 
-    /// Every route and status the document lists.
     fn listed(&self) -> BTreeSet<(String, String)> {
         let paths = self.doc["paths"].as_object().unwrap();
         paths
@@ -123,8 +110,6 @@ impl Document {
     }
 }
 
-/// `schema` with `additionalProperties: false` on every object schema that has `properties`
-/// and says nothing of other keys.
 fn closed(mut schema: Value) -> Value {
     match &mut schema {
         Value::Object(map) => {
@@ -145,8 +130,6 @@ fn closed(mut schema: Value) -> Value {
     schema
 }
 
-/// The stakes of `stake::seeded`, with a pool at the tip and a day before on subnets 7 and 8,
-/// the identity of 7, two ranked validators, and a checkpoint for every job.
 async fn every_route_seeded() -> Store {
     let store = seeded().await;
     let mut tx = store.begin().await.unwrap();
@@ -288,8 +271,6 @@ async fn every_answer_of_every_route_matches_the_document() {
     assert_eq!(unseen, no_failure_on_purpose);
 }
 
-/// The check fails a body whose shape differs from the document by one key, so the test above
-/// fails when a handler changes a body and the document does not follow.
 #[tokio::test]
 async fn a_body_with_a_key_added_dropped_or_retyped_does_not_match() {
     let document = Document::new();
@@ -312,7 +293,6 @@ async fn a_body_with_a_key_added_dropped_or_retyped_does_not_match() {
     }
 }
 
-/// Each example in the document is a body that the document allows.
 #[tokio::test]
 async fn every_example_in_the_document_matches_its_schema() {
     let document = Document::new();

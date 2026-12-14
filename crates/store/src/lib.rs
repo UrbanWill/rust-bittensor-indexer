@@ -143,9 +143,6 @@ impl Store {
         }
     }
 
-    /// Takes a connection for one read of `queries`, and says why when none comes within the
-    /// acquire timeout.
-    ///
     /// sqlx reports two causes as one `PoolTimedOut`. With every connection open and in use,
     /// the pool was busy, which is `StoreError::PoolBusy`. With a connection left to open, the
     /// database did not accept it, because sqlx tries a refused connection again until the
@@ -207,11 +204,6 @@ impl Store {
 
     /// Drops each chunk of the hypertables `tables` whose rows are all older than `chain_time`
     /// minus the age of the table's retention policy, and returns how many it dropped.
-    ///
-    /// The policies do not run on their schedule, because they count from the wall clock. A job
-    /// calls this with the chain time of its commit, so a stopped job keeps the rows of the
-    /// window the API serves from its checkpoint. A table with no chunk to drop is not touched,
-    /// so the call takes no lock on most commits.
     pub async fn drop_expired(
         &self,
         tables: &[&str],
@@ -254,12 +246,9 @@ impl Store {
     /// Applies the embedded migrations on one connection, not a pool.
     /// A failed run keeps its advisory lock until its connection closes, so the connection closes here.
     ///
-    /// It refuses with `StoreError::MigrateAsAnotherRole`, before it applies anything, when
-    /// `_sqlx_migrations` exists and belongs to another role than the one it connected as.
-    ///
-    /// A statement that waits `MIGRATE_LOCK_TIMEOUT` for a lock fails with
-    /// `StoreError::MigrationBlocked`, which names the sessions that held the lock. A second
-    /// connection reads them while the migrations run.
+    /// Refuses with `StoreError::MigrateAsAnotherRole` when `_sqlx_migrations` belongs to another
+    /// role, and fails with `StoreError::MigrationBlocked` when a statement waits
+    /// `MIGRATE_LOCK_TIMEOUT` for a lock.
     pub async fn migrate(url: &str) -> Result<MigrateReport, StoreError> {
         let options = connect_options(url, MIGRATE)?;
         let mut conn = PgConnection::connect_with(&options).await?;
@@ -308,39 +297,30 @@ impl Store {
 /// What a process does with the schema, which decides the migrations it runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SchemaUse {
-    /// It writes, as `ingest` and the `checkpoint` commands do. It runs only on exactly the
-    /// migrations of its binary.
+    /// Writes, as `ingest` does, and runs only on exactly the migrations of its binary.
     Write,
-    /// It only reads, as `serve` and `status` do. It also runs on later migrations whose name
-    /// starts with `additive`, which add and change nothing that it reads.
+    /// Only reads, as `serve` does, and also runs on later migrations named `additive`.
     Read,
 }
 
-/// The first word of the name of a migration that an older reader runs on, as in
-/// `0023_additive_subnet_note.sql`. sqlx stores the name with spaces.
+/// sqlx stores a migration's name with spaces for its underscores.
 const ADDITIVE: &str = "additive ";
 
-/// How long a statement of `migrate` waits for a lock. A DDL statement that waits keeps its
-/// place in the lock queue, and every later query of its table waits behind it.
+/// A DDL statement that waits keeps its place in the lock queue, and every later query of its
+/// table waits behind it.
 const MIGRATE_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long one statement of `migrate` runs.
 const MIGRATE_STATEMENT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-/// How often `migrate` reads the sessions that hold a lock its connection waits for.
 const BLOCKER_POLL: Duration = Duration::from_millis(100);
-/// `lock_not_available`, which a statement that reached `lock_timeout` fails with.
 const LOCK_NOT_AVAILABLE: &str = "55P03";
 
-/// Records the rows one write of a batch changed in `table`, in `bt_batch_rows{table}`.
 fn wrote(table: &'static str) -> impl Fn(PgQueryResult) {
     move |done| {
         metrics::histogram!("bt_batch_rows", "table" => table).record(done.rows_affected().to_f64())
     }
 }
 
-/// The `application_name` of the connection that `Store::migrate` applies the migrations on.
 const MIGRATE: &str = "bt-indexer migrate";
 
-/// The options of `url`, with `application_name` in place of any the URL names.
 pub(crate) fn connect_options(
     url: &str,
     application_name: &str,
@@ -372,8 +352,6 @@ fn pool_options(settings: PoolSettings) -> PgPoolOptions {
         })
 }
 
-/// Runs `apply` on `conn` with the timeouts of `migrate`, and reads on `watcher` which sessions
-/// hold the lock that `conn` waits for.
 async fn apply_watched(
     conn: &mut PgConnection,
     watcher: &mut PgConnection,
@@ -420,8 +398,6 @@ async fn apply_watched(
     }
 }
 
-/// Each session that holds a lock the session `pid` waits for, as its pid, its
-/// `application_name`, its role, its state and the start of its query.
 async fn blockers(watcher: &mut PgConnection, pid: i32) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT format('pid %s `%s` (role %s, %s since %s: %s)', a.pid, a.application_name, \
@@ -463,7 +439,6 @@ async fn applied(conn: &mut PgConnection) -> Result<Vec<AppliedMigration>, Store
     Ok(conn.list_applied_migrations().await?)
 }
 
-/// `additive` holds the versions whose name marks them additive.
 fn verify(
     applied: &[AppliedMigration],
     additive: &[i64],

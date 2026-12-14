@@ -9,8 +9,6 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same pull request or branch cancels the run it replaces. A run on master
-# always finishes, so every commit there has a result.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -97,14 +95,12 @@ jobs:
         if: steps.sqlx-cli.outputs.cache-hit != 'true'
         run: cargo install sqlx-cli --version "$SQLX_CLI_VERSION" --locked --no-default-features --features rustls,postgres
 
-      # Every test binary shares this one server, and scripts/test-db.sh removes it at the end.
       - name: Start the test database
         run: scripts/test-db.sh | sed 's/^export //' >> "$GITHUB_ENV"
 
       - name: Tests
         run: cargo test --workspace --locked
 
-      # The committed .sqlx/ data must match what the queries ask of the migrated schema.
       - name: Check the offline query data
         env:
           SQLX_OFFLINE: "false"
@@ -142,7 +138,6 @@ jobs:
           restore-keys: |
             bench-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
 
-      # Builds the benchmarks in the profile they run in and runs none, so they keep compiling.
       - name: Build the benchmarks
         run: cargo bench --workspace --profile perf --no-run --locked
 
@@ -163,7 +158,6 @@ jobs:
         with:
           tool: cargo-deny@0.22.3
 
-      # Advisories, licences, duplicate versions, and sources, as deny.toml sets them.
       - name: Dependency policy
         run: cargo deny --locked check
 

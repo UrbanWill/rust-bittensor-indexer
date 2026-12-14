@@ -36,7 +36,6 @@ overload_seconds=${LOAD_OVERLOAD_SECONDS:-20}
 
 listen=127.0.0.1:18080
 api=http://$listen
-# The passwords of the compose server, from .env when the shell does not set them.
 if [[ -f .env ]]; then
     set -a
     # shellcheck disable=SC1091
@@ -44,7 +43,6 @@ if [[ -f .env ]]; then
     set +a
 fi
 database_url=postgres://bt:${DB_SUPERUSER_PASSWORD:?set DB_SUPERUSER_PASSWORD, as .env.example shows}@127.0.0.1:${DB_PORT:-55432}/$db
-# serve refuses a role that can write. deploy/roles.sql creates this one on the compose server.
 read_url=postgres://bt_reader:${DB_READER_PASSWORD:?set DB_READER_PASSWORD, as .env.example shows}@127.0.0.1:${DB_PORT:-55432}/$db
 # oha opens this many connections. A request waits for a free one, and --latency-correction
 # counts that wait, so the limit does not hide a slow server.
@@ -115,8 +113,6 @@ cleanup() {
     [[ -z $tmp ]] || rm -rf "$tmp"
 }
 
-# Starts `serve` and waits until /readyz answers 200, so the load meets a server that reads
-# the seeded database.
 # $2 is api.max_concurrent_requests, or empty for the default. A server that already answers
 # on the port would take the load in the place of this build, so it refuses to start beside one.
 start_server() {

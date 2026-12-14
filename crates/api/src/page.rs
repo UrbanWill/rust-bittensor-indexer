@@ -1,18 +1,13 @@
-//! The `limit` and the `cursor` of a list request.
-
 use crate::ApiError;
 use crate::extract::whole_number;
 use bt_domain::{Alpha, Hotkey, NetUid};
 use serde::Deserialize;
 use utoipa::IntoParams;
 
-/// The rows of a page when the request names no `limit`.
 pub(crate) const DEFAULT_LIMIT: u32 = 100;
 
-/// The most rows of a page. A larger `limit` answers 400.
 pub(crate) const MAX_LIMIT: u32 = 1_000;
 
-/// The `limit` and `cursor` of a list route, as the client sent them.
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub(crate) struct PageQuery {
@@ -25,7 +20,6 @@ pub(crate) struct PageQuery {
     pub(crate) cursor: Option<String>,
 }
 
-/// The rows a page holds, from the `limit` of the query.
 pub(crate) fn limit(text: Option<&str>) -> Result<u32, ApiError> {
     let Some(text) = text else {
         return Ok(DEFAULT_LIMIT);
@@ -41,21 +35,14 @@ pub(crate) fn limit(text: Option<&str>) -> Result<u32, ApiError> {
         })
 }
 
-/// The sort key of the last row of a page, which a client gets as `next_cursor` and sends back
-/// as `cursor`. Its text is the hex of one byte for the list and then the key, so a cursor of
-/// another list does not parse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Cursor {
-    /// `GET /v1/subnets`: the netuid.
     Subnet(NetUid),
-    /// `GET /v1/validators`: the rank.
     Validator(u32),
-    /// `GET /v1/subnets/{netuid}/stakes`: the stake, and the hotkey.
     SubnetStake(Alpha, Hotkey),
 }
 
 impl Cursor {
-    /// The text a client sends back.
     pub(crate) fn encode(self) -> String {
         let mut bytes = Vec::with_capacity(41);
         match self {
@@ -81,7 +68,6 @@ impl Cursor {
             .collect()
     }
 
-    /// The cursor that `encode` gave `text` for. `None` for any other text.
     fn decode(text: &str) -> Option<Cursor> {
         let bytes = unhex(text)?;
         let (kind, key) = bytes.split_first()?;
@@ -114,8 +100,6 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// The key the page comes after, from the `cursor` of the query. `key` takes the key out of a
-/// cursor of this list, and gives `None` for a cursor of another one.
 pub(crate) fn after<K>(
     text: Option<&str>,
     key: impl FnOnce(Cursor) -> Option<K>,
@@ -130,8 +114,6 @@ pub(crate) fn after<K>(
         .ok_or_else(|| ApiError::invalid("cursor", "cursor is not a next_cursor of this route"))
 }
 
-/// Splits `rows`, read with one row more than `limit`, into the page and its `next_cursor`. The
-/// cursor is the key of the page's last row when a row follows it, and `None` otherwise.
 pub(crate) fn split<R>(
     mut rows: Vec<R>,
     limit: u32,

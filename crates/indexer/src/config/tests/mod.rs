@@ -11,8 +11,6 @@ const NODE: &str = "wss://example.invalid:443";
 const DATABASE: &str = "postgres://bt:pw@127.0.0.1:5432/bt";
 const READ: &str = "postgres://bt_reader:pw@127.0.0.1:5432/bt";
 
-/// Runs `body` with `vars` and no other variable, but `BT_DATABASE__READ_URL` at `READ`
-/// when `vars` does not set it.
 fn with_env(vars: &[(&str, &str)], body: impl FnOnce(&mut Jail) -> figment::error::Result<()>) {
     Jail::expect_with(|jail| {
         jail.clear_env();
@@ -220,7 +218,6 @@ fn config_default_file_differing_from_the_compiled_default_is_detected() {
     });
 }
 
-/// `eval "$(scripts/test-db.sh)"` leaves both variables in the shell.
 #[test]
 fn config_loads_beside_the_variables_of_the_test_server_and_still_refuses_a_misspelt_one() {
     let test_server = |jail: &mut Jail| {

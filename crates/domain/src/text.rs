@@ -1,5 +1,3 @@
-//! Text from chain byte strings.
-
 /// Turns a chain byte string, such as an identity's `name`, into text.
 ///
 /// The chain types the field as bytes, not as text, so it may hold any bytes. Invalid UTF-8 becomes U+FFFD, every NUL is removed, and both ends lose what

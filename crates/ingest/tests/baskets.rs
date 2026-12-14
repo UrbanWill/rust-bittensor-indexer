@@ -118,8 +118,6 @@ async fn a_basket_with_no_stored_rate_stores_the_metadata_default_of_0() {
     assert!(rows.iter().any(|row| row.1 == hotkey));
 }
 
-/// Opens the job's checkpoint with its default start, at block `head` of a chain with a block
-/// every 12 s.
 async fn opened_at(head: u32) -> Checkpoint {
     let store = support::test_db().await;
     let floor = basket_floor(&VersionTable::seed().unwrap());

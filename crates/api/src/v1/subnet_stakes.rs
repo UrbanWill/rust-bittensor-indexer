@@ -1,6 +1,3 @@
-//! `GET /v1/subnets/{netuid}/stakes`: every hotkey with stake on one subnet, from
-//! `validator_subnet`, with its yield.
-
 use super::subnets::subnet_at_tip;
 use super::yields::{YieldDto, Yields, stake_value};
 use crate::amount::AmountString;
@@ -85,9 +82,6 @@ pub(super) async fn list(
     .await
 }
 
-/// The body: the stakes on `netuid` of `page`, each with its yield as of the checkpoints of
-/// `reading`. An empty page of a netuid that `GET /v1/subnets/{netuid}` does not serve is
-/// `NotFound`, except at root, which has no pool and always exists.
 async fn rows(
     db: &Store,
     reading: Reading,

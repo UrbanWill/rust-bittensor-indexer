@@ -42,8 +42,7 @@ pub async fn insert_prices(tx: &mut PgTransaction<'_>, batch: &[Prices]) -> Resu
 pub struct Scanned {
     /// The last block looked at, the `prices` checkpoint's `last_block` at the time.
     pub block: BlockNumber,
-    /// The chain time of `block`. `None` when the checkpoint held none, as after
-    /// `checkpoint set` until the next commit.
+    /// The chain time of `block`, when the checkpoint held one.
     pub ts: Option<Timestamp>,
 }
 
@@ -61,15 +60,9 @@ pub struct PriceGaps {
 
 impl Store {
     /// Counts the blocks of `prices` that have no row in `subnet_price`, up to the job's
-    /// `last_block`.
-    ///
-    /// With `after`, it looks only at the blocks after `after.block`, and at the rows no older
-    /// than `after.ts`, so its cost follows the blocks committed since then and not the size of
-    /// the table. An `after` below the block before `start_block` is ignored. Without it, it looks from the oldest stored block at or after the job's
-    /// `start_block`, because retention has dropped the rows below that. A row below
-    /// `start_block` is left from before a `checkpoint reset` and is not part of the history.
-    ///
-    /// No row to look at, or no checkpoint, finds nothing and leaves `after` as it is.
+    /// `last_block`, from after `after` or else from its `start_block`. An `after` below the
+    /// block before `start_block` is ignored. No checkpoint or no row to look at finds nothing
+    /// and returns `after` as it is.
     pub async fn price_gaps(&self, after: Option<Scanned>) -> Result<PriceGaps, StoreError> {
         let cp = match self.checkpoint("prices").await {
             Ok(cp) => cp,
@@ -82,8 +75,6 @@ impl Store {
             }
             Err(err) => return Err(err),
         };
-        // A skip past retention moves `start_block` past the last check, and the blocks between
-        // are not part of the history, so the check looks again from the new start.
         let after =
             after.filter(|seen| seen.block.next().is_none_or(|next| next >= cp.start_block));
         let nothing = PriceGaps {

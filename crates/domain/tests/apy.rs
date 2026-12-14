@@ -1,6 +1,5 @@
+//! The epoch APY and the root APR over summed rows.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! The epoch APY and the root APR, from rows that `bt_test_support::apy` sums as the store's SQL
-//! does.
 
 use bt_domain::{
     Alpha, BlockNumber, EpochWindow, JobStart, Rao, Registered, Span, Take, Timestamp, ToF64,
@@ -9,7 +8,6 @@ use bt_domain::{
 use bt_test_support::apy::{BasketPoint, EpochYield, epoch_sums, root_window};
 use chrono::DateTime;
 
-/// The shortest covered span a yield is annualized over.
 const MIN_SPAN_SECS: u64 = 7 * 86_400;
 use proptest::prelude::*;
 
@@ -18,7 +16,6 @@ const TEN_DAYS_SECS: u64 = 864_000;
 const THIRTY_DAYS_SECS: u64 = 2_592_000;
 const ALPHA: u64 = 1_000_000_000_000;
 
-/// A dividend of 0.1%: 1 on a stake of 1,000.
 const EARNED: EpochYield = EpochYield {
     dividend: Alpha::new(1),
     stake_at_epoch: Alpha::new(1_000),
@@ -41,17 +38,14 @@ fn apy_of(yields: &[EpochYield], take: Take, measurable: bool, window_secs: u64)
     })
 }
 
-/// The net and the gross of a yield.
 fn values(y: Yield) -> (Option<f64>, Option<f64>) {
     (y.net, y.gross)
 }
 
-/// The root APR of `points` over a covered span of `window_secs`.
 fn apr_over(points: &[BasketPoint], window_secs: u64) -> Option<f64> {
     root_apr(&root_window(points)?, window_secs).net
 }
 
-/// The root APR of `points` over the span from the first of them to the last.
 fn apr_of(points: &[BasketPoint]) -> Option<f64> {
     let span = Span {
         since: points.first()?.ts,
@@ -60,7 +54,6 @@ fn apr_of(points: &[BasketPoint]) -> Option<f64> {
     apr_over(points, span.secs())
 }
 
-/// Ten epochs with a different dividend and stake each.
 fn mixed_epochs() -> Vec<EpochYield> {
     (1_200_000..)
         .step_by(37_000)
@@ -73,8 +66,6 @@ fn mixed_epochs() -> Vec<EpochYield> {
         .collect()
 }
 
-/// `want` is the exact value of the formula. The `f64` sum of `ln(1 + y)` rounds each term,
-/// and the annualizing power multiplies that error.
 #[track_caller]
 fn assert_close(got: Option<f64>, want: f64) {
     let got = got.expect("a value");
@@ -85,7 +76,6 @@ fn assert_close(got: Option<f64>, want: f64) {
     );
 }
 
-/// Passes when the two agree to 10 decimal places.
 #[track_caller]
 fn assert_ten_places(got: Option<f64>, want: f64) {
     let got = got.expect("a value");
@@ -93,7 +83,6 @@ fn assert_ten_places(got: Option<f64>, want: f64) {
     assert!((got - want).abs() < 5e-11, "{got} is not {want}");
 }
 
-/// Snapshots `step_secs` apart.
 fn basket(step_secs: usize, rows: impl IntoIterator<Item = (u64, u64, i128)>) -> Vec<BasketPoint> {
     (1_762_000_000..)
         .step_by(step_secs)
@@ -107,8 +96,6 @@ fn basket(step_secs: usize, rows: impl IntoIterator<Item = (u64, u64, i128)>) ->
         .collect()
 }
 
-/// `n` snapshots of a fund at a share price of 1.25 whose rate grows by 2^-16 per interval.
-/// They are 6,000 seconds apart, the time 500 blocks take.
 fn steady(n: usize) -> Vec<BasketPoint> {
     let rates = (0..).step_by(65_536).take(n);
     basket(
@@ -117,21 +104,16 @@ fn steady(n: usize) -> Vec<BasketPoint> {
     )
 }
 
-/// 102 snapshots of `steady`, which span 606,000 seconds, a little over 7 days.
 fn steady_week() -> Vec<BasketPoint> {
     steady(102)
 }
 
-/// The annual rate of `steady` over its own span: `2^-16 × 1.25 × 31,557,600 / 6,000`.
 const STEADY_APR: f64 = 13_149.0 / 131_072.0;
 
-/// The share prices of the falling fund, which fall from 1 by 0.05 per snapshot.
 fn falling_prices() -> [f64; 11] {
     std::array::from_fn(|i| 1.0 - 0.05 * i.to_f64())
 }
 
-/// A fund over 10 days: daily snapshots of 10^12 shares at `share_prices`, with a rate that
-/// starts at 2^70 bits and grows by `i × (2^22 + 1)` bits in interval `i`.
 fn daily_fund(share_prices: [f64; 11]) -> Vec<BasketPoint> {
     let rates = (0..).step_by(4_194_305).scan(1_i128 << 70, |rate, delta| {
         *rate = rate.checked_add(delta)?;
@@ -153,13 +135,10 @@ fn daily_fund(share_prices: [f64; 11]) -> Vec<BasketPoint> {
 const ZERO: (Option<f64>, Option<f64>) = (Some(0.0), Some(0.0));
 const NULL: (Option<f64>, Option<f64>) = (None, None);
 
-/// `1.001^(12 × 31,557,600 / 604,800) − 1`: 12 epochs of 0.1% in a span of 7 days.
 const EARNER_NET: f64 = 0.869_797_234_562_390_1;
 
-/// `1.001^(12 × 31,557,600 / 864,000) − 1`: the same epochs in a span of 10 days.
 const EARNER_NET_OVER_10_DAYS: f64 = 0.549_730_424_287_001_3;
 
-/// `1.001^(12 × 31,557,600 / 2,592,000) − 1`: the same epochs in a span of 30 days.
 const EARNER_NET_OVER_30_DAYS: f64 = 0.157_227_431_223_045_8;
 
 #[test]
@@ -173,7 +152,6 @@ fn apy_matches_each_case_of_the_table() {
     assert_eq!(ten_or_more.kind, YieldKind::Apy);
     assert_eq!((ten_or_more.window_secs, ten_or_more.points), (604_800, 12));
 
-    // Gross compounds `y / (1 − take)` per epoch, so it is not net over `1 − take`.
     let with_take = apy_of(&earner, take(11_796), measurable, WEEK_SECS);
     assert_close(with_take.net, EARNER_NET);
     assert_close(with_take.gross, 1.144_956_704_595_271);
@@ -255,14 +233,11 @@ fn apy_null_rules() {
         NULL
     );
 
-    // Just under a take of 100%, only the gross yields are large enough to overflow.
     let gross_overflows = apy_of(&earner, take(65_534), measurable, WEEK_SECS);
     assert_close(gross_overflows.net, EARNER_NET);
     assert_eq!(gross_overflows.gross, None);
 }
 
-/// The 12 hours of a database that started at the head hold 12 epochs, which is over the
-/// minimum of points. The span decides.
 #[test]
 fn a_span_under_7_days_gives_no_apy_and_still_reports_the_span_and_the_points() {
     let earner = [EARNED; 12];
@@ -378,8 +353,6 @@ fn a_subnet_registered_after_the_job_started_is_covered_from_its_registration() 
     );
 }
 
-/// The job did not read the registration block of such a subnet, so `seen_ts` is the time
-/// of a later block and says nothing about the subnet's age.
 #[test]
 fn a_subnet_registered_at_or_before_the_jobs_start_block_is_covered_from_the_jobs_start() {
     let ten_days = job_started(TEN_DAYS_SECS);
@@ -395,10 +368,6 @@ fn a_subnet_registered_at_or_before_the_jobs_start_block_is_covered_from_the_job
 
 #[test]
 fn apy_root_apr_closed_form() {
-    // Interval `i` accrues `i × (2^22 + 1) / 2^32` shares per rao at a price of `1 − 0.05 i`,
-    // so the 10 days yield `35.75 × (2^22 + 1) / 2^32` and a year yields 36.525 times that.
-    // A rate difference taken in `f64` loses the `+ 1` next to 2^70 and gives 1.2751647949.
-    // The whole accrual valued at the last price gives 0.9808962300.
     let falling_price = daily_fund(falling_prices());
     assert_ten_places(apr_of(&falling_price), 1.275_165_098_944_853_5);
 
@@ -413,8 +382,6 @@ fn apy_root_apr_closed_form() {
     assert_eq!((whole.window_secs, whole.points), (606_000, 102));
 }
 
-/// The fund accrues over the 606,000 seconds its snapshots span. Over a longer covered span
-/// the same accrual is a lower rate.
 #[test]
 fn the_root_apr_is_annualized_over_the_covered_span() {
     let fund = steady_week();
@@ -424,7 +391,6 @@ fn the_root_apr_is_annualized_over_the_covered_span() {
     assert_ten_places(apr_over(&fund, THIRTY_DAYS_SECS), 0.023_454_189_300_537_11);
 }
 
-/// 12 snapshots are over the minimum of points. The span decides.
 #[test]
 fn a_span_under_7_days_gives_no_root_apr_and_still_reports_the_span_and_the_points() {
     let twelve = root_window(&steady(12)).unwrap();
@@ -437,7 +403,6 @@ fn a_span_under_7_days_gives_no_root_apr_and_still_reports_the_span_and_the_poin
     assert_eq!((own_span.window_secs, own_span.points), (66_000, 12));
     assert_eq!(values(a_second_short), NULL);
     assert_eq!(values(root_apr(&twelve, 0)), NULL);
-    // 11 intervals of `2^-16 × 1.25` over 7 days.
     assert_ten_places(a_week.net, 0.010_947_499_956_403_46);
 }
 
@@ -466,7 +431,6 @@ fn apy_root_apr_null_rules() {
 
     assert_eq!(apr_over(&[], WEEK_SECS), None);
     assert_eq!(apr_over(&steady(9), WEEK_SECS), None);
-    // 9 intervals of `2^-16 × 1.25` over 7 days.
     assert_ten_places(apr_over(&steady(10), WEEK_SECS), 0.008_957_045_418_875_558);
 
     for i in [0, 5, 101] {
@@ -484,8 +448,6 @@ fn apy_root_apr_null_rules() {
     assert_eq!(apr_of(&price_drops_to_a_third), None);
     let price_just_over_doubles = with(101, |p| p.nav_tao = Rao::new(p.nav_tao.get() * 2 + 1));
     assert_eq!(apr_of(&price_just_over_doubles), None);
-    // The last interval is then valued at 2.5, so the yield is `(100 × 1.25 + 2.5) / 101`
-    // of the steady one.
     let price_doubles = with(101, |p| p.nav_tao = Rao::new(p.nav_tao.get() * 2));
     assert_ten_places(apr_of(&price_doubles), STEADY_APR * 127.5 / 126.25);
 
@@ -519,8 +481,6 @@ proptest! {
         ),
         window_secs in 0..=THIRTY_DAYS_SECS,
     ) {
-        // The prices stay within a step of 2 and the rate deltas within an `i128`, so a
-        // window of 10 or more snapshots reaches the arithmetic.
         let mut secs = 1_762_000_000_i64;
         let points: Vec<BasketPoint> = rows
             .into_iter()

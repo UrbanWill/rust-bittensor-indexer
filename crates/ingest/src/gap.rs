@@ -1,5 +1,3 @@
-//! The gap check: finds the blocks of `prices` below its checkpoint that have no row.
-
 use crate::{Job, PricesJob, RunnerError};
 use bt_domain::{Disposition, HasDisposition, ToF64};
 use bt_store::{Scanned, Store};
@@ -10,9 +8,6 @@ use tokio_util::sync::CancellationToken;
 /// How often `ingest` checks `prices` for gaps.
 pub const GAP_CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
-/// The first check looks at the whole history that retention keeps. Each later one looks only
-/// at the blocks committed since the check before it, and `bt_gap_blocks` counts every missing
-/// block found since the start, so the alert stays on until a restart after the repair.
 pub(crate) async fn check_gaps(
     store: Store,
     every: Duration,

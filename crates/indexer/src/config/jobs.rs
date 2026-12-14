@@ -1,43 +1,30 @@
-//! The `jobs` section: where each job starts, and whether `ingest` runs it.
-
 use bt_domain::{JobName, Start};
 use bt_ingest::{BasketsJob, EpochsJob, IdentitiesJob, Job, PricesJob, ValidatorsJob};
 use serde::Deserialize;
 use std::num::NonZeroUsize;
 
-/// One job's settings: `jobs.<name>.start` and `jobs.<name>.enabled`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct JobSettings {
-    /// Where the job starts on its first run.
     pub start: Start,
-    /// Whether `ingest` runs the job.
     pub enabled: bool,
 }
 
-/// The `jobs.*` settings. A key that is missing takes the job's default.
 #[derive(Debug, Deserialize)]
 #[serde(try_from = "RawJobs")]
 pub(crate) struct JobsConfig {
-    /// `jobs.prices.*`.
     pub prices: JobSettings,
-    /// `jobs.validators.*`.
     pub validators: JobSettings,
-    /// `jobs.epochs.*`.
     pub epochs: JobSettings,
-    /// `jobs.baskets.*`.
     pub baskets: JobSettings,
-    /// `jobs.identities.*`.
     pub identities: JobSettings,
     basket_reads: NonZeroUsize,
 }
 
 impl JobsConfig {
-    /// The most snapshots the `baskets` job reads at once, `jobs.baskets.concurrency`.
     pub(crate) fn basket_reads(&self) -> NonZeroUsize {
         self.basket_reads
     }
 
-    /// Each job's name with whether `ingest` runs it.
     pub(crate) fn enabled(&self) -> [(JobName, bool); 5] {
         [
             (JobName::Prices, self.prices.enabled),
@@ -66,7 +53,6 @@ impl Default for JobsConfig {
     }
 }
 
-/// The `jobs.*` keys as a file or the environment gives them, before each takes its default.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct RawJobs {
@@ -112,8 +98,6 @@ impl TryFrom<RawJobs> for JobsConfig {
     }
 }
 
-/// The settings of `job`: each key of `raw` that is set, and `default` for the rest. A start
-/// that is no start, or that does not fit the job, is an error that names the key.
 fn job<J: Job>(job: &J, raw: &RawJob, default: JobSettings) -> Result<JobSettings, String> {
     let name = J::NAME;
     let start = match &raw.start {

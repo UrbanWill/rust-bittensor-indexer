@@ -38,8 +38,6 @@ pub fn router_with(data: Router<AppState>, state: AppState) -> Router {
     around(data.into(), state)
 }
 
-/// `data` sheds load and times out, under a limit of its own. Of the other routes only `/status`
-/// does, under another.
 fn around(data: OpenApiRouter<AppState>, state: AppState) -> Router {
     let (routes, doc) = openapi::split(documented(data, &state.config));
 
@@ -51,7 +49,6 @@ fn around(data: OpenApiRouter<AppState>, state: AppState) -> Router {
         .with_state(state)
 }
 
-/// The data routes under the shed layers, and the ops routes, with the document of both.
 fn documented(data: OpenApiRouter<AppState>, config: &ApiConfig) -> OpenApiRouter<AppState> {
     openapi::root()
         .merge(data.layer(middleware::shed(

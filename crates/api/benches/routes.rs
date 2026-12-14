@@ -1,17 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
-//! The expensive data routes through the router, on the rows of `scripts/load-seed.sql`, with
-//! the response cache off, so each request reads the database and encodes its body.
-//!
-//! It needs a PostgreSQL server with TimescaleDB, and it creates the database `bt_bench` in it
-//! again on each run:
+//! The data routes on the rows of `scripts/load-seed.sql`, with the response cache off.
 //!
 //! ```sh
 //! eval "$(BT_TEST_DB_NAME=bt-bench scripts/test-db.sh)"
 //! cargo bench -p bt-api --bench routes --profile perf
 //! BT_TEST_DB_NAME=bt-bench scripts/test-db.sh stop
 //! ```
-//!
-//! The `perf` profile builds into `target/perf`, apart from a release build in `target/release`.
 
 use axum::Router;
 use axum::body::Body;
@@ -27,7 +21,6 @@ const SEED: &str = include_str!("../../../scripts/load-seed.sql");
 
 const DATABASE: &str = "bt_bench";
 
-/// A server whose data routes read the seeded rows through a pool of 20, with no cache.
 async fn seeded(server: &str) -> Router {
     let mut admin = PgConnection::connect(server).await.unwrap();
     admin
@@ -61,7 +54,6 @@ async fn seeded(server: &str) -> Router {
     router(AppState::new(db, ops, config))
 }
 
-/// The body of a `GET` of `path`, after asserting a 200.
 async fn get(app: Router, path: &str) -> Vec<u8> {
     let request = Request::get(path).body(Body::empty()).unwrap();
     let response = app.oneshot(request).await.unwrap();

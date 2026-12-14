@@ -1,5 +1,5 @@
-#![allow(clippy::unwrap_used)]
 //! The finalized head a node reports decides which blocks the source looks up.
+#![allow(clippy::unwrap_used)]
 
 mod jsonrpc;
 mod node;
@@ -146,8 +146,6 @@ async fn the_first_block_of_a_source_that_read_no_head_asks_for_the_head_once() 
     );
 }
 
-/// A lost connection can come back to another node behind the URL, one whose finalized head is
-/// lower. The head the source read before no longer vouches for a block, so it asks again.
 #[tokio::test]
 async fn after_a_lost_connection_a_block_waits_for_a_head_the_new_node_reports() {
     let node = node_at_head().await;

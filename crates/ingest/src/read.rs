@@ -21,13 +21,6 @@ pub struct ReadPlan {
     pub until: Option<BlockNumber>,
 }
 
-/// Reads block `n` on a task of its own, so the read runs to its end even while nothing polls
-/// the handle. Dropping the handle aborts the read. The read runs in a `debug` span `read` with
-/// the job, the block, and the spec of the block's state.
-///
-/// `known` is block `n` when the caller holds it already, as the read stage holds the finalized
-/// head. The read then asks the node for no hash. Without it the read looks the block up by its
-/// number.
 pub(crate) fn spawn_read<J: Job, S: BlockSource>(
     job: Arc<J>,
     chain: Arc<Chain<S>>,
@@ -51,28 +44,12 @@ pub(crate) fn spawn_read<J: Job, S: BlockSource>(
     AbortOnDropHandle::new(tokio::spawn(read.instrument(span)))
 }
 
-/// Reads the blocks that `next_range` gives `job` after `plan.from`, range after range, each
-/// built from the newest head on `head` once the range before it is read. So a job that keeps
-/// a history reads every block it schedules, and a snapshot job skips to the newest one. It never
-/// reads past the head, and sends the rows on `tx` in block order. After the last block of a
-/// plan with an `until` it sends `ToWriter::End` and returns `Ok`.
+/// Reads the blocks `job` schedules after `plan.from`, never past the head on `head`, and sends
+/// their rows on `tx` in block order. A snapshot job skips to the newest block.
 ///
-/// The head block itself is read at the hash that `head` carries, which is the hash the node
-/// finalized. Every block below it is looked up by number.
-///
-/// Each range is read with the `concurrency` that `modes` gives the mode the stage is in when
-/// it builds the range. That mode comes from the last block the stage went through and the head
-/// alone, so the stage shares no mode with the writer.
-///
-/// It sets `bt_job_concurrency{worker}` to each range's `concurrency`. It records each wait for
-/// the next ordered read in `bt_pipeline_stage_busy_seconds{stage="read"}`, and each wait to send
-/// a block to the writer in `bt_pipeline_send_wait_seconds{stage="read"}`, so the rate of each
-/// sum is the fraction of the time the stage spends in that state.
-///
-/// A failed read returns its error, and a read that panicked is `RunnerError::ReadPanicked` at
-/// its block. Both drop `tx` with no `End`. So do the three ways the stage stops early with `Ok`:
-/// `token` is cancelled, the sender of `head` is gone, or the writer dropped its receiver. A read
-/// that a cancel cut short in its retry wait is a cancel, and not a failed read.
+/// After the last block of a plan with an `until` it sends `ToWriter::End` and returns `Ok`. A
+/// failed read returns its error, and a panicked one is `RunnerError::ReadPanicked`. Those, a
+/// cancel of `token`, a dropped `head` sender, and a dropped receiver drop `tx` with no `End`.
 pub async fn read_stage<J: Job, S: BlockSource>(
     job: Arc<J>,
     chain: Arc<Chain<S>>,
@@ -146,12 +123,10 @@ pub async fn read_stage<J: Job, S: BlockSource>(
     Ok(())
 }
 
-/// Sets `bt_job_concurrency{worker}`, the blocks the job reads at once.
 pub(crate) fn report_concurrency(worker: &'static str, concurrency: std::num::NonZeroUsize) {
     metrics::gauge!("bt_job_concurrency", "worker" => worker).set(concurrency.get().to_f64());
 }
 
-/// Waits for a head that gives `planned` a range, and returns that head with the range.
 async fn range_at(
     head: &mut watch::Receiver<Option<BlockRef>>,
     planned: impl Fn(BlockNumber) -> Option<RangeInclusive<BlockNumber>>,

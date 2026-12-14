@@ -153,9 +153,6 @@ async fn a_later_snapshot_replaces_the_earlier_one() {
     assert_eq!(stored(&store).await, (at(9_490_000), later));
 }
 
-/// Two processes run the job on one database. The first opens its checkpoint and reads the
-/// snapshot of block 8,636,200. Before it commits, the second commits the snapshot of block
-/// 9,490,000.
 #[tokio::test]
 async fn a_writer_that_fell_behind_fails_and_the_newer_snapshot_stays() {
     let dir = fixtures("stale", &[BEFORE_432, HEAD]);

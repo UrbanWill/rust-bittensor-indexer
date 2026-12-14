@@ -1,6 +1,5 @@
 #![allow(clippy::indexing_slicing)]
-//! What the test binaries of the API share: a database of its own for each test, a response
-//! read to its end, and the stores and rows that more than one of them needs.
+//! Helpers for the test binaries of the API.
 
 pub use crate::db;
 
@@ -232,11 +231,8 @@ pub fn no_database() -> Store {
     Store::connect_lazy(&format!("postgres://bt:secret@{closed}/bt"), settings).unwrap()
 }
 
-/// A transaction that holds one connection of `store` until it is dropped.
-///
-/// A pool gives up opening a connection at its acquire timeout, which a loaded machine can pass
-/// on a pool whose timeout is short on purpose. This asks again for up to 30 s, so that only
-/// the request a test sends later meets the short timeout.
+/// A transaction that holds one connection of `store` until it is dropped, retrying a pool
+/// timeout for up to 30 s.
 pub async fn hold(store: &Store) -> PgTransaction<'static> {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -258,10 +254,6 @@ pub async fn open_connections(store: &Store, count: usize) {
 
 /// Writes the head 9,491,345 and a live row for each job that has committed the newest block
 /// its schedule selects.
-///
-/// Each job started at the head 3,691 blocks earlier, at 12 s a block, so `prices` and
-/// `epochs` hold 44,292 s of history, `validators` and `identities` 44,400 s, and `baskets`
-/// 42,000 s.
 pub async fn caught_up(store: &Store) {
     let mut tx = store.begin().await.unwrap();
     for statement in [

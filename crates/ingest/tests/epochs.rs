@@ -28,7 +28,6 @@ async fn stored(store: &Store) -> Vec<Row> {
     .unwrap()
 }
 
-/// The `subnet_epoch` rows: `(ts, block_number, netuid)`.
 async fn stored_epochs(store: &Store) -> Vec<(DateTime<Utc>, i32, i32)> {
     let mut tx = store.begin().await.unwrap();
     sqlx::query_as("SELECT ts, block_number, netuid FROM subnet_epoch ORDER BY netuid, ts")
@@ -74,14 +73,12 @@ async fn the_job_stores_each_nonzero_dividend_of_an_epoch_with_its_stake() {
     assert_eq!(rows, want);
     assert_eq!(rows.len(), 58);
     assert!(rows.iter().all(|row| row.4 > 0));
-    // Netuid 2 is the one subnet that ran an epoch at the block.
     let (ts, block) = (rows[0].0, i32::try_from(BEFORE_432).unwrap());
     assert_eq!(stored_epochs(&store).await, [(ts, block, 2)]);
     let cp = store.checkpoint(EpochsJob::NAME).await.unwrap();
     assert_eq!(cp.last_block, BlockNumber::new(BEFORE_432));
 }
 
-/// The `stake_yield` rows of `netuid`: how many, and the earning epochs of each when all agree.
 async fn stored_sums(store: &Store, netuid: i32) -> (i64, Option<i32>) {
     let mut tx = store.begin().await.unwrap();
     sqlx::query_as(
@@ -94,7 +91,6 @@ async fn stored_sums(store: &Store, netuid: i32) -> (i64, Option<i32>) {
     .unwrap()
 }
 
-/// The `yield_span` row of `netuid`: `(epochs, first_epoch_ts, last_epoch_ts)`.
 async fn span(store: &Store, netuid: i32) -> (i32, Option<DateTime<Utc>>, Option<DateTime<Utc>>) {
     let mut tx = store.begin().await.unwrap();
     sqlx::query_as("SELECT epochs, first_epoch_ts, last_epoch_ts FROM yield_span WHERE netuid = $1")
@@ -104,13 +100,6 @@ async fn span(store: &Store, netuid: i32) -> (i32, Option<DateTime<Utc>>, Option
         .unwrap()
 }
 
-/// Netuid 2 runs an epoch at block 8,636,145 and pays 58 hotkeys. Block 9,260,479 is 87 days
-/// later, and there netuid 58 runs one and pays 54. The commit of the first block sums the epoch
-/// of netuid 2. The commit of the second sums that of netuid 58, and it drops the sums of
-/// netuid 2, whose epoch has left the 30 days, although netuid 2 ran no epoch in the batch.
-///
-/// The job starts 100 blocks before the first epoch here, because an epoch at the job's first
-/// block is not inside the span.
 #[tokio::test]
 async fn each_commit_sums_the_new_epochs_and_drops_the_epochs_that_left_the_30_days() {
     let store = support::test_db().await;
@@ -164,7 +153,6 @@ async fn each_commit_sums_the_new_epochs_and_drops_the_epochs_that_left_the_30_d
     assert_eq!(span(&store, 2).await, (0, None, None));
 }
 
-/// The `subnet` row of `netuid`: `(registered_block, seen_block, seen_ts)`.
 async fn subnet(store: &Store, netuid: i32) -> (i32, i32, DateTime<Utc>) {
     let mut tx = store.begin().await.unwrap();
     sqlx::query_as("SELECT registered_block, seen_block, seen_ts FROM subnet WHERE netuid = $1")
@@ -180,8 +168,6 @@ async fn block_time(case: &str, block: u32) -> DateTime<Utc> {
     chain.epochs(at).await.unwrap().state.ts.0
 }
 
-/// Netuid 92 is one subnet at block 8,636,145 and another at block 9,260,479. Netuid 1 is the
-/// same subnet at both.
 #[tokio::test]
 async fn the_job_stores_each_registration_and_moves_it_when_the_netuid_is_registered_again() {
     let store = support::test_db().await;
@@ -248,8 +234,6 @@ async fn a_block_with_no_epoch_writes_no_rows_and_advances_the_checkpoint() {
     assert_eq!(cp.last_block, BlockNumber::new(next));
 }
 
-/// Netuid 58 ran an epoch at block 9,260,479. Here its `AlphaDividendsPerSubnet` map is empty,
-/// as on a subnet whose epoch pays no hotkey.
 #[tokio::test]
 async fn an_epoch_that_paid_no_hotkey_is_stored_as_an_epoch_with_no_dividend() {
     let dir = support::EditedFixtures::new("epochs-unpaid-epoch");
@@ -308,7 +292,6 @@ async fn a_dividend_with_no_stake_at_epoch_stops_the_job_and_names_the_block() {
     assert_eq!(cp.last_block, BlockNumber::new(PRE_261 - 1));
 }
 
-/// The default start on a chain with a block every 12 s, which holds 7,200 blocks a day.
 #[tokio::test]
 async fn a_fresh_job_starts_at_the_first_block_of_the_last_31_days() {
     let store = support::test_db().await;

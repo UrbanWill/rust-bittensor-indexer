@@ -1,6 +1,5 @@
 #![allow(clippy::unwrap_used)]
-//! The gap check of `prices`: the gauge it sets, the error it logs, the blocks it looks at, and
-//! how it stops.
+//! The gap check of `prices`.
 
 use bt_test_support::ingest as support;
 
@@ -118,8 +117,6 @@ async fn gap_check_sees_a_deleted_block() {
     assert!(errors[0].contains("missing=1 "), "{errors:?}");
 }
 
-/// A `checkpoint reset` keeps the rows the job stored, so rows can lie below the start block of
-/// the job's new history. The blocks between them and the start block are not missing.
 #[tokio::test]
 async fn gap_check_counts_from_the_start_block_and_not_from_a_row_below_it() {
     let recorder = DebuggingRecorder::new();
@@ -143,8 +140,6 @@ async fn gap_check_counts_from_the_start_block_and_not_from_a_row_below_it() {
     within(run).await.unwrap();
 }
 
-/// A later check looks only at the blocks committed since the check before it: it finds the
-/// block missing at the start of them, and does not look again below them.
 #[tokio::test]
 async fn gap_check_looks_again_only_at_the_blocks_committed_since_the_last_check() {
     let recorder = DebuggingRecorder::new();
@@ -178,9 +173,6 @@ async fn gap_check_looks_again_only_at_the_blocks_committed_since_the_last_check
     );
 }
 
-/// A job that stopped past its retention skips ahead at its next start, which moves its
-/// `start_block` past the blocks the last check looked at. The blocks it skipped are not part
-/// of its history, so the next check counts only the block missing after the new start.
 #[tokio::test]
 async fn gap_check_counts_nothing_that_a_skip_past_the_last_check_left_out() {
     let recorder = DebuggingRecorder::new();

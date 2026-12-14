@@ -84,8 +84,6 @@ async fn a_later_run_with_the_same_identities_keeps_each_updated_block() {
     assert_eq!(cp.last_block, BlockNumber::new(NEXT));
 }
 
-/// A spec that does not declare `SubnetIdentitiesV3` says nothing about the identities. It does
-/// not say that every subnet lost its identity.
 #[tokio::test]
 async fn a_block_whose_spec_does_not_declare_the_identities_keeps_the_stored_ones() {
     const UNDECLARED: &str = "identities_before_290";

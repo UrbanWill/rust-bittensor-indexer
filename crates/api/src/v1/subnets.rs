@@ -1,6 +1,3 @@
-//! `GET /v1/subnets` and `GET /v1/subnets/{netuid}`: the subnets with a pool at the newest block
-//! in `subnet_price`, each with its change over the day before and the identity its owner set.
-
 use crate::amount::AmountString;
 use crate::envelope::{Item, List};
 use crate::error::Problem;
@@ -112,8 +109,6 @@ impl SubnetIdentityDto {
     }
 }
 
-/// The body row of a subnet: `row.pool` is its row at the tip block, and `row.day_ago` its newest
-/// row 24 to 26 hours before the tip.
 fn subnet_dto(row: &SubnetRow) -> SubnetDto {
     let (cur, day_ago): (&PoolRow, Option<&PoolRow>) = (&row.pool, row.day_ago.as_ref());
     let total_alpha = cur.alpha_reserve.strict_add(cur.alpha_out);
@@ -228,13 +223,10 @@ pub(super) async fn one(
     .await
 }
 
-/// The row of `GET /v1/subnets` for `netuid`. `None` when the netuid has no pool at the newest
-/// block.
 pub(super) async fn subnet_at_tip(
     db: &Store,
     netuid: NetUid,
 ) -> Result<Option<SubnetRow>, StoreError> {
-    // The list's read, for the one netuid that comes after the one below this.
     let from_here = Page {
         after: netuid.get().checked_sub(1).map(NetUid::new),
         limit: 1,
@@ -246,7 +238,7 @@ pub(super) async fn subnet_at_tip(
         .filter(|row| row.pool.netuid == netuid))
 }
 
-/// The body of `GET /v1/subnets` for `rows`. Public for the benchmark that times it.
+/// The body of `GET /v1/subnets` for `rows`.
 #[doc(hidden)]
 pub fn subnet_dtos(rows: &[SubnetRow]) -> Vec<SubnetDto> {
     rows.iter().map(subnet_dto).collect()

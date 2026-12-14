@@ -1,6 +1,3 @@
-//! What a data route answers to a client that holds an earlier answer, and what it reads to
-//! answer the same thing twice.
-
 use crate::admission::{until, waiting_for_a_lock};
 use crate::db;
 use crate::support::{self, Answer, caught_up, no_database};
@@ -25,13 +22,10 @@ async fn serving(store: &Store) -> Router {
     router(support::state(store.clone(), ApiConfig::default()))
 }
 
-/// A database where every job has committed, with one validator and its stake on subnet 7, a
-/// validator with no stake, and subnet 8 with a pool and no stake.
 async fn seeded() -> Store {
     seeded_at().await.0
 }
 
-/// `seeded`, with the URL of its database, for a test that gives the server a pool of its own.
 async fn seeded_at() -> (Store, String) {
     let (store, url) = db::migrated().await;
     caught_up(&store).await;
@@ -48,7 +42,6 @@ async fn seeded_at() -> (Store, String) {
     (store, url)
 }
 
-/// Writes the validator whose hotkey is 32 bytes of `byte`, with `stake`, over the one stored.
 async fn validator(store: &Store, byte: u8, stake: &str) {
     db::execute(
         store,
@@ -64,7 +57,6 @@ async fn validator(store: &Store, byte: u8, stake: &str) {
     .await;
 }
 
-/// Moves the checkpoint of `worker` on by `blocks`, as a commit of the job does.
 async fn commit(store: &Store, worker: &str, blocks: i32) {
     db::execute(
         store,
@@ -141,7 +133,6 @@ async fn a_request_with_the_tag_of_the_newest_answer_gets_304_and_no_body() {
     }
 }
 
-/// `If-None-Match: *` matches any answer that exists, and an unknown netuid or hotkey has none.
 #[tokio::test]
 async fn a_request_for_any_answer_of_a_resource_that_does_not_exist_gets_404() {
     let app = serving(&seeded().await).await;
@@ -190,8 +181,6 @@ async fn a_commit_of_the_feeding_job_gives_a_new_tag_and_the_new_body() {
     assert_eq!(again.status, StatusCode::NOT_MODIFIED);
 }
 
-/// `checkpoint set` moves a job back to a block it has committed before. The rows differ from
-/// the ones it had then, so the tag must differ too.
 #[tokio::test]
 async fn a_job_that_comes_back_to_a_block_gives_a_tag_it_has_not_given_before() {
     let store = seeded().await;
@@ -268,8 +257,6 @@ async fn each_answer_has_a_tag_of_its_own() {
     assert!(support::data(&subnet_8.body).is_empty());
 }
 
-/// A page and a filter select rows, so each is part of the answer's tag. A `limit` of 100 is the
-/// default, so it names the answer of a request with no `limit`.
 #[tokio::test]
 async fn each_page_and_each_filter_has_a_tag_of_its_own() {
     let app = serving(&seeded().await).await;
@@ -302,8 +289,6 @@ async fn each_page_and_each_filter_has_a_tag_of_its_own() {
     assert_eq!(other_page.status, StatusCode::OK);
 }
 
-/// A parameter that no route takes is refused, not ignored, so it never shares a tag with the
-/// answer without it.
 #[tokio::test]
 async fn a_query_parameter_the_route_does_not_take_gets_no_answer_and_no_tag() {
     let app = serving(&seeded().await).await;
@@ -331,8 +316,6 @@ async fn a_tag_of_another_server_process_of_the_same_release_matches() {
     assert_eq!(tag(&another), tag(&one_replica));
 }
 
-/// A deploy that changes how a value is computed changes no checkpoint, so only the commit of
-/// the build tells the old bodies from the new ones.
 #[tokio::test]
 async fn the_tag_changes_with_the_commit_of_the_build_and_not_between_its_processes() {
     let store = seeded().await;
@@ -400,8 +383,6 @@ async fn a_read_that_fails_is_not_kept_and_the_next_request_reads_again() {
     assert_eq!(validator_stakes(&answered), ["1000"]);
 }
 
-/// A job writes its rows and its checkpoint in one transaction. Rows that change with no commit
-/// are a state that only this test makes, to show that the second answer was not read again.
 #[tokio::test]
 async fn a_second_request_at_the_same_version_gets_the_kept_body_until_the_next_commit() {
     let store = seeded().await;
@@ -419,8 +400,6 @@ async fn a_second_request_at_the_same_version_gets_the_kept_body_until_the_next_
     assert_eq!(validator_stakes(&read_again), ["2000"]);
 }
 
-/// The answers the cache counted on this thread since `recorder` was installed, as
-/// `(encoded, kept)`, and the bytes it holds.
 fn counted(recorder: &DebuggingRecorder) -> ((u64, u64), f64) {
     let mut answers = (0, 0);
     let mut bytes = 0.0;
@@ -460,8 +439,6 @@ async fn the_cache_counts_each_answer_it_encoded_and_each_it_kept() {
     );
 }
 
-/// The sessions of this database that are idle after the statement that reads the version,
-/// and that sent it after the statement that now waits for a lock.
 async fn read_the_version_after_the_waiting_statement(admin: &Store) -> i64 {
     let mut tx = admin.begin().await.unwrap();
 
@@ -480,8 +457,6 @@ async fn read_the_version_after_the_waiting_statement(admin: &Store) -> i64 {
     .unwrap()
 }
 
-/// The server has a pool of its own, so that the sessions this test reads in
-/// `pg_stat_activity` are the server's, and no statement of the test runs on them.
 #[tokio::test]
 async fn a_request_that_asks_while_another_reads_the_same_answer_waits_for_that_read() {
     let (admin, url) = seeded_at().await;
@@ -571,7 +546,6 @@ async fn a_client_that_does_not_read_gzip_gets_no_encoding() {
     }
 }
 
-/// The `max-age` of `answer`, in seconds.
 fn max_age(answer: &Answer) -> u64 {
     let cache_control = answer.header("cache-control").unwrap();
     cache_control

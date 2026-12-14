@@ -1,5 +1,3 @@
-//! The envelope of every data response: the rows, and the blocks they are from.
-
 use bt_domain::{BlockNumber, Checkpoint, JobName, Timestamp};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -29,7 +27,6 @@ pub(crate) struct Item<T> {
 }
 
 impl<T> List<T> {
-    /// A list that holds every row there is.
     pub(crate) fn whole(data: Vec<T>, as_of: AsOf) -> List<T> {
         List {
             data,
@@ -38,7 +35,6 @@ impl<T> List<T> {
         }
     }
 
-    /// One page of a list, with the cursor of the next one.
     pub(crate) fn page(data: Vec<T>, next_cursor: Option<String>, as_of: AsOf) -> List<T> {
         List {
             data,
@@ -68,8 +64,6 @@ pub(crate) struct AsOf {
     pub sources: Sources,
 }
 
-/// The jobs whose rows a response reads, each by its name, such as `validators`. A job that has
-/// committed no block is `null`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub(crate) struct Sources(BTreeMap<&'static str, Option<Source>>);
@@ -112,7 +106,6 @@ pub(crate) struct Source {
 }
 
 impl AsOf {
-    /// The `as_of` of an answer that reads the rows of `feeds`, as `checkpoints` stand.
     pub(crate) fn of(feeds: &[JobName], checkpoints: &[Checkpoint]) -> AsOf {
         let sources: BTreeMap<&'static str, Option<Source>> = feeds
             .iter()
@@ -132,7 +125,6 @@ impl AsOf {
 }
 
 impl Source {
-    /// Where the job of `checkpoint` stands. `None` before its first commit.
     fn of(checkpoint: &Checkpoint) -> Option<Source> {
         checkpoint.committed().map(|block| Source {
             block,

@@ -1,6 +1,3 @@
-//! The server loop: it accepts connections up to a cap, serves each with HTTP/1.1 under a
-//! header-read timeout, and stops on a cancel.
-
 use crate::ApiConfig;
 use axum::Router;
 use hyper::server::conn::http1;
@@ -13,8 +10,7 @@ use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
-/// How long the loop waits after `accept` fails, such as when the process has no file
-/// descriptor left, before it accepts again.
+/// `accept` fails at once again while the process has no file descriptor left.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
 /// How a stop of `serve` ended.
@@ -26,16 +22,11 @@ pub enum Drained {
     Dropped(usize),
 }
 
-/// Serves `app` on `listener` until `shutdown` is cancelled. It then stops accepting, closes
-/// the idle connections, and waits up to `deadline` for the requests in flight. Past it, it
-/// logs how many it drops and returns `Drained::Dropped`.
+/// Serves `app` until `shutdown` is cancelled, then waits up to `deadline` for the requests in
+/// flight.
 ///
-/// - At most `config.max_connections` connections are open at once. The loop accepts the next
-///   one when one closes, and until then the kernel holds it in the listen backlog.
-/// - A connection whose request head does not arrive in full within
-///   `config.header_read_timeout` is closed. The time counts from the connection's start, and
-///   from the end of each response on a keep-alive connection, so it is also how long an idle
-///   connection stays open.
+/// hyper counts `config.header_read_timeout` from the connection's start and from the end of
+/// each response, so it also bounds how long an idle keep-alive connection stays open.
 pub fn serve(
     listener: TcpListener,
     app: Router,

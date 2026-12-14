@@ -1,5 +1,3 @@
-//! The `runtime_version` rows: the spec table, and the metadata of each spec a read has used.
-
 use crate::column::{
     block_from_column, block_to_column, runtime_version, spec_from_column, spec_to_column,
 };

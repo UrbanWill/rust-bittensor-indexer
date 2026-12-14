@@ -1,5 +1,5 @@
-//! A migrated database of its own for each test, helpers that read and move a job's tables, and
-//! a job over synthetic blocks.
+//! Helpers for the ingest tests: a migrated database each, checkpoint helpers, and a job over
+//! synthetic blocks.
 
 pub use crate::db;
 
@@ -49,8 +49,7 @@ pub async fn test_db_with_url() -> (Store, String) {
 }
 
 /// Every table in `public`, each as its rows in primary key order, a row as the JSON text of
-/// its columns without the `VOLATILE` ones. A table the migrations add later is in the dump with
-/// no change here, and a table without a primary key fails the dump.
+/// its columns without the `VOLATILE` ones. A table without a primary key fails the dump.
 pub async fn dump_tables(store: &Store) -> BTreeMap<String, Vec<String>> {
     let mut tx = store.begin().await.unwrap();
     let tables = sqlx::query(
@@ -169,7 +168,6 @@ pub async fn open<J: Job>(store: &Store, job: &J, start: Start, head: u32) -> Ch
         .unwrap()
 }
 
-/// The folder of the recorded fixtures.
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
 }

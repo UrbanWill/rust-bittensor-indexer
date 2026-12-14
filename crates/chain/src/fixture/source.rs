@@ -27,13 +27,6 @@ use crate::{
 ///
 /// With a spec table from `with_specs`, it also answers every block the table covers, and the
 /// runtime code hash of each.
-///
-/// For tests of the code that drives reads, `synthetic` makes blocks with no files behind them,
-/// `with_latency`, `panic_at`, and `fail_at` make calls slow, fatal, or failing, and `calls`,
-/// `in_flight`, and `max_in_flight` count the calls. A call is one `BlockSource` method call
-/// about a block, and `take_asked` gives the block of each. `set_head` moves the finalized head.
-/// `with_clock` gives every block a time, and `with_metadata` the metadata to decode it with.
-/// `with_page_cap` cuts each page of a paged read short.
 pub struct FixtureSource {
     blocks: BTreeMap<BlockNumber, Fixture>,
     metadata: HashMap<SpecVersion, Vec<u8>>,
@@ -263,7 +256,6 @@ impl FixtureSource {
         }
     }
 
-    /// Whether a fixture records `key` at block `n`.
     fn records(&self, n: BlockNumber, key: &[u8]) -> bool {
         self.blocks
             .get(&n)
@@ -279,8 +271,6 @@ impl FixtureSource {
             })
     }
 
-    /// A node finds a block by the hash a read sends, so a read whose hash is not the one this
-    /// source gives the block's number is an error.
     fn check_hash(&self, method: &'static str, at: BlockRef) -> Result<(), ChainError> {
         let served = self.block_at(method, at.number)?.hash;
         if at.hash != served {

@@ -1,5 +1,3 @@
-//! The yield of a stake row, which both stake routes serve.
-
 use crate::amount::AmountString;
 use bt_domain::{
     Checkpoint, Hotkey, JobName, NetUid, RootWindow, Span, Yield, YieldKind, alpha_value,
@@ -37,9 +35,7 @@ pub(super) struct YieldDto {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum YieldKindDto {
-    /// Compounded per epoch, for a stake on a subnet.
     Apy,
-    /// A simple rate with no compounding, for a stake at netuid 0.
     Apr,
 }
 
@@ -58,8 +54,6 @@ impl From<Yield> for YieldDto {
     }
 }
 
-/// The TAO value of a stake in rao: the stake itself at netuid 0, where it is TAO, and the
-/// stake at its subnet's price on every other subnet. `None` when the subnet has no price.
 pub(super) fn stake_value(stake: &Stake) -> Option<AmountString> {
     if stake.netuid == NetUid::ROOT {
         return Some(stake.alpha_stake.root_tao().into());
@@ -70,30 +64,17 @@ pub(super) fn stake_value(stake: &Stake) -> Option<AmountString> {
         .map(|price| alpha_value(price, stake.alpha_stake).into())
 }
 
-/// What the root APRs of one answer's stake rows are computed from. The epoch APY of a subnet
-/// stake needs no read here, because the stake row carries what it is computed from.
 #[derive(Default)]
 pub(super) struct Yields {
-    /// `None` when no row is on the root subnet, and when the `baskets` job has committed no
-    /// block.
     baskets: Option<Baskets>,
 }
 
 struct Baskets {
-    /// The span the `baskets` job covers.
     span: Span,
-    /// The sums over each validator's snapshots in `span`.
     windows: HashMap<Hotkey, RootWindow>,
 }
 
 impl Yields {
-    /// Reads what the yields of `stakes` need beyond the rows themselves, which is the basket
-    /// snapshots of the stakes on the root subnet. A span ends at the chain time of the newest
-    /// block its job has committed and not at the server's clock, so a job that lags still
-    /// measures its own rows.
-    ///
-    /// `checkpoints` are the rows that gave the answer its version, so the root APRs are
-    /// computed at the `baskets` commit that the version names.
     pub(super) async fn read(
         db: &Store,
         checkpoints: &[Checkpoint],
@@ -116,9 +97,6 @@ impl Yields {
         })
     }
 
-    /// The yield of one of the rows this was read for: the root APR on the root subnet, and the
-    /// epoch APY on every other. A row whose job has no history, or whose subnet has no stored
-    /// registration, has no value over a span of 0.
     pub(super) fn of(&self, stake: &Stake) -> Yield {
         if stake.netuid == NetUid::ROOT {
             return self
@@ -138,8 +116,6 @@ impl Yields {
 }
 
 impl Baskets {
-    /// Reads the sums over the snapshots of each of `hotkeys` in the span that ends at
-    /// `anchor`, the `baskets` checkpoint. `None` when the job has committed no block.
     async fn read(
         db: &Store,
         anchor: Option<&Checkpoint>,

@@ -126,8 +126,6 @@ async fn a_job_every_two_blocks_reads_only_even_blocks() {
     );
 }
 
-/// Four blocks below the head are not behind, so each commits alone, and the run stops at the
-/// write that fails, with the checkpoint on the block before it.
 #[tokio::test]
 async fn a_failed_write_stops_the_run_and_leaves_the_checkpoint() {
     let store = support::test_db().await;
@@ -231,7 +229,6 @@ async fn a_run_with_no_end_fails_once_the_head_sender_is_gone() {
     );
 }
 
-/// The message holds the rows alone, and the writer asks the job for their block and its time.
 #[tokio::test]
 async fn the_writer_takes_the_block_and_its_time_from_the_rows() {
     let store = support::test_db().await;
@@ -318,8 +315,6 @@ async fn a_channel_that_closes_before_end_is_an_error_after_its_rows_are_committ
     );
 }
 
-/// The writer of a job that keeps a history commits the blocks up to one it never got, and
-/// stops there, so the checkpoint does not pass a block without rows.
 #[tokio::test]
 async fn a_block_that_passes_a_scheduled_block_stops_the_writer_before_the_gap() {
     let store = support::test_db().await;

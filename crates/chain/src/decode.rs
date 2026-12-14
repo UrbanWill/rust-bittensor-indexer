@@ -72,7 +72,6 @@ pub(crate) fn storage_key<K: IntoEncodableValues>(
         .map_err(|e| DecodeError::state(at, Decodes::Storage, entry, e))
 }
 
-/// The storage entry of the block's time, in the `Timestamp` pallet.
 const NOW: &str = "Now";
 
 pub(crate) fn timestamp_key(md: &Metadata, at: BlockRef) -> Result<Vec<u8>, DecodeError> {
@@ -80,8 +79,6 @@ pub(crate) fn timestamp_key(md: &Metadata, at: BlockRef) -> Result<Vec<u8>, Deco
         .map_err(|e| DecodeError::state(at, Decodes::Storage, NOW, e))
 }
 
-/// Decodes `Timestamp.Now` from `values`, the answer to a read that asked for `key`, which
-/// `timestamp_key` gave.
 pub(crate) fn decode_timestamp(
     md: &Metadata,
     at: BlockRef,

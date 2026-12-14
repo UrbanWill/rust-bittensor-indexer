@@ -1,6 +1,3 @@
-//! How a data route answers: with a validator from the version of its rows, with 304 for a
-//! client that holds that version, and with a body that is encoded once for each version.
-
 use crate::cache::Body;
 use crate::envelope::AsOf;
 use crate::resource::{Resource, Version};
@@ -18,9 +15,7 @@ use serde::Serialize;
 use std::convert::Infallible;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-/// What the request says about the answer the client holds and the encodings it reads.
 pub(crate) struct Asked {
-    /// The values of `If-None-Match`.
     held: Vec<HeaderValue>,
     gzip: bool,
 }
@@ -42,8 +37,7 @@ impl<S: Sync> FromRequestParts<S> for Asked {
 }
 
 impl Asked {
-    /// Whether the client holds the answer that `tag` names, or any answer when `tag` is `*`.
-    /// `If-None-Match` compares weakly, so a `W/` in front of either tag does not count.
+    /// `If-None-Match` compares weakly (RFC 9110), so a `W/` in front of either tag does not count.
     fn holds(&self, tag: &str) -> bool {
         fn opaque(tag: &str) -> &str {
             let tag = tag.trim();
@@ -81,8 +75,6 @@ fn reads_gzip(headers: &HeaderMap) -> bool {
     gzip > 0 && gzip >= listed("identity").unwrap_or(0)
 }
 
-/// The quality of `q=0.5` in thousandths, 500. `None` for anything that is not a quality from
-/// 0 to 1.
 fn thousandths(parameter: &str) -> Option<u16> {
     let (name, value) = parameter.split_once('=')?;
     let quality: f32 = value.trim().parse().ok()?;
@@ -95,25 +87,17 @@ fn thousandths(parameter: &str) -> Option<u16> {
     in_range.then(|| (quality * 1_000.0).round() as u16)
 }
 
-/// The API document of this build. It changes whenever a body changes shape, and a test keeps
-/// it current, so it names the encoding without a build script.
 const API_DOCUMENT: &str = include_str!("../../../openapi.json");
 
-/// What every `ETag` of a build hashes for the build: the crate version, the API document, and
-/// `commit`, the commit the binary was built from.
-///
-/// The hash has a fixed key, so every process of one build gives the same tag for the same
-/// rows, and a client that revalidates at another replica, or after a restart, gets its 304. A
-/// build that changes the shape of a body, or how a value is computed, gives other tags, so no
-/// client keeps a body of the old build.
+/// `DefaultHasher::new` has a fixed key, so every process of one build gives the same tag for the
+/// same rows.
 pub(crate) fn build(commit: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
     (env!("CARGO_PKG_VERSION"), API_DOCUMENT, commit).hash(&mut hasher);
     hasher.finish()
 }
 
-/// The `ETag` of `resource` at `version`, from a process of `build`. It is weak, because the
-/// same tag goes with the JSON and with its gzip.
+/// Weak, because the same tag goes with the JSON and with its gzip.
 fn tag(build: u64, resource: Resource, version: &Version) -> String {
     let mut hasher = DefaultHasher::new();
     (build, resource, version).hash(&mut hasher);
@@ -121,28 +105,11 @@ fn tag(build: u64, resource: Resource, version: &Version) -> String {
     format!("W/\"{:016x}\"", hasher.finish())
 }
 
-/// What a handler reads its rows with.
 pub(crate) struct Reading {
-    /// The checkpoint rows that gave the answer its version.
     pub(crate) checkpoints: Vec<Checkpoint>,
-    /// The `as_of` those rows give, which goes into the body.
     pub(crate) as_of: AsOf,
 }
 
-/// Answers a data route for `resource`.
-///
-/// It reads the checkpoints first, which give the version of the answer. A client that holds
-/// that version gets 304, and nothing else is read. Otherwise the body comes from the cache, or
-/// from `read`, which gets the checkpoints and the `as_of` they give, and returns the body to
-/// encode. The `ETag` and the `as_of` therefore name the same commits. Requests for one
-/// resource at one version share one call of `read`: the first makes it, and the others wait for
-/// its body. When it fails, the next one in line makes its own. `If-None-Match: *` gets its 304
-/// only once the body is read, so a resource that does not exist answers its 404.
-///
-/// The version is read before the rows. A commit that lands between the two puts newer rows
-/// under the older version and the older `as_of`, and a later request with that tag then gets a
-/// 200 it did not need. The other order would put older rows under the newer version, and
-/// answer 304 for them until the next commit.
 pub(crate) async fn answer<T, F>(
     s: &AppState,
     resource: Resource,

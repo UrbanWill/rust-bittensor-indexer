@@ -128,8 +128,6 @@ async fn writing_a_batch_twice_leaves_the_same_rows() {
     assert_eq!(rows(&url).await.unwrap(), once);
 }
 
-/// A backfill writes the dividends of a compressed chunk again, and one that the chunk lacks.
-/// The chunk keeps one row of each, and stays compressed.
 #[tokio::test]
 async fn a_batch_written_again_into_a_compressed_chunk_adds_only_the_rows_it_lacked() {
     let (store, url) = support::migrated().await;
@@ -172,7 +170,6 @@ async fn epochs(url: &str) -> Vec<(DateTime<Utc>, i32, i32)> {
         .unwrap()
 }
 
-/// Subnet 5 ran an epoch at the first block and paid no hotkey.
 fn batch_with_an_unpaid_epoch() -> Vec<Epochs> {
     let mut batch = batch();
     batch[0].ran_epoch =

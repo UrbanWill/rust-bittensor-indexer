@@ -1,5 +1,3 @@
-//! `GET /v1/validators` and `GET /v1/validators/{hotkey}`.
-
 use crate::support::{self, caught_up};
 use crate::{db, get};
 use axum::http::StatusCode;
@@ -22,8 +20,6 @@ const KEY_3: &str = "5C8etthaGJi5SkQeEDSaK32ABBjkhwDeK9ksQCTLEGM3EH14";
 const KEY_4: &str = "5C9yEy27yLNG5BDMxVwS8RyGBneZB1ouShazFhGZVP8thK5z";
 const KEY_9: &str = "5CGYyLcrWUfBDKExbvRjDQinEoCZWQmD6SjaXBLhny6A2wjE";
 
-/// A `validator` row: `(hotkey, name, weighted_stake, nominators,
-/// active_subnets, rank)`.
 type ValidatorRow = (
     [u8; 32],
     Option<&'static str>,
@@ -33,8 +29,6 @@ type ValidatorRow = (
     Option<i32>,
 );
 
-/// The rows as the `validators` job stores them: three stakes tie at 5,000 and rank by hotkey,
-/// and the stake of 0 has no rank. The largest stake is 2^64 + 4, past `u64`.
 const ROWS: &[ValidatorRow] = &[
     ([9; 32], None, "5000", 0, 0, Some(3)),
     (ALICE, Some("Alice"), "5000", 1, 64, Some(4)),
@@ -80,7 +74,6 @@ async fn insert(store: &Store, rows: &[ValidatorRow]) {
     tx.commit().await.unwrap();
 }
 
-/// Each row of each page as its hotkey and its rank.
 fn ranked(pages: &[Vec<Value>]) -> Vec<Vec<(String, u64)>> {
     let ranked = |row: &Value| {
         let hotkey = row.get("hotkey").and_then(Value::as_str).unwrap();
@@ -182,7 +175,6 @@ async fn validators_min_stake_rao_keeps_the_validators_with_that_stake_or_more()
     assert_eq!(ranked(&none), [Vec::<(String, u64)>::new()]);
 }
 
-/// 1,001 validators, of ranks 1 to 1,001.
 #[tokio::test]
 async fn validators_serves_100_rows_by_default_and_1000_at_most() {
     let (store, _) = db::migrated().await;
@@ -237,7 +229,6 @@ async fn validators_serves_100_rows_by_default_and_1000_at_most() {
     }
 }
 
-/// `010007` is the cursor that `GET /v1/subnets` gives after netuid 7.
 #[tokio::test]
 async fn validators_answers_400_for_a_cursor_or_a_filter_it_cannot_read() {
     let store = seeded(ROWS).await;
@@ -271,10 +262,6 @@ async fn validators_answers_400_for_a_cursor_or_a_filter_it_cannot_read() {
     }
 }
 
-/// Between two pages the `validators` job writes a snapshot in which the first and the third
-/// validator changed places. The cursor holds the rank of the last row, so the second page
-/// holds ranks 3 and 4 of the new snapshot, and the validator of rank 1 on the first page is
-/// there again at rank 3. `as_of.block` moved from 9,491,300 to 9,491,400.
 #[tokio::test]
 async fn a_cursor_continues_at_the_next_rank_of_a_newer_snapshot() {
     let store = seeded(ROWS).await;

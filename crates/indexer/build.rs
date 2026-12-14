@@ -1,5 +1,4 @@
-//! Sets `BT_GIT_COMMIT` to the commit the binary is built from, or `unknown` outside a git
-//! checkout, such as in a build from a source archive.
+//! Sets `BT_GIT_COMMIT` to the commit the binary is built from, or `unknown` outside git.
 
 use std::path::Path;
 use std::process::Command;

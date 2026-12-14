@@ -1,6 +1,3 @@
-//! The reads the API serves from. Each takes its connection through `Store::conn`, so that a
-//! pool that stays busy and a database that gives no connection are two errors.
-
 /// The rows of a list to read: the first `limit` rows after the key `after`, in the list's order.
 /// `None` starts at the first row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

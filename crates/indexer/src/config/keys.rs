@@ -1,14 +1,9 @@
-//! Every key of every command: the ones that exist, with what each takes, the secrets, and the
-//! removed ones.
-
 use figment::value::{Dict, Value};
 use figment::{Figment, Source};
 use std::time::Duration;
 
 pub(super) const SECRETS: [&str; 3] = ["chain.urls", "database.url", "database.read_url"];
 
-/// Keys that no longer exist, each with what to set in its place. A value for one is an error,
-/// so a setting is never dropped without a message.
 pub(super) const REMOVED: [(&str, &str); 4] = [
     (
         "chain.rpc_max_retries",
@@ -32,14 +27,10 @@ pub(super) const REMOVED: [(&str, &str); 4] = [
     ),
 ];
 
-/// What a key takes.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Takes {
-    /// A whole number from the first to the second, both included.
     Count(u64, u64),
-    /// A duration such as `30s`, from the first to the second, both included.
     Time(Duration, Duration),
-    /// A value whose own type checks it, such as an address, a URL, or a start.
     Typed,
 }
 
@@ -55,9 +46,6 @@ const MINUTE: u64 = 60;
 const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;
 
-/// Every key of every command, with what it takes. A key that is not here is an error, so a
-/// misspelt key or `BT_` variable never falls back to the default without a message. A count or
-/// a time outside its range is an error that names the key and the range.
 pub(super) const KEYS: [(&str, Takes); 41] = [
     ("shutdown_timeout", Takes::Time(secs(1), secs(HOUR))),
     ("chain.urls", Takes::Typed),
@@ -120,8 +108,6 @@ pub(super) const KEYS: [(&str, Takes); 41] = [
     ("telemetry.otlp_endpoint", Takes::Typed),
 ];
 
-/// Fails on the first key of `layers` that `KEYS` lacks, or whose count or time is out of its
-/// range. The error names the key, and for an unknown key the known key nearest to it.
 pub(super) fn check_keys(layers: &Figment) -> Result<(), String> {
     let tree: Dict = layers.extract().map_err(|err| err.to_string())?;
     let mut leaves = Vec::new();
@@ -135,7 +121,6 @@ pub(super) fn check_keys(layers: &Figment) -> Result<(), String> {
     Ok(())
 }
 
-/// Each leaf of `dict` with its dotted key.
 pub(super) fn flatten(prefix: &str, dict: &Dict, leaves: &mut Vec<(String, Value)>) {
     for (name, value) in dict {
         let key = if prefix.is_empty() {
@@ -170,12 +155,10 @@ fn unknown(layers: &Figment, key: &str) -> String {
     }
 }
 
-/// The `BT_` variable that sets `key`.
 pub(super) fn variable(key: &str) -> String {
     format!("BT_{}", key.to_uppercase().replace('.', "__"))
 }
 
-/// A value as an error shows it: a string as it was set, and any other value as JSON.
 fn shown(value: &Value) -> String {
     match value {
         Value::String(_, text) => text.clone(),
@@ -188,7 +171,6 @@ fn shown(value: &Value) -> String {
     }
 }
 
-/// The edits of one character that turn `a` into `b`.
 fn edit_distance(a: &str, b: &str) -> usize {
     let mut row: Vec<usize> = (0..=b.chars().count()).collect();
     for (i, ca) in a.chars().enumerate() {

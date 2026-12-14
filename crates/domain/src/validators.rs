@@ -162,11 +162,6 @@ pub fn validator_snapshot(i: &ValidatorInputs) -> Result<ValidatorSnapshot, Math
     Ok(ValidatorSnapshot { rows, subnets })
 }
 
-/// One stake's TAO value in rao, floored.
-///
-/// At root it is `alpha × tao_weight / (2^64 − 1)`. On any other subnet it is
-/// `alpha × moving_price_bits / 2^32`, and 0 when the subnet has no moving price. A product
-/// that does not fit `u128` is an error.
 fn weighted_term(
     alpha: Alpha,
     netuid: NetUid,
@@ -472,7 +467,6 @@ mod tests {
         SumOverflow,
     }
 
-    /// The exact sum in 256 bits, which holds every product of a `u64` and an `i128`.
     fn wide_sum(stakes: &BTreeMap<u16, (u64, Option<i128>)>, tao_weight: u64) -> Expected {
         let mut sum: Wide = (0, 0);
         for (&netuid, &(alpha, bits)) in stakes {

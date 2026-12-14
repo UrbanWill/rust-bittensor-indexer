@@ -2,10 +2,7 @@ name: bt-indexer
 services:
   db:
     image: timescale/timescaledb:2.31.0-pg17@sha256:b56a3f51991df1f79d0c1a0841cad5c5fa8058fdd6a3ee6886394a6d4c174538
-    # POSTGRES_USER is the superuser, used only by the setup of deploy/roles.sql. The indexer
-    # connects as bt_writer (ingest, migrate, checkpoint) and bt_reader (serve, status).
-    # The passwords come from the environment or from .env, which .env.example lists. They take
-    # effect only on the first start of the volume db-data.
+    # The passwords take effect only on the first start of the volume db-data.
     environment:
       POSTGRES_USER: bt
       POSTGRES_PASSWORD: ${DB_SUPERUSER_PASSWORD:?set DB_SUPERUSER_PASSWORD in .env, as .env.example shows}
@@ -18,7 +15,6 @@ services:
     # ran out under parallel epoch sums (D36).
     shm_size: 1gb
     restart: unless-stopped
-    # Every port is published on PUBLISH_ADDR, loopback unless .env names another address.
     ports:
       - "${PUBLISH_ADDR:-127.0.0.1}:${DB_PORT:-55432}:5432"
     volumes:

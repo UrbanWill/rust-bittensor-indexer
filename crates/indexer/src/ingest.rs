@@ -1,5 +1,3 @@
-//! The `ingest` command: its start, and its run until a signal or a failure.
-
 use crate::exit::{Step, StopCut};
 use crate::lifecycle::{
     log_start, logged, report_build, report_pools, unless_cancelled, until_signalled,
@@ -20,9 +18,6 @@ use std::sync::{Arc, PoisonError, RwLock};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-/// Runs `ingest` until a signal or a failure. Its error is logged before the logs stop, so the
-/// error is `Ok` with the code of `Exit::of`, and only an error before the logs start is an
-/// `Err`.
 pub(crate) async fn ingest(config: config::Ingest) -> anyhow::Result<ExitCode> {
     let _telemetry = bt_telemetry::init(&config.telemetry)?;
     log_start("ingest", &config);
@@ -42,7 +37,6 @@ async fn run_ingest(config: config::Ingest, token: CancellationToken) -> anyhow:
     let Some(started) = unless_cancelled(&token, starting).await else {
         return Ok(());
     };
-    // The lock lasts until the last commit of the run has ended.
     let (_lock, supervisor) = started?;
     if let Stopped::CutOff { .. } = supervisor.run(config.shutdown_timeout).await? {
         return Err(StopCut::Deadline.into());
@@ -51,11 +45,6 @@ async fn run_ingest(config: config::Ingest, token: CancellationToken) -> anyhow:
     Ok(())
 }
 
-/// Takes the ingest lock, checks the database, connects to the node with `connect_node`, and
-/// starts the head tracker and then every job. Logs one `info` line per step, and one per job.
-/// An error names the step that failed, such as `cannot connect to the node`, or the job whose
-/// setup failed.
-/// `connect_node` gets the spec table, which the source reads the specs of a block from.
 pub(crate) async fn start_ingest<S: BlockSource>(
     config: &config::Ingest,
     token: &CancellationToken,
@@ -100,7 +89,6 @@ pub(crate) async fn start_ingest<S: BlockSource>(
         "read the finalized head"
     );
 
-    // The tracker starts first, so the head's row and metric appear before any job's setup.
     let mut supervisor = Supervisor::new(token.clone());
     let (tx, heads) = watch::channel(None);
     supervisor.spawn_head(
@@ -113,8 +101,6 @@ pub(crate) async fn start_ingest<S: BlockSource>(
     );
     supervisor.spawn_metadata_store(fetched_metadata, store.clone());
 
-    // A job's setup reads blocks by number, and the source labels them with the specs of
-    // `table`, which the tracker completes up to each head before it publishes it.
     let published = heads
         .clone()
         .wait_for(Option::is_some)
@@ -166,7 +152,6 @@ pub(crate) async fn start_ingest<S: BlockSource>(
         None,
     )
     .await?;
-    // The first check reads the `prices` checkpoint as its setup left it.
     if settings.prices.enabled {
         supervisor.spawn_gap_check(jobs.store.clone(), GAP_CHECK_INTERVAL);
     }
@@ -185,8 +170,6 @@ struct JobStarter<S: BlockSource> {
 }
 
 impl<S: BlockSource> JobStarter<S> {
-    /// Opens the job's checkpoint from `settings.start` and starts the job, or logs that
-    /// `jobs.<name>.enabled` turns it off.
     async fn start<J: Job>(
         &self,
         supervisor: &mut Supervisor,
@@ -207,8 +190,6 @@ impl<S: BlockSource> JobStarter<S> {
         let from = open_checkpoint(&self.store, &chain, &job, start, self.head, spec_floor)
             .await
             .context(Step::SetUp(J::NAME))?;
-        // The head tracker completes the table up to each head before it publishes it. Nothing
-        // completes it downwards, so a job that goes on below the first row cannot run.
         if let Some(range) = next_range(&from, job.keeps(), job.schedule(), self.head.number) {
             let table = self.table.read().unwrap_or_else(PoisonError::into_inner);
             anyhow::ensure!(

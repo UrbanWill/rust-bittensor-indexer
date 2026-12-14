@@ -1,8 +1,3 @@
-//! The `checkpoint` subcommands: `show`, `reset`, and `set`.
-//!
-//! `reset` and `set` change a row that a running `ingest` holds in memory, so each takes the
-//! ingest lock first and refuses while another session holds it.
-
 use crate::status::{table, thousands};
 use anyhow::{Context, bail};
 use bt_domain::{BlockNumber, Checkpoint};
@@ -18,7 +13,6 @@ const HEADER: [&str; 6] = [
     "LAST TIME",
 ];
 
-/// The `application_name` of the command's sessions.
 const APPLICATION_NAME: &str = "bt-indexer checkpoint";
 
 async fn connect(database_url: &str) -> anyhow::Result<Store> {
@@ -33,7 +27,6 @@ async fn connect(database_url: &str) -> anyhow::Result<Store> {
     Ok(store)
 }
 
-/// The job's row, or the error that says the job has none.
 async fn stored(store: &Store, worker: &str) -> anyhow::Result<Checkpoint> {
     match store.checkpoint(worker).await {
         Err(StoreError::NotFound) => bail!(
@@ -44,7 +37,6 @@ async fn stored(store: &Store, worker: &str) -> anyhow::Result<Checkpoint> {
     }
 }
 
-/// Takes the ingest lock, which a running `ingest` holds.
 async fn lock(database_url: &str) -> anyhow::Result<IngestLock> {
     IngestLock::acquire(database_url, APPLICATION_NAME)
         .await
@@ -54,7 +46,6 @@ async fn lock(database_url: &str) -> anyhow::Result<IngestLock> {
         )
 }
 
-/// Every job's checkpoint row as a table. A block or a time the row does not hold yet is `-`.
 pub(crate) async fn show(database_url: &str) -> anyhow::Result<String> {
     let store = connect(database_url).await?;
     let rows: Vec<_> = store.checkpoints().await?.iter().map(row).collect();
@@ -74,12 +65,6 @@ fn row(cp: &Checkpoint) -> [String; 6] {
     ]
 }
 
-/// Deletes the checkpoint of `worker`, so that the next `ingest` creates it again from
-/// `jobs.<worker>.start`. Without `yes` it changes nothing and says what it would do.
-///
-/// The rows the job stored stay. Each is a fact about one block, and it stays true. A row below
-/// the new start block is outside the job's new history: no yield counts it, and the table's
-/// retention policy drops it.
 pub(crate) async fn reset(database_url: &str, worker: &str, yes: bool) -> anyhow::Result<String> {
     let store = connect(database_url).await?;
     if !yes {
@@ -105,13 +90,6 @@ pub(crate) async fn reset(database_url: &str, worker: &str, yes: bool) -> anyhow
     ))
 }
 
-/// Moves the checkpoint of `worker` back to `block`, so that the next `ingest` reads the job
-/// again from the block after it. Without `yes` it changes nothing and says what it would do.
-///
-/// It only moves a job back, and only inside its history. A move forward would leave blocks
-/// unread inside the history, where a yield would count them as blocks that earned nothing.
-/// The time of `block` is not stored, so the row has no `last_block_ts` until the job's next
-/// commit, and a yield measured up to that time is `null` until then.
 pub(crate) async fn set(
     database_url: &str,
     worker: &str,
@@ -172,8 +150,6 @@ mod tests {
     const START: u32 = 9_267_662;
     const LAST: u32 = 9_490_003;
 
-    /// A database where `epochs` started at `START` from a window of 31 days and has committed
-    /// through `LAST`, and `prices` has a row with nothing committed.
     async fn database() -> (Store, String) {
         let (store, url) = support::test_db_with_url().await;
         let window: Start = "window:31d".parse().unwrap();

@@ -15,9 +15,6 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer, fmt};
 
-/// The filter when `RUST_LOG` is not set. It also decides which spans reach the OTLP export.
-/// `RUST_LOG=info,bt_=debug` turns on the `debug` lines of the workspace's crates, whose targets
-/// all start with `bt_`.
 const DEFAULT_FILTER: &str = "info";
 
 /// The log targets of the libraries that connect to the node. At `debug` the first two write the
@@ -30,15 +27,12 @@ const NODE_CLIENT_TARGETS: [&str; 3] = [
 
 const SERVICE: &str = "bt-indexer";
 
-/// The upper bounds, in seconds, of the buckets of every histogram whose name ends in
-/// `_seconds`. A histogram with no buckets set is exported as a summary, whose quantiles cannot
-/// be summed across labels or instances, and which has no `_bucket` series for an alert to read.
-/// The bounds reach `chain.rpc_timeout` (90 s) and the 10-minute retry of a node call.
+/// The exporter writes a histogram with no buckets set as a summary, whose quantiles cannot be
+/// summed across labels or instances, and which has no `_bucket` series for an alert to read.
 const SECONDS_BUCKETS: [f64; 11] = [
     0.005, 0.025, 0.1, 0.5, 1.0, 2.5, 10.0, 30.0, 90.0, 300.0, 600.0,
 ];
 
-/// The upper bounds of the buckets of `bt_batch_rows`, the rows one batch writes to a table.
 const BATCH_ROWS_BUCKETS: [f64; 7] = [0.0, 10.0, 100.0, 1_000.0, 10_000.0, 100_000.0, 1_000_000.0];
 
 /// How log lines are written.
@@ -66,7 +60,6 @@ pub struct TelemetryConfig {
 }
 
 impl Default for TelemetryConfig {
-    /// JSON lines, no span export, and metrics on `127.0.0.1:9100`, which no other host reaches.
     fn default() -> Self {
         TelemetryConfig {
             log_format: LogFormat::Json,
@@ -162,7 +155,6 @@ pub fn exporter() -> Result<PrometheusBuilder, BuildError> {
         )
 }
 
-/// The filter of `rust_log`, or `DEFAULT_FILTER` when it is not set.
 fn log_filter(rust_log: Option<&str>) -> Result<EnvFilter, TelemetryError> {
     EnvFilter::try_new(rust_log.unwrap_or(DEFAULT_FILTER))
         .map_err(|err| TelemetryError::Subscriber(Box::new(err)))

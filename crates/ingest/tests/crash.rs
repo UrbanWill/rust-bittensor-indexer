@@ -1,6 +1,4 @@
-//! A run that stops partway through a batch: a read that fails after every retry, a commit that
-//! fails and is made again, a commit that is made again after it succeeded, and a cancel while a
-//! commit waits for its next attempt.
+//! A run that stops partway through a batch.
 
 use bt_test_support::ingest as support;
 
@@ -115,7 +113,6 @@ async fn follow(
     Ok(follow_from(job, store, from, retry, token))
 }
 
-/// Starts `job` over block 1 alone, with its reads going on from `from`.
 fn follow_from(
     job: Numbers,
     store: &Store,
@@ -195,8 +192,6 @@ async fn commit_that_fails_once_is_made_again_in_a_new_transaction() {
     let store = db().await.unwrap();
     let job = Numbers::new(1);
     let writes = job.writes.subscribe();
-    // The bound counts from the start of the first attempt, which a busy machine can stretch
-    // past the 100 ms of `quick_retry`. The second attempt must still happen.
     let retry = RetryPolicy {
         give_up_after: support::LIMIT,
         ..support::quick_retry()
@@ -217,9 +212,6 @@ async fn commit_that_fails_once_is_made_again_in_a_new_transaction() {
     );
 }
 
-/// A commit whose reply is lost has committed, and the writer makes it again with the same
-/// batch. Here a second writer stands for that second attempt: it goes on from the checkpoint
-/// as it was before block 1, after block 1 is committed.
 #[tokio::test]
 async fn commit_of_a_batch_the_checkpoint_already_holds_succeeds_and_writes_nothing() {
     let store = db().await.unwrap();
@@ -293,8 +285,6 @@ async fn a_commit_that_keeps_failing_gives_up_at_its_own_time_bound() {
         node_retry.give_up_after
     );
     let attempts = usize::try_from(*writes.borrow()).unwrap();
-    // A busy machine fits few attempts into the bound. Three are enough to show that the commit
-    // was made again after a warning.
     assert!(attempts >= 3, "{attempts} attempts");
     let warnings = events.warnings_with("the attempt failed");
     assert_eq!(warnings.len(), attempts - 2, "{warnings:?}");

@@ -15,7 +15,6 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-/// Every migration, in the order `Store::migrate` applies them.
 const MIGRATIONS: [&str; 22] = [
     "0001_pipeline_state",
     "0002_subnet_price",
@@ -41,7 +40,6 @@ const MIGRATIONS: [&str; 22] = [
     "0022_retention_by_chain_time",
 ];
 
-/// The migrations from version `first` on.
 fn applied_from(first: usize) -> &'static [&'static str] {
     MIGRATIONS.get(first - 1..).unwrap()
 }
@@ -62,19 +60,15 @@ async fn migrate_applies_once_then_reports_up_to_date() {
     assert_eq!(second, MigrateReport { applied: vec![] });
 }
 
-/// Applies the migrations up to version `last`, as a binary from before the later ones did.
 async fn migrate_through(url: &str, last: i64) {
     run_migrations(url, last, None).await;
 }
 
-/// Applies every migration of this binary and then `later`, a file name and its SQL, as a
-/// newer binary's `migrate` does.
 async fn migrate_with_later(url: &str, later: (&str, &str)) {
     run_migrations(url, i64::MAX, Some(later)).await;
 }
 
 async fn run_migrations(url: &str, last: i64, later: Option<(&str, &str)>) {
-    // Two tests can stop at the same version, and each needs a folder of its own.
     static CALLS: AtomicU32 = AtomicU32::new(0);
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
     let dir = std::env::temp_dir().join(format!(
@@ -101,9 +95,6 @@ async fn run_migrations(url: &str, last: i64, later: Option<(&str, &str)>) {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-/// A database the indexer ran on before `start_block_ts` existed holds checkpoint rows with no
-/// start time. Each job that stores rows over time takes the time of its earliest row at or
-/// after its start block.
 #[tokio::test]
 async fn migration_0008_gives_a_job_that_committed_before_it_the_time_of_its_earliest_row() {
     let url = support::empty().await;
@@ -119,7 +110,6 @@ async fn migration_0008_gives_a_job_that_committed_before_it_the_time_of_its_ear
              (ts, block_number, netuid, price, tao_reserve, alpha_reserve, alpha_out, lifetime_volume) \
          VALUES (to_timestamp(1200), 100, 1, 1, 1, 1, 1, 1), \
                 (to_timestamp(1212), 101, 1, 1, 1, 1, 1, 1)",
-        // The row of block 50 is from before the job's start block and does not count.
         "INSERT INTO epoch_dividend (ts, block_number, netuid, hotkey, dividend, stake_at_epoch) \
          VALUES (to_timestamp(600), 50, 1, decode(repeat('01', 32), 'hex'), 1, 1), \
                 (to_timestamp(1236), 103, 1, decode(repeat('01', 32), 'hex'), 1, 1), \
@@ -145,11 +135,9 @@ async fn migration_0008_gives_a_job_that_committed_before_it_the_time_of_its_ear
     assert_eq!(
         starts,
         [
-            // It has committed no block, so its first commit sets the time.
             start("baskets", None),
             start("epochs", Some(1236)),
             start("prices", Some(1200)),
-            // It stores no rows over time, and nothing reads its start time.
             start("validators", None),
         ]
     );
@@ -293,7 +281,6 @@ async fn the_api_pool_runs_no_parallel_workers_and_the_ingest_pool_as_many_as_th
     assert_eq!(of_ingest, of_the_server);
 }
 
-/// The `application_name` of every other session on the database of `url`, in order.
 async fn sessions(url: &str) -> Vec<String> {
     let mut conn = PgConnection::connect(url).await.unwrap();
     sqlx::query_scalar(
@@ -327,8 +314,6 @@ async fn each_pool_and_the_ingest_lock_name_their_process_in_pg_stat_activity() 
     );
 }
 
-/// Waits until a session of the database of `url` waits for a lock, and returns its
-/// `application_name`.
 async fn waiting_for_a_lock(url: &str) -> String {
     let mut conn = PgConnection::connect(url).await.unwrap();
     let waiting = async {
@@ -417,8 +402,6 @@ async fn check_version_reports_a_database_ahead_of_the_binary() {
     ));
 }
 
-/// A newer binary has applied a migration that only adds a column. A reader of this binary
-/// runs on it, and a writer does not.
 #[tokio::test]
 async fn a_reader_runs_on_a_later_additive_migration_and_a_writer_does_not() {
     let url = support::empty().await;
@@ -442,7 +425,6 @@ async fn a_reader_runs_on_a_later_additive_migration_and_a_writer_does_not() {
     ));
 }
 
-/// A later migration that is not named additive can change what this binary reads.
 #[tokio::test]
 async fn neither_a_reader_nor_a_writer_runs_on_a_later_migration_not_named_additive() {
     let url = support::empty().await;
@@ -466,7 +448,6 @@ async fn neither_a_reader_nor_a_writer_runs_on_a_later_migration_not_named_addit
     }
 }
 
-/// A reader of an older binary still refuses a database that lacks one of its own migrations.
 #[tokio::test]
 async fn a_reader_does_not_run_on_a_database_behind_the_binary() {
     let url = support::empty().await;
@@ -481,8 +462,6 @@ async fn a_reader_does_not_run_on_a_database_behind_the_binary() {
     ));
 }
 
-/// A long reader holds a lock that migration 0020 needs. `migrate` gives up after its lock
-/// timeout instead of waiting, names the reader, and applies the migration once it has ended.
 #[tokio::test]
 async fn migrate_stops_behind_a_long_reader_and_names_it() {
     let url = support::empty().await;
@@ -603,8 +582,6 @@ async fn a_constraint_violation_stops_the_process() {
     );
 }
 
-/// `deploy/compose.yaml` pins the image, and the test containers and `scripts/test-db.sh` read
-/// it from there.
 #[test]
 fn the_test_images_are_the_compose_image() {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/test-db.sh");
@@ -625,8 +602,6 @@ fn the_test_images_are_the_compose_image() {
     );
 }
 
-/// A database the indexer ran on before migration `0009` holds a row, with its metadata, for
-/// each spec that a job read.
 #[tokio::test]
 async fn migration_0009_keeps_the_stored_metadata_and_lets_a_row_hold_none() {
     let url = support::empty().await;
@@ -662,8 +637,6 @@ async fn migration_0009_keeps_the_stored_metadata_and_lets_a_row_hold_none() {
     assert_eq!(with_metadata, [(490, b"meta".to_vec())]);
 }
 
-/// A database the indexer ran on before migration `0010` holds checkpoint rows with no start
-/// setting, and no record of which jobs run.
 #[tokio::test]
 async fn migration_0010_leaves_a_stored_row_without_a_start_setting_and_no_job_disabled() {
     let url = support::empty().await;
@@ -683,8 +656,6 @@ async fn migration_0010_leaves_a_stored_row_without_a_start_setting_and_no_job_d
     assert_eq!(store.disabled_jobs().await.unwrap(), []);
 }
 
-/// A database from before `subnet_epoch` holds its epochs only as dividend rows. Each epoch
-/// that paid a hotkey gets one row, however many hotkeys it paid.
 #[tokio::test]
 async fn migration_0011_gives_every_epoch_that_paid_a_hotkey_one_row() {
     let url = support::empty().await;
@@ -713,9 +684,6 @@ async fn migration_0011_gives_every_epoch_that_paid_a_hotkey_one_row() {
     assert_eq!(epochs, [(1, 100, 1200), (1, 461, 5532), (2, 100, 1200)]);
 }
 
-/// A database that the indexer filled before `subnet_epoch` and `stake_yield` existed holds its
-/// epochs only as dividend rows. The migrations give each epoch a row and leave the sums empty,
-/// so a stake has no yield until the `epochs` job commits. That first commit sums every subnet.
 #[tokio::test]
 async fn the_first_commit_after_migration_0012_sums_the_epochs_a_database_already_held() {
     let url = support::empty().await;
@@ -735,7 +703,6 @@ async fn the_first_commit_after_migration_0012_sums_the_epochs_a_database_alread
         "INSERT INTO validator_subnet (hotkey, netuid, alpha_stake, snapshot_block) \
          VALUES (decode(repeat('01', 32), 'hex'), 1, 1000, 1), \
                 (decode(repeat('02', 32), 'hex'), 1, 1000, 1)",
-        // Twelve epochs, one every 100 blocks, each of 0.1% for the first hotkey.
         "INSERT INTO epoch_dividend (ts, block_number, netuid, hotkey, dividend, stake_at_epoch) \
          SELECT to_timestamp(12 * b), b, 1, decode(repeat('01', 32), 'hex'), 1, 1000 \
          FROM generate_series(200, 1300, 100) AS b",
@@ -757,7 +724,6 @@ async fn the_first_commit_after_migration_0012_sums_the_epochs_a_database_alread
         .await
         .unwrap();
 
-    // The job covers 10 days: from block 100 at 1,200 s to block 72,100 at 865,200 s.
     let windows = |stakes: &[bt_store::Stake]| -> Vec<(u64, Option<u64>, u64)> {
         stakes
             .iter()
@@ -788,8 +754,6 @@ async fn the_first_commit_after_migration_0012_sums_the_epochs_a_database_alread
     assert_eq!(dividend_indexes, ["epoch_dividend_pkey"]);
 }
 
-/// A database from before migration 0013 holds validators with no rank. The migration ranks
-/// them as the `validators` job ranks its next snapshot, so the list is whole at once.
 #[tokio::test]
 async fn migration_0013_ranks_the_validators_a_database_already_held() {
     let url = support::empty().await;
@@ -826,8 +790,6 @@ async fn migration_0013_ranks_the_validators_a_database_already_held() {
     assert_eq!(unranked.unwrap().unwrap().rank, None);
 }
 
-/// Migration 0014 replaces the primary key of `basket_snapshot` with one that holds every
-/// column. The snapshots a database already held stay, and a hotkey still has one row at a time.
 #[tokio::test]
 async fn migration_0014_keeps_the_snapshots_and_one_row_for_a_hotkey_at_a_time() {
     let url = support::empty().await;
@@ -859,9 +821,6 @@ async fn migration_0014_keeps_the_snapshots_and_one_row_for_a_hotkey_at_a_time()
     assert_eq!(rates, ["7", "8"]);
 }
 
-/// Before migration 0016 a row with nothing committed held `to_timestamp(0)` and the block
-/// before its start, and `checkpoint set` left `to_timestamp(0)`. The migration makes both
-/// `NULL`, and keeps the values of a row that committed.
 #[tokio::test]
 async fn migration_0016_turns_the_placeholders_of_a_row_into_null() {
     let url = support::empty().await;
@@ -903,8 +862,6 @@ async fn migration_0016_turns_the_placeholders_of_a_row_into_null() {
     );
 }
 
-/// Migration 0018 renames the two figures of a validator. A row that a database already held
-/// reads back with the same values under the new names.
 #[tokio::test]
 async fn migration_0018_keeps_the_figures_a_database_already_held() {
     let url = support::empty().await;
@@ -943,9 +900,6 @@ async fn migration_0018_keeps_the_figures_a_database_already_held() {
     );
 }
 
-/// A database from before migration 0019 can hold stake rows that the constraints of 0019
-/// refuse: a stake of 0, which the column allowed, and the stake of a hotkey with no `validator`
-/// row. The migration deletes both, as the next snapshot would, and keeps every other row.
 #[tokio::test]
 async fn migration_0019_deletes_the_stakes_its_constraints_refuse() {
     let url = support::empty().await;

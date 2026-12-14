@@ -1,6 +1,5 @@
 #![allow(clippy::unwrap_used)]
-//! The head tracker against a real database and recorded blocks: the head it publishes, the
-//! state it reads to keep the spec table current, and the metadata a read stores.
+//! The head tracker against a real database and recorded blocks.
 
 use bt_test_support::ingest as support;
 
@@ -45,15 +44,12 @@ fn table(rows: &[(BlockNumber, SpecVersion)]) -> VersionTable {
     VersionTable::from_rows(rows.iter().copied()).unwrap()
 }
 
-/// The three recorded blocks on a chain that has run spec 490 since its real upgrade block.
 fn recorded() -> FixtureSource {
     FixtureSource::load(&fixtures(), &CASES)
         .unwrap()
         .with_specs(table(&[row(490, 9_478_217)]))
 }
 
-/// The three recorded blocks on a chain that runs spec 488 until `UPGRADE`, whose state
-/// reports spec 490. Give each test its own `tag`.
 fn upgrading(tag: &str) -> (EditedFixtures, FixtureSource) {
     let dir = EditedFixtures::new(&format!("head-{tag}"));
     for (case, executed_by, state) in [(CASES[0], 488, 488), (CASES[1], 488, 490)] {
@@ -68,7 +64,6 @@ fn upgrading(tag: &str) -> (EditedFixtures, FixtureSource) {
     (dir, source)
 }
 
-/// A head tracker that polls every 10 ms, with the head it publishes.
 struct Tracker {
     chain: Arc<Chain<FixtureSource>>,
     table: Arc<RwLock<VersionTable>>,
@@ -103,13 +98,11 @@ impl Tracker {
         }
     }
 
-    /// Waits until the tracker has published block `n`, and returns it.
     async fn published(&mut self, n: BlockNumber) -> BlockRef {
         let at_n = |head: &Option<BlockRef>| head.is_some_and(|head| head.number == n);
         within(self.head.wait_for(at_n)).await.unwrap().unwrap()
     }
 
-    /// The lowest block the node was asked about since the last call.
     fn lowest_asked(&self) -> Option<BlockNumber> {
         self.chain.source().take_asked().into_iter().min()
     }
@@ -172,7 +165,6 @@ async fn a_head_with_the_spec_the_table_expects_reads_nothing_below_the_head_bef
     let lowest_for_the_third_head = tracker.lowest_asked();
     tracker.stop().await;
 
-    // A poll that began before the head moved asks about the head before it.
     assert!(
         matches!(lowest_for_the_second_head, Some(n) if n >= FIRST),
         "{lowest_for_the_second_head:?}"
@@ -238,8 +230,6 @@ async fn a_restart_searches_for_an_upgrade_from_the_head_the_last_run_stored() {
     );
 }
 
-/// After a restart against a node that lags, `chain_head` keeps the head the last run stored, so
-/// lag figures do not shrink.
 #[tokio::test]
 async fn a_node_behind_the_stored_head_does_not_move_the_stored_head_back() {
     let store = support::test_db().await;
@@ -307,7 +297,6 @@ async fn an_empty_table_takes_every_row_of_the_seed_file_and_no_metadata() {
     assert_eq!(store.runtimes().await.unwrap(), []);
 }
 
-/// An earlier version stored a row, with its metadata, only for each spec that a job read.
 #[tokio::test]
 async fn a_table_that_starts_at_a_seed_row_takes_the_seed_rows_it_lacks() {
     let store = support::test_db().await;
@@ -393,8 +382,6 @@ async fn metadata_that_a_read_fetches_is_stored_and_the_next_run_does_not_fetch_
     assert_eq!(next_chain.source().served(), []);
 }
 
-/// A runtime that a read fetches is compared with the stored runtime below it. Spec 459 returns
-/// baskets with `weights` and spec 490 without, so the two differ in items the jobs read.
 #[tokio::test]
 async fn a_fetched_runtime_counts_each_item_whose_shape_changed_since_the_spec_below() {
     let recorder = metrics_util::debugging::DebuggingRecorder::new();

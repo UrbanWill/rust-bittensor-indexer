@@ -1,24 +1,6 @@
 -- Fills an empty, migrated database with generated rows shaped like the chain's, for the
 -- benchmark `crates/api/benches/routes.rs` and for `scripts/load.sh`.
 --
--- Every job's checkpoint is live at the tip, with the start time of its history, so /readyz
--- answers 200 and every yield has its 30-day span. The rows:
---
---   subnet           128 subnets, registered long before the history starts.
---   subnet_price     128 subnets, one row per subnet per block over 26.5 hours.
---   subnet_epoch     one row per epoch: each subnet runs one every 361 blocks, at
---                    (block + netuid + 1) % 361 = 0, over the 31 days of the `epochs` history.
---   epoch_dividend   subnet 1, the largest, pays 1,000 hotkeys at each epoch, which is 598,000
---                    rows in the 30 days a yield covers. Every other subnet pays 8 hotkeys.
---   basket_snapshot  193 hotkeys, one row each every 500 blocks over 31 days.
---   validator        3,500 hotkeys with a rank. 32 have stake on root and on all 128 subnets,
---                    161 on root and on 16 subnets, and the rest on 1 or 2 subnets. Subnet 1
---                    holds 1,000 stakes.
---
--- Rows go in by block, as the jobs write them. Every time ends at the moment this file runs,
--- so no retention policy drops a row. A value is a hash of its key, so the same file gives the
--- same rows, apart from the times.
---
 -- It is plain SQL in one transaction. Run `VACUUM ANALYZE` after it, as autovacuum would over
 -- the hours the jobs take to write these rows. The sums behind the epoch APYs in `stake_yield`
 -- are not written here: `bt_store::refresh_stake_yields` computes them, as each commit of the
@@ -36,8 +18,6 @@ $$;
 
 SET LOCAL work_mem = '256MB';
 
--- The tip block is a multiple of 500, so every job has committed the newest block its schedule
--- selects. The histories of `epochs` and `baskets` start 31 days before it.
 CREATE TEMP TABLE k ON COMMIT DROP AS
 SELECT 9700000 AS tip, date_trunc('second', now()) AS tip_ts, 9700000 - 223200 AS history_start;
 
@@ -53,7 +33,6 @@ SELECT i,
     CASE WHEN i <= 32 THEN 'big' WHEN i <= 193 THEN 'mid' ELSE 'tail' END AS class
 FROM generate_series(1, 3500) AS i;
 
--- Each hotkey's subnets. Subnet 1 holds the first 1,000 hotkeys.
 CREATE TEMP TABLE member ON COMMIT DROP AS
 SELECT DISTINCT ON (m.i, m.netuid) m.i, m.netuid, hk.hotkey, hk.class,
     CASE hk.class
@@ -76,7 +55,6 @@ FROM (
 JOIN hk USING (i)
 ORDER BY m.i, m.netuid;
 
--- The hotkeys an epoch pays: every member of subnet 1, and the 8 largest validators elsewhere.
 CREATE TEMP TABLE paid ON COMMIT DROP AS
 SELECT i, netuid, hotkey, alpha_stake FROM member
 WHERE netuid = 1 OR (netuid > 1 AND i <= 8);
@@ -107,7 +85,6 @@ SELECT hk.hotkey,
     k.tip
 FROM hk, k;
 
--- The rank of each validator with stake, as the `validators` job stores it.
 UPDATE validator v SET rank = r.rank
 FROM (
     SELECT hotkey, row_number() OVER (ORDER BY global_weighted_stake DESC, hotkey) AS rank
@@ -132,7 +109,6 @@ SELECT n,
     k.tip - pg_temp.h(n + 17) % 2000000
 FROM k, generate_series(0, 128) AS n;
 
--- One row per subnet per block over 26.5 hours, so each subnet has a row 24 to 26 hours old.
 INSERT INTO subnet_price (ts, block_number, netuid, price, tao_reserve, alpha_reserve,
     alpha_out, lifetime_volume)
 SELECT pg_temp.ts(b), b, n, price, tao_reserve,
@@ -163,8 +139,6 @@ CROSS JOIN LATERAL generate_series(k.history_start, k.tip) AS b
 WHERE (b + n + 1) % 361 = 0
 ORDER BY b, n;
 
--- A dividend of 0.08% to 0.12% of the stake at each epoch, and a stake that shrinks by 0.005%
--- an epoch back from the tip.
 INSERT INTO epoch_dividend (ts, block_number, netuid, hotkey, dividend, stake_at_epoch)
 SELECT e.ts, e.block_number, e.netuid, paid.hotkey,
     stake / 1000000 * (800 + pg_temp.h(e.block_number::bigint * 4000 + paid.i) % 400), stake

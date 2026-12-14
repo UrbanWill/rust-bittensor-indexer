@@ -1,5 +1,3 @@
-//! The `subnet` rows: the newest registration of each netuid.
-
 use crate::StoreError;
 use crate::column::{block_from_column, block_to_column, subnet};
 use crate::wrote;
@@ -9,8 +7,6 @@ use sqlx::PgTransaction;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
-/// The `Registered` of a subnet row's `registered_block` and `seen_ts`. `None` when either is
-/// `NULL`, as both are for a netuid with no row.
 pub(crate) fn registered(
     registered_block: Option<i32>,
     seen_ts: Option<DateTime<Utc>>,
@@ -25,7 +21,6 @@ pub(crate) fn registered(
     }))
 }
 
-/// A registration, and the block of the batch that reported it first.
 #[derive(Clone, Copy)]
 struct Seen {
     registered_block: BlockNumber,
@@ -34,19 +29,13 @@ struct Seen {
 }
 
 impl Seen {
-    /// A later registration is newer. Of two reports of one registration, the earlier block is.
     fn rank(&self) -> (BlockNumber, Reverse<BlockNumber>) {
         (self.registered_block, Reverse(self.block))
     }
 }
 
 /// Moves each netuid's row to the newest registration the batch reports, in the caller's
-/// transaction. The caller commits.
-///
-/// A row moves only forward: to a later `registered_block`, or to an earlier block that reported
-/// the same registration. A batch that is written twice, or after a newer one, changes nothing.
-/// A netuid the batch does not report keeps its row, and so does every netuid at a block whose
-/// spec does not declare the registrations.
+/// transaction. A row only moves forward, so a batch written twice or late changes nothing.
 pub async fn upsert_subnets(
     tx: &mut PgTransaction<'_>,
     batch: &[Epochs],

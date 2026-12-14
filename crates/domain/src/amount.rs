@@ -1,9 +1,3 @@
-//! Amounts of TAO and of alpha, and the validator take.
-//!
-//! Each unit has its own type, so an amount of one unit cannot be added to, compared with, or
-//! passed for an amount of another. A type has only the arithmetic the indexer needs, and a
-//! conversion between units is a named function.
-//!
 //! ```compile_fail
 //! use bt_domain::{Alpha, Rao};
 //! let same = Rao::new(1) == Alpha::new(1);

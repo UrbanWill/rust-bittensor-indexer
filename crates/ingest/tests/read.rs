@@ -1,5 +1,4 @@
-//! The read stage over synthetic blocks: block order, the limit on reads at once, a read that
-//! panics, and the hash the head block is read at.
+//! The read stage over synthetic blocks.
 
 use bt_test_support::ingest as support;
 
@@ -64,9 +63,6 @@ async fn read_keeps_block_order() {
     );
 }
 
-/// With no one taking blocks off the channel, the stage reads until the channel is full, one
-/// block waits to be sent, and the reads that `buffered` holds have ended. Time is paused, so the
-/// hour passes only once no task can run, and the count after it is final.
 #[tokio::test(start_paused = true)]
 async fn read_stops_at_the_channel_and_the_concurrency_when_nothing_takes_blocks() {
     let source = FixtureSource::synthetic(blocks(1..=100)).with_latency(LATENCY);
@@ -96,9 +92,6 @@ async fn read_stops_at_the_channel_and_the_concurrency_when_nothing_takes_blocks
     assert_eq!(chain.source().in_flight(), 0);
 }
 
-/// `ingest` starts each job before the head tracker has published a head. The job reads
-/// nothing until the first head comes, and then reads up to it. Time is paused, so the hour
-/// passes only once no task can run.
 #[tokio::test(start_paused = true)]
 async fn read_waits_for_the_first_head() {
     let chain = Arc::new(support::chain(FixtureSource::synthetic(blocks(1..=3))));
@@ -160,7 +153,6 @@ async fn read_panic_is_an_error_at_its_block() {
     assert!(committed < BlockNumber::new(7), "{committed:?}");
 }
 
-/// A job whose rows are the block it was given to read.
 struct GivenBlock;
 
 impl Job for GivenBlock {

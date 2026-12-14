@@ -31,12 +31,6 @@ pub(crate) async fn track_head<S: BlockSource>(
     poll_until_cancelled(every, give_up_after, &token, poll).await
 }
 
-/// Runs `poll` now and then once every `every`, until `token` is cancelled.
-///
-/// A poll is made again at the next tick whatever it returned, so a poll that fails with a
-/// retryable error only logs a warning. Two failures end the polling with the poll's error: one
-/// that is not retryable, and a retryable one once no poll has succeeded for `give_up_after`.
-/// That time counts from the last poll that succeeded, or from the first tick when none has.
 async fn poll_until_cancelled<F, Fut>(
     every: Duration,
     give_up_after: Duration,
@@ -87,8 +81,6 @@ async fn poll_head<S: BlockSource>(
     if published.is_some_and(|head| head.number >= at.number) {
         return Ok(());
     }
-    // The spec table is complete through the last head this stored. A head is stored only after
-    // its upgrades are, so a restart goes on from the stored one.
     let checked = match published {
         Some(head) => Some(head.number),
         None => store.chain_head().await?.map(|head| head.number),
@@ -116,15 +108,10 @@ async fn poll_head<S: BlockSource>(
     Ok(())
 }
 
-/// Loads the spec table from `runtime_version`, which is the one spec table of a run, and
-/// returns a metadata cache that reads a spec's stored metadata from it when a read first needs
-/// the spec. Nothing is decoded here.
+/// Loads the spec table from `runtime_version`, with a metadata cache that reads from it.
 ///
-/// `fixtures/specs.csv` only completes the history below what the table holds. An empty table
-/// takes every row of the file, so that a first start does not search the whole chain for its
-/// upgrades. A table whose first row is one of the file's rows takes the rows it lacks, which
-/// completes a database that an earlier version filled only with the specs its jobs read. Any
-/// other table is left as it is. The file's rows carry no metadata.
+/// An empty table, or one whose first row is in `fixtures/specs.csv`, first takes the rows of
+/// that file it lacks.
 pub async fn load_specs(store: &Store) -> Result<(VersionTable, Runtimes), RunnerError> {
     let seed: Vec<_> = VersionTable::seed()?.rows().collect();
     let stored = store.specs().await?;
@@ -136,7 +123,6 @@ pub async fn load_specs(store: &Store) -> Result<(VersionTable, Runtimes), Runne
     Ok((table, Runtimes::from_stored(StoredInDb(store.clone()))))
 }
 
-/// The metadata that `runtime_version` stores.
 struct StoredInDb(Store);
 
 impl MetadataStore for StoredInDb {
@@ -148,8 +134,6 @@ impl MetadataStore for StoredInDb {
     }
 }
 
-/// Stores each upgrade at or below `head` that `table` lacks, and adds it to `table`. `checked`
-/// is the last head this was called with. Holds no lock across a call.
 async fn learn_upgrades<S: BlockSource>(
     chain: &Chain<S>,
     store: &Store,
@@ -167,13 +151,6 @@ async fn learn_upgrades<S: BlockSource>(
     Ok(())
 }
 
-/// Stores each metadata that a read fetched from the node, until `token` is cancelled or every
-/// sender of `fetched` is gone. A write that fails with a retryable error logs a warning, and
-/// the next run fetches that spec again. Any other error ends the task with it.
-///
-/// Each stored metadata is compared with the stored one of the spec below it, for the items
-/// the jobs read and the events they decode. Each item whose shape changed logs a warning and
-/// adds 1 to `bt_runtime_shape_changes_total`.
 pub(crate) async fn store_fetched_metadata(
     mut fetched: mpsc::UnboundedReceiver<FetchedMetadata>,
     store: Store,
@@ -199,8 +176,6 @@ pub(crate) async fn store_fetched_metadata(
     Ok(())
 }
 
-/// Compares `runtime` with the stored metadata of the spec below it, and reports each item
-/// that changed. A spec with nothing stored below it has nothing to compare with.
 async fn report_shape_changes(store: &Store, runtime: &FetchedMetadata) -> Result<(), RunnerError> {
     let spec = runtime.spec;
     let Some((previous, old)) = store.metadata_before(spec).await? else {
@@ -240,8 +215,6 @@ mod tests {
         .into()
     }
 
-    /// Polls with the tracker's interval. Poll `n`, from 1, returns `outcome(n)`. Returns the
-    /// polls made, and how the polling ended within an hour, if it did.
     async fn polled(
         outcome: impl Fn(u32) -> Result<(), RunnerError>,
     ) -> (u32, Option<Result<(), RunnerError>>) {

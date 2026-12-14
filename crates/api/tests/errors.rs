@@ -19,7 +19,6 @@ use tower::ServiceExt;
 
 const HOUR: Duration = Duration::from_secs(3600);
 
-/// The product router, with routes that fail on purpose in the place of the data routes.
 struct Failing {
     router: Router,
     /// The `/test/slow` requests that reached the handler, each of which holds a slot.
@@ -93,7 +92,6 @@ async fn panics() {
     panic!("the test handler panics")
 }
 
-/// One statement of a second, under the `statement_timeout` of the pool.
 async fn sleeps(store: Store) -> Result<(), ApiError> {
     let mut tx = store.begin().await?;
     sqlx::query("SELECT pg_sleep(1)")
@@ -116,14 +114,12 @@ async fn cut_by_statement_timeout(store: Store) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// The body of a 400 for the parameter `name`.
 fn invalid_parameter(name: &str, detail: &str) -> String {
     format!(
         r#"{{"detail":"{detail}","invalid_params":[{{"name":"{name}","reason":"{detail}"}}],"status":400,"title":"Bad Request","type":"/problems/invalid-parameter"}}"#
     )
 }
 
-/// Asserts the status and the body of `answer`, and the headers that every failure carries.
 fn assert_problem(answer: &Answer, status: StatusCode, body: &str) {
     assert_eq!(answer.status, status);
     assert_eq!(answer.body, body);
@@ -148,7 +144,6 @@ async fn an_unknown_path_answers_404() {
     );
 }
 
-/// The first design served these five paths. None has an alias or a redirect.
 #[tokio::test]
 async fn the_paths_of_the_first_design_answer_404() {
     let app = router(support::state(no_database(), ApiConfig::default()));
@@ -198,8 +193,6 @@ async fn a_netuid_that_is_not_a_whole_number_to_65535_answers_400_before_any_que
     }
 }
 
-/// A parameter that the route does not take, or one given twice, is not ignored, so a typo of a
-/// filter does not answer the list without the filter.
 #[tokio::test]
 async fn a_query_parameter_the_route_does_not_take_answers_400_before_any_query() {
     let app = router(support::state(no_database(), ApiConfig::default()));
@@ -302,7 +295,6 @@ async fn a_panic_answers_500_frees_its_slot_and_only_the_log_holds_its_message()
     );
 }
 
-/// The span fields of a request that `Failing` sends to `route`.
 fn request_span(route: &str) -> serde_json::Value {
     json!({"name": "request", "method": "GET", "route": route, "request_id": "from-the-client"})
 }
@@ -400,7 +392,6 @@ async fn a_request_answers_504_after_the_request_timeout_it_is_given() {
     assert_eq!(started.elapsed().as_secs(), 3);
 }
 
-/// `api.statement_timeout` reaches the pool through `ApiConfig::pool`.
 #[tokio::test]
 async fn a_statement_runs_no_longer_than_the_statement_timeout_it_is_given() {
     let (_, url) = db::migrated().await;
@@ -508,8 +499,6 @@ async fn a_request_without_an_id_gets_a_uuid() {
     );
 }
 
-/// A client id goes into every log line of its request, so the server keeps it only when it is
-/// at most 64 bytes of letters, digits, `.`, `_` and `-`, and gives a UUID otherwise.
 #[tokio::test]
 async fn a_client_request_id_is_kept_only_when_it_is_short_and_plain() {
     let app = Failing::new(no_database(), 64);
@@ -545,8 +534,6 @@ async fn a_client_request_id_is_kept_only_when_it_is_short_and_plain() {
     }
 }
 
-/// A browser on any origin may read the API with `GET` and `HEAD`, and a preflight for any
-/// other method names only those two.
 #[tokio::test]
 async fn cors_allows_any_origin_to_get_and_no_other_method() {
     let app = Failing::new(no_database(), 64);

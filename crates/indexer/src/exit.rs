@@ -1,6 +1,3 @@
-//! The exit codes of `bt-indexer`, one per kind of failure that a supervisor treats apart, and
-//! the errors that mark each kind.
-
 use crate::config::ConfigError;
 use bt_chain::ConnectError;
 use bt_domain::{Disposition, HasDisposition};
@@ -10,24 +7,16 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::process::ExitCode;
 
-/// How `bt-indexer` ends. `--help` and `docs/operations.md` list the codes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Exit {
-    /// Exits 1. The command failed after its start, such as a job whose node calls kept failing.
     Failed,
-    /// Exits 3. A stop on a signal did not end in time. The shutdown deadline cut off a task or a
-    /// request, or a second signal ended the stop at once.
     StopCut,
-    /// Exits 69. The start failed: the database, its schema, the node, or the listen address.
     StartFailed,
-    /// Exits 75. Another `ingest` holds the lock of the database.
     Locked,
-    /// Exits 78. The settings do not load, or contradict what the database holds.
     Config,
 }
 
 impl Exit {
-    /// Every code `bt-indexer` exits with, with what it means, as `--help` lists them.
     pub const CODES: [(u8, &str); 7] = [
         (0, "done, or stopped on a signal in time"),
         (Exit::Failed.code(), "failed while it ran"),
@@ -50,8 +39,6 @@ impl Exit {
         ),
     ];
 
-    /// The kind of failure `err` is. A task that failed while the command ran wins over any
-    /// cause in its chain, and a failure with no mark is `Failed`.
     pub fn of(err: &anyhow::Error) -> Exit {
         if err.is::<TaskFailed>() {
             return Exit::Failed;
@@ -87,7 +74,6 @@ impl Exit {
         Exit::Failed
     }
 
-    /// The process exit code.
     pub const fn code(self) -> u8 {
         match self {
             Exit::Failed => 1,
@@ -105,27 +91,16 @@ impl From<Exit> for ExitCode {
     }
 }
 
-/// A step of the start of `ingest` or `serve`. A failure there is `Exit::StartFailed`, unless
-/// its cause marks another kind.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Step {
-    /// Take the ingest lock.
     TakeLock,
-    /// Connect to the database.
     ConnectDatabase,
-    /// Check that the database holds the migrations of the binary.
     CheckSchema,
-    /// Record which jobs `ingest` runs.
     RecordJobs,
-    /// Load the spec table.
     LoadSpecs,
-    /// Connect to the node.
     ConnectNode,
-    /// Read the finalized head.
     ReadHead,
-    /// Set up a job's checkpoint.
     SetUp(&'static str),
-    /// Bind the API's address.
     Listen(SocketAddr),
 }
 
@@ -145,27 +120,21 @@ impl fmt::Display for Step {
     }
 }
 
-/// A stop that did not end in time.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum StopCut {
-    /// A second signal ended the wait for the tasks.
     #[error("stopped at once on a second signal, before the tasks ended")]
     SecondSignal,
-    /// The shutdown deadline passed with tasks or requests still running.
     #[error("the shutdown deadline passed before every task ended")]
     Deadline,
 }
 
-/// `database.read_url` connects as a role that can write.
 #[derive(Debug, thiserror::Error)]
 #[error(
     "database.read_url connects as role `{role}`, which can write table `{table}`. `serve` takes \
      a role that only reads, such as the reader of deploy/roles.sql"
 )]
 pub(crate) struct WrongRole {
-    /// The role.
     pub role: String,
-    /// A table it can write.
     pub table: String,
 }
 

@@ -1,5 +1,3 @@
-//! The `chain`, `database` and `ingest` sections.
-
 use bt_chain::{
     DEFAULT_IN_FLIGHT, DEFAULT_PER_SECOND, DEFAULT_RETRY_FOR, DEFAULT_TIMEOUT, RetryPolicy,
     RpcLimits,
@@ -17,7 +15,6 @@ use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 use url::Url;
 
-/// The `chain.*` settings.
 #[derive(Debug, Deserialize)]
 pub(crate) struct ChainConfig {
     urls: Urls,
@@ -48,8 +45,6 @@ fn default_retry_for() -> Duration {
 }
 
 impl ChainConfig {
-    /// The node URL, with its key, as the list of one that `connect` takes. Pass it to the
-    /// client and nowhere else.
     pub(crate) fn exposed_urls(&self) -> Vec<String> {
         self.urls
             .0
@@ -58,8 +53,6 @@ impl ChainConfig {
             .collect()
     }
 
-    /// The limits every node call passes. A call that keeps failing with a retryable error is
-    /// made again until it has gone `chain.rpc_retry_for` without a success.
     pub(crate) fn limits(&self) -> RpcLimits {
         let retry = RetryPolicy {
             give_up_after: self.rpc_retry_for,
@@ -114,8 +107,6 @@ fn urls<'a, E: de::Error>(items: impl Iterator<Item = &'a str>) -> Result<Urls, 
     match valid.len() {
         0 => Err(E::custom("holds no URL")),
         1 => Ok(Urls(valid)),
-        // The client connects to one URL and never moves to another, so a second URL would
-        // promise a failover that does not exist.
         held => Err(E::custom(format!(
             "chain.urls holds {held} URLs. Failover between nodes does not exist yet, so set \
              exactly one URL"
@@ -123,7 +114,6 @@ fn urls<'a, E: de::Error>(items: impl Iterator<Item = &'a str>) -> Result<Urls, 
     }
 }
 
-/// The `database.*` settings.
 #[derive(Debug, Deserialize)]
 pub(crate) struct DatabaseConfig {
     #[serde(deserialize_with = "database_url")]
@@ -138,13 +128,11 @@ fn database_url<'de, D: Deserializer<'de>>(deserializer: D) -> Result<SecretStri
 }
 
 impl DatabaseConfig {
-    /// The URL, with its password. Pass it to the pool and nowhere else.
     pub(crate) fn exposed_url(&self) -> &str {
         self.url.expose_secret()
     }
 }
 
-/// The `database.read_url` setting, the URL of a role that only reads.
 #[derive(Debug, Deserialize)]
 pub(crate) struct ReadDatabaseConfig {
     #[serde(deserialize_with = "database_url")]
@@ -152,13 +140,11 @@ pub(crate) struct ReadDatabaseConfig {
 }
 
 impl ReadDatabaseConfig {
-    /// The URL, with its password. Pass it to the pool and nowhere else.
     pub(crate) fn exposed_read_url(&self) -> &str {
         self.read_url.expose_secret()
     }
 }
 
-/// The `ingest.*` settings.
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub(crate) struct IngestConfig {
@@ -227,7 +213,6 @@ impl Default for IngestConfig {
 }
 
 impl IngestConfig {
-    /// How the ingest pool connects.
     pub(crate) fn pool(&self) -> PoolSettings {
         PoolSettings {
             max_connections: self.db_max_connections.get(),
@@ -237,18 +222,14 @@ impl IngestConfig {
         }
     }
 
-    /// How a writer makes a failed commit again: until the commit has gone
-    /// `ingest.commit_retry_for` without a success.
     pub(crate) fn commit_retry(&self) -> RetryPolicy {
         commit_policy(self.commit_retry_for)
     }
 
-    /// Blocks in the channel from a job's reads to its writer.
     pub(crate) fn channel_capacity(&self) -> NonZeroUsize {
         self.channel_capacity
     }
 
-    /// What every job reads and commits with in each mode.
     pub(crate) fn modes(&self) -> JobModes {
         JobModes {
             backfill: ModeSettings {

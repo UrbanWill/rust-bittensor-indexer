@@ -1,6 +1,4 @@
 #![allow(clippy::unwrap_used, clippy::result_large_err)]
-//! The start of `ingest` against recorded blocks and a test database: the lines it logs, the
-//! checkpoints it creates, and the starts it refuses.
 
 use super::*;
 use crate::ingest::start_ingest;
@@ -25,8 +23,6 @@ const CASES: [&str; 3] = [
     "prices_head_9490003",
 ];
 
-/// The first words of each line the start logs. The tasks that the start spawns log lines of
-/// their own, in between.
 const START_STEPS: [&str; 6] = [
     "message=ingest starting ",
     "message=took the ingest lock ",
@@ -51,12 +47,9 @@ fn ingest_config(database_url: &str, vars: &[(&str, &str)]) -> config::Ingest {
     loaded.unwrap()
 }
 
-/// The recorded head, block 9,490,003, and its recorded time.
 const HEAD: u32 = 9_490_003;
 const HEAD_MS: u64 = 1_794_483_780_000;
 
-/// The three recorded blocks over the seeded spec table. Every other block of the table has
-/// only a time, 12 s before the block after it, so a window start finds its first block.
 fn recorded() -> FixtureSource {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
     let metadata = |spec: u32| fs::read(fixtures.join(format!("metadata/{spec}.scale"))).unwrap();
@@ -69,7 +62,6 @@ fn recorded() -> FixtureSource {
         .with_clock(ms_at)
 }
 
-/// Starts `ingest` on the recorded blocks with `vars` set, and stops it at once.
 async fn start_with(url: &str, vars: &[(&str, &str)]) -> anyhow::Result<()> {
     let config = ingest_config(url, vars);
     let token = CancellationToken::new();
@@ -82,7 +74,6 @@ async fn start_with(url: &str, vars: &[(&str, &str)]) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The lines that say a job started or is turned off, in order.
 fn job_lines(events: &Events) -> Vec<String> {
     let lines = events.all().into_iter();
     lines
@@ -143,8 +134,6 @@ async fn a_start_logs_each_step_and_then_each_job_in_order() {
     );
 }
 
-/// The default windows on a chain with a block every 12 s: 2 days are 14,400 blocks, and 31
-/// days are 223,200.
 #[tokio::test]
 async fn a_first_start_stores_each_job_s_start_setting_with_the_block_it_gave() {
     let (store, url) = support::test_db_with_url().await;
@@ -216,8 +205,6 @@ async fn a_failed_start_names_the_step_that_failed() {
     );
 }
 
-/// The head tracker starts before any job is set up. Here every setup waits for a lock that the
-/// test holds on `checkpoint`, and the head row still appears.
 #[tokio::test]
 async fn the_head_tracker_runs_before_any_job_is_set_up() {
     let (store, url) = support::test_db_with_url().await;
@@ -259,9 +246,6 @@ async fn the_head_tracker_runs_before_any_job_is_set_up() {
     assert_eq!(store.checkpoints().await.unwrap().len(), 5);
 }
 
-/// A job's setup reads blocks with the specs of the shared table, which is complete only up to
-/// a head the tracker published. Here the tracker cannot publish, because the test holds a lock
-/// on `chain_head`, and no job is set up until it can.
 #[tokio::test]
 async fn no_job_is_set_up_before_the_head_tracker_publishes_a_head() {
     let (store, url) = support::test_db_with_url().await;
@@ -294,8 +278,6 @@ async fn no_job_is_set_up_before_the_head_tracker_publishes_a_head() {
     assert_eq!(store.checkpoints().await.unwrap().len(), 5);
 }
 
-/// The operator's way out of a changed setting: `checkpoint reset`, and then the next start
-/// takes the new setting.
 #[tokio::test]
 async fn a_start_after_a_reset_takes_the_new_start_setting() {
     let (store, url) = support::test_db_with_url().await;
@@ -371,7 +353,6 @@ const OBSERVABILITY: &str = include_str!("../../../docs/design/07-observability.
 const DASHBOARD: &str = include_str!("../../../deploy/grafana/dashboards/indexer.json");
 const ALERTS: &str = include_str!("../../../deploy/prometheus/alerts.yaml");
 
-/// Each metric name that `text` holds, such as `bt_rpc_request_seconds` in an expression.
 fn names_in(text: &str) -> BTreeSet<String> {
     text.match_indices("bt_")
         .filter(|(at, _)| {
@@ -387,7 +368,6 @@ fn names_in(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// The metrics that the tables of "Export these metrics" list, without those of release 2.
 fn documented() -> BTreeSet<String> {
     let start = OBSERVABILITY.find("## Export these metrics").unwrap();
     let end = OBSERVABILITY.find("### Release 2").unwrap();
@@ -398,7 +378,6 @@ fn documented() -> BTreeSet<String> {
         .collect()
 }
 
-/// The name of each metric that the exporter renders.
 fn exported(rendered: &str) -> BTreeSet<String> {
     rendered
         .lines()
@@ -408,7 +387,6 @@ fn exported(rendered: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// A series name with the suffix of a histogram's series taken off.
 fn metric_of(series: &str) -> &str {
     ["_bucket", "_sum", "_count"]
         .iter()
@@ -422,7 +400,6 @@ async fn a_short_run_exports_every_documented_metric_and_no_other() {
     let rendered = recorder.handle();
     let _local = metrics::set_default_local_recorder(&recorder);
     let (store, url) = support::test_db_with_url().await;
-    // `prices` reads the head first, which the recorded blocks hold.
     let config = ingest_config(&url, &[("BT_JOBS__PRICES__START", "head")]);
     let token = CancellationToken::new();
 
@@ -437,7 +414,6 @@ async fn a_short_run_exports_every_documented_metric_and_no_other() {
     within(committed_the_head).await;
     let state = AppState::new(store.clone(), store.clone(), Default::default());
     tokio::spawn(bt_api::refresh_gauges(state.clone(), token.clone()));
-    // A data route sets the metrics of the response cache.
     for path in ["/healthz", "/v1/subnets"] {
         let request = axum::http::Request::get(path)
             .body(axum::body::Body::empty())
@@ -522,7 +498,6 @@ fn every_alert_reads_documented_metrics() {
     }
 }
 
-/// The settings of `serve` with `read_url` as `database.read_url`.
 fn serve_config(read_url: &str) -> config::Serve {
     let mut loaded = None;
     figment::Jail::expect_with(|jail| {
@@ -534,7 +509,6 @@ fn serve_config(read_url: &str) -> config::Serve {
     loaded.unwrap()
 }
 
-/// The URL of `url`'s database for a role that only connects, as `deploy/roles.sql` creates.
 async fn reader_url(url: &str) -> String {
     support::db::login_role("bt_test_reader").await;
     support::db::as_role(url, "bt_test_reader")
@@ -555,8 +529,6 @@ async fn serve_refuses_a_role_that_can_write() {
     );
 }
 
-/// The `application_name` of each session on the database of `store` whose name starts with
-/// `bt-indexer`. The test's own pool is named `test`.
 async fn sessions(store: &Store) -> Vec<String> {
     let mut tx = store.begin().await.unwrap();
     sqlx::query_scalar(

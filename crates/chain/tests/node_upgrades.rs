@@ -1,5 +1,5 @@
-#![allow(clippy::unwrap_used)]
 //! The search for runtime upgrades, and the metadata fetch, against a JSON-RPC server.
+#![allow(clippy::unwrap_used)]
 
 mod jsonrpc;
 mod node;
@@ -138,9 +138,6 @@ async fn a_window_search_on_a_node_that_dropped_the_state_is_state_pruned_at_the
     );
 }
 
-/// A spec table that lacks the head's upgrade labels the head with the spec before it. The
-/// node's state at the head runs the new spec, so its metadata must not be filed under the old
-/// one, in the cache or in what the run stores.
 #[tokio::test]
 async fn metadata_at_a_block_the_table_labels_with_an_older_spec_is_refused() {
     use subxt::ext::codec::Encode;

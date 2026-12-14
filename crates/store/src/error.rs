@@ -34,8 +34,7 @@ pub enum StoreError {
         /// The block the row came from.
         block: BlockNumber,
     },
-    /// A commit found the job's checkpoint above the last block of its own batch, so another
-    /// process has committed newer blocks of the job.
+    /// A commit found the job's checkpoint above the last block of its batch.
     #[error(
         "the checkpoint of {worker} is at block {stored}, above block {batch}, the last block \
          of this commit. Another ingest process writes this database"
@@ -60,8 +59,7 @@ pub enum StoreError {
     /// The applied migrations differ from the ones this binary embeds.
     #[error("database migrations do not match this binary")]
     Version(#[source] MigrateError),
-    /// A statement of `migrate` waited `waited` for a lock that other sessions held, and
-    /// stopped so that no query queues behind it.
+    /// A statement of `migrate` waited `waited` for a lock that other sessions held.
     #[error(
         "a migration waited {waited:?} for a lock and stopped, so that no query of its table \
          queues behind it. Held by {held_by}. Run `bt-indexer migrate` again once that session \
@@ -74,9 +72,7 @@ pub enum StoreError {
         /// query.
         held_by: String,
     },
-    /// `migrate` connected as `role`, and `_sqlx_migrations` belongs to `owner`. The tables
-    /// that `role` would create would not belong to the writer, and the grants that the writer's
-    /// default privileges give would not reach them.
+    /// `migrate` connected as `role`, and `_sqlx_migrations` belongs to `owner`.
     #[error(
         "`migrate` runs as {role}, and _sqlx_migrations belongs to {owner}. Run it as {owner}, \
          or give every table to the writer with deploy/roles.sql first"

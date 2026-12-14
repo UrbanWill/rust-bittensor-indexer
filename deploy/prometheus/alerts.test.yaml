@@ -1,5 +1,3 @@
-# Each alert of alerts.yaml fires on a failing series and stays silent on a healthy one.
-# Run: promtool test rules alerts.test.yaml
 rule_files:
   - alerts.yaml
 

@@ -1,6 +1,3 @@
-//! The rows of the two stake routes: the stakes with their subnet's price and what their epoch
-//! APY is computed from, and the sums over the basket snapshots behind the root APR.
-
 use crate::checkpoint::job_start;
 use crate::column::{
     account_from_column, alpha_from_column, basket_snapshot, block_to_column, checkpoint, fit,
@@ -30,17 +27,11 @@ pub struct Stake {
     /// The subnet's price at the newest block in `subnet_price`, the rao one whole alpha costs.
     /// `None` when the subnet has no row at that block, as root never has.
     pub price: Option<Rao>,
-    /// What the epoch APY of the stake is computed from, as the last commit of the `epochs` job
-    /// left it. `None` while the span is unknown: the job has no checkpoint row or no
-    /// `start_block_ts`, or the netuid has no `subnet` row, as root has none. Its gross sum is
-    /// `None` when the sum used another take than the validator's take now, as between a commit
-    /// of `validators` with a new take and the next commit of `epochs`.
+    /// What the stake's epoch APY is computed from. `None` while the span is unknown. Its gross
+    /// sum is `None` when it used another take than the validator's take now.
     pub epochs: Option<EpochWindow>,
 }
 
-/// A stake row of either route, joined with the rows its epoch APY is computed from. Every
-/// joined table is read in the stake's own statement, so the parts of one yield cannot straddle
-/// a commit of the `epochs` job.
 struct StakeRow {
     hotkey: Vec<u8>,
     netuid: i32,
@@ -99,9 +90,6 @@ impl TryFrom<StakeRow> for Stake {
     }
 }
 
-/// The upper bound of the snapshots a root APR anchored at `anchor` is computed from. The job
-/// commits its rows with its checkpoint, so a commit after `anchor` was read adds no row to
-/// them.
 fn last_block(anchor: &Checkpoint) -> Result<i32, StoreError> {
     block_to_column(checkpoint::LAST_BLOCK, anchor.last_block)
 }
@@ -110,19 +98,9 @@ impl Store {
     /// Reads the stakes on `netuid` of `page`, the largest first, and equal ones by
     /// hotkey. `page.after` is the stake and the hotkey of the row the page comes after.
     ///
-    /// One statement reads the stake, the take, the subnet's price, and what the stake's epoch
-    /// APY is computed from, each through a primary key or the `(netuid, alpha_stake DESC,
-    /// hotkey)` index. The parts therefore cannot straddle a commit of the `validators` job or
-    /// of the `epochs` job. Every row has the same price, so this order is also the order by
-    /// value.
-    ///
-    /// The first page comes after a stake no row can exceed and a hotkey below every hotkey, so
-    /// one statement with one plan reads every page from its place in the index.
-    ///
-    /// What every row of the subnet shares is read once, in `of_subnet`: the price, the `epochs`
-    /// checkpoint, the registration, and the epochs of the span. Joined to each stake instead,
-    /// the plan PostgreSQL keeps for every value from the sixth run of a prepared statement
-    /// expects one stake, and reads the newest price again for each of them, 0.1 ms a row.
+    /// What every row of the subnet shares is read once, in `of_subnet`. Joined to each stake
+    /// instead, the plan PostgreSQL keeps for every value from the sixth run of a prepared
+    /// statement expects one stake, and reads the newest price again for each of them.
     pub async fn subnet_stakes(
         &self,
         netuid: NetUid,
@@ -183,11 +161,7 @@ impl Store {
         rows.into_iter().map(Stake::try_from).collect()
     }
 
-    /// Reads the stakes of `hotkey`, by netuid. The caller orders them by value, which
-    /// needs each subnet's price.
-    ///
-    /// One statement reads every part of a row, as in `subnet_stakes`. Each price is one row
-    /// through the primary key of `subnet_price`.
+    /// Reads the stakes of `hotkey`, by netuid, for the caller to order by value.
     pub async fn hotkey_stakes(&self, hotkey: Hotkey) -> Result<Vec<Stake>, StoreError> {
         let rows = sqlx::query_as!(
             StakeRow,
@@ -225,17 +199,11 @@ impl Store {
         rows.into_iter().map(Stake::try_from).collect()
     }
 
-    /// Sums the basket snapshots of each of `hotkeys` after `since` and up to `anchor`. `anchor` is the `baskets` checkpoint, and `since` is where the span the job covers
-    /// starts. A hotkey with no snapshot gets a window of 0 snapshots.
+    /// Sums the basket snapshots of each of `hotkeys` after `since` and up to `anchor`, the
+    /// `baskets` checkpoint. A hotkey with no snapshot gets a window of 0 snapshots.
     ///
-    /// Each hotkey's snapshots are read through the primary key and sorted by time alone. One
-    /// window over every hotkey's snapshots sorts them by hotkey first, and took a quarter
-    /// longer on the 83,376 rows of the load test.
-    ///
-    /// The change of `rate_bits` is exact in `numeric` before it becomes a `float8`, because a
-    /// `float8` holds only 53 of the 128 bits. `shares` goes through `bigint` where it fits.
-    /// PostgreSQL converts a `numeric` to a `float8` through its text, and on those rows that
-    /// took as long as the rest of the statement.
+    /// `shares` goes through `bigint` where it fits, because PostgreSQL converts a `numeric` to
+    /// a `float8` through its text.
     pub async fn root_windows(
         &self,
         hotkeys: &[Hotkey],

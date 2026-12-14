@@ -10,15 +10,12 @@ use bt_domain::{
 use bt_store::{Store, upsert_subnets};
 use chrono::{DateTime, TimeZone, Utc};
 
-/// `(netuid, registered_block, seen_block, seen_ts)`.
 type Row = (i32, i32, i32, DateTime<Utc>);
 
-/// Block `n` is at `n` seconds.
 fn secs(n: u32) -> DateTime<Utc> {
     Utc.timestamp_opt(i64::from(n), 0).unwrap()
 }
 
-/// What block `number` reports: each `(netuid, registered_block)`.
 fn block(number: u32, registrations: &[(u16, u32)]) -> Epochs {
     Epochs {
         state: BlockState {

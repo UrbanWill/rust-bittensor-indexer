@@ -8,11 +8,8 @@ use bt_domain::Baskets;
 use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;
 
-/// Writes one row per basket of the batch in the caller's transaction. A row that already exists
-/// is kept. The caller commits.
-///
-/// A basket with no `rate_bits` writes no row, because its block's executing spec does not
-/// declare `BasketRate`. A block whose spec does not declare the baskets writes none.
+/// Writes one row per basket of the batch in the caller's transaction, keeping rows that
+/// exist. A basket with no `rate_bits` writes no row.
 pub async fn insert_basket_snapshots(
     tx: &mut PgTransaction<'_>,
     batch: &[Baskets],

@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used)]
-//! A job's mode: the settings each stage takes from it, the gauges that show it, the line that
-//! logs a switch, and the rate a backfill's ETA comes from. The mode is derived from the last
-//! block and the head, and no row stores it.
+//! A job's mode: the settings each stage takes from it, its gauges, and its log line.
 
 use bt_test_support::ingest as support;
 
@@ -69,7 +67,6 @@ fn mode_gauges(snapshotter: &Snapshotter) -> [Option<f64>; 2] {
     })
 }
 
-/// A job that follows the head at block 105, until the head jumps to 250. It reads through 250.
 async fn run_a_live_job_that_fell_behind(store: &Store) -> Vec<usize> {
     let job = Recorder::new(Schedule::EveryBlock);
     let mut batches = job.batches.subscribe();

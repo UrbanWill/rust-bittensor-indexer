@@ -1,6 +1,3 @@
-//! Values in `INTEGER`, `BIGINT`, `NUMERIC(39,0)`, and account `BYTEA` columns, and the name of
-//! each column that an error about one of its values names, as `table.column`.
-
 use crate::StoreError;
 use bigdecimal::{BigDecimal, Signed, ToPrimitive};
 use bt_domain::{Alpha, BlockNumber, Rao, RaoSum, SpecVersion, Take};

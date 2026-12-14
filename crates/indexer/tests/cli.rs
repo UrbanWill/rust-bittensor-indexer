@@ -1,12 +1,11 @@
+//! The built binary, run as an operator runs it.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
     clippy::indexing_slicing
 )]
-//! The built binary, run as an operator runs it: its version, its exit codes, and `migrate`,
-//! `ingest` and `serve` against a test database. Every listener binds to port 0, so a run takes
-//! no port of a live process.
+//! The built binary against a test database.
 
 use bt_test_support::db;
 
@@ -20,7 +19,6 @@ use std::time::Duration;
 
 const BIN: &str = env!("CARGO_BIN_EXE_bt-indexer");
 
-/// Each listener of `ingest` and `serve` on a port the system picks.
 const NO_FIXED_PORT: [(&str, &str); 2] = [
     ("BT_TELEMETRY__METRICS_ADDR", "127.0.0.1:0"),
     ("BT_API__LISTEN_ADDR", "127.0.0.1:0"),
@@ -36,7 +34,6 @@ fn command(args: &[&str], vars: &[(&str, &str)]) -> Command {
     command
 }
 
-/// Runs the binary with `vars` and no other variable of this process.
 fn run(args: &[&str], vars: &[(&str, &str)]) -> Output {
     command(args, vars).output().unwrap()
 }
@@ -118,7 +115,6 @@ async fn migrate_applies_every_migration_to_an_empty_database_and_then_none() {
     assert_eq!(text(&second.stdout), "database is up to date\n");
 }
 
-/// The variables of an `ingest` against `url` and a node that never answers within 1 s.
 fn ingest_vars(url: &str) -> [(&str, &str); 3] {
     [
         ("BT_DATABASE__URL", url),
@@ -156,7 +152,6 @@ async fn ingest_exits_69_when_the_node_does_not_answer() {
     );
 }
 
-/// Waits for a line of `child`'s output that contains `text`, and returns every line so far.
 fn wait_for_line(lines: &mpsc::Receiver<String>, text: &str) -> Vec<String> {
     let mut seen = Vec::new();
     while let Ok(line) = lines.recv_timeout(Duration::from_secs(30)) {

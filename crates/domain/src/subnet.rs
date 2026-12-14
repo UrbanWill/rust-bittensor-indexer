@@ -1,5 +1,3 @@
-//! Subnet registrations.
-
 use crate::{BlockNumber, NetUid};
 
 /// The block a subnet was registered at, as one block's state reports it.

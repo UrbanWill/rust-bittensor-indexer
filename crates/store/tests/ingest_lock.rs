@@ -7,11 +7,8 @@ use bt_store::{IngestLock, StoreError};
 use std::time::Duration;
 use tokio::time;
 
-/// The longest the server takes to notice a closed connection and free its lock, which takes
-/// milliseconds.
 const LIMIT: Duration = Duration::from_secs(10);
 
-/// Takes the lock as soon as the session that holds it has ended.
 async fn acquire_once_free(url: &str) -> Result<IngestLock, StoreError> {
     loop {
         match IngestLock::acquire(url, "bt-indexer ingest lock").await {
@@ -48,7 +45,6 @@ async fn a_second_lock_fails_while_the_first_is_held_and_succeeds_after_its_conn
     assert!(third.is_ok(), "{third:?}");
 }
 
-/// The pool of the process that holds the lock keeps working, and takes no lock of its own.
 #[tokio::test]
 async fn the_lock_of_one_database_leaves_its_pool_and_every_other_database_free() {
     let (store, url) = support::migrated().await;

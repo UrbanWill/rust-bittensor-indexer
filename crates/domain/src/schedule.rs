@@ -1,5 +1,3 @@
-//! Which blocks a job reads, and what it keeps of them.
-
 use crate::plan::BLOCK_SECS;
 use crate::{BlockNumber, Timestamp};
 use std::fmt;
@@ -80,10 +78,6 @@ pub enum JobName {
     /// `epochs`: the epochs and dividends of every subnet, at every block.
     Epochs,
     /// `baskets`: the root baskets, every 500 blocks, about 100 minutes.
-    ///
-    /// One `get_all_validator_baskets` call takes up to 34 s and returns about 444 KB, so a
-    /// shorter interval costs the node much more and adds little to the root APR: 7 days hold
-    /// 100 snapshots, and the first interval of a span, which adds nothing, is under 1% of it.
     Baskets,
     /// `identities`: the subnet identities, every 100 blocks.
     Identities,
@@ -177,7 +171,6 @@ mod tests {
         );
     }
 
-    /// `secs` seconds after an arbitrary chain time.
     fn at(secs: i64) -> Timestamp {
         Timestamp(DateTime::from_timestamp(1_762_963_200_i64.saturating_add(secs), 0).unwrap())
     }

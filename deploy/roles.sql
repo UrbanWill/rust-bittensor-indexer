@@ -5,14 +5,8 @@
 --   psql --dbname postgres -v writer=bt_writer -v reader=bt_reader -v database=bt \
 --        -f deploy/roles.sql
 --
--- The passwords come from the environment, so that no process list or shell history shows
--- them. A role that exists keeps its password, and needs none.
---
--- The writer owns the database and every table in it, and runs `migrate`, `ingest` and the
--- `checkpoint` commands. The reader may connect and read what the migrations grant, and runs
--- `serve` and `status`. Run it again at any time: it creates what is missing and gives the
--- writer every table that another role owns, such as the tables of a database that a superuser
--- migrated. docs/design/04-storage.md says why each statement is there.
+-- A role that exists keeps its password. Run it again at any time: it creates what is missing
+-- and gives the writer every table that another role owns.
 \set ON_ERROR_STOP on
 
 \getenv writer_password DB_WRITER_PASSWORD

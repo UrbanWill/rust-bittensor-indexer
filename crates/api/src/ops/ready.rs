@@ -1,5 +1,3 @@
-//! `GET /readyz`, and the gauges that follow the readiness check and the history of each job.
-
 use crate::AppState;
 use crate::error::{Problem, ProblemType, problem};
 use axum::extract::State;
@@ -46,9 +44,8 @@ pub(super) async fn readyz(State(s): State<AppState>) -> Response {
     }
 }
 
-/// Every `GAUGE_PERIOD`, until `token` is cancelled, sets `bt_history_seconds{worker}` to the
-/// history of each checkpoint row that has one, and `bt_api_ready` to 1 when `/readyz` would
-/// answer 200 and to 0 otherwise.
+/// Sets `bt_history_seconds{worker}` and `bt_api_ready` every `GAUGE_PERIOD` until `token` is
+/// cancelled.
 pub async fn refresh_gauges(state: AppState, token: CancellationToken) {
     let mut every = tokio::time::interval(GAUGE_PERIOD);
     every.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -72,8 +69,6 @@ pub async fn refresh_gauges(state: AppState, token: CancellationToken) {
     }
 }
 
-/// What the readiness check reads: the head, every checkpoint row, and the jobs that `ingest`
-/// does not run.
 pub(super) struct Jobs {
     pub(super) head: Option<Head>,
     pub(super) checkpoints: Vec<Checkpoint>,
@@ -89,8 +84,6 @@ impl Jobs {
         })
     }
 
-    /// One line per job that does not follow the head, such as
-    /// `epochs: 41345 blocks behind`. Empty when every job that `ingest` runs does.
     pub(super) fn not_ready(&self) -> Vec<String> {
         let Some(head) = self.head else {
             return vec!["chain: no finalized head yet".to_owned()];
@@ -105,12 +98,6 @@ impl Jobs {
     }
 }
 
-/// The failure that `/readyz` and `/status` report when the database is not one a reader of this
-/// binary runs on: it lacks a migration of the binary, or holds a later one not named
-/// `additive`. `None` when it is.
-///
-/// `serve` checks the migrations at its start. A migration that runs later can leave this
-/// process reading a schema it does not know.
 pub(super) async fn other_migrations(db: &Store) -> Result<Option<String>, StoreError> {
     match db.check_version(SchemaUse::Read).await {
         Ok(()) => Ok(None),
@@ -124,7 +111,6 @@ pub(super) async fn other_migrations(db: &Store) -> Result<Option<String>, Store
     }
 }
 
-/// The rows of the readiness check, or the one failure that keeps it from reading them.
 async fn check(s: &AppState) -> Result<Jobs, String> {
     let db = &s.ops_db;
     tokio::time::timeout(PROBE_TIMEOUT, db.ping())

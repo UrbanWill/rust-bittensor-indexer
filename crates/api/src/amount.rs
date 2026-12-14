@@ -5,9 +5,7 @@ use serde::{Serialize, Serializer};
 use utoipa::openapi::RefOr;
 use utoipa::openapi::schema::{ObjectBuilder, Schema, Type};
 
-/// An integer amount that serializes as a JSON string, such as `"1000"`. A JSON number loses
-/// precision above 2^53 in JavaScript. It is made only from a typed amount, and the name of the
-/// field that holds it ends in that amount's unit.
+/// Serializes as a JSON string because a JSON number loses precision above 2^53 in JavaScript.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AmountString(u128);
 

@@ -1,5 +1,3 @@
-//! The encoded bodies of the data routes, kept in memory.
-
 use crate::ApiError;
 use crate::resource::{Resource, Version};
 use axum::body::Bytes;
@@ -12,25 +10,16 @@ use std::io::Write;
 use std::sync::{Arc, Mutex, PoisonError};
 use tokio::sync::OnceCell;
 
-/// What a resource costs the bound apart from its bodies: its key, its version, and its places
-/// in the two maps.
 const SLOT_BYTES: usize = 256;
 
-/// One answer's bodies at one version. Each is encoded once, by the first request that asks
-/// for it, and a request that asks while it is being encoded waits for that one.
 pub(crate) struct Bodies {
     version: Version,
-    /// The JSON.
     json: OnceCell<Bytes>,
-    /// The JSON, compressed with gzip.
     gzip: OnceCell<Bytes>,
 }
 
-/// The body of one answer.
 pub(crate) enum Body {
-    /// The JSON.
     Json(Bytes),
-    /// The JSON, compressed with gzip.
     Gzip(Bytes),
 }
 
@@ -44,10 +33,6 @@ impl Bodies {
     }
 }
 
-/// The bodies of the resources asked for most recently, within a bound in bytes.
-///
-/// It holds one version of a resource. A request for another version replaces the bodies, so a
-/// body is never served after the rows it was computed from changed.
 pub(crate) struct ResponseCache {
     max_bytes: usize,
     held: Mutex<Held>,
@@ -56,7 +41,6 @@ pub(crate) struct ResponseCache {
 #[derive(Default)]
 struct Held {
     slots: HashMap<Resource, Slot>,
-    /// The resources by the count of `uses` at which each was last asked for.
     by_use: BTreeMap<u64, Resource>,
     uses: u64,
     bytes: usize,
@@ -65,13 +49,10 @@ struct Held {
 struct Slot {
     bodies: Arc<Bodies>,
     used: u64,
-    /// What the slot counts for in `Held::bytes`.
     bytes: usize,
 }
 
 impl ResponseCache {
-    /// A cache that holds at most `max_bytes` of bodies, with `SLOT_BYTES` more counted for each
-    /// resource. With 0 it holds nothing.
     pub(crate) fn new(max_bytes: usize) -> ResponseCache {
         ResponseCache {
             max_bytes,
@@ -79,10 +60,6 @@ impl ResponseCache {
         }
     }
 
-    /// The body of `resource` at `version`, compressed with gzip when `gzip` says so. The JSON
-    /// comes from the value that `read` returns, and each body is encoded once for each version.
-    /// Requests for one resource at one version share one call of `read`: the first makes it,
-    /// and the others wait for its body. When it fails, the next one in line makes its own.
     pub(crate) async fn body<T, F>(
         &self,
         resource: Resource,
@@ -130,11 +107,6 @@ impl ResponseCache {
         Ok(body)
     }
 
-    /// The bodies of `resource` at `version`. They are the held ones when those are of that
-    /// version. Otherwise they are new and empty, and take the place of the held ones.
-    ///
-    /// New bodies count `SLOT_BYTES` at once, and push out nothing. `encoded` shrinks the cache
-    /// to its bound once they hold a body, and `unread` drops them when the read fails.
     fn at(&self, resource: Resource, version: &Version) -> Arc<Bodies> {
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         held.uses = held.uses.saturating_add(1);
@@ -156,9 +128,6 @@ impl ResponseCache {
         bodies
     }
 
-    /// Counts the bodies that `bodies` has gained since `at` returned it, and drops the
-    /// resources asked for longest ago until the cache is within its bound. Does nothing when
-    /// the cache no longer holds `bodies`.
     fn encoded(&self, resource: Resource, bodies: &Arc<Bodies>) {
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(used) = held
@@ -173,9 +142,6 @@ impl ResponseCache {
         held.shrink_to(self.max_bytes);
     }
 
-    /// Drops the slot of `resource` when it holds `bodies` and they have no JSON, as after a
-    /// read that failed, such as for an unknown hotkey. The empty slot would count `SLOT_BYTES`
-    /// against the bound, and push out bodies that were encoded.
     fn unread(&self, resource: Resource, bodies: &Arc<Bodies>) {
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         let empty = held.slots.get(&resource).is_some_and(|slot| {
@@ -187,7 +153,6 @@ impl ResponseCache {
         }
     }
 
-    /// The bytes the cache counts against its bound now.
     pub(crate) fn bytes(&self) -> usize {
         self.held
             .lock()
@@ -206,7 +171,6 @@ fn compress(body: &[u8]) -> Result<Bytes, ApiError> {
 }
 
 impl Held {
-    /// Holds `bodies` for `resource`, last asked for at `used`, in the place of what was held.
     fn put(&mut self, resource: Resource, bodies: &Arc<Bodies>, used: u64) {
         let bytes = bodies.bytes();
         let slot = Slot {
@@ -265,23 +229,17 @@ mod tests {
         Resource::HotkeyStakes(Hotkey::new([hotkey; 32]))
     }
 
-    /// Asks for `resource` at `version` and encodes a JSON body of `len` bytes for it, as the
-    /// first request for it does.
     fn fill(cache: &ResponseCache, resource: Resource, version: &Version, len: usize) {
         let bodies = cache.at(resource, version);
         bodies.json.set(Bytes::from(vec![b' '; len])).unwrap();
         cache.encoded(resource, &bodies);
     }
 
-    /// Asks for `resource` at `version`, and fails to read it, as a request for an unknown
-    /// netuid or hotkey does.
     fn fail(cache: &ResponseCache, resource: Resource, version: &Version) {
         let bodies = cache.at(resource, version);
         cache.unread(resource, &bodies);
     }
 
-    /// Whether the cache holds an encoded body of `resource` at `version`. It does not count as
-    /// asking for the resource.
     fn holds(cache: &ResponseCache, resource: Resource, version: &Version) -> bool {
         let held = cache.held.lock().unwrap();
         held.slots

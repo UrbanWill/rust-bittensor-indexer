@@ -21,8 +21,6 @@ pub fn decode_metadata(bytes: &[u8]) -> Result<Metadata, subxt::ext::codec::Erro
     Metadata::decode(&mut &*bytes)
 }
 
-/// The spec that `md` declares in the `spec_version` of its `System` `Version` constant, which
-/// is the runtime's `RuntimeVersion`, or `None` when it has no such constant.
 fn declared_spec(md: &Metadata) -> Option<SpecVersion> {
     let version = md.pallet_by_name("System")?.constant_by_name("Version")?;
     let (_name, _impl_name, _authoring, spec) =
@@ -30,8 +28,6 @@ fn declared_spec(md: &Metadata) -> Option<SpecVersion> {
     Some(SpecVersion::new(spec))
 }
 
-/// The default of the decoded metadata a `Runtimes` keeps. A run decodes with the spec of its
-/// newest blocks, and a backfill across an upgrade with one or two more.
 pub(crate) const DEFAULT_DECODED: usize = 4;
 
 /// Where a `Runtimes` finds the metadata of a spec that no read of this run has decoded yet.
@@ -64,22 +60,15 @@ impl MetadataStore for Vec<StoredRuntime> {
 /// the one used least recently. Clones share the same cache.
 #[derive(Clone)]
 pub struct Runtimes {
-    /// Decoded metadata, the one used last at the end.
     decoded: Arc<Mutex<Vec<(SpecVersion, ArcMetadata)>>>,
     capacity: usize,
-    /// How many metadata this cache has decoded, a spec decoded again after it was dropped
-    /// included.
     decodes: Arc<AtomicU64>,
     stored: Option<Arc<dyn MetadataStore>>,
-    /// One lock per spec, held across a fetch of that spec, so that reads which miss the same
-    /// spec at once fetch it once, and a fetch that retries holds up no other spec.
     fetching: Arc<Mutex<HashMap<SpecVersion, Arc<tokio::sync::Mutex<()>>>>>,
-    /// Where each metadata fetched from the node goes, for the caller to store.
     fetched: Option<mpsc::UnboundedSender<FetchedMetadata>>,
 }
 
 impl Default for Runtimes {
-    /// An empty cache of `DEFAULT_DECODED` with no store, which fetches every spec from the node.
     fn default() -> Self {
         Runtimes {
             decoded: Arc::default(),
@@ -120,7 +109,7 @@ impl Runtimes {
     }
 
     /// Sends each metadata that a read fetches from the node from now on to the returned
-    /// receiver, once per spec. `chain` may not depend on `store`, so the caller stores them.
+    /// receiver, once per spec.
     pub fn report_fetched(self) -> (Runtimes, mpsc::UnboundedReceiver<FetchedMetadata>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let runtimes = Runtimes {
@@ -166,13 +155,11 @@ impl Runtimes {
         Ok(md)
     }
 
-    /// The lock that a fetch of `spec` holds.
     fn fetching(&self, spec: SpecVersion) -> Arc<tokio::sync::Mutex<()>> {
         let mut locks = self.fetching.lock().unwrap_or_else(PoisonError::into_inner);
         Arc::clone(locks.entry(spec).or_default())
     }
 
-    /// The stored metadata of `spec`. A store that fails is logged, and the node is asked.
     async fn stored(&self, spec: SpecVersion) -> Option<Vec<u8>> {
         let stored = self.stored.as_ref()?;
         match stored.stored_metadata(spec).await {
@@ -253,8 +240,6 @@ impl<S: BlockSource> Chain<S> {
         };
 
         let (metadata, md) = self.fetch_metadata(fetch_at).await?;
-        // The specs of `fetch_at` come from the spec table. A table that lacks an upgrade would
-        // file the metadata of the new spec under the old one, here and in `runtime_version`.
         let found = self.spec(fetch_at.number).await?;
         if found != spec {
             return Err(ChainError::SpecMismatch {
@@ -265,7 +250,6 @@ impl<S: BlockSource> Chain<S> {
         }
         self.runtimes.insert(spec, md.clone());
         if let Some(fetched) = &self.runtimes.fetched {
-            // A receiver that is gone stores nothing, and the next run fetches the spec again.
             let _ = fetched.send(FetchedMetadata { spec, metadata });
         }
         Ok((spec, md))

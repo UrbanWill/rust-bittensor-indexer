@@ -48,10 +48,9 @@ pub const DEFAULT_COMMIT_RETRY_FOR: Duration = Duration::from_secs(2 * 60);
 /// How a writer makes a failed commit again.
 #[derive(Clone)]
 pub struct CommitRetry {
-    /// The waits between two attempts, and the time a commit may go without a success. The
-    /// database decides how long that is, not the node, so it is not the policy of a node call.
+    /// The waits between two attempts, and how long a commit may go without a success.
     pub policy: RetryPolicy,
-    /// The job's count of waits. The job's `Chain` holds the same one.
+    /// The job's count of waits, shared with its `Chain`.
     pub retrying: Retrying,
 }
 
@@ -111,8 +110,6 @@ enum Event<R> {
     Closed,
 }
 
-/// The next thing the writer acts on. Once the writer has seen the cancel and drains its
-/// channel, `draining` keeps the cancel from winning again.
 async fn next_event<R>(
     rx: &mut mpsc::Receiver<ToWriter<R>>,
     deadline: Option<Instant>,
@@ -136,10 +133,8 @@ async fn next_event<R>(
 
 const RATE_WINDOW: Duration = Duration::from_secs(60);
 
-/// The shortest time between two `progress` lines of a job.
 const PROGRESS_EVERY: Duration = Duration::from_secs(60);
 
-/// When a job last logged its progress at `info`, and what it committed since.
 #[derive(Default)]
 struct ProgressLog {
     logged_at: Option<Instant>,
@@ -147,49 +142,15 @@ struct ProgressLog {
     commits: u64,
 }
 
-/// Commits the blocks that arrive on `rx` in batches, in the order they arrive, until
-/// `ToWriter::End` or until `token` is cancelled. Each batch commits its rows and the job's
-/// checkpoint in one transaction, and the checkpoint's target is the newest head on `head` at
-/// that time.
+/// Commits the blocks that arrive on `rx` in batches, each with the job's checkpoint in one
+/// transaction, until `ToWriter::End` or a cancel of `token`.
 ///
-/// Each commit derives the job's mode with `mode`, from the batch's last block and that head,
-/// and stores the job's rate. The settings that `modes` gives the mode bound the next batch, so
-/// a switch takes effect there. A commit that changes the mode logs one `info` line,
-/// `switched mode`, with the mode before and after it. The first batch of a run takes the mode
-/// of the checkpoint's last block against the head when the first block arrives.
-///
-/// A commit that fails with a retryable error is made again as `retry` says, the whole batch in
-/// a new transaction. Once the commit has gone `retry.policy.give_up_after` without a success,
-/// the error is returned.
-///
-/// Each attempt first locks the job's checkpoint row and compares it with the batch's last
-/// block. A row at that block means an earlier attempt committed the batch and its reply was
-/// lost, so the attempt writes nothing and the commit succeeds. A row above that block means
-/// another process writes the job, and the writer returns `StoreError::StaleCommit`, which stops
-/// the process before the batch can put older rows over newer ones.
-///
-/// On a cancel it closes `rx`, takes every block already in it, commits them with the blocks it
-/// holds, in batches as usual, and returns `Ok`. Every block that a read stage sent before the
-/// cancel is committed, so the outcome does not depend on how far the writer had got through its
-/// channel. A block whose read had not reached the channel is read again by the next run. A
-/// commit that has begun always runs to its end, because `token` wakes the writer only while it
-/// waits. A cancel during the wait between two attempts of a commit gives the batch up and
-/// returns `Ok`, and the next run reads its blocks again.
-///
-/// A job that keeps a history must get every block its schedule selects after its checkpoint.
-/// A block that passes one is `RunnerError::Skipped`, after the blocks before it are committed,
-/// so the checkpoint never passes a scheduled block that has no rows. A snapshot job skips
-/// blocks by design.
-///
-/// A channel that closes before `End` is `RunnerError::UpstreamClosed`, after every block that
-/// arrived is committed, so a run never ends as a success with part of its range missing.
-///
-/// Each commit runs in an `info` span `batch`, logs one `debug` line, `committed a batch`, and
-/// moves the job's progress metrics on from its checkpoint row, which must exist. The first
-/// commit of a run, and then the first one `PROGRESS_EVERY` after the last, also logs one
-/// `info` line, `progress`, so a job in live mode does not log a line per block. The time from taking
-/// a batch to the end of its commit is recorded in `bt_pipeline_stage_busy_seconds{stage="write"}`,
-/// and the time of the commit alone, retries included, in `bt_batch_commit_seconds`.
+/// A retryable commit failure is made again as `retry` says. A batch the checkpoint already
+/// holds commits nothing, and a checkpoint above the batch is `StoreError::StaleCommit`. On a
+/// cancel it commits every block already in `rx` and returns `Ok`, and a cancel during a retry
+/// wait gives the batch up. A history job that misses a scheduled block fails with
+/// `RunnerError::Skipped`, and a channel that closes before `End` with
+/// `RunnerError::UpstreamClosed`, each after committing the blocks before it.
 pub async fn write_stage<J: Job>(
     job: Arc<J>,
     store: Store,
@@ -230,7 +191,6 @@ pub async fn write_stage<J: Job>(
             },
             Event::Deadline => None,
             Event::Cancelled => {
-                // No block arrives after the close, so the drain ends.
                 rx.close();
                 draining = true;
                 continue;
@@ -305,9 +265,6 @@ pub async fn write_stage<J: Job>(
     }
 }
 
-/// Drops the chunks of the job's history that retention leaves behind `chain_time`, the time of
-/// the block it committed last. A failure keeps the rows and logs a warning, and the next commit
-/// tries again.
 async fn drop_expired<J: Job>(store: &Store, chain_time: Timestamp) {
     if J::HISTORY_TABLES.is_empty() {
         return;
@@ -329,9 +286,6 @@ async fn drop_expired<J: Job>(store: &Store, chain_time: Timestamp) {
     }
 }
 
-/// The error for block `n` arriving after block `taken`, when the job keeps a history and its
-/// schedule selects a block between them. A block at or below `taken` goes on to the commit,
-/// which compares it with the stored checkpoint.
 fn skipped(
     keeps: Keeps,
     schedule: Schedule,
@@ -355,7 +309,6 @@ async fn commit_batch<J: Job>(
         let Some(locked) = lock_checkpoint(&mut tx, cp).await? else {
             return tx.rollback().await.map_err(StoreError::from);
         };
-        // The checkpoint moves first, so that `write` can read where the job's history ends.
         locked.advance(&mut tx).await?;
         job.write(&mut tx, batch).await?;
         tx.commit().await.map_err(StoreError::from)
@@ -369,7 +322,6 @@ async fn commit_batch<J: Job>(
     retry_with_backoff(&retry.policy, token, &retried, traced).await
 }
 
-/// Sets the job's progress metrics from its row `cp`, with `mode` as the mode it is in.
 pub(crate) fn report_start(worker: &'static str, cp: &Checkpoint, mode: Mode) {
     metrics::gauge!("bt_start_block", "worker" => worker).set(cp.start_block.get());
     metrics::gauge!("bt_checkpoint_block", "worker" => worker).set(cp.last_block.get());
@@ -386,8 +338,6 @@ fn report_mode(worker: &'static str, current: Mode) {
     }
 }
 
-/// What one commit wrote: its first block, the blocks it moved the checkpoint on by, the blocks
-/// it holds rows of, the row it stored, and the mode the job was in before it.
 struct Commit<'a> {
     first: BlockNumber,
     advanced: u32,
@@ -484,8 +434,6 @@ mod tests {
     use std::sync::Mutex;
     use tracing_subscriber::fmt::MakeWriter;
 
-    /// The JSON log lines, `debug` included, written while it is this thread's default
-    /// subscriber.
     #[derive(Clone, Default)]
     struct Lines(Arc<Mutex<Vec<u8>>>);
 
@@ -546,7 +494,6 @@ mod tests {
         Timestamp(Utc.timestamp_opt(1_700_000_000 + secs, 0).unwrap())
     }
 
-    /// A commit of `prices` that ends at `last` with the head at `head`.
     fn update(last: u32, head: u32) -> CheckpointUpdate {
         CheckpointUpdate {
             worker: "prices",
@@ -593,7 +540,6 @@ mod tests {
             report_commit(&mut cp, Schedule::EveryBlock, &commit, &mut log, now);
         }
 
-        // A job in live mode has no ETA, and its lines no `eta_seconds`.
         let with_eta = |mut line: Value, eta: Option<u32>| {
             if let Some(eta) = eta {
                 line["eta_seconds"] = json!(eta);

@@ -122,9 +122,6 @@ impl<S: BlockSource> Chain<S> {
         &self.source
     }
 
-    /// Runs `request`, a call of a `BlockSource` method with this chain's gate, under the retry,
-    /// which logs it as `operation` for `block`. `operation` names the `BlockSource` method when
-    /// it can send several requests, and the one request's method otherwise.
     #[tracing::instrument(level = "debug", name = "rpc", skip_all, fields(operation = operation))]
     async fn call<T, Fut>(
         &self,
@@ -216,15 +213,7 @@ impl<S: BlockSource> Chain<S> {
     }
 
     /// Returns the first block at or above `floor` whose chain time is at most `window` before
-    /// the time of `head`. `WindowSearch` picks the blocks to probe, which are 2 to 4 on a chain
-    /// that keeps its block time.
-    ///
-    /// A probe reads the time of one block with `block_ref` and `timestamp`. Those are 2 node
-    /// requests, `chain_getBlockHash` and `state_queryStorageAt`, while the spec table covers
-    /// the block and the metadata of its executing spec is cached. The first probe with a spec
-    /// that is not cached fetches its metadata, in 3 more requests.
-    ///
-    /// The probes read old state, so a node that has dropped it fails the search with
+    /// the time of `head`. A node that has pruned the probed state fails with
     /// `ChainError::StatePruned`.
     pub async fn first_block_of_window(
         &self,

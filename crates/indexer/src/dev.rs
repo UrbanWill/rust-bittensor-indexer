@@ -1,5 +1,3 @@
-//! The commands for development: `chain`, `fixture` and `metadata`.
-
 use crate::cli::{ChainCmd, FixtureCmd, MetadataCmd};
 use crate::{config, fixture, metadata, node, specs, validators};
 use bt_chain::{BlockSource, Chain, Decodes, Item, declares};
@@ -7,7 +5,6 @@ use bt_domain::{BlockNumber, BlockRef};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-/// Reads block `block`, or the finalized head when `block` is `None`.
 async fn block_at<S: BlockSource>(
     chain: &Chain<S>,
     block: Option<BlockNumber>,
@@ -20,7 +17,6 @@ async fn block_at<S: BlockSource>(
     Ok(at)
 }
 
-/// Runs a `chain` command.
 pub(crate) async fn chain(cmd: ChainCmd) -> anyhow::Result<()> {
     match cmd {
         ChainCmd::Spec { block } => {
@@ -92,7 +88,6 @@ pub(crate) async fn chain(cmd: ChainCmd) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Runs a `fixture` command.
 pub(crate) async fn fixture(cmd: FixtureCmd) -> anyhow::Result<()> {
     match cmd {
         FixtureCmd::Record { block, case, read } => {
@@ -103,7 +98,6 @@ pub(crate) async fn fixture(cmd: FixtureCmd) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Runs a `metadata` command.
 pub(crate) async fn metadata(cmd: MetadataCmd) -> anyhow::Result<()> {
     match cmd {
         MetadataCmd::Diff => metadata::diff(&config::load::<config::Node>()).await?,

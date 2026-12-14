@@ -153,27 +153,12 @@ impl fmt::Display for Kept {
     }
 }
 
-/// Returns `job`'s checkpoint, which its reads go on from. `start` is `jobs.<name>.start`, and
-/// `head` the finalized head.
+/// Returns `job`'s checkpoint. The first run creates it from `start`, `jobs.<name>.start`,
+/// never below `spec_floor`.
 ///
-/// On the job's first run it resolves `start` to a block, never below `spec_floor`, and creates
-/// the row with that `start_block` and with `start` as its setting. A `Window` start reads the
-/// time of the head and searches the chain for the first block of the window, which
-/// `Chain::first_block_of_window` describes. Every other start makes no node call, except a
-/// `Block` start of a job whose table has a retention policy, which reads the time of the head
-/// and of that block.
-///
-/// A later run keeps the stored row, so `start_block` never moves. It fails with
-/// `StartError::Changed` when `start` is not the setting the row was created with. A row from
-/// before the setting was stored takes `start` and logs that it did.
-///
-/// A later run of a job whose table has a retention policy, and whose next block is older than
-/// its window, skips to the first block of the window, as `past_what_is_kept` says. That costs
-/// the time of the head, the time of the next block when nothing is committed, and the search.
-///
-/// A start that reaches back further than the job's table keeps rows fails on every run. Sets
-/// the job's progress metrics from the row, so the age of its last commit carries over a
-/// restart.
+/// A later run keeps the stored row, and fails with `StartError::Changed` when `start` differs
+/// from the setting it was created with. A job whose next block is older than its table keeps
+/// skips to the first block of its window. A start that reaches back further fails.
 pub async fn open_checkpoint<J: Job, S: BlockSource>(
     store: &Store,
     chain: &Chain<S>,
@@ -234,14 +219,6 @@ pub async fn open_checkpoint<J: Job, S: BlockSource>(
     Ok(cp)
 }
 
-/// The stored row `cp` of a job whose `table` drops rows older than `kept`, after a skip past
-/// the blocks whose rows the table would drop.
-///
-/// When the next block the job reads is older than the job's window, or than `kept` for a start
-/// that is no window, the job would write rows that retention drops at its next run. The row
-/// then moves to the first block of that window at `head`: its `start_block` is that block, it
-/// holds nothing committed, and a `warn` line says how far it moved. The rows below stay, as
-/// after `checkpoint reset`. Otherwise `cp` is returned as it is.
 async fn past_what_is_kept<J: Job, S: BlockSource>(
     store: &Store,
     chain: &Chain<S>,
@@ -259,7 +236,6 @@ async fn past_what_is_kept<J: Job, S: BlockSource>(
         _ => kept.0,
     };
     let head_state = chain.block_state(head).await?;
-    // A row with nothing committed, or moved back by `checkpoint set`, holds no time.
     let next_ts = match cp.last_block_ts {
         Some(ts) => ts,
         None => chain.timestamp(chain.block_ref(next).await?).await?.0,
@@ -295,7 +271,6 @@ async fn past_what_is_kept<J: Job, S: BlockSource>(
     Ok(store.checkpoint(J::NAME).await?)
 }
 
-/// The stored row `cp` when it was created with `start`, or once it has adopted `start`.
 async fn stored_start<J: Job>(
     store: &Store,
     cp: Checkpoint,
@@ -325,7 +300,6 @@ async fn stored_start<J: Job>(
     }
 }
 
-/// The block `job` starts at on its first run.
 async fn resolve<J: Job, S: BlockSource>(
     chain: &Chain<S>,
     job: &J,
@@ -355,7 +329,6 @@ async fn resolve<J: Job, S: BlockSource>(
     Ok(start_block(from, schedule, spec_floor))
 }
 
-/// The chain time from `block` to `head`.
 async fn age<S: BlockSource>(
     chain: &Chain<S>,
     head: BlockRef,
@@ -372,7 +345,6 @@ async fn age<S: BlockSource>(
         .unwrap_or_default())
 }
 
-/// The job's row, created on its first run with `first` as its `start_block`.
 async fn open_at<J: Job>(
     store: &Store,
     job: &J,
@@ -388,12 +360,9 @@ async fn open_at<J: Job>(
     Ok(cp)
 }
 
-/// Indexes `job` over `range`, in order, with the default settings of each mode, and returns
-/// once the last block is committed. The range's last block stands for the head, so the run
-/// looks it up first, and fails at once when the node does not have it. A job that keeps a
-/// history reads each block its schedule selects in the range, and a snapshot job only the
-/// newest one. On its first run the job starts at the range's first block. A later run
-/// continues from the job's checkpoint.
+/// Indexes `job` over `range` with the default settings of each mode, and returns once the
+/// last block is committed. The range's last block stands for the head. A later run continues
+/// from the job's checkpoint.
 pub async fn run_range<J: Job, S: BlockSource>(
     job: J,
     chain: Chain<S>,

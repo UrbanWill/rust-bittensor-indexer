@@ -1,5 +1,3 @@
-//! What a failed node request means, as a `ChainError` variant.
-
 use bt_domain::{BlockNumber, SpecVersion};
 use std::time::Duration;
 use subxt::error::{
@@ -12,10 +10,6 @@ use subxt::rpcs::client::reconnecting_rpc_client::Error as ReconnectingError;
 
 use crate::{Call, ChainError, DecodeError, DecodeKind};
 
-/// The error for a block the node does not know, as the answer to `call`. A block at or below
-/// `head`, the highest finalized head the node has reported, exists, so the node lags and a
-/// retry can find it. Nothing says that any other block exists. A call for the finalized head
-/// has no block, and the head it asked for is the one the node does not know.
 pub(super) fn not_found(call: Call, head: Option<BlockNumber>) -> ChainError {
     let method = call.method;
     match call.block {
@@ -26,8 +20,6 @@ pub(super) fn not_found(call: Call, head: Option<BlockNumber>) -> ChainError {
         Some(block) => ChainError::BlockPastHead { method, block },
     }
 }
-/// Turns a `subxt::Error` into a `ChainError` variant. `head` is the highest finalized head the
-/// node has reported. The only wildcard arm in the crate is here.
 pub(super) fn classify(
     err: subxt::Error,
     call: Call,
@@ -119,7 +111,6 @@ pub(super) fn classify(
     }
 }
 
-/// What a JSON-RPC error answer of the node means.
 enum NodeAnswer {
     RateLimited,
     StatePruned,
@@ -148,7 +139,6 @@ impl NodeAnswer {
     }
 }
 
-/// What a node that prunes state says about a block whose state is gone, in lower case.
 const STATE_PRUNED: &str = "state already discarded";
 
 /// What a node says about a block it does not have, in lower case: `UnknownBlock: ...` from the
@@ -159,8 +149,6 @@ const UNKNOWN_BLOCK: [&str; 2] = ["unknownblock", "unknown block"];
 /// is the first of the codes the specification leaves to the server.
 const SERVER_ERROR_CODES: [i32; 2] = [-32603, -32000];
 
-/// JSON-RPC codes that mean "slow down". The keyed node sends `-32029`. No node has sent `-32004`,
-/// and no documentation names it, but mapping it costs nothing.
 const RATE_LIMIT_CODES: [i32; 2] = [-32029, -32004];
 
 /// The `subxt::rpcs::Error` inside a `subxt::Error`, wherever subxt nested it. The wrappers hold the

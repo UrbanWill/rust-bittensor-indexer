@@ -1,9 +1,7 @@
 //! A TimescaleDB server for the tests, and a database of its own for each test.
 //!
-//! With `BT_TEST_DATABASE_URL` set, every test binary uses that server, which
-//! `scripts/test-db.sh` starts. Without it, each test binary starts a container of its own.
-//! Each process clones its tests' databases from a template of its own, and names both after a
-//! run id, so two runs that share a server never touch each other's databases.
+//! With `BT_TEST_DATABASE_URL` set, every test binary uses that server. Without it, each test
+//! binary starts a container of its own.
 
 use bt_store::{PoolSettings, Store};
 use sqlx::{Connection, Executor, PgConnection, Row};
@@ -29,18 +27,13 @@ pub fn image() -> &'static str {
 }
 
 const SHARED_URL: &str = "BT_TEST_DATABASE_URL";
-/// The container of the server at `SHARED_URL`, as `scripts/test-db.sh` names it.
 const SHARED_NAME: &str = "BT_TEST_DB_NAME";
 
 struct Server {
-    /// The URL without a database, such as `postgres://u:p@127.0.0.1:5432`.
     base: String,
     template: String,
     run: i64,
-    /// Holds the advisory lock on `run` for the life of the process. When the process ends the
-    /// session ends, and a later run may drop this run's databases.
     _liveness: Mutex<PgConnection>,
-    /// The name of the Docker container the server runs in.
     container: String,
     _container: Option<ContainerAsync<Postgres>>,
 }
@@ -83,11 +76,9 @@ pub async fn execute_at(url: &str, sql: &str) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-/// The password of every role that `login_role` creates.
 const ROLE_PASSWORD: &str = "test";
 
 /// Creates `role` on the test server, with `LOGIN` and no other attribute, unless it exists.
-/// Roles belong to the server, so the test binaries that share one create it once between them.
 pub async fn login_role(role: &str) {
     let server = server().await;
     let mut admin = PgConnection::connect(&url(&server.base, "postgres"))
@@ -109,8 +100,7 @@ pub fn as_role(url: &str, role: &str) -> String {
     format!("{scheme}://{role}:{ROLE_PASSWORD}@{host}")
 }
 
-/// An empty database that `role` owns, with the TimescaleDB extension, which only a superuser
-/// creates. `deploy/roles.sql` sets up the database of a deployment the same way.
+/// An empty database that `role` owns, with the TimescaleDB extension.
 pub async fn empty_owned_by(role: &str) -> String {
     login_role(role).await;
     let url = empty().await;
@@ -131,8 +121,8 @@ pub async fn empty_owned_by(role: &str) -> String {
 }
 
 /// Runs `deploy/roles.sql` with `psql` in the server's container, as a superuser, for the
-/// database of `url` and the roles `writer` and `reader`, as an operator sets up a deployment.
-/// A role that exists keeps its password. One that does not gets `ROLE_PASSWORD`.
+/// database of `url` and the roles `writer` and `reader`. A role it creates gets
+/// `ROLE_PASSWORD`.
 pub async fn apply_roles(url: &str, writer: &str, reader: &str) {
     let applied = roles_sql(url, writer, reader, Some(ROLE_PASSWORD)).await;
     assert!(applied.is_ok(), "deploy/roles.sql failed: {applied:?}");
@@ -240,9 +230,6 @@ async fn start() -> Server {
     }
 }
 
-/// Drops the databases of every earlier run whose process has ended, which shows as a free
-/// advisory lock on its run id. A run takes its lock before it creates a database, so a run
-/// that is still alive is never swept.
 async fn drop_dead_runs(conn: &mut PgConnection, own: i64) {
     let names = sqlx::query(
         "SELECT datname FROM pg_database WHERE datname ~ '^(bt_template|test)_[0-9]+(_[0-9]+)?$'",
@@ -286,9 +273,8 @@ async fn drop_dead_runs(conn: &mut PgConnection, own: i64) {
     }
 }
 
-/// Starts this process's container. A static is never dropped, so testcontainers never removes
-/// it. A detached shell waits for this process to end and removes the container then, even
-/// after a panic or a kill.
+/// A static is never dropped, so testcontainers never removes this container. A detached shell
+/// waits for this process to end and removes it then.
 async fn start_container() -> (String, String, ContainerAsync<Postgres>) {
     let name = format!(
         "bt-test-{}-{}-{:08x}",
@@ -350,7 +336,6 @@ fn remove_when_this_process_ends(container: &str) {
         .unwrap();
 }
 
-/// `postgres://u:p@host:port/db?x=y` without `/db?x=y`.
 fn base_of(url: &str) -> String {
     let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
     let host = rest.split(['/', '?']).next().unwrap_or(rest);

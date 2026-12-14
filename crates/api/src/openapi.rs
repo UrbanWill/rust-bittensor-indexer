@@ -37,8 +37,6 @@ pub(crate) fn root() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(doc)
 }
 
-/// The router of `routes` and its document, with what every route shares added to the
-/// document by `share`.
 pub(crate) fn split(
     routes: OpenApiRouter<AppState>,
 ) -> (Router<AppState>, utoipa::openapi::OpenApi) {
@@ -47,12 +45,6 @@ pub(crate) fn split(
     (router, doc)
 }
 
-/// The headers that a layer or `respond::answer` sets, and the failures that any data route
-/// can answer, which no handler's attribute names.
-///
-/// - Every response carries `x-request-id`.
-/// - Every 200 and 304 of a data route carries `ETag`, `Cache-Control`, and `Vary`.
-/// - Every data route and `/status` can answer 500, 503 with `Retry-After`, and 504.
 fn share(doc: &mut utoipa::openapi::OpenApi) {
     let string = || ObjectBuilder::new().schema_type(Type::String).build();
     let header = |description: &str| {

@@ -1,5 +1,3 @@
-//! Whether each job that `ingest` runs follows the head.
-
 use crate::{BlockNumber, Checkpoint, JobName, Mode, progress};
 use std::fmt;
 
@@ -88,8 +86,6 @@ mod tests {
         }
     }
 
-    /// Every job started at the newest block its schedule selects at or below `head`, and has
-    /// committed that block and no other.
     fn started_at_the_head(head: u32) -> Vec<Checkpoint> {
         JobName::ALL
             .into_iter()

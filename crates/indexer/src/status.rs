@@ -22,7 +22,6 @@ const HEADER: [&str; COLUMNS] = [
 const GAP: &str = "  ";
 const NO_HEAD: &str = "no chain head yet, start `bt-indexer ingest`";
 const NONE: &str = "-";
-/// What the `MODE` column shows for a job that `jobs.<name>.enabled` turns off.
 const DISABLED: &str = "disabled";
 
 type Row = [String; COLUMNS];
@@ -53,9 +52,7 @@ pub(crate) async fn run(database_url: &str, watch: bool) -> anyhow::Result<()> {
     }
 }
 
-/// The head with its age, then one row per job. The head line shows a tracker that has stopped,
-/// which the rows alone cannot. A job that `disabled` names has `disabled` as its mode, and a
-/// row even when it has no checkpoint.
+/// The head with its age, then one row per job.
 fn render(
     checkpoints: &[Checkpoint],
     disabled: &[JobName],
@@ -94,7 +91,6 @@ fn render(
     )
 }
 
-/// A worker that no job has has no mode, lag, percent done, or ETA.
 fn row(cp: &Checkpoint, head: BlockNumber, now: DateTime<Utc>) -> Row {
     let [mode, lag, done, eta] = match progress_of(cp, head) {
         Some(p) => [
@@ -119,7 +115,6 @@ fn row(cp: &Checkpoint, head: BlockNumber, now: DateTime<Utc>) -> Row {
     ]
 }
 
-/// `header` and `rows` as lines, each column as wide as its widest cell.
 pub(crate) fn table<const N: usize>(header: [&str; N], rows: &[[String; N]]) -> String {
     let header = header.map(str::to_owned);
     let widths = std::iter::once(&header)

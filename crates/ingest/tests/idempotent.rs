@@ -42,8 +42,6 @@ async fn same_blocks_twice_give_identical_tables() {
     assert!(!first["subnet_price"].is_empty());
 }
 
-/// The start time is the time of the first block the job committed, not of the newest one. A
-/// later run, which begins at the block after the first, keeps it.
 #[tokio::test]
 async fn the_first_commit_stores_the_time_of_the_jobs_first_block() {
     let store = support::test_db().await;

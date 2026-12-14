@@ -1,6 +1,3 @@
-# The release 1 alerts of docs/design/07-observability.md, "Alert on symptoms".
-# alerts.test.yaml proves that each one fires on a failing series and stays silent on a
-# healthy one: promtool test rules alerts.test.yaml
 groups:
   - name: bt-indexer
     rules:

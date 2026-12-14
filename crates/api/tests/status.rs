@@ -62,9 +62,6 @@ async fn insert_checkpoint(
     tx.commit().await.unwrap();
 }
 
-/// `prices` runs, has a start setting, and holds 2 days of history. `identities` ran before
-/// and is turned off, and `baskets` is turned off and never ran. `newer-job` is a row of a job
-/// this binary lacks. A row with no time for its first block has no `history_seconds`.
 #[tokio::test]
 async fn status_lists_every_worker() {
     let (store, _) = db::migrated().await;
@@ -205,7 +202,6 @@ fn readiness_of(status_body: &str) -> (Value, Value) {
     (key("ready"), key("not_ready"))
 }
 
-/// Each worker of a `/status` body with its `history_seconds`, in the order of the body.
 fn histories_of(status_body: &str) -> Vec<(String, Value)> {
     let json: Value = serde_json::from_str(status_body).unwrap();
     let workers = json.get("workers").and_then(Value::as_array).unwrap();
@@ -243,7 +239,6 @@ async fn readyz_answers_503_during_a_backfill_and_lists_the_job_in_the_body_and_
     );
 }
 
-/// Every job started 12 hours ago, far short of the 30 days a yield is measured over.
 #[tokio::test]
 async fn readyz_answers_200_for_jobs_that_follow_the_head_and_status_gives_their_short_history() {
     let (store, _) = db::migrated().await;
@@ -274,8 +269,6 @@ async fn readyz_answers_200_for_jobs_that_follow_the_head_and_status_gives_their
     );
 }
 
-/// `prices` and `validators` have a row from a start at the head and no commit yet. Their lag
-/// is inside the limit, and their tables are empty.
 async fn prices_and_validators_before_their_first_commit(store: &Store) {
     caught_up(store).await;
     for (worker, start) in [("prices", 9_491_345), ("validators", 9_491_300)] {
@@ -307,7 +300,6 @@ async fn readyz_answers_503_until_each_job_has_committed_a_block() {
     assert_eq!(histories[1], ("epochs".to_owned(), Value::from(44_292)));
 }
 
-/// A newer `ingest` has applied a migration that this binary does not embed.
 #[tokio::test]
 async fn readyz_answers_503_when_the_database_holds_a_migration_this_binary_lacks() {
     let (store, _) = db::migrated().await;
@@ -339,8 +331,6 @@ async fn readyz_answers_503_when_the_database_holds_a_migration_this_binary_lack
     );
 }
 
-/// A newer binary has applied a migration named additive, which changes nothing this binary
-/// reads, so `serve` stays ready through a deploy that migrates first.
 #[tokio::test]
 async fn readyz_answers_200_when_the_database_holds_a_later_additive_migration() {
     let (store, _) = db::migrated().await;
@@ -357,7 +347,6 @@ async fn readyz_answers_200_when_the_database_holds_a_later_additive_migration()
     assert_eq!(ready, StatusCode::OK, "{body}");
 }
 
-/// `epochs` is far behind and `baskets` has no row, and `ingest` runs neither.
 #[tokio::test]
 async fn readyz_does_not_count_a_job_that_is_turned_off() {
     let (store, _) = db::migrated().await;
@@ -426,12 +415,6 @@ async fn readyz_and_status_answer_200_while_data_requests_hold_every_data_connec
 
 const OVERLOADED: &str = r#"{"detail":"server overloaded","status":503,"title":"Service Unavailable","type":"/problems/overloaded"}"#;
 
-/// 300 `/status` requests at once on an ops pool of 2, while every read of `checkpoint` waits
-/// for a lock. One runs, and the others answer `server overloaded` at once. `/readyz` keeps a
-/// connection for its `SELECT 1`, so it answers 200 once the lock is gone.
-///
-/// The lock stays for longer than the second `/readyz` gives `SELECT 1`. A `/status` that held
-/// the last connection through it would turn `/readyz` into a 503.
 #[tokio::test]
 async fn readyz_answers_200_while_a_flood_of_status_requests_waits_on_the_database() {
     let (admin, url) = db::migrated().await;
@@ -471,7 +454,6 @@ async fn readyz_answers_200_while_a_flood_of_status_requests_waits_on_the_databa
     assert_eq!(answers, (1, 299));
 }
 
-/// Returns once a session of this database waits for a lock, and fails the test after 30 s.
 async fn until_a_read_waits_for_a_lock(admin: &Store) {
     let waiting = async {
         loop {
@@ -548,8 +530,6 @@ async fn readyz_answers_503_when_the_database_refuses() {
     );
 }
 
-/// Each gauge of one snapshot as its name, its `worker` label when it has one, and its value,
-/// ordered by name and then by worker.
 fn gauges(snapshotter: &Snapshotter) -> Vec<(String, Option<String>, f64)> {
     let mut gauges: Vec<_> = snapshotter
         .snapshot()
@@ -569,9 +549,6 @@ fn gauges(snapshotter: &Snapshotter) -> Vec<(String, Option<String>, f64)> {
     gauges
 }
 
-/// Runs `refresh_gauges` until its first refresh sets `bt_api_ready`, then cancels it, and
-/// returns the gauges of that refresh. A snapshot resets the gauges it reads, so the values
-/// are taken once.
 async fn first_gauges(store: Store) -> Vec<(String, Option<String>, f64)> {
     let recorder = DebuggingRecorder::new();
     let snapshotter = recorder.snapshotter();

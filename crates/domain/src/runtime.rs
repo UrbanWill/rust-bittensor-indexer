@@ -1,5 +1,3 @@
-//! A runtime whose metadata the store keeps.
-
 use crate::{BlockNumber, SpecVersion};
 
 /// One row of `runtime_version` that holds metadata: a spec, its upgrade block, and its metadata.

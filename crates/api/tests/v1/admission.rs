@@ -1,5 +1,3 @@
-//! How many requests the data routes let in, against the connections of their pool.
-
 use crate::db;
 use crate::stake::{FULL_TAKE, ROOT_FALLING_PRICE, seeded_at, stakes_of};
 use crate::support::{self, Answer};
@@ -11,9 +9,6 @@ use sqlx::PgTransaction;
 use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
 
-/// A server over the pool `pool` on the database at `url`, which lets in as many requests as
-/// `api.max_concurrent_requests` may be for that pool. Every connection of the pool is open, so
-/// a request waits only for a busy one.
 async fn serving(url: &str, pool: PoolSettings) -> Router {
     let config = ApiConfig {
         db_max_connections: pool.max_connections,
@@ -30,7 +25,6 @@ async fn serving(url: &str, pool: PoolSettings) -> Router {
 
 const OVERLOADED: &str = r#"{"detail":"server overloaded","status":503,"title":"Service Unavailable","type":"/problems/overloaded"}"#;
 
-/// Takes a lock that every read of `validator_subnet` waits for, until the transaction ends.
 async fn lock_the_stakes(admin: &Store) -> PgTransaction<'static> {
     let mut lock = admin.begin().await.unwrap();
     sqlx::query("LOCK TABLE validator_subnet IN ACCESS EXCLUSIVE MODE")
@@ -41,8 +35,6 @@ async fn lock_the_stakes(admin: &Store) -> PgTransaction<'static> {
     lock
 }
 
-/// Sends one request to each of `paths`, and returns once the statement of each waits for the
-/// lock, so that each holds a connection.
 async fn waiting_requests(
     app: &Router,
     admin: &Store,
@@ -61,8 +53,6 @@ async fn waiting_requests(
     requests
 }
 
-/// Returns once `holds` answers true, asking every 10 ms. A state that never comes fails the
-/// test after 30 s, where a bare loop would hang it.
 pub(crate) async fn until(what: &str, holds: impl AsyncFn() -> bool) {
     let waiting = async {
         while !holds().await {
@@ -74,7 +64,6 @@ pub(crate) async fn until(what: &str, holds: impl AsyncFn() -> bool) {
     assert!(waited.is_ok(), "after 30 s it does not hold that {what}");
 }
 
-/// The sessions of this database that wait for a lock.
 pub(crate) async fn waiting_for_a_lock(admin: &Store) -> i64 {
     let mut tx = admin.begin().await.unwrap();
 
@@ -110,7 +99,6 @@ async fn every_data_route_answers_through_a_pool_of_one_connection() {
     }
 }
 
-/// The migrations grant a role that only connects every table the routes read.
 #[tokio::test]
 async fn every_route_answers_through_a_role_that_only_reads() {
     let (_admin, url) = seeded_at().await;
@@ -163,8 +151,6 @@ async fn a_request_beyond_the_pool_is_shed_at_once_while_the_pool_is_busy() {
     }
 }
 
-/// A request whose client hangs up frees its place at once, and its connection only when its
-/// statement ends. The next request is let in and finds the pool full.
 #[tokio::test]
 async fn a_pool_kept_full_by_requests_whose_clients_hung_up_answers_overloaded() {
     let (admin, url) = db::migrated().await;

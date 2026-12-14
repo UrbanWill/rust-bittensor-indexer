@@ -1,6 +1,3 @@
-//! The layers around the routes: one stack for every route, and one that sheds load for the
-//! data routes only.
-
 use crate::ApiError;
 use axum::BoxError;
 use axum::error_handling::HandleErrorLayer;
@@ -22,10 +19,6 @@ use tower_http::cors::{self, CorsLayer};
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::trace::TraceLayer;
 
-/// The layers that shed load. At most `limit` requests run at once across every route under
-/// one instance, the next one answers 503 at once, and one that runs past `timeout` answers
-/// 504. The data routes take `api.max_concurrent_requests`, which `ApiConfig::validate` holds
-/// to what the pool serves, so that requests do not queue on the pool behind the limit.
 pub(crate) fn shed(
     limit: usize,
     timeout: Duration,
@@ -83,12 +76,8 @@ pub(crate) fn common() -> impl Layer<
 
 const X_REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
-/// The longest `x-request-id` of a client that the server keeps.
 const MAX_REQUEST_ID: usize = 64;
 
-/// Removes the client's `x-request-id` unless it is one value of 1 to `MAX_REQUEST_ID` bytes of
-/// ASCII letters, digits, `.`, `_` and `-`, so that `SetRequestIdLayer` gives the request a
-/// UUID. The id goes into every log line of the request.
 fn plain_request_id(mut req: Request) -> Request {
     let mut ids = req.headers().get_all(X_REQUEST_ID).iter();
     let plain = match (ids.next(), ids.next()) {
@@ -108,8 +97,6 @@ fn plain_request_id(mut req: Request) -> Request {
     req
 }
 
-/// The `info` span of a request. A line that the request logs carries its `method`, its
-/// `route` template, and the `request_id` it answers with in `x-request-id`.
 fn request_span(req: &Request) -> tracing::Span {
     let route = req
         .extensions()

@@ -113,8 +113,6 @@ mod tests {
     use std::sync::Mutex;
     use tokio_util::sync::CancellationToken;
 
-    /// A chain that runs each spec of `eras` from its upgrade block on, and keeps the block of
-    /// every state read.
     struct Specs {
         eras: Vec<(u32, u32)>,
         asked: Mutex<Vec<u32>>,
@@ -179,8 +177,6 @@ mod tests {
         Chain::new(source, RpcLimits::default(), CancellationToken::new())
     }
 
-    /// The lowest and the highest block whose state `chain` was asked for, or `None` when it
-    /// was asked for none.
     fn asked(chain: &Chain<Specs>) -> Option<(u32, u32)> {
         let asked = chain.source().asked.lock().unwrap();
         Some((*asked.iter().min()?, *asked.iter().max()?))
@@ -201,7 +197,6 @@ mod tests {
         VersionTable::from_rows(rows).unwrap()
     }
 
-    /// Block `n` as a head whose state reports `spec`.
     fn head(n: u32, spec: u32) -> BlockRef {
         let spec = SpecVersion::new(spec);
         BlockRef {

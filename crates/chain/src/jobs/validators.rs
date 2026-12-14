@@ -58,14 +58,7 @@ impl<S: BlockSource> Chain<S> {
     }
 
     /// Reads every input of the validator snapshot at `at`, with the executing spec's metadata.
-    ///
-    /// `Delegates`, `TotalHotkeyAlpha`, `StakingHotkeys`, `AlphaDividendsPerSubnet`, and
-    /// `NetworksAdded` are read whole, page by page. `Owner` is read by key for each delegate,
-    /// `IdentitiesV2` for each distinct owner, and `SubnetMovingPrice` for each subnet in
-    /// `NetworksAdded`. Each keyed read goes out in requests of one page of keys. The reads that
-    /// do not wait for another one run at once, all at `at`. An item the
-    /// executing spec does not declare fails the read, because the snapshot needs every one (D6).
-    /// Every item is declared from spec 233.
+    /// An item the executing spec does not declare fails the read (D6).
     pub async fn validator_inputs(&self, at: BlockRef) -> Result<ValidatorInputs, ChainError> {
         let (_, md) = self.metadata(at, Decodes::Storage).await?;
 

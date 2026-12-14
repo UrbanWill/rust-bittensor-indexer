@@ -13,10 +13,8 @@ pub trait Job: Send + Sync + 'static {
     /// What `read` returns for one block. `Sync`, because a writer holds `&[Rows]` across `write`.
     type Rows: Send + Sync + 'static;
 
-    /// The hypertables that hold the job's history, each with a retention policy. A start that
-    /// reaches back further than the shortest policy keeps is refused. After each commit the
-    /// writer drops the chunks of each that its policy's age leaves behind the chain time of
-    /// the commit.
+    /// The hypertables of the job's history. Their retention policies bound the job's start,
+    /// and the writer applies them after each commit.
     const HISTORY_TABLES: &'static [&'static str] = &[];
 
     /// The blocks the job reads.
@@ -32,12 +30,11 @@ pub trait Job: Send + Sync + 'static {
         at: BlockRef,
     ) -> impl Future<Output = Result<Self::Rows, ChainError>> + Send;
 
-    /// The block `rows` came from, and its chain time. The writer takes both from here, so a
-    /// block's number travels once, in its rows.
+    /// The block `rows` came from, and its chain time.
     fn block(rows: &Self::Rows) -> (BlockNumber, Timestamp);
 
-    /// Writes a batch of blocks' rows in the caller's transaction. The caller commits, and has
-    /// moved the job's checkpoint row to the batch's last block before the call.
+    /// Writes a batch of blocks' rows in the caller's transaction, after the caller has moved
+    /// the job's checkpoint to the batch's last block.
     fn write(
         &self,
         tx: &mut PgTransaction<'_>,

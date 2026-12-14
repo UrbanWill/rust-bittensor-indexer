@@ -21,10 +21,6 @@ fn chain() -> Chain<FixtureSource> {
     support::chain(FixtureSource::load(&fixtures, &CASES).unwrap())
 }
 
-/// The recorded blocks are of 2026-11-12. Past their chain time plus the 4 days that
-/// `subnet_price` keeps, a policy run on the wall clock would drop them and every row before
-/// them. The job keeps what its own chain time keeps, as after a stop of a month, and drops a
-/// chunk that its chain time leaves behind.
 #[tokio::test]
 async fn a_commit_drops_the_chunks_behind_its_chain_time_and_keeps_its_window() {
     let store = support::test_db().await;

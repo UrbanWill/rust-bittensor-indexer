@@ -1,6 +1,6 @@
-#![allow(clippy::unwrap_used)]
 //! The raw requests each `BlockSource` call sends to a JSON-RPC server, and how the rate cap
 //! and the request metric count them.
+#![allow(clippy::unwrap_used)]
 
 mod jsonrpc;
 mod node;
@@ -67,8 +67,6 @@ async fn block_ref_with_a_spec_table_sends_one_request() {
     assert_eq!(methods(&node.take_requests()), ["chain_getBlockHash"]);
 }
 
-/// A page of a prefix is its keys alone, in one request. A keyed read of the page's keys gets
-/// their values in another, so the next page can be listed while the values come.
 #[tokio::test]
 async fn a_page_of_keys_is_one_request_and_its_values_are_another() {
     let gate = gate();
@@ -125,8 +123,7 @@ async fn a_page_of_keys_is_one_request_and_its_values_are_another() {
     );
 }
 
-/// The `bt_rpc_requests_total` counts under `worker` with outcome `ok`, by method. A snapshot
-/// resets every counter, so it is taken once.
+/// A snapshot resets every counter, so it is taken once.
 fn requests_counted(snapshotter: &Snapshotter, worker: &str) -> Vec<(String, u64)> {
     let mut counted: Vec<(String, u64)> = snapshotter
         .snapshot()
@@ -149,8 +146,6 @@ fn requests_counted(snapshotter: &Snapshotter, worker: &str) -> Vec<(String, u64
     counted
 }
 
-/// A call of four requests takes four tokens of the rate cap, so the cap bounds the requests a
-/// node receives, and each request is counted under its own method.
 #[tokio::test]
 async fn the_rate_cap_and_the_request_metric_count_each_request_of_a_call() {
     let recorder = DebuggingRecorder::new();
@@ -191,8 +186,6 @@ async fn the_rate_cap_and_the_request_metric_count_each_request_of_a_call() {
     assert_eq!(requests_counted(&snapshotter, "prices"), by_method);
 }
 
-/// A poll whose finalized hash is the one the last poll read asks for nothing more. A new hash
-/// costs the header and the two specs again.
 #[tokio::test]
 async fn a_poll_that_finds_the_same_finalized_hash_sends_one_request() {
     let node = node_at_head().await;

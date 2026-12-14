@@ -1,5 +1,3 @@
-//! The gate every node request passes.
-
 use bt_domain::{Disposition, HasDisposition};
 use std::future::Future;
 use std::sync::Arc;
@@ -28,13 +26,10 @@ impl Gate {
         }
     }
 
-    /// The requests sent through this gate.
     pub(crate) fn sent(&self) -> u64 {
         self.sent.load(Ordering::Relaxed)
     }
 
-    /// Sends `request`, the request `call` names, once it has a permit and a rate token, and
-    /// fails it with `ChainError::Timeout` when it runs past the timeout.
     pub(crate) async fn send<T>(
         &self,
         call: Call,

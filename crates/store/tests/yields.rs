@@ -9,10 +9,8 @@ use chrono::{DateTime, TimeZone, Utc};
 
 const EARNER: u8 = 1;
 const STAKELESS: u8 = 2;
-/// A take of 10%, out of 65,535.
 const TAKE_RAW: i32 = 6_553;
 
-/// Block `n` is at `12 × n` seconds.
 fn block_time(block: i32) -> DateTime<Utc> {
     Utc.timestamp_opt(12 * i64::from(block), 0).unwrap()
 }
@@ -23,9 +21,6 @@ async fn refresh(store: &Store) {
     tx.commit().await.unwrap();
 }
 
-/// The `epochs` job started at block 100 and has committed block 400. Subnet 1 ran epochs at
-/// blocks 200 and 300. The earner, at a take of 10%, was paid 1% and then 2%. The other hotkey
-/// was paid at block 300 on a stake of 0. Subnet 2 ran no epoch.
 async fn seeded() -> Store {
     let (store, _) = support::migrated().await;
     for sql in [
@@ -75,7 +70,6 @@ async fn spans(store: &Store) -> Vec<SpanRow> {
     .unwrap()
 }
 
-/// The row versions of both tables. A row that is written again gets a new version.
 async fn versions(store: &Store) -> Vec<String> {
     let mut tx = store.begin().await.unwrap();
     sqlx::query_scalar(
@@ -120,7 +114,6 @@ async fn a_refresh_stores_the_sums_of_every_paid_hotkey_and_the_epochs_of_every_
         sums[0].4.unwrap(),
         (1.0 + 0.01 / kept).ln() + (1.0 + 0.02 / kept).ln(),
     );
-    // A dividend on a stake of 0 is an earning epoch with a yield of 0.
     assert_eq!((sums[1].3, sums[1].4), (0.0, Some(0.0)));
     assert_eq!(
         spans(&store).await,
@@ -131,8 +124,6 @@ async fn a_refresh_stores_the_sums_of_every_paid_hotkey_and_the_epochs_of_every_
     );
 }
 
-/// The refresh plans its sums for each subnet, and gives the rest of the caller's transaction
-/// back the plan cache mode it had.
 #[tokio::test]
 async fn a_refresh_leaves_the_plan_cache_mode_of_the_transaction_as_it_found_it() {
     let store = seeded().await;
@@ -166,7 +157,6 @@ async fn a_second_refresh_writes_no_row() {
     assert_eq!(versions(&store).await, versions_once);
 }
 
-/// A commit that moves the checkpoint on changes no sum while no epoch enters or leaves a span.
 #[tokio::test]
 async fn a_refresh_after_a_block_with_no_epoch_writes_no_row() {
     let store = seeded().await;
@@ -223,7 +213,6 @@ async fn a_refresh_sums_again_the_one_subnet_that_ran_a_new_epoch() {
     assert!(kept[0].starts_with("yield_span"), "{versions:?}");
 }
 
-/// A checkpoint row with no `start_block_ts` gives no span, so there is nothing to sum over.
 #[tokio::test]
 async fn a_refresh_writes_nothing_while_the_start_time_of_the_job_is_unknown() {
     let store = seeded().await;
@@ -235,9 +224,6 @@ async fn a_refresh_writes_nothing_while_the_start_time_of_the_job_is_unknown() {
     assert_eq!(spans(&store).await, []);
 }
 
-/// The gross sum divides by the take the refresh read. Between a commit of `validators` with a
-/// new take and the next commit of `epochs`, the sum does not fit the take, so neither route
-/// serves a gross value for it.
 #[tokio::test]
 async fn a_gross_sum_of_another_take_than_the_validator_s_is_not_served() {
     let store = seeded().await;

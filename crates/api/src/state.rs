@@ -10,11 +10,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// The most connections of the data pool that one request holds at a time.
-///
-/// Every data route awaits its reads one after another. Each read takes a connection for one
-/// statement and gives it back before the next read asks. The test
-/// `every_data_route_answers_through_a_pool_of_one_connection` fails when a route starts to hold
-/// two, and this number then has to follow.
 pub const CONNECTIONS_PER_REQUEST: u32 = 1;
 
 /// The `api.*` settings. A key that is missing takes its default.
@@ -26,18 +21,14 @@ pub struct ApiConfig {
     /// Connections in the pool of the data routes, `api.db_max_connections`.
     pub db_max_connections: u32,
     /// Data requests running at once before the next one is shed, `api.max_concurrent_requests`.
-    /// `validate` holds it to what the pool can serve.
     pub max_concurrent_requests: usize,
     /// The most bytes of encoded bodies the data routes keep in memory,
     /// `api.response_cache_bytes`. With 0 they keep none.
     pub response_cache_bytes: usize,
-    /// How long a connection may take to send a request head in full, counted from its start
-    /// and from the end of each response, `api.header_read_timeout`. It is also how long an
-    /// idle keep-alive connection stays open.
+    /// How long a connection may take to send a request head, `api.header_read_timeout`.
     #[serde(with = "humantime_serde")]
     pub header_read_timeout: Duration,
-    /// Connections open at once, `api.max_connections`. The next one waits in the listen
-    /// backlog until one closes.
+    /// Connections open at once, `api.max_connections`.
     pub max_connections: usize,
     /// How long a data request may run before it answers 504, `api.request_timeout`.
     #[serde(with = "humantime_serde")]
@@ -47,16 +38,12 @@ pub struct ApiConfig {
     #[serde(with = "humantime_serde")]
     pub statement_timeout: Duration,
     /// How long a request waits for a connection of the pool, `api.acquire_timeout`. Shorter
-    /// than `request_timeout`, so a pool that cannot serve answers 503 before the request
-    /// times out.
+    /// than `request_timeout`.
     #[serde(with = "humantime_serde")]
     pub acquire_timeout: Duration,
 }
 
 impl Default for ApiConfig {
-    /// Binds `127.0.0.1:8080`, so that a first run is not reachable from other hosts, with 20 connections, 20 requests at once,
-    /// 64 MiB of bodies, a header-read timeout of 10 s, 512 connections open at once, and the
-    /// timeouts of `PoolSettings::api` under a request timeout of 10 s.
     fn default() -> Self {
         ApiConfig {
             listen_addr: SocketAddr::from((Ipv4Addr::LOCALHOST, 8080)),
@@ -82,9 +69,8 @@ impl ApiConfig {
         }
     }
 
-    /// Checks that the pool can serve every request the server admits, so that requests do not
-    /// queue on the pool, and that a request times out only after its waits
-    /// for the pool and for a statement. The error names the keys.
+    /// Checks that the pool serves every request the server admits, and that both database
+    /// waits are shorter than `request_timeout`.
     pub fn validate(&self) -> Result<(), String> {
         let waits = [
             ("statement_timeout", self.statement_timeout),
@@ -116,21 +102,19 @@ impl ApiConfig {
     }
 }
 
-/// The state every handler shares. Cloning shares the pools, the settings, and the bodies.
+/// The state every handler shares.
 #[derive(Clone)]
 pub struct AppState {
     pub(crate) db: Store,
     pub(crate) ops_db: Store,
     pub(crate) config: Arc<ApiConfig>,
     pub(crate) cache: Arc<ResponseCache>,
-    /// What the `ETag` of every answer hashes for the build. See `respond::build`.
     pub(crate) build: u64,
 }
 
 impl AppState {
-    /// The state over the pool of the data routes, the pool of the ops routes, and the `api.*`
-    /// settings. The ops routes read through `ops_db` alone, so data requests that hold every
-    /// connection of `db` cannot fail `/readyz`.
+    /// The ops routes read through `ops_db` alone, so data requests that hold every connection
+    /// of `db` cannot fail `/readyz`.
     pub fn new(db: Store, ops_db: Store, config: ApiConfig) -> AppState {
         AppState {
             db,
@@ -141,9 +125,7 @@ impl AppState {
         }
     }
 
-    /// This state, for a binary built from `commit`. Every `ETag` changes with it, so a deploy
-    /// that changes how a value is computed gives new tags, though no job has committed since.
-    /// Without it the commit is `unknown`, as for a build outside git.
+    /// This state, for a binary built from `commit`, which every `ETag` hashes.
     pub fn built_from(self, commit: &str) -> AppState {
         AppState {
             build: respond::build(commit),
@@ -152,5 +134,4 @@ impl AppState {
     }
 }
 
-/// The commit of a binary built outside a git checkout, as `bt-indexer`'s build script names it.
 const UNKNOWN_COMMIT: &str = "unknown";

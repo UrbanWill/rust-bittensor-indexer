@@ -1,9 +1,3 @@
-//! The one place where an integer becomes an `f64`.
-//!
-//! The workspace denies `as` casts, because a cast that truncates, wraps or loses its sign
-//! compiles without a word. An `f64` has no `From` for an integer wider than 32 bits, so each
-//! conversion here rounds, and says so.
-
 /// Converts an integer to the nearest `f64`.
 ///
 /// Every integer up to 2^53 in magnitude converts exactly. A larger one rounds to the nearest

@@ -130,8 +130,6 @@ mod tests {
             .collect()
     }
 
-    /// The `epochs` job decodes the item as a `u64` under a `u16` netuid at every spec, with no
-    /// era struct.
     #[test]
     fn every_committed_metadata_declares_network_registered_at_as_a_u64_by_netuid() {
         let at = BlockRef {

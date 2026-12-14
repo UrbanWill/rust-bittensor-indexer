@@ -1,5 +1,3 @@
-//! The `BlockSource` over one archive node.
-
 use bt_domain::{BlockHash, BlockNumber, BlockRef, SpecAt, SpecVersion};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -30,8 +28,6 @@ pub struct SubxtSource {
     last_head: Mutex<Option<LastHead>>,
 }
 
-/// The finalized head of the latest answer, so that a poll which finds the same hash needs no
-/// other request. A hash names one block, so what was read for it stays true.
 #[derive(Clone, Copy)]
 struct LastHead {
     hash: H256,
@@ -40,19 +36,13 @@ struct LastHead {
     spec: Option<SpecAt>,
 }
 
-/// The finalized heads the node has reported on this client.
 #[derive(Clone, Copy, Default)]
 struct Finalized {
-    /// The highest one. A block at or below it exists.
     highest: Option<BlockNumber>,
-    /// The one in the latest answer. It is lower than `highest` when the URL reaches a node
-    /// that is behind the one that answered before.
     latest: Option<BlockNumber>,
 }
 
 impl SubxtSource {
-    /// Reads through `client`, which is connected to `url`. Until `with_specs`, `block_ref` asks
-    /// the node for both specs, which takes four requests a block.
     pub(super) fn new(client: RpcClient, url: String) -> SubxtSource {
         SubxtSource {
             rpc: LegacyRpcMethods::new(client.clone()),
@@ -108,9 +98,6 @@ impl SubxtSource {
         seen.latest = Some(head);
     }
 
-    /// Forgets the head of the latest answer. The client reconnects, possibly to another node
-    /// behind the URL whose finalized head is lower, so the next block asks for the head again.
-    /// `highest` stays, because a block at or below it exists.
     fn lost_connection(&self) {
         self.finalized
             .lock()
@@ -118,14 +105,10 @@ impl SubxtSource {
             .latest = None;
     }
 
-    /// The error for a `null` answer of `method` where every block has a value: its hash, its
-    /// header, or its runtime code.
     fn not_found(&self, method: &'static str, n: BlockNumber) -> ChainError {
         not_found(Call::at(method, n), self.seen_head())
     }
 
-    /// Runs one raw request and classifies its error. `spec` is `None` before the block's spec
-    /// is known.
     async fn classified<T>(
         &self,
         gate: &Gate,
@@ -147,15 +130,11 @@ impl SubxtSource {
         .await
     }
 
-    /// Asks the node for its finalized head, and returns the head's hash, its parent's hash,
-    /// and its number. `block` is the block the caller needs the head for, if any, and names
-    /// it in an error.
     async fn read_head(
         &self,
         gate: &Gate,
         block: Option<BlockNumber>,
     ) -> Result<(H256, H256, BlockNumber), ChainError> {
-        // Until the header is read the head has no number, so an unknown block here is the head.
         let head_not_found = |err| match err {
             ChainError::BlockNotFound { method, .. } | ChainError::BlockPastHead { method, .. } => {
                 ChainError::HeadNotFound { method }
@@ -192,16 +171,11 @@ impl SubxtSource {
                 (parent, number)
             }
         };
-        // The node reported this block as finalized, so from here on an answer that the block,
-        // or one below it, is unknown is the answer of a node that lags, and is retried.
         self.saw_head(number);
 
         Ok((hash, parent, number))
     }
 
-    /// Returns once the node's finalized head is at or past block `n`. The head of the latest
-    /// answer decides, and the node is asked again only when that head is below `n`.
-    ///
     /// The node answers `chain_getBlockHash` from its best chain, so above its finalized head
     /// it can return the hash of a block that is abandoned later.
     async fn finalized_at_or_past(&self, gate: &Gate, n: BlockNumber) -> Result<(), ChainError> {
@@ -219,7 +193,6 @@ impl SubxtSource {
         }
     }
 
-    /// Returns the hash of block `n`, which the node has finalized.
     async fn hash(&self, gate: &Gate, n: BlockNumber) -> Result<H256, ChainError> {
         self.finalized_at_or_past(gate, n).await?;
         self.classified(gate, Call::at(method::GET_BLOCK_HASH, n), None, async {
@@ -232,8 +205,6 @@ impl SubxtSource {
         .ok_or_else(|| self.not_found(method::GET_BLOCK_HASH, n))
     }
 
-    /// Reads the header at `hash` with `call`, and returns its parent's hash and its number, or
-    /// `None` when the node has no such header.
     async fn parent_and_number(
         &self,
         gate: &Gate,
@@ -258,7 +229,6 @@ impl SubxtSource {
         Ok(Some((header.parent_hash, number)))
     }
 
-    /// Reads both specs of block `number`, which has the hash `hash` and the parent `parent`.
     async fn spec_at(
         &self,
         gate: &Gate,
@@ -272,7 +242,6 @@ impl SubxtSource {
         })
     }
 
-    /// Reads the spec in the state at `hash`. `block` names the block in an error.
     async fn spec_version(
         &self,
         gate: &Gate,
@@ -404,8 +373,6 @@ impl BlockSource for SubxtSource {
             .flat_map(|set| set.changes)
             .map(|(k, v)| (k.0, v.map(|v| v.0)))
             .collect();
-        // A node answers each key, with `null` for one that has no value. A key the answer
-        // leaves out must not read as that `null`, which decodes as the item's default.
         let asked: HashSet<&[u8]> = keys.iter().map(Vec::as_slice).collect();
         let missing = asked
             .iter()
@@ -472,7 +439,6 @@ impl BlockSource for SubxtSource {
     }
 }
 
-/// Redacts `url` from the node's text that `err` keeps.
 fn redacted(err: ChainError, url: &str) -> ChainError {
     match err {
         ChainError::ServerError {

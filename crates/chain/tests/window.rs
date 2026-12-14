@@ -1,6 +1,6 @@
-#![allow(clippy::unwrap_used)]
 //! The search for the first block of a window of chain time, against a fixture chain whose
-//! blocks tell the time: the block it finds, the blocks it probes, and the calls it makes.
+//! blocks tell the time.
+#![allow(clippy::unwrap_used)]
 
 use bt_chain::{Chain, FixtureSource, RpcLimits, Runtimes, VersionTable};
 use bt_domain::{BlockNumber, BlockState, SpecVersion, StoredRuntime};
@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-/// The recorded head. Spec 490 executed it, and spec 488 the blocks two days before it.
 const HEAD: u32 = 9_490_003;
 const HEAD_MS: u64 = 1_762_953_504_000;
 const TWO_DAYS: Duration = Duration::from_secs(2 * 86_400);
@@ -23,19 +22,15 @@ fn metadata(spec: u32) -> Vec<u8> {
     fs::read(fixtures().join(format!("metadata/{spec}.scale"))).unwrap()
 }
 
-/// A block every 12 s.
 fn steady(n: BlockNumber) -> u64 {
     HEAD_MS - 12_000 * u64::from(HEAD - n.get())
 }
 
-/// One slot in 200 is missed, so 200 blocks take 201 slots.
 fn with_missed_slots(n: BlockNumber) -> u64 {
     let back = u64::from(HEAD - n.get());
     HEAD_MS - 12_000 * (back + back / 200)
 }
 
-/// The recorded head over the seeded spec table, with `ms_at` as the time of every block that
-/// records none.
 fn source(ms_at: fn(BlockNumber) -> u64) -> FixtureSource {
     FixtureSource::load(&fixtures(), &["prices_head_9490003"])
         .unwrap()
@@ -44,8 +39,6 @@ fn source(ms_at: fn(BlockNumber) -> u64) -> FixtureSource {
         .with_clock(ms_at)
 }
 
-/// A chain over `source` that holds the metadata of `cached` already, as a run holds the specs
-/// it stored.
 fn chain(source: FixtureSource, cached: &[u32]) -> Chain<FixtureSource> {
     let stored: Vec<StoredRuntime> = cached
         .iter()
@@ -59,7 +52,6 @@ fn chain(source: FixtureSource, cached: &[u32]) -> Chain<FixtureSource> {
         .with_runtimes(Runtimes::from_stored(stored))
 }
 
-/// The head of `chain` with the time `ms_at` gives it.
 async fn head(chain: &Chain<FixtureSource>, ms_at: fn(BlockNumber) -> u64) -> BlockState {
     let at = chain.finalized_head().await.unwrap();
     let ms = i64::try_from(ms_at(at.number)).unwrap();

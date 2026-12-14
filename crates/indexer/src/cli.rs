@@ -1,5 +1,3 @@
-//! The commands and arguments of `bt-indexer`, and its help.
-
 use crate::exit::Exit;
 use crate::fixture;
 use bt_domain::{BlockNumber, JobName};

@@ -70,8 +70,6 @@ async fn failed_once(chain: &Chain<FixtureSource>) {
     within(until(|| source.calls() > 0 && source.in_flight() == 0)).await;
 }
 
-/// A writer that holds blocks in a batch and waits for more commits them on a cancel. The test
-/// knows the writer holds all four once the channel has room for four again.
 #[tokio::test]
 async fn shutdown_while_waiting() {
     let store = support::test_db().await;
@@ -104,8 +102,6 @@ async fn shutdown_while_waiting() {
     );
 }
 
-/// A cancel that comes before the writer has taken a single block still commits every block the
-/// read stage sent, in batches of the usual size.
 #[tokio::test]
 async fn shutdown_commits_the_blocks_still_in_the_channel() {
     let store = support::test_db().await;

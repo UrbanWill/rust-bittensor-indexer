@@ -1,19 +1,11 @@
-//! The epoch APY and the root APR of a validator's stake, and the span of chain time each is
-//! measured over.
-
 use crate::{BlockNumber, Take, Timestamp, ToF64};
 use chrono::{DateTime, TimeDelta, Utc};
 use std::num::NonZeroU64;
 
 const YEAR_SECS: f64 = 365.25 * 86_400.0;
 
-/// The shortest covered span a yield is annualized over. A shorter span gives no value, because
-/// a few hours of dividends say little about a year.
 pub(crate) const MIN_SPAN_SECS: u64 = 7 * 86_400;
 
-/// The fewest earning epochs, or basket snapshots, a yield is computed from. Also the fewest
-/// epochs of a subnet that make it measurable, so that a hotkey with no earning epoch earned 0.
-/// With fewer points, one epoch or one snapshot sets the yield of a year.
 const MIN_POINTS: u64 = 10;
 
 /// The largest share price step between two snapshots that still gives a root APR.
@@ -130,8 +122,6 @@ impl Yield {
 
 /// The sums over one hotkey's earning epochs on one subnet in the covered span. An epoch earns
 /// when its dividend is above 0. A hotkey with no earning epoch has no sums.
-///
-/// The store computes them in SQL, so that a request reads one row and not every epoch.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EpochSums {
     /// How many epochs earned.
@@ -200,8 +190,6 @@ fn annualized(w: &EpochWindow, log_growth: impl FnOnce(&EpochSums) -> Option<f64
 
 /// The sums over a validator's basket snapshots in the covered span. A snapshot is priced when
 /// it has shares and a NAV above 0. Its share price is then `nav_tao / shares`.
-///
-/// The store computes them in SQL, so that a request reads one row and not every snapshot.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RootWindow {
     /// How many snapshots the span holds.

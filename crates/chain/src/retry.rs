@@ -1,6 +1,3 @@
-//! Retries an operation whose error says `Disposition::Retry`, with a wait that doubles, until
-//! the operation has gone a set time without a success.
-
 use bt_domain::{BlockNumber, Disposition, HasDisposition};
 use rand::Rng;
 use std::fmt::Display;
@@ -27,7 +24,6 @@ pub struct RetryPolicy {
 }
 
 impl Default for RetryPolicy {
-    /// A first wait of 200 ms that doubles to 60 s, and the default of `chain.rpc_retry_for`.
     fn default() -> Self {
         RetryPolicy {
             first: Duration::from_millis(200),
@@ -68,8 +64,6 @@ impl Retrying {
     fn wait(&self) -> Waiting<'_> {
         let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
         *waiting += 1;
-        // The gauge is set under the lock, so that two waits that begin and end at the same
-        // time leave it at the value of the one that took the lock last.
         self.gauge().set(1.0);
 
         Waiting(self)
@@ -229,7 +223,6 @@ mod tests {
         }
     }
 
-    /// Fails every attempt after `attempt_takes`, and returns how many attempts were made.
     async fn always_failing_after(
         attempt_takes: Duration,
         policy: &RetryPolicy,
