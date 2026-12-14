@@ -870,7 +870,7 @@ dependencies = [
  "hyper-util",
  "insta",
  "jsonschema",
- "metrics",
+ "metrics 0.25.1",
  "metrics-util",
  "serde",
  "serde_json",
@@ -899,7 +899,7 @@ dependencies = [
  "futures",
  "hex",
  "insta",
- "metrics",
+ "metrics 0.25.1",
  "metrics-util",
  "rand 0.9.5",
  "scale-decode",
@@ -944,7 +944,7 @@ dependencies = [
  "clap",
  "figment",
  "humantime-serde",
- "metrics",
+ "metrics 0.25.1",
  "metrics-util",
  "secrecy",
  "serde",
@@ -969,7 +969,7 @@ dependencies = [
  "bt-test-support",
  "chrono",
  "futures",
- "metrics",
+ "metrics 0.25.1",
  "metrics-util",
  "serde_json",
  "sqlx",
@@ -990,7 +990,7 @@ dependencies = [
  "bt-test-support",
  "chrono",
  "criterion",
- "metrics",
+ "metrics 0.25.1",
  "sqlx",
  "testcontainers-modules",
  "thiserror 2.0.21",
@@ -1001,7 +1001,7 @@ dependencies = [
 name = "bt-telemetry"
 version = "0.1.0"
 dependencies = [
- "metrics",
+ "metrics 0.25.1",
  "metrics-exporter-prometheus",
  "opentelemetry",
  "opentelemetry-otlp",
@@ -1024,7 +1024,7 @@ dependencies = [
  "bt-ingest",
  "bt-store",
  "chrono",
- "metrics",
+ "metrics 0.25.1",
  "metrics-util",
  "serde_json",
  "sqlx",
@@ -3372,6 +3372,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "metrics"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb1b882a87a42420c952fbb7173ff4fa5d380b51eb26c95bf77435811201db7a"
+dependencies = [
+ "portable-atomic",
+ "rapidhash",
+]
+
+[[package]]
 name = "metrics-exporter-prometheus"
 version = "0.18.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3384,7 +3394,7 @@ dependencies = [
  "hyper-util",
  "indexmap 2.14.2",
  "ipnet",
- "metrics",
+ "metrics 0.24.6",
  "metrics-util",
  "quanta",
  "thiserror 2.0.21",
@@ -3402,7 +3412,7 @@ dependencies = [
  "crossbeam-utils",
  "hashbrown 0.16.1",
  "indexmap 2.14.2",
- "metrics",
+ "metrics 0.24.6",
  "ordered-float",
  "quanta",
  "rand 0.9.5",
