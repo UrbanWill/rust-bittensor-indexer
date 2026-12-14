@@ -1,6 +1,6 @@
 //! The `validators` job's read: every chain value the validator snapshot is computed from.
 
-use bt_domain::{BlockRef, Coldkey, Hotkey, NetUid, ValidatorInputs, chain_text};
+use bt_domain::{Alpha, BlockRef, Coldkey, Hotkey, NetUid, Take, ValidatorInputs, chain_text};
 use scale_decode::DecodeAsType;
 use std::collections::BTreeSet;
 use subxt::Metadata;
@@ -33,10 +33,10 @@ pub fn decode_total_hotkey_alpha(
     md: &Metadata,
     at: BlockRef,
     entries: &[(Vec<u8>, Vec<u8>)],
-) -> Result<Vec<(Hotkey, NetUid, u64)>, DecodeError> {
+) -> Result<Vec<(Hotkey, NetUid, Alpha)>, DecodeError> {
     let alpha = decode_map::<(Hotkey, u16), u64>(md, at, ALPHA, entries)?
         .into_iter()
-        .map(|((hotkey, netuid), alpha)| (hotkey, NetUid::new(netuid), alpha))
+        .map(|((hotkey, netuid), alpha)| (hotkey, NetUid::new(netuid), Alpha::new(alpha)))
         .collect();
     Ok(alpha)
 }
@@ -46,54 +46,69 @@ impl<S: BlockSource> Chain<S> {
     ///
     /// The take decodes as `u16` in every era. Specs through 424 store a `u16`, and from 432 a
     /// `PerU16`, which wraps the same two bytes.
-    pub async fn delegates(&self, at: BlockRef) -> Result<Vec<(Hotkey, u16)>, ChainError> {
+    pub async fn delegates(&self, at: BlockRef) -> Result<Vec<(Hotkey, Take)>, ChainError> {
         let (_, md) = self.metadata(at, Decodes::Storage).await?;
         let mut delegates: Vec<_> = read_map::<_, _, (Hotkey,), u16>(self, at, &md, DELEGATES, ())
             .await?
             .into_iter()
-            .map(|((hotkey,), take)| (hotkey, take))
+            .map(|((hotkey,), take)| (hotkey, Take::new(take)))
             .collect();
         delegates.sort_unstable();
         Ok(delegates)
     }
 
     /// Reads every input of the validator snapshot at `at`, with the executing spec's metadata.
-    ///
-    /// `Delegates`, `TotalHotkeyAlpha`, `StakingHotkeys`, `AlphaDividendsPerSubnet`, and
-    /// `NetworksAdded` are read whole, page by page. `Owner` is read by key for each delegate,
-    /// `IdentitiesV2` for each distinct owner, and `SubnetMovingPrice` for each subnet in
-    /// `NetworksAdded`. Each keyed read goes out in requests of one page of keys. An item the
-    /// executing spec does not declare fails the read, because the snapshot needs every one (D6).
-    /// Every item is declared from spec 233.
+    /// An item the executing spec does not declare fails the read (D6).
     pub async fn validator_inputs(&self, at: BlockRef) -> Result<ValidatorInputs, ChainError> {
         let (_, md) = self.metadata(at, Decodes::Storage).await?;
 
-        let delegates = self.delegates(at).await?;
-        let owners = self.owners(at, &md, &delegates).await?;
-        let names = self.names(at, &md, &owners).await?;
-
-        let alpha_entries =
-            read_all_pages(self, at, storage_key(&md, at, ALPHA, ())?, self.page).await?;
-        let mut alpha = decode_total_hotkey_alpha(&md, at, &alpha_entries)?;
-        alpha.sort_unstable();
-
-        let mut staking: Vec<_> =
-            read_map::<_, _, (Coldkey,), Vec<Hotkey>>(self, at, &md, STAKING, ())
-                .await?
-                .into_iter()
-                .map(|((coldkey,), hotkeys)| (coldkey, hotkeys))
-                .collect();
-        staking.sort_unstable_by_key(|&(coldkey, _)| coldkey);
-
-        let mut dividends: Vec<_> =
-            read_map::<_, _, (u16, Hotkey), u64>(self, at, &md, DIVIDENDS, ())
-                .await?
-                .into_iter()
-                .map(|((netuid, hotkey), dividend)| (NetUid::new(netuid), hotkey, dividend))
-                .collect();
-        dividends.sort_unstable();
-
-        let (moving_price_bits, tao_weight) = self.moving_prices(at, &md).await?;
+        let delegates_and_names = async {
+            let delegates = self.delegates(at).await?;
+            let owners = self.owners(at, &md, &delegates).await?;
+            let names = self.names(at, &md, &owners).await?;
+            Ok::<_, ChainError>((delegates, owners, names))
+        };
+        let alpha = async {
+            let entries = read_all_pages(self, at, storage_key(&md, at, ALPHA, ())?).await?;
+            let mut alpha = decode_total_hotkey_alpha(&md, at, &entries)?;
+            alpha.sort_unstable();
+            Ok(alpha)
+        };
+        let staking = async {
+            let mut staking: Vec<_> =
+                read_map::<_, _, (Coldkey,), Vec<Hotkey>>(self, at, &md, STAKING, ())
+                    .await?
+                    .into_iter()
+                    .map(|((coldkey,), hotkeys)| (coldkey, hotkeys))
+                    .collect();
+            staking.sort_unstable_by_key(|&(coldkey, _)| coldkey);
+            Ok(staking)
+        };
+        let dividends = async {
+            let mut dividends: Vec<_> =
+                read_map::<_, _, (u16, Hotkey), u64>(self, at, &md, DIVIDENDS, ())
+                    .await?
+                    .into_iter()
+                    .map(|((netuid, hotkey), dividend)| {
+                        (NetUid::new(netuid), hotkey, Alpha::new(dividend))
+                    })
+                    .collect();
+            dividends.sort_unstable();
+            Ok(dividends)
+        };
+        let (
+            (delegates, owners, names),
+            alpha,
+            staking,
+            dividends,
+            (moving_price_bits, tao_weight),
+        ) = tokio::try_join!(
+            delegates_and_names,
+            alpha,
+            staking,
+            dividends,
+            self.moving_prices(at, &md)
+        )?;
 
         Ok(ValidatorInputs {
             delegates,
@@ -111,19 +126,20 @@ impl<S: BlockSource> Chain<S> {
         &self,
         at: BlockRef,
         md: &Metadata,
-        delegates: &[(Hotkey, u16)],
+        delegates: &[(Hotkey, Take)],
     ) -> Result<Vec<(Hotkey, Coldkey)>, ChainError> {
         let keys = delegates
             .iter()
             .map(|(hotkey, _)| storage_key(md, at, OWNER, (*hotkey.bytes(),)))
             .collect::<Result<Vec<_>, _>>()?;
-        let page = read_keys(self, at, keys, self.page).await?;
+        let page = read_keys(self, at, &keys).await?;
 
-        let mut values = page.values();
+        let values = page.by_key();
         let owners = delegates
             .iter()
-            .map(|&(hotkey, _)| {
-                let owner = decode_declared(md, at, SUBTENSOR, OWNER, values.next(at, OWNER)?)?;
+            .zip(&keys)
+            .map(|(&(hotkey, _), key)| {
+                let owner = decode_declared(md, at, SUBTENSOR, OWNER, values.get(at, OWNER, key)?)?;
                 Ok((hotkey, owner))
             })
             .collect::<Result<_, DecodeError>>()?;
@@ -141,13 +157,14 @@ impl<S: BlockSource> Chain<S> {
             .iter()
             .map(|coldkey| storage_key(md, at, IDENTITIES, (*coldkey.bytes(),)))
             .collect::<Result<Vec<_>, _>>()?;
-        let page = read_keys(self, at, keys, self.page).await?;
+        let page = read_keys(self, at, &keys).await?;
 
-        let mut values = page.values();
+        let values = page.by_key();
         let names = coldkeys
             .into_iter()
-            .map(|coldkey| {
-                let name = match values.next(at, IDENTITIES)? {
+            .zip(&keys)
+            .map(|(coldkey, key)| {
+                let name = match values.get(at, IDENTITIES, key)? {
                     Some(bytes) => {
                         let identity: ChainIdentity =
                             decode_declared(md, at, SUBTENSOR, IDENTITIES, Some(bytes))?;
@@ -167,19 +184,29 @@ impl<S: BlockSource> Chain<S> {
         md: &Metadata,
     ) -> Result<(Vec<(NetUid, i128)>, u64), ChainError> {
         let netuids = self.netuids(at, md).await?;
-        let mut keys = vec![storage_key(md, at, TAO_WEIGHT, ())?];
-        for netuid in &netuids {
-            keys.push(storage_key(md, at, MOVING_PRICE, (netuid.get(),))?);
-        }
-        let page = read_keys(self, at, keys, self.page).await?;
+        let weight_key = storage_key(md, at, TAO_WEIGHT, ())?;
+        let price_keys = netuids
+            .iter()
+            .map(|netuid| storage_key(md, at, MOVING_PRICE, (netuid.get(),)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let keys: Vec<Vec<u8>> = std::iter::once(weight_key.clone())
+            .chain(price_keys.iter().cloned())
+            .collect();
+        let page = read_keys(self, at, &keys).await?;
 
-        let mut values = page.values();
-        let tao_weight =
-            decode_declared(md, at, SUBTENSOR, TAO_WEIGHT, values.next(at, TAO_WEIGHT)?)?;
+        let values = page.by_key();
+        let tao_weight = decode_declared(
+            md,
+            at,
+            SUBTENSOR,
+            TAO_WEIGHT,
+            values.get(at, TAO_WEIGHT, &weight_key)?,
+        )?;
         let bits = netuids
             .into_iter()
-            .map(|netuid| {
-                let bytes = values.next(at, MOVING_PRICE)?;
+            .zip(&price_keys)
+            .map(|(netuid, key)| {
+                let bytes = values.get(at, MOVING_PRICE, key)?;
                 Ok((
                     netuid,
                     decode_declared(md, at, SUBTENSOR, MOVING_PRICE, bytes)?,

@@ -22,15 +22,26 @@ Epochs {
             2026-10-11T14:19:12.001Z,
         ),
     },
+    ran_epoch: Present(
+        [
+            NetUid(
+                58,
+            ),
+        ],
+    ),
     dividends: [
         EpochDividend {
             netuid: NetUid(
                 58,
             ),
             hotkey: 0x00d3c5c44decc9144fc68aa717a0d2152598b4002758560393f746c1d53f7709,
-            dividend: 393958460,
+            dividend: Alpha(
+                393958460,
+            ),
             stake_at_epoch: Some(
-                3380497571398,
+                Alpha(
+                    3380497571398,
+                ),
             ),
         },
         EpochDividend {
@@ -38,9 +49,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x0457ecae2e05bb3fba174ca6ccc6c5b3f63cf057d2035bc88a55f0268b06c24c,
-            dividend: 458532395,
+            dividend: Alpha(
+                458532395,
+            ),
             stake_at_epoch: Some(
-                4323721258883,
+                Alpha(
+                    4323721258883,
+                ),
             ),
         },
         EpochDividend {
@@ -48,9 +63,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x1e6a13fdfb36d77467c3f7fe1d7eeedee18b9f2a82d8d9bc7e595721efd9c97f,
-            dividend: 924599022,
+            dividend: Alpha(
+                924599022,
+            ),
             stake_at_epoch: Some(
-                9675363811537,
+                Alpha(
+                    9675363811537,
+                ),
             ),
         },
         EpochDividend {
@@ -58,9 +77,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x20b0f8ac1d5416d32f5a552f98b570f06e8392ccb803029e04f63fbe0553c954,
-            dividend: 10847145,
+            dividend: Alpha(
+                10847145,
+            ),
             stake_at_epoch: Some(
-                97975345089,
+                Alpha(
+                    97975345089,
+                ),
             ),
         },
         EpochDividend {
@@ -68,9 +91,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x221a8357a8280453bd142870c5a55780759bcdefb5f4f9e026fa3f0e32123f33,
-            dividend: 1060262,
+            dividend: Alpha(
+                1060262,
+            ),
             stake_at_epoch: Some(
-                9997764633,
+                Alpha(
+                    9997764633,
+                ),
             ),
         },
         EpochDividend {
@@ -78,9 +105,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x2402d2dd859f24ff5305ce12d54e02f3c2cafe6788af4b405bbe0d407695af37,
-            dividend: 386369829,
+            dividend: Alpha(
+                386369829,
+            ),
             stake_at_epoch: Some(
-                3643266005676,
+                Alpha(
+                    3643266005676,
+                ),
             ),
         },
         EpochDividend {
@@ -88,9 +119,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x2410116f3b1163d8b934f70648d20ea7722cdb2bc70abcd2a1be80fa441e865b,
-            dividend: 20424783,
+            dividend: Alpha(
+                20424783,
+            ),
             stake_at_epoch: Some(
-                186448612157,
+                Alpha(
+                    186448612157,
+                ),
             ),
         },
         EpochDividend {
@@ -98,9 +133,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x2c36c8b88903c8507aa3a9a6dcfc016caf5cfd3d8bf755b97e63f8f8b7c56836,
-            dividend: 86437564,
+            dividend: Alpha(
+                86437564,
+            ),
             stake_at_epoch: Some(
-                741707580793,
+                Alpha(
+                    741707580793,
+                ),
             ),
         },
         EpochDividend {
@@ -108,9 +147,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x2ef46754b376e942dddd28c19bc5e19ddf830fbb3179c8d651c46a45169f0057,
-            dividend: 14233286,
+            dividend: Alpha(
+                14233286,
+            ),
             stake_at_epoch: Some(
-                148942698494,
+                Alpha(
+                    148942698494,
+                ),
             ),
         },
         EpochDividend {
@@ -118,9 +161,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x3834f4b40a94db99f4253d51aa453b5989315cbb6ac68fbb8ce2ace7461e481d,
-            dividend: 12315,
+            dividend: Alpha(
+                12315,
+            ),
             stake_at_epoch: Some(
-                129006159,
+                Alpha(
+                    129006159,
+                ),
             ),
         },
         EpochDividend {
@@ -128,9 +175,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x38bebacdaaf2648eb65bc692d7ed483a54208c6d4c5ff32ecf713d133baa8011,
-            dividend: 7516885,
+            dividend: Alpha(
+                7516885,
+            ),
             stake_at_epoch: Some(
-                70033672299,
+                Alpha(
+                    70033672299,
+                ),
             ),
         },
         EpochDividend {
@@ -138,9 +189,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x3eb07d26d2eb18f2fe4dbfbc4892b6ed0b189be11a308557295c973512544a30,
-            dividend: 718989,
+            dividend: Alpha(
+                718989,
+            ),
             stake_at_epoch: Some(
-                6169588642,
+                Alpha(
+                    6169588642,
+                ),
             ),
         },
         EpochDividend {
@@ -148,9 +203,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x40c47b6a294686fe9612b5d78dd369f4c77fa3bbf96a4286ede97410ba2e3209,
-            dividend: 1823104230,
+            dividend: Alpha(
+                1823104230,
+            ),
             stake_at_epoch: Some(
-                17190921647397,
+                Alpha(
+                    17190921647397,
+                ),
             ),
         },
         EpochDividend {
@@ -158,9 +217,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x44f7a87e1b1de487eaf9e10413f485855444a46148bfe32cf6b225fdc610a03b,
-            dividend: 546646149,
+            dividend: Alpha(
+                546646149,
+            ),
             stake_at_epoch: Some(
-                4690686923465,
+                Alpha(
+                    4690686923465,
+                ),
             ),
         },
         EpochDividend {
@@ -168,9 +231,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x463c6131db33685e022246b775f8d338dad3d8ac8c672d87ed3cf4b9eeb8c51c,
-            dividend: 27166104,
+            dividend: Alpha(
+                27166104,
+            ),
             stake_at_epoch: Some(
-                284276810294,
+                Alpha(
+                    284276810294,
+                ),
             ),
         },
         EpochDividend {
@@ -178,9 +245,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x4a1f885debc56a3a42eb6399683e74e672bdfc58ca9d31da29e46ad429af2126,
-            dividend: 173291,
+            dividend: Alpha(
+                173291,
+            ),
             stake_at_epoch: Some(
-                1486992347,
+                Alpha(
+                    1486992347,
+                ),
             ),
         },
         EpochDividend {
@@ -188,9 +259,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x4a646bd87d6e84ff6d57f4d2d94fa137fa69733208392ac3e816ad59a7f45f5f,
-            dividend: 51061170,
+            dividend: Alpha(
+                51061170,
+            ),
             stake_at_epoch: Some(
-                481480214285,
+                Alpha(
+                    481480214285,
+                ),
             ),
         },
         EpochDividend {
@@ -198,9 +273,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x5025c9afec8ac37213b1038f03329a5d3e6bd270bab516fde533e29e23d18846,
-            dividend: 35281946728,
+            dividend: Alpha(
+                35281946728,
+            ),
             stake_at_epoch: Some(
-                369268804679378,
+                Alpha(
+                    369268804679378,
+                ),
             ),
         },
         EpochDividend {
@@ -208,9 +287,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x522f432f51287df57711a3a00f6c7a334b0c813ff178c22649f01566ef4a5d48,
-            dividend: 83173925,
+            dividend: Alpha(
+                83173925,
+            ),
             stake_at_epoch: Some(
-                784286877559,
+                Alpha(
+                    784286877559,
+                ),
             ),
         },
         EpochDividend {
@@ -218,9 +301,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x56a9aee6291bd03ab6d36d4d13e2bebae7cd403518066c72fba1b417d6ddd748,
-            dividend: 11113555276,
+            dividend: Alpha(
+                11113555276,
+            ),
             stake_at_epoch: Some(
-                95363714607314,
+                Alpha(
+                    95363714607314,
+                ),
             ),
         },
         EpochDividend {
@@ -228,9 +315,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x58aef7b1efb44806fe14c6c58d0c1eb634a59fd2513f0ced6f2d10e0569af40d,
-            dividend: 168744201,
+            dividend: Alpha(
+                168744201,
+            ),
             stake_at_epoch: Some(
-                1591169911667,
+                Alpha(
+                    1591169911667,
+                ),
             ),
         },
         EpochDividend {
@@ -238,9 +329,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x5cfce9536637d5e1d4d987c701c1ad039e48441c695876f8c33c1692110fb327,
-            dividend: 920818,
+            dividend: Alpha(
+                920818,
+            ),
             stake_at_epoch: Some(
-                8317349064,
+                Alpha(
+                    8317349064,
+                ),
             ),
         },
         EpochDividend {
@@ -248,9 +343,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x5e046a820e2a75597064a4089caafff0f8cb4660ba8abee41850f6a9af29c041,
-            dividend: 2510048,
+            dividend: Alpha(
+                2510048,
+            ),
             stake_at_epoch: Some(
-                26266220830,
+                Alpha(
+                    26266220830,
+                ),
             ),
         },
         EpochDividend {
@@ -258,9 +357,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x647471cfcbece5b4bc955b4ef88052d2556a0ac830df321ac4fab68250cb4719,
-            dividend: 6959531,
+            dividend: Alpha(
+                6959531,
+            ),
             stake_at_epoch: Some(
-                59718740542,
+                Alpha(
+                    59718740542,
+                ),
             ),
         },
         EpochDividend {
@@ -268,9 +371,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x7aab789abbbd053eddd86cb12c58225d2b01127e37ee5020fc72caa4c9712f0a,
-            dividend: 3620408,
+            dividend: Alpha(
+                3620408,
+            ),
             stake_at_epoch: Some(
-                37885463371,
+                Alpha(
+                    37885463371,
+                ),
             ),
         },
         EpochDividend {
@@ -278,9 +385,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x7ce76d0477c45a6d22ba6b82d72882700d6af2206bbda5de672efe97ae907179,
-            dividend: 14190212,
+            dividend: Alpha(
+                14190212,
+            ),
             stake_at_epoch: Some(
-                135292334581,
+                Alpha(
+                    135292334581,
+                ),
             ),
         },
         EpochDividend {
@@ -288,9 +399,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x86f12d1bbcd4450ea8f135ca367280f9ced006f896663a865ccd2943902bbc41,
-            dividend: 2781581,
+            dividend: Alpha(
+                2781581,
+            ),
             stake_at_epoch: Some(
-                26520166462,
+                Alpha(
+                    26520166462,
+                ),
             ),
         },
         EpochDividend {
@@ -298,9 +413,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x8cd280d43e4cf6501ae3b425583975ff63ce4d7470cf518074b5903ff375600e,
-            dividend: 43952093,
+            dividend: Alpha(
+                43952093,
+            ),
             stake_at_epoch: Some(
-                459931815193,
+                Alpha(
+                    459931815193,
+                ),
             ),
         },
         EpochDividend {
@@ -308,9 +427,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x8ce3a57a4092955b903289e59515c3fe795319676c434e53375c35207fc8c151,
-            dividend: 5628862,
+            dividend: Alpha(
+                5628862,
+            ),
             stake_at_epoch: Some(
-                48964008728,
+                Alpha(
+                    48964008728,
+                ),
             ),
         },
         EpochDividend {
@@ -318,9 +441,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x988b534323ca088a6e8b82867b8064d0a858b747304cdbafa041e655bbff684b,
-            dividend: 4997,
+            dividend: Alpha(
+                4997,
+            ),
             stake_at_epoch: Some(
-                52423655,
+                Alpha(
+                    52423655,
+                ),
             ),
         },
         EpochDividend {
@@ -328,9 +455,13 @@ Epochs {
                 58,
             ),
             hotkey: 0x9e59078f38458a82998a7a1487c14e600a3a4008942af71f4c5feb6739bc5265,
-            dividend: 267860,
+            dividend: Alpha(
+                267860,
+            ),
             stake_at_epoch: Some(
-                2553856651,
+                Alpha(
+                    2553856651,
+                ),
             ),
         },
         EpochDividend {
@@ -338,9 +469,13 @@ Epochs {
                 58,
             ),
             hotkey: 0xa46744bcb265665d326da016bee88d65f678d4bcdb5cbd9c9d3314646dc91c6e,
-            dividend: 16395744,
+            dividend: Alpha(
+                16395744,
+            ),
             stake_at_epoch: Some(
-                140689419066,
+                Alpha(
+                    140689419066,
+                ),
             ),
         },
         EpochDividend {
@@ -348,9 +483,13 @@ Epochs {
                 58,
             ),
             hotkey: 0xa66491ad06b2f93fa69cd46a5ac8dae2aaaf4e92cd0b8067ccf8fb342eeb5365,
-            dividend: 3546,
+            dividend: Alpha(
+                3546,
+            ),
             stake_at_epoch: Some(
-                37167154,
+                Alpha(
+                    37167154,
+                ),
             ),
         },
         EpochDividend {
@@ -358,9 +497,13 @@ Epochs {
                 58,
             ),
             hotkey: 0xa68dc1932f29b5e5eb4285713dd9a6ce4c9f3c575b66184b1583515114f67b1e,
-            dividend: 89996247,
+            dividend: Alpha(
+                89996247,
+            ),
             stake_at_epoch: Some(
-                839384683186,
+                Alpha(
+                    839384683186,
+                ),
             ),
         },
         EpochDividend {
@@ -368,9 +511,13 @@ Epochs {
                 58,
             ),
             hotkey: 0xa8eb4153119d95c0fc6c143573d82fa07d68748261d64a42a70f896a286e9810,
-            dividend: 164317506,
+            dividend: Alpha(
+                164317506,
+            ),
             stake_at_epoch: Some(
-                1549428632036,
+                Alpha(
+                    1549428632036,
+                ),
             ),
         },
         EpochDividend {
@@ -378,9 +525,13 @@ Epochs {
                 58,
             ),
             hotkey: 0xac4ba7704623c5beb4950ef97ddea57c9c12b91938c86f28475f8050741ac956,
-            dividend: 7295839,
+            dividend: Alpha(
+                7295839,
+            ),
             stake_at_epoch: Some(
-                76346587565,
+                Alpha(
+                    76346587565,
+                ),
             ),
         },
         EpochDividend {
@@ -388,9 +539,13 @@ Epochs {
                 58,
             ),
             hotkey: 0xac9f1bbd2e45cdb5788d6c094284c22e96cbecf1643216f9c51e4cd81e0e9938,
-            dividend: 87221358,
+            dividend: Alpha(
+                87221358,
+            ),
             stake_at_epoch: Some(
-                822452032748,
+                Alpha(
+                    822452032748,
+                ),
             ),
         },
         EpochDividend {
@@ -398,9 +553,13 @@ Epochs {
                 58,
             ),
             hotkey: 0xae66d26fed539fc501b4340faaef65e20feb0dbf388658997c034babad06bf43,
-            dividend: 91895437,
+            dividend: Alpha(
+                91895437,
+            ),
             stake_at_epoch: Some(
-                961629637131,
+                Alpha(
+                    961629637131,
+                ),
             ),
         },
         EpochDividend {
@@ -408,9 +567,13 @@ Epochs {
                 58,
             ),
             hotkey: 0xb05b1de3868a6b49f218680ef3978d2ade38e04700a4006bd22ec529a7517045,
-            dividend: 651048754,
+            dividend: Alpha(
+                651048754,
+            ),
             stake_at_epoch: Some(
-                6812827463779,
+                Alpha(
+                    6812827463779,
+                ),
             ),
         },
         EpochDividend {
@@ -418,9 +581,13 @@ Epochs {
                 58,
             ),
             hotkey: 0xb4c087119097fbe3985298eef52f35ef6271c48322a8c2d430902a9cc38d9473,
-            dividend: 993368210,
+            dividend: Alpha(
+                993368210,
+            ),
             stake_at_epoch: Some(
-                8609995666502,
+                Alpha(
+                    8609995666502,
+                ),
             ),
         },
         EpochDividend {
@@ -428,9 +595,13 @@ Epochs {
                 58,
             ),
             hotkey: 0xb4ccc02bfc47047e3129e976ad201aa4f53a55f54d9337fffad02d4765e82e05,
-            dividend: 7247567,
+            dividend: Alpha(
+                7247567,
+            ),
             stake_at_epoch: Some(
-                75841478851,
+                Alpha(
+                    75841478851,
+                ),
             ),
         },
         EpochDividend {
@@ -438,9 +609,13 @@ Epochs {
                 58,
             ),
             hotkey: 0xbc0e6b701243978c1fe73d721c7b157943a713fca9f3c88cad7a9f7799bc6b26,
-            dividend: 2088468245,
+            dividend: Alpha(
+                2088468245,
+            ),
             stake_at_epoch: Some(
-                19693165886896,
+                Alpha(
+                    19693165886896,
+                ),
             ),
         },
         EpochDividend {
@@ -448,9 +623,13 @@ Epochs {
                 58,
             ),
             hotkey: 0xbefb4b2b719c0dc08273b9293fa8166180fe3c0e6e0fc9f4cb224f429dc8163c,
-            dividend: 707363681,
+            dividend: Alpha(
+                707363681,
+            ),
             stake_at_epoch: Some(
-                6075805592254,
+                Alpha(
+                    6075805592254,
+                ),
             ),
         },
         EpochDividend {
@@ -458,9 +637,13 @@ Epochs {
                 58,
             ),
             hotkey: 0xc8ef68d174659bc68bf2af5986f1df36a601b5a52dd1a57fe7820e33625ae057,
-            dividend: 12672354,
+            dividend: Alpha(
+                12672354,
+            ),
             stake_at_epoch: Some(
-                108739582858,
+                Alpha(
+                    108739582858,
+                ),
             ),
         },
         EpochDividend {
@@ -468,9 +651,13 @@ Epochs {
                 58,
             ),
             hotkey: 0xcc4e45cdde2c1f2c4762333b3754faf7407e973e731884584fdbb7b16e25354c,
-            dividend: 498955020,
+            dividend: Alpha(
+                498955020,
+            ),
             stake_at_epoch: Some(
-                5221259423008,
+                Alpha(
+                    5221259423008,
+                ),
             ),
         },
         EpochDividend {
@@ -478,9 +665,13 @@ Epochs {
                 58,
             ),
             hotkey: 0xd0622986d748433d484b9b351b9a38737ee869ef2a50b75e5f890bee2c3afb18,
-            dividend: 17831801,
+            dividend: Alpha(
+                17831801,
+            ),
             stake_at_epoch: Some(
-                168144715102,
+                Alpha(
+                    168144715102,
+                ),
             ),
         },
         EpochDividend {
@@ -488,9 +679,13 @@ Epochs {
                 58,
             ),
             hotkey: 0xd418706cf73cddb19d6da19cf8764f9b3fed7ff4fe3f6c5b801f080af001b013,
-            dividend: 3264458,
+            dividend: Alpha(
+                3264458,
+            ),
             stake_at_epoch: Some(
-                28011906904,
+                Alpha(
+                    28011906904,
+                ),
             ),
         },
         EpochDividend {
@@ -498,9 +693,13 @@ Epochs {
                 58,
             ),
             hotkey: 0xdee84a858ce9d0761dcde249d30aadee33b94021e41e2eb4dbb75fc82fd3445b,
-            dividend: 3062729,
+            dividend: Alpha(
+                3062729,
+            ),
             stake_at_epoch: Some(
-                32049730722,
+                Alpha(
+                    32049730722,
+                ),
             ),
         },
         EpochDividend {
@@ -508,9 +707,13 @@ Epochs {
                 58,
             ),
             hotkey: 0xe092c2be2b560dfeb00c877e35631a1a339144b5ddd360cc8dced9495db1d52b,
-            dividend: 630666748,
+            dividend: Alpha(
+                630666748,
+            ),
             stake_at_epoch: Some(
-                5946858762546,
+                Alpha(
+                    5946858762546,
+                ),
             ),
         },
         EpochDividend {
@@ -518,9 +721,13 @@ Epochs {
                 58,
             ),
             hotkey: 0xe815ea52dced66d657944e8f624096e7bb800dc70e7b351c07072f2159ec683f,
-            dividend: 59257118,
+            dividend: Alpha(
+                59257118,
+            ),
             stake_at_epoch: Some(
-                558763826237,
+                Alpha(
+                    558763826237,
+                ),
             ),
         },
         EpochDividend {
@@ -528,9 +735,13 @@ Epochs {
                 58,
             ),
             hotkey: 0xe818d0abd237faf1e3060b549c992cffa4c8ecf3d3a07e43e85fdc9ad1182c69,
-            dividend: 7388770,
+            dividend: Alpha(
+                7388770,
+            ),
             stake_at_epoch: Some(
-                69672353767,
+                Alpha(
+                    69672353767,
+                ),
             ),
         },
         EpochDividend {
@@ -538,9 +749,13 @@ Epochs {
                 58,
             ),
             hotkey: 0xe824c935940357af73c961bdd7387e1ab821ec2939ecd19daafe6081ae9ae674,
-            dividend: 2198173062,
+            dividend: Alpha(
+                2198173062,
+            ),
             stake_at_epoch: Some(
-                20727625113739,
+                Alpha(
+                    20727625113739,
+                ),
             ),
         },
         EpochDividend {
@@ -548,9 +763,13 @@ Epochs {
                 58,
             ),
             hotkey: 0xee4ac64d6f40d3b6bbefb03db8e17e774a8a491bddb96805377754f14acf0519,
-            dividend: 1012847,
+            dividend: Alpha(
+                1012847,
+            ),
             stake_at_epoch: Some(
-                9498396758,
+                Alpha(
+                    9498396758,
+                ),
             ),
         },
         EpochDividend {
@@ -558,10 +777,1042 @@ Epochs {
                 58,
             ),
             hotkey: 0xf49e736c28d28ffd1a72809332be7e46b9b02c50b4c55ffd06b0a62c2902c643,
-            dividend: 148434195,
+            dividend: Alpha(
+                148434195,
+            ),
             stake_at_epoch: Some(
-                1399657022539,
+                Alpha(
+                    1399657022539,
+                ),
             ),
         },
     ],
+    registrations: Present(
+        [
+            SubnetRegistration {
+                netuid: NetUid(
+                    1,
+                ),
+                registered_block: BlockNumber(
+                    1497824,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    2,
+                ),
+                registered_block: BlockNumber(
+                    2734060,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    3,
+                ),
+                registered_block: BlockNumber(
+                    4165565,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    4,
+                ),
+                registered_block: BlockNumber(
+                    1411451,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    5,
+                ),
+                registered_block: BlockNumber(
+                    2491604,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    6,
+                ),
+                registered_block: BlockNumber(
+                    3219949,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    7,
+                ),
+                registered_block: BlockNumber(
+                    2627691,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    8,
+                ),
+                registered_block: BlockNumber(
+                    1477264,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    9,
+                ),
+                registered_block: BlockNumber(
+                    1489797,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    10,
+                ),
+                registered_block: BlockNumber(
+                    2869647,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    11,
+                ),
+                registered_block: BlockNumber(
+                    2918568,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    12,
+                ),
+                registered_block: BlockNumber(
+                    2256433,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    13,
+                ),
+                registered_block: BlockNumber(
+                    1907637,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    14,
+                ),
+                registered_block: BlockNumber(
+                    4848444,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    15,
+                ),
+                registered_block: BlockNumber(
+                    7366897,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    16,
+                ),
+                registered_block: BlockNumber(
+                    8460646,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    17,
+                ),
+                registered_block: BlockNumber(
+                    2840556,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    18,
+                ),
+                registered_block: BlockNumber(
+                    1604679,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    19,
+                ),
+                registered_block: BlockNumber(
+                    1956072,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    20,
+                ),
+                registered_block: BlockNumber(
+                    1970929,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    21,
+                ),
+                registered_block: BlockNumber(
+                    3156578,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    22,
+                ),
+                registered_block: BlockNumber(
+                    2009702,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    23,
+                ),
+                registered_block: BlockNumber(
+                    2063528,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    24,
+                ),
+                registered_block: BlockNumber(
+                    2538424,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    25,
+                ),
+                registered_block: BlockNumber(
+                    2998801,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    26,
+                ),
+                registered_block: BlockNumber(
+                    8123781,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    27,
+                ),
+                registered_block: BlockNumber(
+                    1727132,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    28,
+                ),
+                registered_block: BlockNumber(
+                    4878363,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    29,
+                ),
+                registered_block: BlockNumber(
+                    3379782,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    30,
+                ),
+                registered_block: BlockNumber(
+                    3250216,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    31,
+                ),
+                registered_block: BlockNumber(
+                    7173591,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    32,
+                ),
+                registered_block: BlockNumber(
+                    2515294,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    33,
+                ),
+                registered_block: BlockNumber(
+                    2943950,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    34,
+                ),
+                registered_block: BlockNumber(
+                    3493948,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    35,
+                ),
+                registered_block: BlockNumber(
+                    9046691,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    36,
+                ),
+                registered_block: BlockNumber(
+                    8884359,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    37,
+                ),
+                registered_block: BlockNumber(
+                    3212175,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    38,
+                ),
+                registered_block: BlockNumber(
+                    7284230,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    39,
+                ),
+                registered_block: BlockNumber(
+                    3280104,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    40,
+                ),
+                registered_block: BlockNumber(
+                    8409860,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    41,
+                ),
+                registered_block: BlockNumber(
+                    3394182,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    42,
+                ),
+                registered_block: BlockNumber(
+                    3613591,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    43,
+                ),
+                registered_block: BlockNumber(
+                    3408582,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    44,
+                ),
+                registered_block: BlockNumber(
+                    3550319,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    45,
+                ),
+                registered_block: BlockNumber(
+                    3633154,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    46,
+                ),
+                registered_block: BlockNumber(
+                    3919107,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    47,
+                ),
+                registered_block: BlockNumber(
+                    7340355,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    48,
+                ),
+                registered_block: BlockNumber(
+                    3856677,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    49,
+                ),
+                registered_block: BlockNumber(
+                    6783158,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    50,
+                ),
+                registered_block: BlockNumber(
+                    4763204,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    51,
+                ),
+                registered_block: BlockNumber(
+                    3966206,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    52,
+                ),
+                registered_block: BlockNumber(
+                    3989825,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    53,
+                ),
+                registered_block: BlockNumber(
+                    4203869,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    54,
+                ),
+                registered_block: BlockNumber(
+                    4742549,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    55,
+                ),
+                registered_block: BlockNumber(
+                    4703386,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    56,
+                ),
+                registered_block: BlockNumber(
+                    4312927,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    57,
+                ),
+                registered_block: BlockNumber(
+                    8057320,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    58,
+                ),
+                registered_block: BlockNumber(
+                    8511017,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    59,
+                ),
+                registered_block: BlockNumber(
+                    8938771,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    60,
+                ),
+                registered_block: BlockNumber(
+                    4796992,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    61,
+                ),
+                registered_block: BlockNumber(
+                    4457976,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    62,
+                ),
+                registered_block: BlockNumber(
+                    4474225,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    63,
+                ),
+                registered_block: BlockNumber(
+                    4885578,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    64,
+                ),
+                registered_block: BlockNumber(
+                    4531295,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    65,
+                ),
+                registered_block: BlockNumber(
+                    4950813,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    66,
+                ),
+                registered_block: BlockNumber(
+                    4958013,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    67,
+                ),
+                registered_block: BlockNumber(
+                    7236936,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    68,
+                ),
+                registered_block: BlockNumber(
+                    4972413,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    69,
+                ),
+                registered_block: BlockNumber(
+                    8138182,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    70,
+                ),
+                registered_block: BlockNumber(
+                    8825571,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    71,
+                ),
+                registered_block: BlockNumber(
+                    5048438,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    72,
+                ),
+                registered_block: BlockNumber(
+                    5064327,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    73,
+                ),
+                registered_block: BlockNumber(
+                    5160047,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    74,
+                ),
+                registered_block: BlockNumber(
+                    5086205,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    75,
+                ),
+                registered_block: BlockNumber(
+                    5102795,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    76,
+                ),
+                registered_block: BlockNumber(
+                    9003844,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    77,
+                ),
+                registered_block: BlockNumber(
+                    5128460,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    78,
+                ),
+                registered_block: BlockNumber(
+                    7966145,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    79,
+                ),
+                registered_block: BlockNumber(
+                    5173967,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    80,
+                ),
+                registered_block: BlockNumber(
+                    7151800,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    81,
+                ),
+                registered_block: BlockNumber(
+                    5203057,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    82,
+                ),
+                registered_block: BlockNumber(
+                    9155260,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    83,
+                ),
+                registered_block: BlockNumber(
+                    5231190,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    84,
+                ),
+                registered_block: BlockNumber(
+                    8085297,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    85,
+                ),
+                registered_block: BlockNumber(
+                    5258781,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    86,
+                ),
+                registered_block: BlockNumber(
+                    8693284,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    87,
+                ),
+                registered_block: BlockNumber(
+                    7208725,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    88,
+                ),
+                registered_block: BlockNumber(
+                    5299805,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    89,
+                ),
+                registered_block: BlockNumber(
+                    5313364,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    90,
+                ),
+                registered_block: BlockNumber(
+                    8618670,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    91,
+                ),
+                registered_block: BlockNumber(
+                    7633645,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    92,
+                ),
+                registered_block: BlockNumber(
+                    9247819,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    93,
+                ),
+                registered_block: BlockNumber(
+                    5370681,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    94,
+                ),
+                registered_block: BlockNumber(
+                    6962737,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    95,
+                ),
+                registered_block: BlockNumber(
+                    5403674,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    96,
+                ),
+                registered_block: BlockNumber(
+                    7692872,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    97,
+                ),
+                registered_block: BlockNumber(
+                    7735450,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    98,
+                ),
+                registered_block: BlockNumber(
+                    5445992,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    99,
+                ),
+                registered_block: BlockNumber(
+                    8572056,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    100,
+                ),
+                registered_block: BlockNumber(
+                    6693448,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    101,
+                ),
+                registered_block: BlockNumber(
+                    5481350,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    102,
+                ),
+                registered_block: BlockNumber(
+                    7840965,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    103,
+                ),
+                registered_block: BlockNumber(
+                    8762380,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    104,
+                ),
+                registered_block: BlockNumber(
+                    5528520,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    105,
+                ),
+                registered_block: BlockNumber(
+                    6841399,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    106,
+                ),
+                registered_block: BlockNumber(
+                    5558480,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    107,
+                ),
+                registered_block: BlockNumber(
+                    7457580,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    108,
+                ),
+                registered_block: BlockNumber(
+                    9111253,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    109,
+                ),
+                registered_block: BlockNumber(
+                    7257480,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    110,
+                ),
+                registered_block: BlockNumber(
+                    5606062,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    111,
+                ),
+                registered_block: BlockNumber(
+                    5615562,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    112,
+                ),
+                registered_block: BlockNumber(
+                    5633022,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    113,
+                ),
+                registered_block: BlockNumber(
+                    7119664,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    114,
+                ),
+                registered_block: BlockNumber(
+                    7312241,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    115,
+                ),
+                registered_block: BlockNumber(
+                    5683635,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    116,
+                ),
+                registered_block: BlockNumber(
+                    9210632,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    117,
+                ),
+                registered_block: BlockNumber(
+                    5710859,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    118,
+                ),
+                registered_block: BlockNumber(
+                    5724794,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    119,
+                ),
+                registered_block: BlockNumber(
+                    5740660,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    120,
+                ),
+                registered_block: BlockNumber(
+                    5749344,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    121,
+                ),
+                registered_block: BlockNumber(
+                    5766528,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    122,
+                ),
+                registered_block: BlockNumber(
+                    8238082,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    123,
+                ),
+                registered_block: BlockNumber(
+                    5794330,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    124,
+                ),
+                registered_block: BlockNumber(
+                    5813454,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    125,
+                ),
+                registered_block: BlockNumber(
+                    5834408,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    126,
+                ),
+                registered_block: BlockNumber(
+                    7525773,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    127,
+                ),
+                registered_block: BlockNumber(
+                    5848837,
+                ),
+            },
+            SubnetRegistration {
+                netuid: NetUid(
+                    128,
+                ),
+                registered_block: BlockNumber(
+                    5856038,
+                ),
+            },
+        ],
+    ),
 }

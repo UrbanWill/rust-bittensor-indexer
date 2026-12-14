@@ -1,5 +1,7 @@
 # Stage 2. Build the walking skeleton
 
+> **History.** This plan was written before the code, and it is not kept up to date. Its route paths, limits, settings and rules can differ from the code. [The design documents](../design) and [the decisions](../decisions.md) describe the indexer as it is.
+
 This stage runs one job end to end. `prices` reads each new finalized block from the real node, writes its rows and its checkpoint in one transaction, and `bt-indexer status` shows the block. It closes no roadmap check yet. It is the first end-to-end demo, built on the `Chain` and `BlockSource` shape from stage 1. Before you start, stage 1 must be done and Docker must run on your machine.
 
 The skeleton reads one block at a time, on purpose. Stage 4 puts the real runner in place of its loop.
@@ -42,7 +44,7 @@ The skeleton reads one block at a time, on purpose. Stage 4 puts the real runner
 
   You write `StoreError`, its `From`, and `Store`. Review checks:
   - A failed `check_version` returns `StoreError::Version` with the `MigrateError` that sqlx gave (`VersionMissing`, `VersionMismatch`, or `VersionNotPresent`).
-  - `MigrateReport` names each migration as its version in `{:04}_` form and its sqlx description with spaces turned into underscores, because sqlx stores the description as `pipeline state` (`spikes/crates/store`, `migrate-report`).
+  - `MigrateReport` names each migration as its version in `{:04}_` form and its sqlx description with spaces turned into underscores, because sqlx stores the description as `pipeline state`.
   - `From` is written by hand, and `RowNotFound` becomes `NotFound`.
   - The outer match over `StoreError` in `disposition` has no wildcard arm. The inner match over `sqlx::Error` needs one, because `sqlx::Error` is `#[non_exhaustive]` and SQLSTATEs are strings.
   - Retry covers the full list of [Error handling](../design/06-error-handling.md#classify-errors-in-one-place): `PoolTimedOut`, `Io`, and SQLSTATE 40001, 40P01, 57014, 57P01, 57P02, and 57P03.
@@ -58,7 +60,7 @@ The skeleton reads one block at a time, on purpose. Stage 4 puts the real runner
   - `tests/support/mod.rs` opens with `#![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]`, because the `clippy.toml` keys cover only `#[test]` functions, and each test binary uses only part of the module.
   - The container lives in a static, which is never dropped, so it is not removed when the test binary exits. It gets a fixed name per test binary, such as `bt-test-` and the crate name of the test, and the support module removes a leftover container of that name before it starts one. `docker rm -f $(docker ps -aq --filter name=bt-test-)` clears the containers by hand.
 
-  The same DDL applies in `spikes/sql/migrations/0001_pipeline_state.sql` (`spikes/crates/store`, `ddl-applies`, `migrate-lock`, `test-db-per-test`).
+ 
 - **Concepts.**
   - *A hand-written `From` and `?`.* `?` calls `From::from` on the error, so the `From` impl decides what each `sqlx::Error` means to callers. Trap: `#[from]` on `Db` looks tidy, but it puts `RowNotFound` into `Db`, and the API answers 500 where it means 404. Source: The Rust Book, "Recoverable Errors with `Result`", section "A Shortcut for Propagating Errors: the `?` Operator".
   - *`sqlx::migrate!`.* The macro embeds the SQL files into the binary at compile time, so the deployed binary carries exactly the migrations it was built with. Trap: expecting it to read `migrations/` from disk at run time, as Knex or TypeORM do. Source: [sqlx, `migrate!`](https://docs.rs/sqlx/0.8.6/sqlx/macro.migrate.html).
@@ -90,7 +92,7 @@ The skeleton reads one block at a time, on purpose. Stage 4 puts the real runner
   - `Head` is in `bt-domain`, so `bt-store` and `bt-api` can name it ([D33](../decisions.md#d33-put-the-types-that-several-crates-name-in-bt-domain)).
   - `finalized_head` is already a `BlockSource` method from step 5.
 
-  Step 26 adds variants to `RunnerError` and keeps the two `#[from]` arms, so the `?` in this step's code keeps compiling. The probe `spikes/crates/chain-errors/src/bin/head_poll.rs` polls the same way. Over 120 s it reached the same last head as a subscription, 2.1 s later on average, at 2 calls per 3 s (`spikes/crates/chain-errors`, `P24`).
+  Step 26 adds variants to `RunnerError` and keeps the two `#[from]` arms, so the `?` in this step's code keeps compiling. Over 120 s it reached the same last head as a subscription, 2.1 s later on average, at 2 calls per 3 s.
 - **Concepts.**
   - *`tokio::sync::watch`.* The channel holds one slot with the newest value, so a slow reader skips stale heads and always sees the latest. Trap: reading it as an event emitter that delivers every value. A runner that counts on seeing each head misses blocks. Source: [tokio, `sync::watch`](https://docs.rs/tokio/1.54.1/tokio/sync/watch/index.html).
   - *`tokio::select!` with `ctrl_c`.* `main` races the tracker against `tokio::signal::ctrl_c()`, and the losing branch's future is dropped. Trap: expecting the dropped branch to run to the end, as a losing promise in `Promise.race` does. Source: tokio tutorial, "Select".
@@ -141,12 +143,12 @@ The skeleton reads one block at a time, on purpose. Stage 4 puts the real runner
   `cargo sqlx prepare` without `--workspace` fails at the root with `failed to get package in current working directory`. Commit `.sqlx/`. A later `bt-indexer migrate` then prints `database is up to date`. Every later step that adds a migration and a `query!` on it follows the same order.
 
   You write `Job`, `PricesJob`, `commit_checkpoint`, and the sequential live loop. The agent writes the DDL from [Storage](../design/04-storage.md#prices), the column builder, the `UNNEST` `query!`, its round-trip test, and `cargo sqlx prepare --workspace`. Review checks:
-  - The trait is the one in `spikes/crates/runner/src/job.rs`, which compiles against `sqlx::PgTransaction` in `src/pg_shape.rs` ([D18](../decisions.md#d18-give-every-job-one-trait-and-build-the-runner-from-a-spawned-read-stage-and-a-batching-writer); `spikes/crates/runner`, `job-trait`, `job-bounds`).
+  - The trait compiles against `sqlx::PgTransaction` ([D18](../decisions.md#d18-give-every-job-one-trait-and-build-the-runner-from-a-spawned-read-stage-and-a-batching-writer)).
   - `Rows` is `Sync` because the writer task holds `&[Rows]` across `write().await`.
   - `Every` takes a `NonZeroU32`, so step 12's `newest_scheduled` never divides by zero.
   - `write` takes the whole batch, and `block_ts` gives the writer `last_block_ts`.
   - The column builder asserts equal array lengths, because `UNNEST` pads a short array with NULL.
-  - A new checkpoint row is inserted with `last_block_ts = to_timestamp(0)`, `target_block = start_block - 1`, and `blocks_per_sec = 0`, using `ON CONFLICT (worker) DO NOTHING` ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests); `spikes/crates/store`, `P12`).
+  - A new checkpoint row is inserted with `last_block_ts = to_timestamp(0)`, `target_block = start_block - 1`, and `blocks_per_sec = 0`, using `ON CONFLICT (worker) DO NOTHING` ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)).
   - The update has `WHERE last_block < $new`.
   - No node call happens while a transaction is open.
 
@@ -187,7 +189,7 @@ The skeleton reads one block at a time, on purpose. Stage 4 puts the real runner
   - `Display for Progress` prints `lag=<n> done=<p>% eta=<s>s`, or `eta=-` with no ETA, for log lines. The status table formats each column itself.
   - `blocks_per_sec` is 0 until step 33, so `RATE` prints `0.0/s` and `eta` stays `None`.
 
-  The tests live in `#[cfg(test)] mod tests` of `crates/domain/src/progress.rs`, under the module path `progress::tests::`, which the check's filter `progress` matches. A reference version is `spikes/crates/runner/src/progress.rs`, with its tests in `tests/progress.rs` (`spikes/crates/runner`, `progress`, `P25`).
+  The tests live in `#[cfg(test)] mod tests` of `crates/domain/src/progress.rs`, under the module path `progress::tests::`, which the check's filter `progress` matches.
 - **Concepts.**
   - *`impl Display`.* `status`, the log line, and later the metrics label all format `Progress` through one impl, so `{}` prints the same text everywhere. Trap: a `toString()` habit that formats inline at every call site. Source: [std, `fmt::Display`](https://doc.rust-lang.org/std/fmt/trait.Display.html).
 - **Check.** `cargo test -p bt-domain progress` passes, including `every_100_lag_is_zero_until_next_multiple` and `caught_up_scheduled_job_reads_100_only_with_the_newest_scheduled_denominator`. With `ingest` running, `cargo run -p bt-indexer -- status` prints the header `WORKER MODE BLOCK HEAD LAG DONE RATE ETA COMMITTED` and a `prices live` row with a lag of 2 or less. After a restart the sequential loop catches up at about 5 s a block, against a new block about every 12 s, so `LAG` falls slowly. Wait until it stops falling before you read it. `cargo run -p bt-indexer -- status --watch` prints the table again every 2 seconds, and Ctrl-C ends it.

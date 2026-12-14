@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT current_user AS \"role!\", (\n                   SELECT c.relname::text FROM pg_class c\n                   WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')\n                       AND has_table_privilege(c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')\n                   ORDER BY c.relname LIMIT 1\n               ) AS table",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "role!",
+        "type_info": "Name"
+      },
+      {
+        "ordinal": 1,
+        "name": "table",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "08ca37a0c7ddf84ff8ac15dea966f9e108dcc7a92d2062193c35e78b693c221e"
+}

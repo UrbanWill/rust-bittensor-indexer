@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Load-tests the compat routes of a release build, then checks that overload is shed.
+# Load-tests the data routes of a release build, then checks that overload is shed.
 #
 #   scripts/load.sh seed   Create the database bt_load on the compose server, migrate it, and
-#                          fill it from scripts/load-seed.sql.
+#                          fill it from scripts/load-seed.sql. The seed writes no epoch APY
+#                          sums, so the stake routes answer a null `net` off root.
 #   scripts/load.sh        Run the load test and the overload run. Exits 1 when a check fails.
 #   scripts/load.sh drop   Drop bt_load.
 #
@@ -12,9 +13,9 @@
 #   LOAD_DB                The database to read, default bt_load. `LOAD_DB=bt` reads the
 #                          indexed one. `seed` and `drop` take only bt_load, or a name
 #                          that adds a-z, 0-9, or _ to it.
-#   LOAD_NETUID            The subnet of /subnets/{netuid}/validators. Default: the subnet with
+#   LOAD_NETUID            The subnet of /v1/subnets/{netuid}/stakes. Default: the subnet with
 #                          the most epoch_dividend rows.
-#   LOAD_HOTKEY            The hotkey of /validators/{hotkey}/subnets. Default: the validator
+#   LOAD_HOTKEY            The hotkey of /v1/validators/{hotkey}/stakes. Default: the validator
 #                          of rank 1.
 #   LOAD_RATE              Requests a second on each route, default 200.
 #   LOAD_SECONDS           Seconds on each route, default 60.
@@ -35,7 +36,14 @@ overload_seconds=${LOAD_OVERLOAD_SECONDS:-20}
 
 listen=127.0.0.1:18080
 api=http://$listen
-database_url=postgres://bt:bt@127.0.0.1:55432/$db
+if [[ -f .env ]]; then
+    set -a
+    # shellcheck disable=SC1091
+    . ./.env
+    set +a
+fi
+database_url=postgres://bt:${DB_SUPERUSER_PASSWORD:?set DB_SUPERUSER_PASSWORD, as .env.example shows}@127.0.0.1:${DB_PORT:-55432}/$db
+read_url=postgres://bt_reader:${DB_READER_PASSWORD:?set DB_READER_PASSWORD, as .env.example shows}@127.0.0.1:${DB_PORT:-55432}/$db
 # oha opens this many connections. A request waits for a free one, and --latency-correction
 # counts that wait, so the limit does not hide a slow server.
 connections=200
@@ -74,6 +82,7 @@ seed() {
     fi
     BT_DATABASE__URL=$database_url "$bin" migrate
     psql -d "$db" -f - <scripts/load-seed.sql
+    psql -d "$db" -c 'VACUUM ANALYZE'
 }
 
 drop() {
@@ -104,14 +113,13 @@ cleanup() {
     [[ -z $tmp ]] || rm -rf "$tmp"
 }
 
-# Starts `serve` and waits until /readyz answers 200, so no route reads a half-filled window.
 # $2 is api.max_concurrent_requests, or empty for the default. A server that already answers
 # on the port would take the load in the place of this build, so it refuses to start beside one.
 start_server() {
     local bin=$1 limit=${2:-} ready
     ! curl -s -o /dev/null --max-time 2 "$api/healthz" \
         || die "a server already answers on $listen. Stop it first"
-    env BT_DATABASE__URL="$database_url" \
+    env BT_DATABASE__READ_URL="$read_url" \
         BT_API__LISTEN_ADDR="$listen" \
         BT_TELEMETRY__METRICS_ADDR=127.0.0.1:19101 \
         BT_TELEMETRY__LOG_FORMAT=json \
@@ -156,7 +164,7 @@ report() {
 
 # The items a JSON body holds, to tell a real answer from `[]`.
 items() {
-    jq -r 'if type == "array" then length else .subnets | length end' "$1"
+    jq -r '.data | length' "$1"
 }
 
 # Prints a FAIL line for each check that route `$1` does not pass, from its oha report `$2` and
@@ -188,14 +196,13 @@ run() {
     start_server "$bin"
     netuid=${LOAD_NETUID:-$(psql -d "$db" -Atc \
         "SELECT netuid FROM epoch_dividend GROUP BY netuid ORDER BY count(*) DESC, netuid LIMIT 1")}
-    hotkey=${LOAD_HOTKEY:-$(curl -fsS "$api/validators" | jq -r '.[0].hotkey')}
+    hotkey=${LOAD_HOTKEY:-$(curl -fsS "$api/v1/validators" | jq -r '.data[0].hotkey')}
     local routes=(
-        "/pools"
-        "/validators"
-        "/subnets/$netuid/validators"
-        "/subnets/0/validators"
-        "/validators/$hotkey/subnets"
-        "/v1/subnet-identities"
+        "/v1/subnets"
+        "/v1/validators"
+        "/v1/subnets/$netuid/stakes"
+        "/v1/subnets/0/stakes"
+        "/v1/validators/$hotkey/stakes"
     )
 
     echo "database $db, commit $(git describe --always --dirty), $(oha --version), $(date -u +%FT%TZ)"
@@ -224,7 +231,7 @@ run() {
 
     stop_server
     start_server "$bin" "$overload_limit"
-    route=/subnets/$netuid/validators
+    route=/v1/subnets/$netuid/stakes
     out=$tmp/overload.json
     (while sleep 0.05; do curl -s -o /dev/null -w '%{http_code}\n' "$api/healthz"; done) \
         >"$tmp/healthz" &

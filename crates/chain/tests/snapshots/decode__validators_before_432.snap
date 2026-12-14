@@ -1,36 +1,50 @@
 ---
 source: crates/chain/tests/decode.rs
-expression: "validator_inputs(\"validators_before_432\", 8_636_190).await?"
+expression: inputs
 ---
 ValidatorInputs {
     delegates: [
         (
             0x207a49d7137b6364c570c0c3a1d88dcd4c582f655809378e505e9dbe01f45c2b,
-            5898,
+            Take(
+                5898,
+            ),
         ),
         (
             0x3c176f54fd6d6b54b5036777f66df14a03a6d9e1b2f24c8ad15e1ab689f7c910,
-            11796,
+            Take(
+                11796,
+            ),
         ),
         (
             0x3c6d0fa71766fe6957ad89b7ca1236135e035360e4600d73697f0d8ffc7c820b,
-            11796,
+            Take(
+                11796,
+            ),
         ),
         (
             0x628998663f63970423baf2bdefe576327391fefa29cb839df28b1eef6394ad3b,
-            11140,
+            Take(
+                11140,
+            ),
         ),
         (
             0x6e7948c3dc91caa0c792cbf7839db38eb7e30d407972c5531bc089cee13e590b,
-            11796,
+            Take(
+                11796,
+            ),
         ),
         (
             0xbcac2fb95e8f6cffd9a2f4a4711977154b72b47a8c9d93c9ce5edd6d5ea36767,
-            11796,
+            Take(
+                11796,
+            ),
         ),
         (
             0xe4f6392044fe8e52da39544650a8886469b107e5f8c01749480b8b2b7377a04f,
-            0,
+            Take(
+                0,
+            ),
         ),
     ],
     alpha: [
@@ -39,49 +53,63 @@ ValidatorInputs {
             NetUid(
                 34,
             ),
-            100000000,
+            Alpha(
+                100000000,
+            ),
         ),
         (
             0x4c151989734636bcdec27fcbd7cdb7976fac6b1a9a6fe0709970822248256a41,
             NetUid(
                 0,
             ),
-            294164581,
+            Alpha(
+                294164581,
+            ),
         ),
         (
             0x6e7948c3dc91caa0c792cbf7839db38eb7e30d407972c5531bc089cee13e590b,
             NetUid(
                 34,
             ),
-            100000000,
+            Alpha(
+                100000000,
+            ),
         ),
         (
             0x846c3b2f61c719c19edde3f9ce7de0ce940c046ca190b8afc7dd6e739ae2633f,
             NetUid(
                 29,
             ),
-            12265104,
+            Alpha(
+                12265104,
+            ),
         ),
         (
             0xb633759b7f8aacbdfe394ac63b0a458a2f3aacc4b4beb25985218082ad8abc2a,
             NetUid(
                 10,
             ),
-            14695743,
+            Alpha(
+                14695743,
+            ),
         ),
         (
             0xe0cbb027ea08b88522ce623df18481f3308a2c3f6109fd8e45fef8d84fbebb7f,
             NetUid(
                 79,
             ),
-            720548,
+            Alpha(
+                720548,
+            ),
         ),
         (
             0xfc990348ae464018baa095d4bf044476d531c8715420b07c2e1d31695035ba30,
             NetUid(
                 72,
             ),
-            102381175,
+            Alpha(
+                102381175,
+            ),
         ),
     ],
     staking: [
@@ -241,49 +269,63 @@ ValidatorInputs {
                 0,
             ),
             0x366fd4c4cd862b4a763db7bd2ddecdd9250ea2fb39aa4cd7b34af9e6855eff64,
-            0,
+            Alpha(
+                0,
+            ),
         ),
         (
             NetUid(
                 0,
             ),
             0x3e02bb3f6e2c447fc1acda0b3fc79c9bc9ced3a6f8bee638b612c529bfbd3916,
-            0,
+            Alpha(
+                0,
+            ),
         ),
         (
             NetUid(
                 0,
             ),
             0xac7b7f6f2d547898667dcc912c3e35c36b249c6bf8afe6e990c80d6482e71d72,
-            0,
+            Alpha(
+                0,
+            ),
         ),
         (
             NetUid(
                 0,
             ),
             0xcc4e45cdde2c1f2c4762333b3754faf7407e973e731884584fdbb7b16e25354c,
-            0,
+            Alpha(
+                0,
+            ),
         ),
         (
             NetUid(
                 1,
             ),
             0x2a1338c71b294e4631d53c523aef9bfe441beac7f0e8ec114e2923ea511abe7d,
-            2087423061,
+            Alpha(
+                2087423061,
+            ),
         ),
         (
             NetUid(
                 1,
             ),
             0xcc4e45cdde2c1f2c4762333b3754faf7407e973e731884584fdbb7b16e25354c,
-            309452813,
+            Alpha(
+                309452813,
+            ),
         ),
         (
             NetUid(
                 1,
             ),
             0xe824c935940357af73c961bdd7387e1ab821ec2939ecd19daafe6081ae9ae674,
-            2919013063,
+            Alpha(
+                2919013063,
+            ),
         ),
     ],
 }

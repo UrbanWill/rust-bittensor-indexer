@@ -8,11 +8,15 @@ members = [
     "crates/ingest",
     "crates/store",
     "crates/telemetry",
+    "crates/test-support",
 ]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+# The toolchain that rust-toolchain.toml pins, and the only one CI builds with.
+rust-version = "1.99.1"
+license = "MIT OR Apache-2.0"
 publish = false
 
 [workspace.dependencies]
@@ -22,6 +26,7 @@ bt-domain = { path = "crates/domain" }
 bt-ingest = { path = "crates/ingest" }
 bt-store = { path = "crates/store" }
 bt-telemetry = { path = "crates/telemetry" }
+bt-test-support = { path = "crates/test-support" }
 anyhow = "1.0.104"
 axum = { version = "=0.8.9", features = ["macros"] }
 bigdecimal = "0.4.11"
@@ -29,10 +34,14 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock", "s
 clap = { version = "4.6.7", features = ["derive", "env"] }
 criterion = "0.8.2"
 figment = { version = "0.10.19", features = ["toml", "env"] }
+flate2 = "1.1.11"
 futures = "0.3.31"
 hex = "0.4.3"
 humantime-serde = "1.1.1"
+hyper = { version = "1.13.0", features = ["server", "http1"] }
+hyper-util = { version = "0.1.21", features = ["server", "server-graceful", "http1", "tokio", "service"] }
 insta = "1.49.0"
+jsonschema = { version = "0.65.0", default-features = false }
 metrics = "=0.24.6"
 metrics-exporter-prometheus = { version = "=0.18.3", default-features = false, features = ["http-listener"] }
 metrics-util = { version = "0.20.4", default-features = false, features = ["debugging"] }
@@ -40,37 +49,60 @@ opentelemetry = { version = "0.33.1", default-features = false, features = ["tra
 opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["trace", "grpc-tonic"] }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace"] }
 proptest = "1.12.0"
-reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
 rand = "0.9.5"
 scale-decode = { version = "0.16.2", features = ["derive"] }
 scale-info = "=2.11.6"
 secrecy = { version = "0.10.3", features = ["serde"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+soketto = "0.8.1"
 sqlx = { version = "=0.8.6", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "bigdecimal", "chrono"] }
 subxt = { version = "=0.50.3", features = ["reconnecting-rpc-client"] }
 subxt-utils-accountid32 = "=0.50.3"
 testcontainers-modules = { version = "=0.15.0", features = ["postgres"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
-tokio-util = { version = "=0.7.20", features = ["rt"] }
+tokio-util = { version = "=0.7.20", features = ["join-map", "rt"] }
 tower = { version = "=0.5.3", features = ["limit", "load-shed", "timeout", "util"] }
 tower-http = { version = "=0.6.8", features = ["request-id", "trace", "cors", "catch-panic", "compression-gzip", "set-header", "util"] }
 tracing = "0.1.44"
 tracing-opentelemetry = { version = "0.34.0", default-features = false }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
-url = { version = "2.5.8", features = ["serde"] }
+url = { version = "2.5.9", features = ["serde"] }
 utoipa = "=6.0.0"
 utoipa-axum = "=0.3.0"
 utoipa-swagger-ui = { version = "=10.0.2", features = ["axum", "vendored"] }
 
+# The build that runs in production. The indexer is a long-running service, so it pays a slower
+# build once for faster code (D84).
+[profile.release]
+# Inlines across crates, for most of the gain of full LTO at a fraction of its link time.
+lto = "thin"
+# Optimizes each crate as one unit, which makes the build slower and the code faster.
+codegen-units = 1
+# A panic unwinds, so the API's CatchPanicLayer turns a panic in a handler into a 500, and the
+# supervisor reports a panicked task before it stops. `abort` would end the process at once.
+panic = "unwind"
+# File and line numbers for backtraces and profiles, without the size of full debug info.
+debug = "line-tables-only"
+# Keeps the symbols, so a backtrace and a profiler name each function.
+strip = "none"
+
+# An optimized build in `target/perf`, for `cargo bench --profile perf`, apart from a release
+# build in `target/release`. It inherits every setting of the release profile, so a benchmark
+# measures the code that runs in production.
+[profile.perf]
+inherits = "release"
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+unreachable_pub = "warn"
 
 [workspace.lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
 indexing_slicing = "deny"
 panic = "deny"
+as_conversions = "deny"
 

@@ -6,29 +6,47 @@ mod column;
 mod epochs;
 mod error;
 mod identities;
+mod lock;
+mod migrate;
 mod prices;
 mod progress;
 mod queries;
 mod runtime_version;
+mod subnets;
 mod validators;
+mod yields;
 
 pub use baskets::insert_basket_snapshots;
-pub use checkpoint::{CheckpointUpdate, commit_checkpoint};
-pub use epochs::insert_epoch_dividends;
+pub use checkpoint::{CheckpointUpdate, LockedCheckpoint, lock_checkpoint};
+pub use epochs::{insert_epoch_dividends, insert_subnet_epochs};
 pub use error::StoreError;
-pub use identities::{IdentityChanges, identity_changes, sync_identities};
-pub use prices::insert_prices;
-pub use queries::pools::{PoolRow, PoolTotals, PoolsAtTip};
-pub use queries::stake::{EpochSpan, Stake};
+pub use identities::{IdentityChanges, sync_identities};
+pub use lock::IngestLock;
+pub use migrate::{MigrateReport, SchemaUse};
+pub use prices::{PriceGaps, Scanned, insert_prices};
+pub use queries::Page;
+pub use queries::stake::Stake;
+pub use queries::subnets::{IdentityRow, PoolRow, SubnetRow, SubnetsAtTip};
+pub use queries::validators::RankedValidator;
+pub use subnets::upsert_subnets;
 pub use validators::replace_validators;
+pub use yields::refresh_stake_yields;
 
-use sqlx::migrate::{AppliedMigration, Migrate, MigrateError, Migration, Migrator};
-use sqlx::postgres::PgPoolOptions;
-use sqlx::{Connection, PgConnection, PgPool, PgTransaction};
-use std::collections::BTreeSet;
+use bt_domain::{Timestamp, ToF64};
+use sqlx::pool::PoolConnection;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::{PgPool, PgTransaction, Postgres};
 use std::time::Duration;
 
-static MIGRATOR: Migrator = sqlx::migrate!();
+/// The role of a connection, with a table it may write.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoleWrites {
+    /// The role, `current_user`.
+    pub role: String,
+    /// The first table of `public` the role may insert into, update, delete from or truncate.
+    /// `None` when it may write none.
+    pub table: Option<String>,
+}
 
 /// How a pool connects and how long its calls may run.
 #[derive(Clone, Copy, Debug)]
@@ -41,9 +59,17 @@ pub struct PoolSettings {
     pub statement_timeout: Duration,
     /// Whether a statement may run on parallel workers.
     pub parallel_query: bool,
+    /// The `application_name` of each connection, which `pg_stat_activity` shows.
+    pub application_name: &'static str,
 }
 
 impl PoolSettings {
+    /// How long a caller of the API pool waits for a free connection by default.
+    pub const API_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
+
+    /// How long one statement of the API pool runs by default before the server cancels it.
+    pub const API_STATEMENT_TIMEOUT: Duration = Duration::from_secs(5);
+
     /// The settings of the ingest process.
     pub const fn ingest() -> Self {
         Self {
@@ -51,6 +77,7 @@ impl PoolSettings {
             acquire_timeout: Duration::from_secs(5),
             statement_timeout: Duration::from_secs(60),
             parallel_query: true,
+            application_name: "bt-indexer ingest",
         }
     }
 
@@ -67,19 +94,12 @@ impl PoolSettings {
     pub const fn api(max_connections: u32) -> Self {
         Self {
             max_connections,
-            acquire_timeout: Duration::from_secs(2),
-            statement_timeout: Duration::from_secs(5),
+            acquire_timeout: Self::API_ACQUIRE_TIMEOUT,
+            statement_timeout: Self::API_STATEMENT_TIMEOUT,
             parallel_query: false,
+            application_name: "bt-indexer serve",
         }
     }
-}
-
-/// The migrations one `Store::migrate` run applied.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MigrateReport {
-    /// Each applied migration as `{version:04}_{description}`, such as `0001_pipeline_state`.
-    /// Empty when the database was up to date.
-    pub applied: Vec<String>,
 }
 
 /// A handle to the database. Cloning shares the pool.
@@ -92,7 +112,9 @@ impl Store {
     /// Opens a pool that sets `statement_timeout` on every connection, and turns parallel query
     /// off on each unless `settings.parallel_query` allows it.
     pub async fn connect(url: &str, settings: PoolSettings) -> Result<Store, StoreError> {
-        let pool = pool_options(settings).connect(url).await?;
+        let pool = pool_options(settings)
+            .connect_with(connect_options(url, settings.application_name)?)
+            .await?;
 
         Ok(Store { pool })
     }
@@ -100,9 +122,37 @@ impl Store {
     /// Opens the pool of `connect` without connecting. A database that cannot be reached fails
     /// the first query instead of this call.
     pub fn connect_lazy(url: &str, settings: PoolSettings) -> Result<Store, StoreError> {
-        let pool = pool_options(settings).connect_lazy(url)?;
+        let pool = pool_options(settings)
+            .connect_lazy_with(connect_options(url, settings.application_name)?);
 
         Ok(Store { pool })
+    }
+
+    /// Sets `bt_db_pool_connections{pool, state}` to the pool's idle and used connections now.
+    /// `pool` names the pool: `ingest`, `api`, or `ops`.
+    pub fn report_connections(&self, pool: &'static str) {
+        let idle = self.pool.num_idle();
+        let used = usize::try_from(self.pool.size()).map_or(0, |size| size.saturating_sub(idle));
+        for (state, connections) in [("idle", idle), ("used", used)] {
+            metrics::gauge!("bt_db_pool_connections", "pool" => pool, "state" => state)
+                .set(connections.to_f64());
+        }
+    }
+
+    /// sqlx reports two causes as one `PoolTimedOut`. With every connection open and in use,
+    /// the pool was busy, which is `StoreError::PoolBusy`. With a connection left to open, the
+    /// database did not accept it, because sqlx tries a refused connection again until the
+    /// timeout. A caller that timed out while it connected has given its place back by now, so
+    /// the pool is then below its size.
+    pub(crate) async fn conn(&self) -> Result<PoolConnection<Postgres>, StoreError> {
+        match self.pool.acquire().await {
+            Err(sqlx::Error::PoolTimedOut)
+                if self.pool.size() >= self.pool.options().get_max_connections() =>
+            {
+                Err(StoreError::PoolBusy)
+            }
+            acquired => Ok(acquired?),
+        }
     }
 
     /// Succeeds once the database answers.
@@ -112,33 +162,91 @@ impl Store {
         Ok(())
     }
 
+    /// The age past which the retention policy of the hypertable `table` drops a row. `None`
+    /// when the table has no policy.
+    pub async fn retention(&self, table: &str) -> Result<Option<Duration>, StoreError> {
+        let secs = sqlx::query_scalar!(
+            "SELECT EXTRACT(EPOCH FROM (config->>'drop_after')::interval)::bigint \
+             FROM timescaledb_information.jobs \
+             WHERE proc_name = 'policy_retention' AND hypertable_name = $1",
+            table,
+        )
+        .fetch_optional(&self.pool)
+        .await?
+        .flatten();
+
+        secs.map(|secs| column::fit("retention", secs).map(Duration::from_secs))
+            .transpose()
+    }
+
+    /// The role of the connection, with the first table of `public` it may write.
+    pub async fn writable_table(&self) -> Result<RoleWrites, StoreError> {
+        let row = sqlx::query!(
+            r#"SELECT current_user AS "role!", (
+                   SELECT c.relname::text FROM pg_class c
+                   WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
+                       AND has_table_privilege(c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
+                   ORDER BY c.relname LIMIT 1
+               ) AS table"#
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        Ok(RoleWrites {
+            role: row.role,
+            table: row.table,
+        })
+    }
+
+    /// Drops each chunk of the hypertables `tables` whose rows are all older than `chain_time`
+    /// minus the age of the table's retention policy, and returns how many it dropped.
+    pub async fn drop_expired(
+        &self,
+        tables: &[&str],
+        chain_time: Timestamp,
+    ) -> Result<u64, StoreError> {
+        #[expect(
+            clippy::as_conversions,
+            reason = "`tables as &[&str]` overrides the type sqlx infers for $1, and converts nothing"
+        )]
+        let dropped = sqlx::query_scalar!(
+            r#"WITH due AS MATERIALIZED (
+                   SELECT j.hypertable_name::text AS name,
+                       $2::timestamptz - (j.config->>'drop_after')::interval AS older_than
+                   FROM timescaledb_information.jobs j
+                   WHERE j.proc_name = 'policy_retention'
+                       AND j.hypertable_name::text = ANY($1::text[])
+                       AND EXISTS (
+                           SELECT FROM timescaledb_information.chunks c
+                           WHERE c.hypertable_name = j.hypertable_name
+                               AND c.range_end <= $2::timestamptz
+                                   - (j.config->>'drop_after')::interval
+                       )
+               )
+               SELECT count(*) AS "dropped!"
+               FROM due, drop_chunks(quote_ident(due.name)::regclass, older_than => due.older_than)"#,
+            tables as &[&str],
+            chain_time.0,
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        column::fit("dropped chunks", dropped)
+    }
+
     /// Begins a transaction. Dropping it without `commit` rolls it back.
     pub async fn begin(&self) -> Result<PgTransaction<'static>, StoreError> {
         Ok(self.pool.begin().await?)
     }
+}
 
-    /// Applies the embedded migrations on one connection, not a pool.
-    /// A failed run keeps its advisory lock until its connection closes, so the connection closes here.
-    pub async fn migrate(url: &str) -> Result<MigrateReport, StoreError> {
-        let mut conn = PgConnection::connect(url).await?;
-        let report = apply(&mut conn).await;
-        let _ = conn.close().await;
+pub(crate) fn connect_options(
+    url: &str,
+    application_name: &str,
+) -> Result<PgConnectOptions, StoreError> {
+    let options: PgConnectOptions = url.parse()?;
 
-        report
-    }
-
-    /// Checks that the database has exactly the migrations this binary embeds. Changes nothing.
-    pub async fn check_version(&self) -> Result<(), StoreError> {
-        let mut conn = self.pool.acquire().await?;
-        let applied = applied(&mut conn).await?;
-        if !applied.is_empty()
-            && let Some(version) = conn.dirty_version().await?
-        {
-            return Err(StoreError::Version(MigrateError::Dirty(version)));
-        }
-
-        verify(&applied).map_err(StoreError::Version)
-    }
+    Ok(options.application_name(application_name))
 }
 
 fn pool_options(settings: PoolSettings) -> PgPoolOptions {
@@ -161,59 +269,4 @@ fn pool_options(settings: PoolSettings) -> PgPoolOptions {
                 Ok(())
             })
         })
-}
-
-async fn apply(conn: &mut PgConnection) -> Result<MigrateReport, StoreError> {
-    let before = applied_versions(conn).await?;
-    MIGRATOR.run(&mut *conn).await?;
-    let after = applied_versions(conn).await?;
-    let applied = MIGRATOR
-        .iter()
-        .filter(|m| after.contains(&m.version) && !before.contains(&m.version))
-        .map(name)
-        .collect();
-
-    Ok(MigrateReport { applied })
-}
-
-async fn applied_versions(conn: &mut PgConnection) -> Result<BTreeSet<i64>, StoreError> {
-    let applied = applied(conn).await?;
-
-    Ok(applied.iter().map(|a| a.version).collect())
-}
-
-async fn applied(conn: &mut PgConnection) -> Result<Vec<AppliedMigration>, StoreError> {
-    let has_table: bool = sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations') IS NOT NULL")
-        .fetch_one(&mut *conn)
-        .await?;
-    if !has_table {
-        return Ok(Vec::new());
-    }
-
-    Ok(conn.list_applied_migrations().await?)
-}
-
-fn verify(applied: &[AppliedMigration]) -> Result<(), MigrateError> {
-    for row in applied {
-        match MIGRATOR.iter().find(|m| m.version == row.version) {
-            None => return Err(MigrateError::VersionMissing(row.version)),
-            Some(m) if m.checksum != row.checksum => {
-                return Err(MigrateError::VersionMismatch(row.version));
-            }
-            Some(_) => {}
-        }
-    }
-    let behind = MIGRATOR
-        .iter()
-        .find(|m| !applied.iter().any(|row| row.version == m.version));
-
-    match behind {
-        Some(m) => Err(MigrateError::VersionNotPresent(m.version)),
-        None => Ok(()),
-    }
-}
-
-/// sqlx stores the description with spaces, such as `pipeline state`.
-fn name(m: &Migration) -> String {
-    format!("{:04}_{}", m.version, m.description.replace(' ', "_"))
 }

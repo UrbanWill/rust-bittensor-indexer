@@ -1,291 +1,223 @@
-//! The rows of the two stake routes: the stakes themselves, and the sums over the epochs and the
-//! basket snapshots their APYs are computed from. `compat diff` also reads when the epochs and
-//! the snapshots near an end of a window were.
-
-use crate::column::{account_from_column, amount_from_column, block_to_column, fit};
+use crate::checkpoint::job_start;
+use crate::column::{
+    account_from_column, alpha_from_column, basket_snapshot, block_to_column, checkpoint, fit,
+    rao_from_column, stake_yield, subnet_price, take_from_column, validator, validator_subnet,
+    yield_span,
+};
+use crate::queries::Page;
+use crate::subnets::registered;
 use crate::{Store, StoreError};
-use bt_domain::{Checkpoint, EpochSums, Hotkey, NetUid, RootWindow, Timestamp, window_start};
+use bt_domain::{
+    Alpha, Checkpoint, EpochSums, EpochWindow, Hotkey, JobName, NetUid, Rao, RootWindow, Span,
+    Timestamp,
+};
 use chrono::{DateTime, Utc};
+use std::collections::HashMap;
 use std::num::NonZeroU64;
 
-const HOTKEY: &str = "validator_subnet.hotkey";
-const NETUID: &str = "validator_subnet.netuid";
-const ALPHA_STAKE: &str = "validator_subnet.alpha_stake";
-const TAKE: &str = "validator.take";
-const EPOCH_NETUID: &str = "epoch_dividend.netuid";
-const EPOCH_HOTKEY: &str = "epoch_dividend.hotkey";
-const EARNING_EPOCHS: &str = "epoch_dividend.count";
-const BASKET_HOTKEY: &str = "basket_snapshot.hotkey";
-const SNAPSHOTS: &str = "basket_snapshot.count";
-const LAST_BLOCK: &str = "checkpoint.last_block";
-
-/// One hotkey's stake on one subnet, with the take of its validator.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// One hotkey's stake on one subnet, with what its epoch APY is computed from.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stake {
     /// The hotkey that holds the stake.
     pub hotkey: Hotkey,
     /// The subnet the stake is on.
     pub netuid: NetUid,
-    /// The stake in raw alpha. On the root subnet it is rao of TAO.
-    pub alpha_stake: u64,
-    /// The validator's take out of 65,535, or 0 for a hotkey with no `validator` row.
-    pub take: u16,
+    /// The stake. On the root subnet it is TAO, which `Alpha::root_tao` gives.
+    pub alpha_stake: Alpha,
+    /// The subnet's price at the newest block in `subnet_price`, the rao one whole alpha costs.
+    /// `None` when the subnet has no row at that block, as root never has.
+    pub price: Option<Rao>,
+    /// What the stake's epoch APY is computed from. `None` while the span is unknown. Its gross
+    /// sum is `None` when it used another take than the validator's take now.
+    pub epochs: Option<EpochWindow>,
 }
 
-impl Stake {
-    /// The validator's take as a fraction of 1.
-    pub fn take_fraction(&self) -> f64 {
-        f64::from(self.take) / f64::from(u16::MAX)
+struct StakeRow {
+    hotkey: Vec<u8>,
+    netuid: i32,
+    alpha_stake: i64,
+    price: Option<i64>,
+    take: i32,
+    start_block: Option<i32>,
+    start_block_ts: Option<DateTime<Utc>>,
+    last_block_ts: Option<DateTime<Utc>>,
+    registered_block: Option<i32>,
+    seen_ts: Option<DateTime<Utc>>,
+    subnet_epochs: i32,
+    earning_epochs: Option<i32>,
+    log_growth: Option<f64>,
+    log_growth_gross: Option<f64>,
+}
+
+impl TryFrom<StakeRow> for Stake {
+    type Error = StoreError;
+
+    fn try_from(r: StakeRow) -> Result<Stake, StoreError> {
+        let take = take_from_column(validator::TAKE, r.take)?;
+        let job = job_start(r.start_block, r.start_block_ts)?;
+        let registered = registered(r.registered_block, r.seen_ts)?;
+        let earned = match (r.earning_epochs, r.log_growth) {
+            (Some(epochs), Some(log_growth)) => {
+                let epochs: u64 = fit(stake_yield::EPOCHS, epochs)?;
+                Some(EpochSums {
+                    epochs: fit::<NonZeroU64, _>(stake_yield::EPOCHS, epochs)?,
+                    log_growth,
+                    log_growth_gross: r.log_growth_gross,
+                })
+            }
+            _ => None,
+        };
+        let epochs = match (r.last_block_ts, job, registered) {
+            (Some(anchor), Some(job), Some(registered)) => Some(EpochWindow {
+                earned,
+                take,
+                subnet_epochs: fit(yield_span::EPOCHS, r.subnet_epochs)?,
+                window_secs: Span::covered(Timestamp(anchor), job, Some(registered)).secs(),
+            }),
+            _ => None,
+        };
+
+        Ok(Stake {
+            hotkey: Hotkey::new(account_from_column(validator_subnet::HOTKEY, &r.hotkey)?),
+            netuid: NetUid::new(fit(validator_subnet::NETUID, r.netuid)?),
+            alpha_stake: alpha_from_column(validator_subnet::ALPHA_STAKE, r.alpha_stake)?,
+            price: r
+                .price
+                .map(|price| rao_from_column(subnet_price::PRICE, price))
+                .transpose()?,
+            epochs,
+        })
     }
-}
-
-/// What a subnet's epochs say about the window an APY is measured over.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EpochSpan {
-    /// The subnet.
-    pub netuid: NetUid,
-    /// Whether the subnet's rows in the 30 days before the anchor, from all hotkeys, fall on at
-    /// least 10 distinct times.
-    pub measurable: bool,
-    /// The time of the subnet's earliest row, in those 30 days or before them. `None` for a
-    /// subnet with no row up to the anchor.
-    pub first: Option<Timestamp>,
-}
-
-/// The bounds of the rows an APY anchored at `anchor` is computed from: those after the returned
-/// time, up to the returned block. A job commits its rows with its checkpoint, so a commit after
-/// `anchor` was read adds no row to them.
-///
-/// The upper bound is the block and not `anchor.last_block_ts`. With two bounds on `ts`, a
-/// generic plan takes the range for 0.5% of a chunk and reads it through the `ts` index, which
-/// holds every hotkey's rows.
-fn window(anchor: &Checkpoint) -> Result<(DateTime<Utc>, i32), StoreError> {
-    let since = window_start(anchor.last_block_ts).0;
-
-    Ok((since, block_to_column(LAST_BLOCK, anchor.last_block)?))
 }
 
 impl Store {
-    /// Reads the stakes above 0 on `netuid`, the largest first, and equal ones by hotkey.
+    /// Reads the stakes on `netuid` of `page`, the largest first, and equal ones by
+    /// hotkey. `page.after` is the stake and the hotkey of the row the page comes after.
     ///
-    /// The stake and the take come from one statement, so the pair cannot straddle a commit of
-    /// the `validators` job.
-    pub async fn subnet_stakes(&self, netuid: NetUid) -> Result<Vec<Stake>, StoreError> {
-        let rows = sqlx::query!(
-            r#"SELECT s.hotkey, s.alpha_stake, COALESCE(v.take, 0) AS "take!"
-               FROM validator_subnet s LEFT JOIN validator v ON v.hotkey = s.hotkey
-               WHERE s.netuid = $1 AND s.alpha_stake > 0
-               ORDER BY s.alpha_stake DESC, s.hotkey"#,
-            i32::from(netuid.get()),
-        )
-        .fetch_all(&self.pool)
-        .await?;
-
-        rows.into_iter()
-            .map(|r| {
-                Ok(Stake {
-                    hotkey: Hotkey::new(account_from_column(HOTKEY, &r.hotkey)?),
-                    netuid,
-                    alpha_stake: amount_from_column(ALPHA_STAKE, r.alpha_stake)?,
-                    take: fit(TAKE, r.take)?,
-                })
-            })
-            .collect()
-    }
-
-    /// Reads the stakes above 0 of `hotkey`, the largest first, and equal ones by netuid.
-    ///
-    /// The stake and the take come from one statement, as in `subnet_stakes`.
-    pub async fn hotkey_stakes(&self, hotkey: Hotkey) -> Result<Vec<Stake>, StoreError> {
-        let rows = sqlx::query!(
-            r#"SELECT s.netuid, s.alpha_stake, COALESCE(v.take, 0) AS "take!"
-               FROM validator_subnet s LEFT JOIN validator v ON v.hotkey = s.hotkey
-               WHERE s.hotkey = $1 AND s.alpha_stake > 0
-               ORDER BY s.alpha_stake DESC, s.netuid"#,
-            hotkey.bytes().as_slice(),
-        )
-        .fetch_all(&self.pool)
-        .await?;
-
-        rows.into_iter()
-            .map(|r| {
-                Ok(Stake {
-                    hotkey,
-                    netuid: NetUid::new(fit(NETUID, r.netuid)?),
-                    alpha_stake: amount_from_column(ALPHA_STAKE, r.alpha_stake)?,
-                    take: fit(TAKE, r.take)?,
-                })
-            })
-            .collect()
-    }
-
-    /// Reads, for each of `netuids`, whether its epochs in the 30 days that end at `anchor`
-    /// make it measurable, and when its first epoch was. `anchor` is the `epochs` checkpoint.
-    pub async fn epoch_spans(
-        &self,
-        netuids: &[NetUid],
-        anchor: &Checkpoint,
-    ) -> Result<Vec<EpochSpan>, StoreError> {
-        let netuids: Vec<i32> = netuids.iter().map(|n| i32::from(n.get())).collect();
-        let (since, last_block) = window(anchor)?;
-        // `count(DISTINCT ts)` reads every row of the window. This form stops at the tenth time.
-        let rows = sqlx::query!(
-            r#"SELECT n.netuid AS "netuid!",
-                   (SELECT min(e.ts) FROM epoch_dividend e
-                    WHERE e.netuid = n.netuid AND e.block_number <= $3) AS first,
-                   (SELECT count(*) FROM (
-                        SELECT DISTINCT e.ts FROM epoch_dividend e
-                        WHERE e.netuid = n.netuid AND e.ts > $2 AND e.block_number <= $3
-                        ORDER BY e.ts DESC LIMIT 10
-                    ) recent) >= 10 AS "measurable!"
-               FROM UNNEST($1::integer[]) AS n(netuid)"#,
-            &netuids,
-            since,
-            last_block,
-        )
-        .fetch_all(&self.pool)
-        .await?;
-
-        rows.into_iter()
-            .map(|r| {
-                Ok(EpochSpan {
-                    netuid: NetUid::new(fit(NETUID, r.netuid)?),
-                    measurable: r.measurable,
-                    first: r.first.map(Timestamp),
-                })
-            })
-            .collect()
-    }
-
-    /// Sums the earning epochs of each hotkey on `netuid` in the 30 days that end at `anchor`, in
-    /// no order. `anchor` is the `epochs` checkpoint, and `stakes` are the subnet's stakes, whose
-    /// takes the gross sums divide by. A hotkey with no earning epoch has no row, and a hotkey
-    /// that is not in `stakes` has no gross sum.
-    ///
-    /// The subnet's rows lie together in the table and are read through `(netuid, ts DESC)`. The
-    /// takes are joined with a `LEFT JOIN` because an inner join lets the planner start from the
-    /// stakes and read each hotkey through the primary key. On the 71,162 rows of the load
-    /// test's largest subnet, that plan read 74,836 pages where this one reads 1,598.
-    pub async fn subnet_epoch_sums(
+    /// What every row of the subnet shares is read once, in `of_subnet`. Joined to each stake
+    /// instead, the plan PostgreSQL keeps for every value from the sixth run of a prepared
+    /// statement expects one stake, and reads the newest price again for each of them.
+    pub async fn subnet_stakes(
         &self,
         netuid: NetUid,
-        stakes: &[Stake],
-        anchor: &Checkpoint,
-    ) -> Result<Vec<((NetUid, Hotkey), EpochSums)>, StoreError> {
-        let hotkeys: Vec<Vec<u8>> = stakes.iter().map(|s| s.hotkey.bytes().to_vec()).collect();
-        let takes: Vec<f64> = stakes.iter().map(Stake::take_fraction).collect();
-        let (since, last_block) = window(anchor)?;
-        let rows = sqlx::query!(
-            r#"SELECT e.hotkey AS "hotkey!", count(*) AS "epochs!",
-                   sum(ln(1 + y.net)) AS "log_growth!",
-                   sum(CASE WHEN s.take < 1 THEN ln(1 + y.net / (1 - s.take)) END)
-                       AS log_growth_gross
-               FROM epoch_dividend e
-               LEFT JOIN UNNEST($4::bytea[], $5::float8[]) AS s(hotkey, take)
-                   ON s.hotkey = e.hotkey
-               CROSS JOIN LATERAL (
-                   SELECT CASE WHEN e.stake_at_epoch > 0
-                       THEN e.dividend::float8 / e.stake_at_epoch ELSE 0 END AS net
-               ) y
-               WHERE e.netuid = $1 AND e.ts > $2 AND e.block_number <= $3 AND e.dividend > 0
-               GROUP BY e.hotkey"#,
+        page: Page<(Alpha, Hotkey)>,
+    ) -> Result<Vec<Stake>, StoreError> {
+        let (after_stake, after_hotkey) = match page.after {
+            Some((stake, hotkey)) => (
+                i64::try_from(stake.get()).unwrap_or(i64::MAX),
+                hotkey.bytes().to_vec(),
+            ),
+            None => (i64::MAX, Vec::new()),
+        };
+        let rows = sqlx::query_as!(
+            StakeRow,
+            r#"WITH tip AS (
+                   SELECT ts FROM subnet_price ORDER BY ts DESC LIMIT 1
+               ), of_subnet AS MATERIALIZED (
+                   SELECT price.price, cp.start_block, cp.start_block_ts, cp.last_block_ts,
+                       sn.registered_block, sn.seen_ts, span.epochs
+                   FROM (SELECT) one
+                   LEFT JOIN (
+                       SELECT p.price FROM tip
+                       CROSS JOIN LATERAL (
+                           SELECT p.price FROM subnet_price p
+                           WHERE p.netuid = $1 AND p.ts = tip.ts
+                           ORDER BY p.ts DESC LIMIT 1
+                       ) p
+                   ) price ON true
+                   LEFT JOIN checkpoint cp ON cp.worker = $2
+                   LEFT JOIN subnet sn ON sn.netuid = $1
+                   LEFT JOIN yield_span span ON span.netuid = $1
+               )
+               SELECT s.hotkey, s.netuid, s.alpha_stake, n.price AS "price?",
+                   v.take,
+                   n.start_block AS "start_block?", n.start_block_ts,
+                   n.last_block_ts AS "last_block_ts?",
+                   n.registered_block AS "registered_block?", n.seen_ts AS "seen_ts?",
+                   COALESCE(n.epochs, 0) AS "subnet_epochs!",
+                   y.epochs AS "earning_epochs?", y.log_growth AS "log_growth?",
+                   CASE WHEN y.take = v.take THEN y.log_growth_gross END AS log_growth_gross
+               FROM validator_subnet s
+               CROSS JOIN of_subnet n
+               JOIN validator v ON v.hotkey = s.hotkey
+               LEFT JOIN stake_yield y ON y.netuid = s.netuid AND y.hotkey = s.hotkey
+               WHERE s.netuid = $1
+                   AND s.alpha_stake <= $3 AND (s.alpha_stake < $3 OR s.hotkey > $4)
+               ORDER BY s.alpha_stake DESC, s.hotkey
+               LIMIT $5"#,
             i32::from(netuid.get()),
-            since,
-            last_block,
-            &hotkeys,
-            &takes,
+            JobName::Epochs.as_str(),
+            after_stake,
+            after_hotkey,
+            i64::from(page.limit),
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *self.conn().await?)
         .await?;
 
-        rows.into_iter()
-            .map(|r| {
-                let hotkey = Hotkey::new(account_from_column(EPOCH_HOTKEY, &r.hotkey)?);
-                let sums = epoch_sums(r.epochs, r.log_growth, r.log_growth_gross)?;
-                Ok(((netuid, hotkey), sums))
-            })
-            .collect()
+        rows.into_iter().map(Stake::try_from).collect()
     }
 
-    /// Sums the earning epochs of `hotkey` on each subnet of `stakes` in the 30 days that end at
-    /// `anchor`, in no order. `anchor` is the `epochs` checkpoint, and `stakes` are the hotkey's
-    /// stakes off the root subnet, which share the take of its validator. A subnet with no
-    /// earning epoch has no row.
-    ///
-    /// No index leads with `hotkey`. Naming the netuids lets the read use the primary key, where
-    /// `hotkey = $1` alone scans every chunk.
-    pub async fn hotkey_epoch_sums(
-        &self,
-        hotkey: Hotkey,
-        stakes: &[Stake],
-        anchor: &Checkpoint,
-    ) -> Result<Vec<((NetUid, Hotkey), EpochSums)>, StoreError> {
-        let netuids: Vec<i32> = stakes.iter().map(|s| i32::from(s.netuid.get())).collect();
-        let take = stakes.first().map_or(0.0, Stake::take_fraction);
-        let (since, last_block) = window(anchor)?;
-        let rows = sqlx::query!(
-            r#"SELECT e.netuid AS "netuid!", count(*) AS "epochs!",
-                   sum(ln(1 + y.net)) AS "log_growth!",
-                   sum(CASE WHEN $5::float8 < 1 THEN ln(1 + y.net / (1 - $5::float8)) END)
-                       AS log_growth_gross
-               FROM epoch_dividend e
-               CROSS JOIN LATERAL (
-                   SELECT CASE WHEN e.stake_at_epoch > 0
-                       THEN e.dividend::float8 / e.stake_at_epoch ELSE 0 END AS net
-               ) y
-               WHERE e.netuid = ANY($2) AND e.hotkey = $1 AND e.ts > $3 AND e.block_number <= $4
-                   AND e.dividend > 0
-               GROUP BY e.netuid"#,
+    /// Reads the stakes of `hotkey`, by netuid, for the caller to order by value.
+    pub async fn hotkey_stakes(&self, hotkey: Hotkey) -> Result<Vec<Stake>, StoreError> {
+        let rows = sqlx::query_as!(
+            StakeRow,
+            r#"WITH tip AS (
+                   SELECT ts FROM subnet_price ORDER BY ts DESC LIMIT 1
+               )
+               SELECT s.hotkey, s.netuid, s.alpha_stake, price.price AS "price?",
+                   v.take,
+                   cp.start_block AS "start_block?", cp.start_block_ts,
+                   cp.last_block_ts AS "last_block_ts?",
+                   sn.registered_block AS "registered_block?", sn.seen_ts AS "seen_ts?",
+                   COALESCE(span.epochs, 0) AS "subnet_epochs!",
+                   y.epochs AS "earning_epochs?", y.log_growth AS "log_growth?",
+                   CASE WHEN y.take = v.take THEN y.log_growth_gross END AS log_growth_gross
+               FROM validator_subnet s
+               LEFT JOIN tip ON true
+               LEFT JOIN LATERAL (
+                   SELECT p.price FROM subnet_price p
+                   WHERE p.netuid = s.netuid AND p.ts = tip.ts
+                   ORDER BY p.ts DESC LIMIT 1
+               ) price ON true
+               JOIN validator v ON v.hotkey = s.hotkey
+               LEFT JOIN checkpoint cp ON cp.worker = $2
+               LEFT JOIN subnet sn ON sn.netuid = s.netuid
+               LEFT JOIN yield_span span ON span.netuid = s.netuid
+               LEFT JOIN stake_yield y ON y.netuid = s.netuid AND y.hotkey = s.hotkey
+               WHERE s.hotkey = $1
+               ORDER BY s.netuid"#,
             hotkey.bytes().as_slice(),
-            &netuids,
-            since,
-            last_block,
-            take,
+            JobName::Epochs.as_str(),
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *self.conn().await?)
         .await?;
 
-        rows.into_iter()
-            .map(|r| {
-                let netuid = NetUid::new(fit(EPOCH_NETUID, r.netuid)?);
-                let sums = epoch_sums(r.epochs, r.log_growth, r.log_growth_gross)?;
-                Ok(((netuid, hotkey), sums))
-            })
-            .collect()
+        rows.into_iter().map(Stake::try_from).collect()
     }
 
-    /// Sums the basket snapshots of each of `hotkeys` in the 30 days that end at `anchor`, in no
-    /// order. `anchor` is the `baskets` checkpoint. A hotkey with no snapshot gets a window of 0
-    /// snapshots.
+    /// Sums the basket snapshots of each of `hotkeys` after `since` and up to `anchor`, the
+    /// `baskets` checkpoint. A hotkey with no snapshot gets a window of 0 snapshots.
     ///
-    /// Each hotkey's snapshots are read through the primary key and sorted by time alone. One
-    /// window over every hotkey's snapshots sorts them by hotkey first, and took a quarter
-    /// longer on the 83,376 rows of the load test.
-    ///
-    /// The change of `rate_bits` is exact in `numeric` before it becomes a `float8`, because a
-    /// `float8` holds only 53 of the 128 bits. `shares` goes through `bigint` where it fits.
-    /// PostgreSQL converts a `numeric` to a `float8` through its text, and on those rows that
-    /// took as long as the rest of the statement.
+    /// `shares` goes through `bigint` where it fits, because PostgreSQL converts a `numeric` to
+    /// a `float8` through its text.
     pub async fn root_windows(
         &self,
         hotkeys: &[Hotkey],
+        since: Timestamp,
         anchor: &Checkpoint,
-    ) -> Result<Vec<(Hotkey, RootWindow)>, StoreError> {
+    ) -> Result<HashMap<Hotkey, RootWindow>, StoreError> {
         let hotkeys: Vec<Vec<u8>> = hotkeys.iter().map(|h| h.bytes().to_vec()).collect();
-        let (since, last_block) = window(anchor)?;
         let rows = sqlx::query!(
             r#"SELECT h.hotkey AS "hotkey!", w.snapshots AS "snapshots!", w.priced AS "priced!",
-                   w.max_price_step AS "max_price_step!", w.span_secs AS "span_secs!",
-                   w.window_yield AS "window_yield!"
+                   w.max_price_step AS "max_price_step!", w.window_yield AS "window_yield!"
                FROM UNNEST($1::bytea[]) AS h(hotkey)
                CROSS JOIN LATERAL (
                    SELECT count(*) AS snapshots, count(price) AS priced,
                        COALESCE(max(GREATEST(price / prev_price, prev_price / price)), 1)
                            AS max_price_step,
-                       COALESCE(EXTRACT(EPOCH FROM max(ts) - min(ts))::float8, 0) AS span_secs,
                        COALESCE(sum(rate_delta * price), 0) AS window_yield
                    FROM (
-                       SELECT ts, price, LAG(price) OVER by_ts AS prev_price,
+                       SELECT price, LAG(price) OVER by_ts AS prev_price,
                            (rate_bits - LAG(rate_bits) OVER by_ts)::float8 / 4294967296
                                AS rate_delta
                        FROM (
@@ -302,94 +234,25 @@ impl Store {
                    ) step
                ) w"#,
             &hotkeys,
-            since,
-            last_block,
+            since.0,
+            block_to_column(checkpoint::LAST_BLOCK, anchor.last_block)?,
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *self.conn().await?)
         .await?;
 
         rows.into_iter()
             .map(|r| {
                 let window = RootWindow {
-                    snapshots: fit(SNAPSHOTS, r.snapshots)?,
-                    priced: fit(SNAPSHOTS, r.priced)?,
+                    snapshots: fit(basket_snapshot::COUNT, r.snapshots)?,
+                    priced: fit(basket_snapshot::COUNT, r.priced)?,
                     max_price_step: r.max_price_step,
-                    span_secs: r.span_secs,
                     window_yield: r.window_yield,
                 };
                 Ok((
-                    Hotkey::new(account_from_column(BASKET_HOTKEY, &r.hotkey)?),
+                    Hotkey::new(account_from_column(basket_snapshot::HOTKEY, &r.hotkey)?),
                     window,
                 ))
             })
             .collect()
     }
-
-    /// Reads the `(netuid, hotkey, ts)` of every epoch from `from` to `to`, both inclusive, by
-    /// time. `compat diff` reads the epochs near an end of a 30-day window with it, a range of
-    /// seconds to minutes.
-    pub async fn epoch_times(
-        &self,
-        from: Timestamp,
-        to: Timestamp,
-    ) -> Result<Vec<(NetUid, Hotkey, Timestamp)>, StoreError> {
-        let rows = sqlx::query!(
-            "SELECT netuid, hotkey, ts FROM epoch_dividend WHERE ts BETWEEN $1 AND $2 \
-             ORDER BY ts, netuid, hotkey",
-            from.0,
-            to.0,
-        )
-        .fetch_all(&self.pool)
-        .await?;
-
-        rows.into_iter()
-            .map(|r| {
-                Ok((
-                    NetUid::new(fit(EPOCH_NETUID, r.netuid)?),
-                    Hotkey::new(account_from_column(EPOCH_HOTKEY, &r.hotkey)?),
-                    Timestamp(r.ts),
-                ))
-            })
-            .collect()
-    }
-
-    /// Reads the `(hotkey, ts)` of every basket snapshot from `from` to `to`, both inclusive, by
-    /// time, for `compat diff` as `epoch_times`.
-    pub async fn basket_times(
-        &self,
-        from: Timestamp,
-        to: Timestamp,
-    ) -> Result<Vec<(Hotkey, Timestamp)>, StoreError> {
-        let rows = sqlx::query!(
-            "SELECT hotkey, ts FROM basket_snapshot WHERE ts BETWEEN $1 AND $2 \
-             ORDER BY ts, hotkey",
-            from.0,
-            to.0,
-        )
-        .fetch_all(&self.pool)
-        .await?;
-
-        rows.into_iter()
-            .map(|r| {
-                Ok((
-                    Hotkey::new(account_from_column(BASKET_HOTKEY, &r.hotkey)?),
-                    Timestamp(r.ts),
-                ))
-            })
-            .collect()
-    }
-}
-
-fn epoch_sums(
-    epochs: i64,
-    log_growth: f64,
-    log_growth_gross: Option<f64>,
-) -> Result<EpochSums, StoreError> {
-    let epochs: u64 = fit(EARNING_EPOCHS, epochs)?;
-
-    Ok(EpochSums {
-        epochs: fit::<NonZeroU64, _>(EARNING_EPOCHS, epochs)?,
-        log_growth,
-        log_growth_gross,
-    })
 }

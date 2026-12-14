@@ -1,0 +1,134 @@
+use bt_domain::{BlockNumber, Checkpoint, JobName, Timestamp, checkpoint_of};
+use serde::Serialize;
+use std::collections::BTreeMap;
+use utoipa::openapi::schema::{ObjectBuilder, OneOfBuilder, Schema, Type};
+use utoipa::openapi::{Ref, RefOr};
+use utoipa::{PartialSchema, ToSchema};
+
+/// The body of a route that lists rows.
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct List<T> {
+    /// The rows.
+    pub data: Vec<T>,
+    /// The blocks the rows are from.
+    pub as_of: AsOf,
+    /// The `cursor` of the next page. `null` when no row follows the last one of `data`.
+    #[schema(required = true)]
+    pub next_cursor: Option<String>,
+}
+
+/// The body of a route that returns one item.
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct Item<T> {
+    /// The item.
+    pub data: T,
+    /// The blocks the item is from.
+    pub as_of: AsOf,
+}
+
+impl<T> List<T> {
+    pub(crate) fn whole(data: Vec<T>, as_of: AsOf) -> List<T> {
+        List {
+            data,
+            as_of,
+            next_cursor: None,
+        }
+    }
+
+    pub(crate) fn page(data: Vec<T>, next_cursor: Option<String>, as_of: AsOf) -> List<T> {
+        List {
+            data,
+            as_of,
+            next_cursor,
+        }
+    }
+}
+
+/// The blocks a response was computed from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[schema(examples(json!({
+    "block": 9491000, "time": "2026-11-12T15:01:12Z",
+    "sources": {"validators": {"block": 9491300, "time": "2026-11-12T16:01:12Z"},
+        "baskets": {"block": 9491000, "time": "2026-11-12T15:01:12Z"}, "epochs": null}
+})))]
+pub(crate) struct AsOf {
+    /// The lowest `block` among `sources`. Every value in the response is from this block or a
+    /// later one. `null` when no source has committed a block.
+    #[schema(value_type = Option<u32>, required = true)]
+    pub block: Option<BlockNumber>,
+    /// The chain time of `block`. `null` where `block` is, and while the time of that block is
+    /// not stored.
+    #[schema(value_type = Option<String>, format = DateTime, required = true)]
+    pub time: Option<Timestamp>,
+    /// Where each job stood whose rows the response reads.
+    pub sources: Sources,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub(crate) struct Sources(BTreeMap<&'static str, Option<Source>>);
+
+impl PartialSchema for Sources {
+    /// An object with a job's name as each key, which a derive cannot say for a map whose
+    /// values can be `null`.
+    fn schema() -> RefOr<Schema> {
+        let source = OneOfBuilder::new()
+            .item(ObjectBuilder::new().schema_type(Type::Null))
+            .item(Ref::from_schema_name(Source::name()))
+            .build();
+
+        ObjectBuilder::new()
+            .description(Some(
+                "Each job whose rows the response reads, by its name. `null` for a job that has \
+                 committed no block",
+            ))
+            .additional_properties(Some(Schema::OneOf(source)))
+            .into()
+    }
+}
+
+impl ToSchema for Sources {
+    fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
+        schemas.push((Source::name().into_owned(), Source::schema()));
+    }
+}
+
+/// Where one job stood when the response was computed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+pub(crate) struct Source {
+    /// The last block the job committed. Its rows in the response are from this block.
+    #[schema(value_type = u32)]
+    pub block: BlockNumber,
+    /// The chain time of `block`. `null` while it is not stored, which is from
+    /// `bt-indexer checkpoint set` until the job's next commit.
+    #[schema(value_type = Option<String>, format = DateTime, required = true)]
+    pub time: Option<Timestamp>,
+}
+
+impl AsOf {
+    pub(crate) fn of(feeds: &[JobName], checkpoints: &[Checkpoint]) -> AsOf {
+        let sources: BTreeMap<&'static str, Option<Source>> = feeds
+            .iter()
+            .map(|&job| {
+                let row = checkpoint_of(checkpoints, job);
+                (job.as_str(), row.and_then(Source::of))
+            })
+            .collect();
+        let oldest = sources.values().flatten().min_by_key(|source| source.block);
+
+        AsOf {
+            block: oldest.map(|source| source.block),
+            time: oldest.and_then(|source| source.time),
+            sources: Sources(sources),
+        }
+    }
+}
+
+impl Source {
+    fn of(checkpoint: &Checkpoint) -> Option<Source> {
+        checkpoint.committed().map(|block| Source {
+            block,
+            time: checkpoint.last_block_ts,
+        })
+    }
+}

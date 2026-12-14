@@ -1,0 +1,99 @@
+use super::yields::{YieldDto, Yields, stake_value};
+use crate::amount::AmountString;
+use crate::envelope::List;
+use crate::error::Problem;
+use crate::extract::{ApiQuery, HotkeyPath, NoQuery, Ss58Address};
+use crate::resource::Resource;
+use crate::respond::{Asked, Reading, answer};
+use crate::{ApiError, AppState};
+use axum::extract::State;
+use axum::response::Response;
+use bt_domain::{Hotkey, NetUid};
+use bt_store::Store;
+use serde::Serialize;
+use utoipa::ToSchema;
+
+/// The hotkey's stake on one subnet. Every key is always present.
+#[derive(Debug, Serialize, ToSchema)]
+#[schema(examples(json!({
+    "netuid": 0, "stake_alpha_raw": "5000000000000", "stake_value_rao": "5000000000000",
+    "yield": {"kind": "apr", "net": 0.041, "gross": null, "window_seconds": 2592000,
+        "points": 1440}
+})))]
+pub(super) struct ValidatorStakeDto {
+    /// The subnet.
+    #[schema(value_type = u16)]
+    pub netuid: NetUid,
+    /// The stake in raw alpha, of which 10^9 make one alpha. At netuid 0 the stake is TAO, and
+    /// this is its rao.
+    pub stake_alpha_raw: AmountString,
+    /// The TAO value of the stake in rao: `stake_alpha_raw` at the subnet's price, floored. At
+    /// netuid 0 it equals `stake_alpha_raw`. `null` when the subnet has no price at the newest
+    /// block.
+    #[schema(required = true)]
+    pub stake_value_rao: Option<AmountString>,
+    /// The stake's yield. At netuid 0 it is the APR of the validator's root basket, and on
+    /// every other subnet the APY of the stake's dividends.
+    #[serde(rename = "yield")]
+    pub stake_yield: YieldDto,
+}
+
+/// Every subnet one hotkey has stake on, with its yield.
+#[utoipa::path(
+    get,
+    path = "/v1/validators/{hotkey}/stakes",
+    tag = "v1",
+    operation_id = "validator_stakes",
+    params(("hotkey" = Ss58Address, Path, description = "The hotkey, as an SS58 address with prefix 42")),
+    responses(
+        (status = 200, description = "One row per subnet the hotkey has stake on, the \
+            largest `stake_value_rao` first. Empty for a validator with none", body = List<ValidatorStakeDto>),
+        (status = 304, description = "The answer that `If-None-Match` names is still the newest. \
+            No body. Carries the `ETag` and `Cache-Control` of the 200"),
+        (status = 400, description = "The hotkey is not an SS58 address with prefix 42, or the \
+            query holds a parameter", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "The hotkey has no stake, and the newest snapshot has no \
+            validator with it", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(super) async fn list(
+    HotkeyPath(hotkey): HotkeyPath,
+    _: ApiQuery<NoQuery>,
+    State(s): State<AppState>,
+    asked: Asked,
+) -> Result<Response, ApiError> {
+    let resource = Resource::HotkeyStakes(hotkey);
+
+    answer(&s, resource, &asked, |reading| rows(&s.db, reading, hotkey)).await
+}
+
+async fn rows(
+    db: &Store,
+    reading: Reading,
+    hotkey: Hotkey,
+) -> Result<List<ValidatorStakeDto>, ApiError> {
+    let stakes = db.hotkey_stakes(hotkey).await?;
+    if stakes.is_empty() && db.validator(hotkey).await?.is_none() {
+        return Err(ApiError::NotFound {
+            resource: "validator",
+        });
+    }
+    let yields = Yields::read(db, &reading.checkpoints, &stakes).await?;
+
+    let rows = stakes.iter().map(|stake| ValidatorStakeDto {
+        netuid: stake.netuid,
+        stake_alpha_raw: stake.alpha_stake.into(),
+        stake_value_rao: stake_value(stake),
+        stake_yield: yields.of(stake).into(),
+    });
+
+    let mut rows: Vec<ValidatorStakeDto> = rows.collect();
+    // `None` sorts below every value, so a stake with no value comes last.
+    rows.sort_by(|a, b| {
+        b.stake_value_rao
+            .cmp(&a.stake_value_rao)
+            .then_with(|| a.netuid.cmp(&b.netuid))
+    });
+
+    Ok(List::whole(rows, reading.as_of))
+}

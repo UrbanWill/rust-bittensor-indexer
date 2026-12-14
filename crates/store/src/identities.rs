@@ -1,13 +1,12 @@
 //! The `subnet_identity` rows: the newest identity of each subnet.
 
 use crate::StoreError;
-use crate::column::block_to_column;
+use crate::column::wrote;
+use crate::column::{block_to_column, subnet_identity};
 use crate::queries::identities::read_identities;
 use bt_domain::{Identities, NetUid, SubnetIdentity};
 use sqlx::PgTransaction;
 use std::collections::BTreeMap;
-
-pub(crate) const UPDATED_BLOCK: &str = "subnet_identity.updated_block";
 
 /// The writes that turn one identity set into another.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -20,7 +19,7 @@ pub struct IdentityChanges {
 
 /// The changes that turn `old` into `new`. Two identities are equal when their netuid and every
 /// text field are equal.
-pub fn identity_changes(old: &[SubnetIdentity], new: &[SubnetIdentity]) -> IdentityChanges {
+pub(crate) fn identity_changes(old: &[SubnetIdentity], new: &[SubnetIdentity]) -> IdentityChanges {
     let old: BTreeMap<NetUid, &SubnetIdentity> = old.iter().map(|i| (i.netuid, i)).collect();
     let new: BTreeMap<NetUid, &SubnetIdentity> = new.iter().map(|i| (i.netuid, i)).collect();
 
@@ -38,21 +37,23 @@ pub fn identity_changes(old: &[SubnetIdentity], new: &[SubnetIdentity]) -> Ident
     }
 }
 
-/// Makes the stored set equal to the identities of `newest`, in the caller's transaction. Reads
-/// the stored rows in that transaction, writes only the rows that changed with `updated_block` at
-/// `newest`'s block, and deletes the rows of subnets that lost their identity. An unchanged row
-/// keeps its `updated_block`. Returns the changes it wrote.
+/// Makes the stored identities equal to those of `newest`, in the caller's transaction,
+/// writing only the rows that changed, and returns the changes. A block whose spec does not
+/// declare the identities changes nothing.
 pub async fn sync_identities(
     tx: &mut PgTransaction<'_>,
     newest: &Identities,
 ) -> Result<IdentityChanges, StoreError> {
-    let block = block_to_column(UPDATED_BLOCK, newest.state.at.number)?;
+    let Some(identities) = newest.identities.present() else {
+        return Ok(IdentityChanges::default());
+    };
+    let block = block_to_column(subnet_identity::UPDATED_BLOCK, newest.state.at.number)?;
     let stored: Vec<SubnetIdentity> = read_identities(&mut **tx)
         .await?
         .into_iter()
         .map(|(_, identity)| identity)
         .collect();
-    let changes = identity_changes(&stored, &newest.identities);
+    let changes = identity_changes(&stored, identities);
 
     if !changes.upserts.is_empty() {
         let cols = columns(&changes.upserts);
@@ -80,7 +81,8 @@ pub async fn sync_identities(
             block,
         )
         .execute(&mut **tx)
-        .await?;
+        .await
+        .map(wrote("subnet_identity"))?;
     }
     if !changes.deletes.is_empty() {
         let deletes: Vec<i32> = changes

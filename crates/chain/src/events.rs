@@ -1,6 +1,6 @@
 //! Reads a block's raw events and decodes them with the spec that executed the block (D6).
 
-use bt_domain::{BlockNumber, BlockRef, Coldkey, Hotkey, SpecVersion};
+use bt_domain::{Alpha, BlockNumber, BlockRef, Coldkey, Hotkey, Rao, SpecVersion};
 use scale_decode::DecodeAsType;
 use subxt::client::OfflineClient;
 use subxt::config::Config;
@@ -28,14 +28,14 @@ pub struct StakeAdded {
     pub coldkey: Coldkey,
     /// The hotkey staked to.
     pub hotkey: Hotkey,
-    /// The TAO staked, in rao.
-    pub tao: u64,
+    /// The TAO staked.
+    pub tao: Rao,
     /// The alpha received.
-    pub alpha: u64,
+    pub alpha: Alpha,
     /// The subnet.
     pub netuid: u16,
-    /// The fee charged, from spec 257. `None` before it.
-    pub fee: Option<u64>,
+    /// The fee charged, in TAO, from spec 257. `None` before it.
+    pub fee: Option<Rao>,
 }
 
 impl From<StakeAddedV233> for StakeAdded {
@@ -43,8 +43,8 @@ impl From<StakeAddedV233> for StakeAdded {
         Self {
             coldkey,
             hotkey,
-            tao,
-            alpha,
+            tao: Rao::new(tao),
+            alpha: Alpha::new(alpha),
             netuid,
             fee: None,
         }
@@ -56,10 +56,10 @@ impl From<StakeAddedV257> for StakeAdded {
         Self {
             coldkey,
             hotkey,
-            tao,
-            alpha,
+            tao: Rao::new(tao),
+            alpha: Alpha::new(alpha),
             netuid,
-            fee: Some(fee),
+            fee: Some(Rao::new(fee)),
         }
     }
 }
@@ -120,8 +120,10 @@ impl<S: BlockSource> Chain<S> {
         let (_, md) = self.metadata(at, Decodes::Storage).await?;
         let key = encode_storage_key("System", EVENTS, (), &*md, md.types())
             .map_err(|e| DecodeError::state(at, Decodes::Storage, EVENTS, e))?;
-        let page = self.storage(at, StorageQuery::Keys(vec![key])).await?;
-        let value = page.values().next(at, EVENTS)?;
+        let page = self
+            .storage(at, StorageQuery::Keys(vec![key.clone()]))
+            .await?;
+        let value = page.by_key().get(at, EVENTS, &key)?;
         Ok(value.map(<[u8]>::to_vec).unwrap_or_default())
     }
 }

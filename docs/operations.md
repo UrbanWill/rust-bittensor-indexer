@@ -1,0 +1,378 @@
+# Operate the indexer
+
+This guide gives the steps to run `bt-indexer` in production. Each section is one task. The [design documents](design) explain why the indexer works this way.
+
+You need:
+
+- A PostgreSQL 17 server with TimescaleDB 2.31, and a superuser for the one-time setup.
+- A Subtensor node over `wss://`. A start in the past and every backfill read old state, so they need an archive node. A job that starts at `head` needs only the state at the head.
+- The `bt-indexer` binary, and `psql`, `pg_dump` and `pg_restore` 17 or later.
+
+Every command below takes its settings from four layers. The later layer wins:
+
+1. The defaults built into the binary.
+2. [config/default.toml](../config/default.toml), which lists every key with its default.
+3. The TOML file that `BT_CONFIG` names.
+4. `BT_` variables. `__` separates the levels, so `BT_API__LISTEN_ADDR` sets `api.listen_addr`.
+
+The node URL and the two database URLs are secrets. Set them only as `BT_CHAIN__URLS`, `BT_DATABASE__URL` and `BT_DATABASE__READ_URL`. A file that holds one of them is an error.
+
+A key that the binary does not know is an error, and so is a count or a time outside its range. Three `BT_` variables are not settings and are not refused: `BT_CONFIG`, and `BT_TEST_DATABASE_URL` and `BT_TEST_DB_NAME`, which `eval "$(scripts/test-db.sh)"` leaves in the shell for the tests. The error names the key:
+
+```console
+$ BT_API__MAX_CONECTIONS=100 bt-indexer serve
+Error: api.max_conections, from the variable BT_API__MAX_CONECTIONS, is not a setting. Did you mean api.max_connections?
+$ echo $?
+78
+```
+
+## Start from an empty database
+
+1. Create the two roles and the database, once, as a superuser. `deploy/compose.yaml` does this step for you on the first start of its database.
+
+   ```sh
+   read -rs DB_WRITER_PASSWORD && read -rs DB_READER_PASSWORD
+   export DB_WRITER_PASSWORD DB_READER_PASSWORD
+   psql "postgres://postgres@db.internal:5432/postgres" \
+     -v writer=bt_writer -v reader=bt_reader -v database=bt -f deploy/roles.sql
+   ```
+
+   `roles.sql` reads the two passwords from `DB_WRITER_PASSWORD` and `DB_READER_PASSWORD`, the names that `.env.example` uses, so that no process list or shell history shows them. It needs psql 15 or later. A role that exists keeps its password, and its variable may be unset. A role that is missing and has no password stops the script with an error that names the variable. The server receives a new password inside a `CREATE ROLE` statement, and a server with `log_statement` set to `ddl` or `all` writes that statement to its log.
+
+   The writer owns the database and runs `migrate`, `ingest` and `checkpoint`. `migrate` refuses to run as any other role once the migrations table exists, and names the role that owns it. The reader only reads, and runs `serve` and `status`. You can run `roles.sql` again at any time. It creates only what is missing.
+
+2. Set the two database URLs.
+
+   ```sh
+   export BT_DATABASE__URL=postgres://bt_writer:...@db.internal:5432/bt
+   export BT_DATABASE__READ_URL=postgres://bt_reader:...@db.internal:5432/bt
+   ```
+
+3. Apply the migrations.
+
+   ```console
+   $ bt-indexer migrate
+   applied 0001_pipeline_state
+   ...
+   applied 0022_retention_by_chain_time
+   $ bt-indexer migrate
+   database is up to date
+   ```
+
+4. Choose where each job starts. See [Choose where each job starts](#choose-where-each-job-starts).
+
+5. Start `ingest` with the node URL.
+
+   ```sh
+   export BT_CHAIN__URLS=wss://node.example/your-key
+   export BT_TELEMETRY__METRICS_ADDR=10.0.0.5:9100
+   bt-indexer ingest
+   ```
+
+   `ingest` logs one line per step of its start: `took the ingest lock`, `connected to the database, whose schema version matches`, `connected to the node`, `read the finalized head`, and `started a job` for each job. After that, each job logs one `progress` line a minute.
+
+6. Start `serve`.
+
+   ```sh
+   export BT_API__LISTEN_ADDR=0.0.0.0:8080
+   export BT_TELEMETRY__METRICS_ADDR=10.0.0.5:9101
+   bt-indexer serve
+   ```
+
+   `serve` refuses a role that can write a table, and exits with code 78. Give it the reader's URL.
+
+7. Check the result.
+
+   ```sh
+   curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/healthz   # 200 while serve runs
+   curl -s http://127.0.0.1:8080/readyz                                     # 200 once every job follows the head
+   bt-indexer status                                                        # each job's block, lag, and ETA
+   ```
+
+   `/readyz` answers 503 with `chain: no finalized head yet` until `ingest` has read the head. It answers 200 once every job has committed a block and is at most 50 blocks behind the head.
+
+Every listener binds to `127.0.0.1` by default. In production, set `api.listen_addr` to an address that your reverse proxy reaches, and `telemetry.metrics_addr` to one that Prometheus reaches. `serve` exports its metrics on port 9101 by default, and `ingest` on 9100.
+
+## Choose where each job starts
+
+Each job has two keys, `jobs.<name>.start` and `jobs.<name>.enabled`. The start applies only on the first run of the job.
+
+| Value | The job starts at |
+|---|---|
+| `head` | The newest block it reads at or below the finalized head |
+| `block:<number>` | That block |
+| `window:<duration>` | The first block whose chain time is at most that long before the head's, such as `window:31d` |
+| `full` | The first block the job can read |
+
+The defaults are `window:2d` for `prices`, `window:31d` for `epochs` and `baskets`, and `head` for `validators` and `identities`. `validators` and `identities` keep only their newest snapshot, so they take no start but `head`.
+
+To follow the head on a node that keeps no old state, start every job at the head:
+
+```sh
+export BT_JOBS__PRICES__START=head BT_JOBS__EPOCHS__START=head BT_JOBS__BASKETS__START=head
+bt-indexer ingest
+```
+
+A yield is `null` until its job holds 7 days of history. `GET /status` gives the `history_seconds` of each job. `GET /status` runs one request at a time. Another one sent meanwhile answers 503 `server overloaded` with `Retry-After: 1`, so a script that polls it waits a second and asks again.
+
+The start is stored with the job's checkpoint. If you change `jobs.<name>.start` later, `ingest` exits with code 78 and names both values. To start the job again from the new value, stop `ingest` and run:
+
+```sh
+bt-indexer checkpoint reset prices --yes
+```
+
+`reset` keeps the rows the job stored.
+
+To turn a job off, set `jobs.<name>.enabled` to `false`. `/readyz`, `GET /status` and `bt-indexer status` then do not count it.
+
+## Upgrade to a release with a migration
+
+A migration whose name contains `additive`, such as `0021_additive_read_grants`, keeps the old `serve` working. Every other migration is a contract migration, and the old binaries stop working on it. Read the names of the new files in `crates/store/migrations` before you upgrade.
+
+For an additive migration:
+
+1. Run the new `bt-indexer migrate`. The old `ingest` and `serve` keep running.
+2. Stop the old `ingest` and start the new one.
+3. Replace `serve`. To roll `serve` back, start the old one again.
+
+For a contract migration:
+
+1. Stop `serve` and `ingest`.
+2. Run the new `bt-indexer migrate`.
+3. Start the new `ingest` and `serve`.
+
+`migrate` stops after 5 s behind a lock, and names each session that holds the lock. Run it again when that session has ended. A process that finds migrations it does not know exits with code 69, and `/readyz` answers 503.
+
+## Respond to an alert
+
+Prometheus loads the rules from `deploy/prometheus/alerts.yaml`. To check that it loaded them:
+
+```console
+$ curl -s http://127.0.0.1:9090/api/v1/rules | grep -o '"name":"[A-Za-z]*"'
+"name":"IndexerDown"
+"name":"IndexerStalled"
+...
+"name":"ChainHeadStale"
+```
+
+| Alert | Severity | What it means | What to do |
+|---|---|---|---|
+| `IndexerDown` | page | Prometheus cannot scrape `ingest`. The process has exited, or its metrics address is wrong. | Read the exit code and the last `error` line of the log. See [Read an exit code](#read-an-exit-code). Start `ingest` again once the cause is fixed. |
+| `IndexerStalled` | page | A job has not committed for five of its schedule intervals, and for at least 2 minutes. | Look for `warn` lines with `the attempt failed`, which show a node or a database that keeps failing. Check `ChainHeadStale` and `bt_job_retrying`. If the node is the cause, [move to a new node](#move-to-a-new-node-url). |
+| `IndexerLagging` | page | A job in live mode is more than 50 blocks behind the head for 5 minutes. | Check the node's latency in the Node row of the dashboard. A slow node or a low `chain.rpc_max_per_second` holds the job back. |
+| `ApiNotReady` | page | `/readyz` has answered 503 for 5 minutes, or `serve` cannot be scraped. | Run `curl -s http://<serve>/readyz`. Its `detail` names the cause: the database, the migrations, or the job that is behind. |
+| `ApiErrorRate` | page | More than 1% of the answers are 5xx other than 503. A 500 is a bug. | Find the `error` lines of `serve` with `a request failed: internal error`. Each names its `route` and `request_id`. File the bug with them. |
+| `ApiOverloaded` | ticket | `serve` sheds more than 1% of its requests with 503. | Raise `api.db_max_connections` and `api.max_concurrent_requests` together, or run a second `serve`. |
+| `BlockGap` | ticket | The hourly gap check found blocks of `prices` with no row. | [Repair the gap](#repair-a-gap). |
+| `ApiLatency` | ticket | The p99 latency of a route is above 1 s for 10 minutes. | Check the database row of the dashboard for the pool and the commit time. A long backfill on the same database slows the reads. |
+| `ChainHeadStale` | ticket | The finalized head is more than 5 minutes old by chain time. The node has stopped finalizing, or it is behind the head that `ingest` stored before. | Ask the node operator, or [move to a new node](#move-to-a-new-node-url). |
+
+## Repair a gap
+
+When the gap check finds a missing block, `ingest` logs one `error` line with `worker`, `missing`, `first_missing`, and the command that repairs it. `bt_gap_blocks` counts the missing blocks, so `BlockGap` fires.
+
+1. Stop `ingest`. `checkpoint set` refuses while `ingest` holds the lock, and exits with code 75.
+2. Show the checkpoints.
+
+   ```console
+   $ bt-indexer checkpoint show
+   WORKER  START          START BLOCK  START TIME            LAST BLOCK  LAST TIME
+   prices  block:9490000  9,490,000    2026-11-30T22:20:00Z  9,490,500   2026-12-01T00:00:00Z
+   ```
+
+3. Move the job's checkpoint back to the block before `first_missing`. Without `--yes`, the command only says what it would do, and exits with code 1.
+
+   ```console
+   $ bt-indexer checkpoint set prices 9490200
+   Error: `checkpoint set prices 9490200` moves the checkpoint of prices from block 9490500 back to block 9490200. ...
+   $ bt-indexer checkpoint set prices 9490200 --yes
+   moved the checkpoint of prices from block 9490500 back to block 9490200. ...
+   ```
+
+4. Start `ingest`. The job reads the blocks again from the block after the checkpoint. It writes over the rows it already has without change. `BlockGap` clears at this restart.
+
+`checkpoint set` only moves a job back, and only inside its history. To start a job at a later block, set `jobs.<name>.start` to `block:<number>` and run `checkpoint reset`.
+
+## Clear metadata stored under the wrong spec
+
+An earlier version of `ingest` could store the metadata of a new spec under the spec before it. That happened when a job's setup read a block past a runtime upgrade that the spec table did not hold yet. `ingest` now checks each stored metadata when a read first decodes with its spec, and stops with an error that names the row:
+
+```text
+runtime_version stores metadata for spec 488 that declares spec 490. Clear it as docs/operations.md says, and the next run fetches it again
+```
+
+1. Stop `ingest`.
+2. Clear the metadata of the spec that the message names. The row and its upgrade block stay.
+
+   ```sql
+   UPDATE runtime_version SET metadata = NULL WHERE spec_version = 488;
+   ```
+
+   To check every row at once, clear the metadata of every spec. `ingest` fetches a spec again the first time a read needs it, with 5 node requests and up to 0.45 MB.
+
+   ```sql
+   UPDATE runtime_version SET metadata = NULL;
+   ```
+
+3. List the blocks that the wrong metadata decoded. They run from the spec's `first_block` to the `first_block` of the spec after it.
+
+   ```sql
+   SELECT spec_version, first_block, lead(first_block) OVER (ORDER BY first_block) AS next_first_block
+   FROM runtime_version ORDER BY first_block;
+   ```
+
+   A job whose history holds those blocks can hold wrong values for them. Run `bt-indexer checkpoint show`. For each job whose `START BLOCK` is at or below the spec's `next_first_block` and whose `LAST BLOCK` is at or past its `first_block`, move the checkpoint back as in [Repair a gap](#repair-a-gap), to the block before the later of `first_block` and `START BLOCK`. The job reads every block after it again.
+4. Start `ingest`.
+
+## Move to a new node URL
+
+`chain.urls` takes exactly one URL. The indexer has no failover between nodes.
+
+1. Stop `ingest` with SIGTERM. It commits the blocks it has read and exits with code 0.
+2. Set the new URL.
+
+   ```sh
+   export BT_CHAIN__URLS=wss://new-node.example/your-key
+   ```
+
+3. Start `ingest`. Each job goes on from its checkpoint.
+
+If the new node does not answer within `chain.rpc_timeout`, `ingest` exits with code 69 and logs `cannot connect to the node`. If the new node is behind the old one, `ingest` keeps the stored head, logs a warning, and waits until the node catches up. `ChainHeadStale` fires while it waits.
+
+`serve` does not call the node, so it needs no change.
+
+## Back up and restore
+
+Back up with `pg_dump` as the writer. `ingest` can keep running.
+
+```sh
+pg_dump --format=custom --file=bt.dump "postgres://bt_writer:...@db.internal:5432/bt"
+```
+
+`pg_dump` warns about circular foreign keys in `continuous_agg`. That table belongs to TimescaleDB's catalog, and the restore below handles it.
+
+Restore into a new database as a superuser:
+
+1. Create the database and the roles.
+
+   ```sh
+   psql "postgres://postgres@db.internal:5432/postgres" \
+     -v writer=bt_writer -v reader=bt_reader -v database=bt_restored -f deploy/roles.sql
+   ```
+
+   The roles exist already, so the passwords are not needed. On a new server, set them first, as in [Start from an empty database](#start-from-an-empty-database).
+
+2. Restore. TimescaleDB needs the two calls around `pg_restore`.
+
+   ```sh
+   psql "postgres://postgres@db.internal:5432/bt_restored" -c "SELECT timescaledb_pre_restore()"
+   pg_restore --dbname="postgres://postgres@db.internal:5432/bt_restored" bt.dump
+   psql "postgres://postgres@db.internal:5432/bt_restored" -c "SELECT timescaledb_post_restore()"
+   ```
+
+3. Run `roles.sql` again with `database=bt_restored`. It gives the writer every table that the superuser restored.
+4. Check the restored database.
+
+   ```console
+   $ BT_DATABASE__URL=postgres://bt_writer:...@db.internal:5432/bt_restored bt-indexer migrate
+   database is up to date
+   $ BT_DATABASE__URL=postgres://bt_writer:...@db.internal:5432/bt_restored bt-indexer checkpoint show
+   ```
+
+5. Point `BT_DATABASE__URL` and `BT_DATABASE__READ_URL` at the restored database, and start `ingest` and `serve`. Each job goes on from the checkpoint in the dump.
+
+## Run the bundled database and dashboards
+
+`deploy/compose.yaml` runs TimescaleDB, Prometheus and Grafana for a development machine or a small deployment. It holds no password.
+
+1. Copy `.env.example` to `.env` and set the four passwords. `openssl rand -hex 24` makes one that needs no escaping in a URL.
+
+   ```sh
+   cp .env.example .env
+   ```
+
+2. Start the stack from the repository root.
+
+   ```sh
+   docker compose --env-file .env -f deploy/compose.yaml up -d --wait
+   ```
+
+   An empty password stops the start before any container runs. The error names one of the empty ones:
+
+   ```console
+   $ docker compose --env-file .env -f deploy/compose.yaml up -d
+   error while interpolating services.db.environment.DB_WRITER_PASSWORD: required variable DB_WRITER_PASSWORD is missing a value: set DB_WRITER_PASSWORD in .env, as .env.example shows
+   ```
+
+The database reads its three passwords, and Grafana its admin password, only on the first start of their volumes. A later change to `.env` changes nothing in a running stack.
+
+Every port is published on `127.0.0.1`: the database on 55432, Prometheus on 9090 and Grafana on 3000. Set `DB_PORT`, `PROMETHEUS_PORT` or `GRAFANA_PORT` in `.env` when another program holds a port, and change the port in `BT_DATABASE__URL` and `BT_DATABASE__READ_URL` with `DB_PORT`. `PUBLISH_ADDR` publishes all three on another address. Only set it to an address that a firewall keeps private.
+
+Each service restarts after a crash and after the Docker daemon restarts, unless you stopped it. `docker compose ps` shows each service as `healthy` once it answers.
+
+### Update a stack from before the two roles
+
+Before this release, `deploy/compose.yaml` set the passwords itself: `bt` for the superuser `bt`, and `admin` for Grafana. Every command connected as the superuser, and no writer or reader role existed. The new file refuses to start without `.env`. The volumes keep the old passwords and the data.
+
+The first `up` with the new file recreates all three containers, because their settings changed.
+
+1. Stop `ingest` and `serve`.
+
+2. Create `.env`. Give the superuser and Grafana the passwords that the volumes hold, and choose the passwords of the two new roles:
+
+   ```sh
+   DB_SUPERUSER_PASSWORD=bt
+   DB_WRITER_PASSWORD=...
+   DB_READER_PASSWORD=...
+   GRAFANA_ADMIN_PASSWORD=admin
+   ```
+
+3. Start the stack.
+
+   ```sh
+   docker compose --env-file .env -f deploy/compose.yaml up -d --wait
+   ```
+
+4. Create the two roles. The `db` container holds the two new passwords from `.env`, and `roles.sql` reads them there. The script also gives the writer every table that the superuser created.
+
+   ```sh
+   docker compose --env-file .env -f deploy/compose.yaml exec db psql -U bt -d postgres \
+     -v writer=bt_writer -v reader=bt_reader -v database=bt -f /bt/roles.sql
+   ```
+
+5. Change the password of the superuser and of Grafana. Replace each `...` with a new password, and put the new passwords in `.env`.
+
+   ```sh
+   docker compose --env-file .env -f deploy/compose.yaml exec db psql -U bt -d postgres \
+     -c "ALTER ROLE bt PASSWORD '...'"
+   docker compose --env-file .env -f deploy/compose.yaml exec grafana grafana cli admin reset-admin-password '...'
+   ```
+
+6. Set `BT_DATABASE__URL` to the writer's URL and `BT_DATABASE__READ_URL` to the reader's URL, as `.env.example` shows. Then run `bt-indexer migrate`. With the superuser's URL, `migrate` stops and names the role that owns the migrations table.
+
+7. Start `ingest` and `serve`.
+
+To change a password later, run `ALTER ROLE ... PASSWORD` as in step 5, put the new password in `.env`, and restart `ingest` and `serve`. A running process keeps its open connections until it reconnects.
+
+## Read an exit code
+
+`bt-indexer --help` lists the codes too.
+
+| Code | Meaning | What to do |
+|---|---|---|
+| 0 | Done, or stopped on a signal in time | Nothing |
+| 1 | Failed while it ran, such as a job whose node calls failed for `chain.rpc_retry_for` | Read the `error` line. A supervisor may restart the process |
+| 2 | The arguments do not parse | Fix the command line |
+| 3 | A stop on a signal was cut off by `shutdown_timeout` or by a second signal | Nothing is lost. The next `ingest` reads the cut-off blocks again. If it happens at each stop, raise `shutdown_timeout` |
+| 69 | The start failed: the database, its schema, the node, or the listen address | Check that the database and the node answer, that `migrate` has run, and that the port is free. A restart after a wait may succeed |
+| 75 | Another `ingest` holds the lock of the database | Stop the other `ingest`, or wait for it to stop. One database takes one `ingest` |
+| 78 | The settings do not load, or contradict what the database holds | Fix the key that the message names. A restart does not help |
+
+To see the version and the commit of a binary:
+
+```console
+$ bt-indexer --version
+bt-indexer 0.1.0 (commit c2819a6ea27c)
+```
+
+`bt_build_info{version, commit}` carries the same values in the metrics of `ingest` and `serve`.

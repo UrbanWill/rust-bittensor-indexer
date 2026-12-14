@@ -1,10 +1,9 @@
 #![allow(clippy::unwrap_used)]
 //! The progress metrics the writer sets, read through a recorder local to each test.
 
-mod support;
+use bt_test_support::ingest as support;
 
-use bt_chain::RetryPolicy;
-use bt_domain::{BlockNumber, Mode, Schedule, progress};
+use bt_domain::{BlockNumber, Schedule, Start, ToF64, progress};
 use bt_ingest::{BatchSettings, ToWriter, write_stage};
 use chrono::{TimeZone, Utc};
 use metrics_util::debugging::{DebugValue, DebuggingRecorder};
@@ -25,7 +24,7 @@ async fn progress_gauges_match_progress_between_scheduled_blocks() {
     let job = Arc::new(Recorder::new(schedule));
     let (tx, rx) = mpsc::channel(4);
     for n in [100, 200].map(BlockNumber::new) {
-        tx.send(ToWriter::Rows(n, n)).await.unwrap();
+        tx.send(ToWriter::Rows(n)).await.unwrap();
     }
     tx.send(ToWriter::End).await.unwrap();
     let (_heads, head) = watch::channel(support::head(250));
@@ -36,7 +35,7 @@ async fn progress_gauges_match_progress_between_scheduled_blocks() {
         rx,
         head,
         support::in_every_mode(NonZeroUsize::MIN, BatchSettings::LIVE),
-        RetryPolicy::default(),
+        support::commit_retry(),
         CancellationToken::new(),
     )
     .await
@@ -55,8 +54,12 @@ async fn progress_gauges_match_progress_between_scheduled_blocks() {
     assert_eq!(gauge("bt_checkpoint_block", &worker), Some(200.0));
     assert_eq!(gauge("bt_start_block", &worker), Some(100.0));
     assert_eq!(
-        recorded(&metrics, "bt_blocks_processed_total", &worker),
+        recorded(&metrics, "bt_blocks_advanced_total", &worker),
         Some(&DebugValue::Counter(101))
+    );
+    assert_eq!(
+        recorded(&metrics, "bt_blocks_committed_total", &worker),
+        Some(&DebugValue::Counter(2))
     );
     assert_eq!(
         gauge("bt_worker_mode", &[("worker", WORKER), ("mode", "live")]),
@@ -70,8 +73,8 @@ async fn progress_gauges_match_progress_between_scheduled_blocks() {
         Some(0.0)
     );
     let committed = gauge("bt_last_commit_timestamp_seconds", &worker).unwrap();
-    let stored = cp.updated_at.0.timestamp_micros() as f64 / 1e6;
-    let now = Utc::now().timestamp_micros() as f64 / 1e6;
+    let stored = cp.updated_at.0.timestamp_micros().to_f64() / 1e6;
+    let now = Utc::now().timestamp_micros().to_f64() / 1e6;
     assert!(
         (stored..=now).contains(&committed),
         "the last commit at {committed} is not between the stored {stored} and {now}"
@@ -85,7 +88,11 @@ async fn progress_commit_age_starts_from_the_stored_updated_at() {
     let _local = metrics::set_default_local_recorder(&recorder);
     let store = support::test_db().await;
     store
-        .create_checkpoint(WORKER, Mode::Live, BlockNumber::new(100))
+        .create_checkpoint(
+            WORKER,
+            BlockNumber::new(100),
+            Start::Block(BlockNumber::new(100)),
+        )
         .await
         .unwrap();
     let updated_at = Utc.timestamp_opt(1_739_482_836, 0).unwrap();
@@ -98,7 +105,7 @@ async fn progress_commit_age_starts_from_the_stored_updated_at() {
         .unwrap();
     tx.commit().await.unwrap();
 
-    support::checkpoint_at(&store, BlockNumber::new(500)).await;
+    support::checkpoint_at(&store, BlockNumber::new(100)).await;
 
     let metrics = snapshotter.snapshot().into_vec();
     let worker = [("worker", WORKER)];

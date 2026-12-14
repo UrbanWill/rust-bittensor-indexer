@@ -15,9 +15,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer, fmt};
 
-/// The filter when `RUST_LOG` is not set: `debug` for the workspace's crates, whose targets all
-/// start with `bt_`, and `info` for the rest.
-const DEFAULT_FILTER: &str = "info,bt_=debug";
+const DEFAULT_FILTER: &str = "info";
 
 /// The log targets of the libraries that connect to the node. At `debug` the first two write the
 /// node URL, which carries the node's key, and `rustls` writes the node's host.
@@ -29,9 +27,13 @@ const NODE_CLIENT_TARGETS: [&str; 3] = [
 
 const SERVICE: &str = "bt-indexer";
 
-/// The upper bounds, in seconds, of the buckets of `bt_http_request_seconds`. A histogram with no
-/// buckets set is exported as a summary, which has no `_bucket` series for an alert to read.
-const HTTP_REQUEST_SECONDS_BUCKETS: [f64; 7] = [0.005, 0.025, 0.1, 0.5, 1.0, 2.5, 10.0];
+/// The exporter writes a histogram with no buckets set as a summary, whose quantiles cannot be
+/// summed across labels or instances, and which has no `_bucket` series for an alert to read.
+const SECONDS_BUCKETS: [f64; 11] = [
+    0.005, 0.025, 0.1, 0.5, 1.0, 2.5, 10.0, 30.0, 90.0, 300.0, 600.0,
+];
+
+const BATCH_ROWS_BUCKETS: [f64; 7] = [0.0, 10.0, 100.0, 1_000.0, 10_000.0, 100_000.0, 1_000_000.0];
 
 /// How log lines are written.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -58,12 +60,11 @@ pub struct TelemetryConfig {
 }
 
 impl Default for TelemetryConfig {
-    /// JSON lines, no span export, and metrics on `0.0.0.0:9100`.
     fn default() -> Self {
         TelemetryConfig {
             log_format: LogFormat::Json,
             otlp_endpoint: None,
-            metrics_addr: SocketAddr::from((Ipv4Addr::UNSPECIFIED, 9100)),
+            metrics_addr: SocketAddr::from((Ipv4Addr::LOCALHOST, 9100)),
         }
     }
 }
@@ -120,11 +121,7 @@ pub fn init(config: &TelemetryConfig) -> Result<Guard, TelemetryError> {
             source,
         })?;
 
-    let filter = match env::var("RUST_LOG") {
-        Ok(directives) => EnvFilter::try_new(directives)
-            .map_err(|err| TelemetryError::Subscriber(Box::new(err)))?,
-        Err(_) => EnvFilter::new(DEFAULT_FILTER),
-    };
+    let filter = log_filter(env::var("RUST_LOG").ok().as_deref())?;
     let provider = config
         .otlp_endpoint
         .as_deref()
@@ -148,11 +145,19 @@ pub fn init(config: &TelemetryConfig) -> Result<Guard, TelemetryError> {
     Ok(Guard { provider })
 }
 
-fn exporter() -> Result<PrometheusBuilder, BuildError> {
-    PrometheusBuilder::new().set_buckets_for_metric(
-        Matcher::Full("bt_http_request_seconds".to_owned()),
-        &HTTP_REQUEST_SECONDS_BUCKETS,
-    )
+/// The exporter that `init` installs, with the buckets of every histogram set.
+pub fn exporter() -> Result<PrometheusBuilder, BuildError> {
+    PrometheusBuilder::new()
+        .set_buckets_for_metric(Matcher::Suffix("_seconds".to_owned()), &SECONDS_BUCKETS)?
+        .set_buckets_for_metric(
+            Matcher::Full("bt_batch_rows".to_owned()),
+            &BATCH_ROWS_BUCKETS,
+        )
+}
+
+fn log_filter(rust_log: Option<&str>) -> Result<EnvFilter, TelemetryError> {
+    EnvFilter::try_new(rust_log.unwrap_or(DEFAULT_FILTER))
+        .map_err(|err| TelemetryError::Subscriber(Box::new(err)))
 }
 
 /// Holds `NODE_CLIENT_TARGETS` at `info` and lets every other line through. It is a filter of its
@@ -197,22 +202,75 @@ mod tests {
     }
 
     #[test]
-    fn the_http_latency_is_exported_with_buckets() {
+    fn every_seconds_histogram_and_the_batch_rows_are_exported_with_buckets() {
         let recorder = exporter().unwrap().build_recorder();
         metrics::with_local_recorder(&recorder, || {
-            metrics::histogram!("bt_http_request_seconds", "route" => "/pools").record(0.02);
+            metrics::histogram!("bt_http_request_seconds", "route" => "/v1/subnets").record(0.02);
+            metrics::histogram!("bt_rpc_request_seconds", "method" => "state_call").record(45.0);
+            metrics::histogram!("bt_rpc_permit_wait_seconds", "worker" => "prices").record(0.0);
+            metrics::histogram!("bt_batch_rows", "table" => "subnet_price").record(64.0);
         });
 
         let rendered = recorder.handle().render();
 
         for line in [
-            r#"bt_http_request_seconds_bucket{route="/pools",le="0.005"} 0"#,
-            r#"bt_http_request_seconds_bucket{route="/pools",le="0.025"} 1"#,
-            r#"bt_http_request_seconds_bucket{route="/pools",le="10"} 1"#,
-            r#"bt_http_request_seconds_bucket{route="/pools",le="+Inf"} 1"#,
+            "# TYPE bt_http_request_seconds histogram",
+            r#"bt_http_request_seconds_bucket{route="/v1/subnets",le="0.005"} 0"#,
+            r#"bt_http_request_seconds_bucket{route="/v1/subnets",le="0.025"} 1"#,
+            r#"bt_http_request_seconds_bucket{route="/v1/subnets",le="+Inf"} 1"#,
+            "# TYPE bt_rpc_request_seconds histogram",
+            r#"bt_rpc_request_seconds_bucket{method="state_call",le="30"} 0"#,
+            r#"bt_rpc_request_seconds_bucket{method="state_call",le="90"} 1"#,
+            "# TYPE bt_rpc_permit_wait_seconds histogram",
+            r#"bt_rpc_permit_wait_seconds_bucket{worker="prices",le="0.005"} 1"#,
+            "# TYPE bt_batch_rows histogram",
+            r#"bt_batch_rows_bucket{table="subnet_price",le="10"} 0"#,
+            r#"bt_batch_rows_bucket{table="subnet_price",le="100"} 1"#,
         ] {
-            assert!(rendered.contains(line), "{rendered}");
+            assert!(rendered.contains(line), "{line}\n{rendered}");
         }
+        assert!(!rendered.contains("summary"), "{rendered}");
+    }
+
+    fn written_under(filter: EnvFilter) -> Vec<(String, Level)> {
+        let written = Written::default();
+        let subscriber = tracing_subscriber::registry()
+            .with(filter)
+            .with(written.clone());
+        // With a second dispatcher alive, tracing asks each one whether a callsite is on,
+        // instead of keeping what the other test's filter answered first.
+        let _second = tracing::Dispatch::new(tracing_subscriber::registry());
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::debug!(target: "bt_ingest::writer", "committed a batch");
+            tracing::info!(target: "bt_ingest::writer", "progress");
+            tracing::debug!(target: "sqlx::query", "SELECT 1");
+            tracing::warn!(target: "sqlx::query", "slow statement");
+        });
+        let written = written.0.lock().unwrap();
+        written.clone()
+    }
+
+    #[test]
+    fn with_no_rust_log_the_workspace_writes_info_and_above() {
+        assert_eq!(
+            written_under(log_filter(None).unwrap()),
+            [
+                ("bt_ingest::writer".to_owned(), Level::INFO),
+                ("sqlx::query".to_owned(), Level::WARN),
+            ]
+        );
+    }
+
+    #[test]
+    fn rust_log_can_turn_on_the_debug_lines_of_the_workspace() {
+        assert_eq!(
+            written_under(log_filter(Some("info,bt_=debug")).unwrap()),
+            [
+                ("bt_ingest::writer".to_owned(), Level::DEBUG),
+                ("bt_ingest::writer".to_owned(), Level::INFO),
+                ("sqlx::query".to_owned(), Level::WARN),
+            ]
+        );
     }
 
     #[test]

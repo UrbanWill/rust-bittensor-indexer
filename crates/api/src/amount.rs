@@ -1,17 +1,29 @@
 //! Amounts in a response body.
 
+use bt_domain::{Alpha, Rao, RaoSum};
 use serde::{Serialize, Serializer};
 use utoipa::openapi::RefOr;
 use utoipa::openapi::schema::{ObjectBuilder, Schema, Type};
 
-/// An integer amount that serializes as a JSON string, such as `"1000"`. tao-data-api's schemas
-/// want a string, and a JSON number loses precision above 2^53 in JavaScript.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AmountString(pub u128);
+/// Serializes as a JSON string because a JSON number loses precision above 2^53 in JavaScript.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AmountString(u128);
 
-impl From<u64> for AmountString {
-    fn from(v: u64) -> Self {
-        AmountString(u128::from(v))
+impl From<Rao> for AmountString {
+    fn from(rao: Rao) -> Self {
+        AmountString(u128::from(rao.get()))
+    }
+}
+
+impl From<RaoSum> for AmountString {
+    fn from(rao: RaoSum) -> Self {
+        AmountString(rao.get())
+    }
+}
+
+impl From<Alpha> for AmountString {
+    fn from(alpha: Alpha) -> Self {
+        AmountString(u128::from(alpha.get()))
     }
 }
 
@@ -42,14 +54,15 @@ mod tests {
     fn an_amount_serializes_as_a_string_at_any_size() {
         let json = |amount: AmountString| serde_json::to_string(&amount).unwrap();
 
-        assert_eq!(json(1_000_u64.into()), r#""1000""#);
-        assert_eq!(json(u64::MAX.into()), r#""18446744073709551615""#);
+        assert_eq!(json(Rao::new(1_000).into()), r#""1000""#);
+        assert_eq!(json(Alpha::new(1_000).into()), r#""1000""#);
+        assert_eq!(json(Rao::new(u64::MAX).into()), r#""18446744073709551615""#);
         assert_eq!(
-            json(AmountString(18_446_744_073_709_551_620)),
+            json(RaoSum::new(18_446_744_073_709_551_620).into()),
             r#""18446744073709551620""#
         );
         assert_eq!(
-            json(AmountString(u128::MAX)),
+            json(RaoSum::new(u128::MAX).into()),
             r#""340282366920938463463374607431768211455""#
         );
     }

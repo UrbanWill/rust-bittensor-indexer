@@ -1,16 +1,23 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 //! The `validators` job over recorded blocks, into a real database.
 
-mod support;
+use bt_test_support::ingest as support;
 
 use bt_chain::{Chain, FixtureSource};
 use bt_domain::{
-    BlockHash, BlockNumber, BlockRef, BlockState, Coldkey, Hotkey, NetUid, SpecAt, SpecVersion,
-    ValidatorRow, ValidatorSnapshot, ValidatorSubnetRow, Validators, validator_snapshot,
+    Alpha, BlockHash, BlockNumber, BlockRef, BlockState, Coldkey, Hotkey, NetUid, RaoSum, SpecAt,
+    SpecVersion, Start, Take, ValidatorRow, ValidatorSnapshot, ValidatorSubnetRow, Validators,
+    validator_snapshot,
 };
-use bt_ingest::{Job, ValidatorsJob, run_range};
-use bt_store::Store;
+use bt_ingest::{
+    DEFAULT_SHUTDOWN_TIMEOUT, Job, JobSettings, ReadPlan, RunnerDeps, RunnerError, Supervisor,
+    Task, TaskFailed, ValidatorsJob, run_range,
+};
+use bt_store::{Store, StoreError};
 use std::collections::BTreeSet;
+use std::sync::Arc;
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 
 /// The storage key of `Timestamp.Now`.
 const NOW_KEY: &str = "0xf0c365c3cf59d671eb72da0e7a4113c49f1f0515f462cdcf84e0f1d6045dfcbb";
@@ -105,10 +112,10 @@ async fn the_job_stores_the_snapshot_of_its_block() {
     assert_eq!((rows.rows.len(), rows.subnets.len()), (1, 1));
     let (row, subnet) = (&rows.rows[0], &rows.subnets[0]);
     assert_eq!(format!("{:?}", row.hotkey), DELEGATE_AT_HEAD);
-    assert_eq!((row.take, row.name.as_deref()), (11_796, None));
+    assert_eq!((row.take, row.name.as_deref()), (Take::new(11_796), None));
     assert_eq!(
         (subnet.hotkey, subnet.netuid, subnet.alpha_stake),
-        (row.hotkey, NetUid::new(62), 9_803_252_087)
+        (row.hotkey, NetUid::new(62), Alpha::new(9_803_252_087))
     );
     let cp = store.checkpoint(ValidatorsJob::NAME).await.unwrap();
     assert_eq!(cp.last_block, BlockNumber::new(9_490_000));
@@ -145,16 +152,59 @@ async fn a_later_snapshot_replaces_the_earlier_one() {
     assert_eq!(stored(&store).await, (at(9_490_000), later));
 }
 
+#[tokio::test]
+async fn a_writer_that_fell_behind_fails_and_the_newer_snapshot_stays() {
+    let dir = fixtures("stale", &[BEFORE_432, HEAD]);
+    let chain = || chain(&dir, &[BEFORE_432, HEAD]);
+    let later = expected(&chain(), &HEAD).await;
+    let store = support::test_db().await;
+    let behind = BlockNumber::new(BEFORE_432.block);
+    let opened_behind = support::open(&store, &ValidatorsJob, Start::Head, behind.get()).await;
+    support::within(run_range(
+        ValidatorsJob,
+        chain(),
+        &store,
+        support::blocks(8_636_200..=9_490_000),
+    ))
+    .await
+    .unwrap();
+
+    let (_heads, head) = watch::channel(support::head_of(&chain(), behind).await);
+    let deps = RunnerDeps {
+        chain: Arc::new(chain()),
+        store: store.clone(),
+        head,
+    };
+    let plan = ReadPlan {
+        from: opened_behind,
+        until: Some(behind),
+    };
+    let mut first = Supervisor::new(CancellationToken::new());
+    first.spawn_job(ValidatorsJob, deps, plan, JobSettings::default());
+    let ended = support::within(first.run(DEFAULT_SHUTDOWN_TIMEOUT)).await;
+
+    assert!(
+        matches!(
+            ended,
+            Err(TaskFailed {
+                task: Task::Write { job: "validators" },
+                error: RunnerError::Store(StoreError::StaleCommit { worker: "validators", stored, batch }),
+            }) if stored == BlockNumber::new(9_490_000) && batch == behind
+        ),
+        "{ended:?}"
+    );
+    assert_eq!(stored(&store).await, (at(9_490_000), later));
+    let cp = store.checkpoint(ValidatorsJob::NAME).await.unwrap();
+    assert_eq!(cp.last_block, BlockNumber::new(9_490_000));
+}
+
 fn snapshot_at(block: u32, hotkey: u8, stake: u128) -> Validators {
     Validators {
         state: BlockState {
             at: BlockRef {
                 number: BlockNumber::new(block),
                 hash: BlockHash([7; 32]),
-                spec: SpecAt {
-                    executed_by: SpecVersion::new(490),
-                    state: SpecVersion::new(490),
-                },
+                spec: SpecAt::both(SpecVersion::new(490)),
             },
             ts: support::block_ts(BlockNumber::new(block)),
         },
@@ -163,15 +213,15 @@ fn snapshot_at(block: u32, hotkey: u8, stake: u128) -> Validators {
                 hotkey: Hotkey::new([hotkey; 32]),
                 owner: Some(Coldkey::new([hotkey + 1; 32])),
                 name: None,
-                take: 11_796,
-                global_weighted_stake: stake,
-                global_nominators: 1,
+                take: Take::new(11_796),
+                weighted_stake: RaoSum::new(stake),
+                nominators: 1,
                 active_subnets: 1,
             }],
             subnets: vec![ValidatorSubnetRow {
                 hotkey: Hotkey::new([hotkey; 32]),
                 netuid: NetUid::new(1),
-                alpha_stake: 5,
+                alpha_stake: Alpha::new(5),
             }],
         },
     }

@@ -1,11 +1,11 @@
 #![allow(clippy::unwrap_used)]
 //! The `subnet_identity` sync against a real database.
 
-mod support;
+use bt_test_support::db as support;
 
 use bt_domain::{
-    BlockHash, BlockNumber, BlockRef, BlockState, Identities, NetUid, SpecAt, SpecVersion,
-    SubnetIdentity, Timestamp,
+    BlockHash, BlockNumber, BlockRef, BlockState, Declared, Identities, NetUid, SpecAt,
+    SpecVersion, SubnetIdentity, Timestamp,
 };
 use bt_store::{IdentityChanges, Store, sync_identities};
 use chrono::DateTime;
@@ -16,14 +16,11 @@ fn identities(block: u32, identities: Vec<SubnetIdentity>) -> Identities {
             at: BlockRef {
                 number: BlockNumber::new(block),
                 hash: BlockHash([7; 32]),
-                spec: SpecAt {
-                    executed_by: SpecVersion::new(490),
-                    state: SpecVersion::new(490),
-                },
+                spec: SpecAt::both(SpecVersion::new(490)),
             },
             ts: Timestamp(DateTime::from_timestamp(1_762_000_000, 0).unwrap()),
         },
-        identities,
+        identities: Declared::Present(identities),
     }
 }
 

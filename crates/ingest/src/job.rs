@@ -1,7 +1,7 @@
 //! The trait every job implements, and the message its read stage sends its writer.
 
 use bt_chain::{BlockSource, Chain, ChainError};
-use bt_domain::{BlockNumber, BlockRef, History, Schedule, Timestamp};
+use bt_domain::{BlockNumber, BlockRef, Keeps, Schedule, Timestamp};
 use bt_store::StoreError;
 use sqlx::PgTransaction;
 use std::future::Future;
@@ -13,11 +13,15 @@ pub trait Job: Send + Sync + 'static {
     /// What `read` returns for one block. `Sync`, because a writer holds `&[Rows]` across `write`.
     type Rows: Send + Sync + 'static;
 
+    /// The hypertables of the job's history. Their retention policies bound the job's start,
+    /// and the writer applies them after each commit.
+    const HISTORY_TABLES: &'static [&'static str] = &[];
+
     /// The blocks the job reads.
     fn schedule(&self) -> Schedule;
 
-    /// Where the job starts on its first run.
-    fn history(&self) -> History;
+    /// Whether the job keeps a history of every block it reads, or its newest snapshot alone.
+    fn keeps(&self) -> Keeps;
 
     /// Reads the job's rows at `at`.
     fn read<S: BlockSource>(
@@ -26,10 +30,11 @@ pub trait Job: Send + Sync + 'static {
         at: BlockRef,
     ) -> impl Future<Output = Result<Self::Rows, ChainError>> + Send;
 
-    /// The chain time of the block `rows` came from.
-    fn block_ts(rows: &Self::Rows) -> Timestamp;
+    /// The block `rows` came from, and its chain time.
+    fn block(rows: &Self::Rows) -> (BlockNumber, Timestamp);
 
-    /// Writes a batch of blocks' rows in the caller's transaction. The caller commits.
+    /// Writes a batch of blocks' rows in the caller's transaction, after the caller has moved
+    /// the job's checkpoint to the batch's last block.
     fn write(
         &self,
         tx: &mut PgTransaction<'_>,
@@ -39,8 +44,8 @@ pub trait Job: Send + Sync + 'static {
 
 /// What a job's read stage sends its writer.
 pub enum ToWriter<R> {
-    /// One block's number and rows. Blocks arrive in order.
-    Rows(BlockNumber, R),
+    /// One block's rows. Blocks arrive in order.
+    Rows(R),
     /// Every block of the range was sent. A channel that closes without it stopped early.
     End,
 }

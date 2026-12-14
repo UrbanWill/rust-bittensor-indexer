@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO chain_head (id, finalized_block, finalized_ts) VALUES (1, $1, $2) ON CONFLICT (id) DO UPDATE SET finalized_block = EXCLUDED.finalized_block, finalized_ts = EXCLUDED.finalized_ts, updated_at = now() WHERE chain_head.finalized_block <= EXCLUDED.finalized_block",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3cbe950526658e8a236a702bcd566a59c07da4d707a9f6357836e6f9abd3e9be"
+}

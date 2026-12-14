@@ -1,40 +1,129 @@
-//! What a handler reads from the request's path.
-
 use crate::ApiError;
-use axum::extract::{FromRequestParts, Path};
+use axum::extract::{FromRequestParts, Path, Query};
 use axum::http::request::Parts;
-use bt_domain::Hotkey;
+use bt_domain::{Hotkey, NetUid};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Deserializer};
+use std::collections::BTreeSet;
+use std::str::FromStr;
+use url::form_urlencoded;
+use utoipa::IntoParams;
+use utoipa::openapi::path::ParameterIn;
 
-/// The path parameters, parsed into `T`. A path that does not parse answers 400 as a problem
-/// body, where axum's `Path` answers in plain text.
-pub struct ApiPath<T>(pub T);
+/// axum's `Path` rejects an undecodable path in plain text; this answers 400 as a problem body.
+async fn path_text<S: Send + Sync>(
+    parts: &mut Parts,
+    state: &S,
+    name: &str,
+) -> Result<String, ApiError> {
+    match Path::<String>::from_request_parts(parts, state).await {
+        Ok(Path(text)) => Ok(text),
+        Err(rejection) if rejection.status().is_client_error() => Err(ApiError::invalid(
+            name,
+            format!("the {name} is not valid UTF-8 once percent-decoded"),
+        )),
+        Err(rejection) => Err(ApiError::Internal(Box::new(rejection))),
+    }
+}
 
-impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for ApiPath<T> {
+/// axum's `Query` ignores unknown and repeated parameters and rejects a bad query in plain
+/// text. This answers 400 as a problem body for all three.
+pub(crate) struct ApiQuery<T>(pub T);
+
+impl<T: DeserializeOwned + IntoParams + Send, S: Send + Sync> FromRequestParts<S> for ApiQuery<T> {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
-        match Path::<T>::from_request_parts(parts, state).await {
-            Ok(Path(value)) => Ok(ApiPath(value)),
-            Err(rejection) if rejection.status().is_client_error() => {
-                Err(ApiError::BadRequest(rejection.body_text()))
+        let taken: Vec<String> = T::into_params(|| Some(ParameterIn::Query))
+            .into_iter()
+            .map(|param| param.name)
+            .collect();
+        let mut seen = BTreeSet::new();
+        for (name, _) in form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes()) {
+            if !taken.iter().any(|taken| *taken == name) {
+                return Err(ApiError::invalid(
+                    name.clone(),
+                    unknown_parameter(&name, &taken),
+                ));
             }
-            // The route's template and `T` disagree, which no client can cause.
-            Err(rejection) => Err(ApiError::Internal(Box::new(rejection))),
+            if !seen.insert(name.clone()) {
+                let detail = format!("the query parameter {name} is given more than once");
+                return Err(ApiError::invalid(name, detail));
+            }
+        }
+
+        match Query::<T>::from_request_parts(parts, state).await {
+            Ok(Query(value)) => Ok(ApiQuery(value)),
+            Err(rejection) => Err(ApiError::invalid("query", rejection.body_text())),
         }
     }
 }
 
-/// The hotkey in the path of a compat route. A string that is not an SS58 address with prefix
-/// 42 is `None`, which the route answers with `200 []` as the squid does. A 400 there would
-/// become a 502 at tao-data-api.
-pub struct CompatHotkey(pub Option<Hotkey>);
+fn unknown_parameter(name: &str, taken: &[String]) -> String {
+    match taken {
+        [] => format!("{name} is not a query parameter of this route, which takes none"),
+        taken => format!(
+            "{name} is not a query parameter of this route, which takes {}",
+            taken.join(", ")
+        ),
+    }
+}
 
-impl<'de> Deserialize<'de> for CompatHotkey {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = String::deserialize(deserializer)?;
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct NoQuery {}
 
-        Ok(CompatHotkey(Hotkey::from_ss58(&text)))
+pub(crate) struct NetuidPath(pub NetUid);
+
+impl<S: Send + Sync> FromRequestParts<S> for NetuidPath {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        let text = path_text(parts, state, "netuid").await?;
+
+        whole_number(&text)
+            .map(|netuid| NetuidPath(NetUid::new(netuid)))
+            .ok_or_else(|| {
+                ApiError::invalid("netuid", "the netuid is not a whole number from 0 to 65535")
+            })
+    }
+}
+
+/// `str::parse` takes a leading `+`, which the documented pattern `^[0-9]+$` does not.
+pub(crate) fn whole_number<T: FromStr>(text: &str) -> Option<T> {
+    text.bytes()
+        .all(|byte| byte.is_ascii_digit())
+        .then(|| text.parse().ok())
+        .flatten()
+}
+
+pub(crate) struct Ss58Address;
+
+impl utoipa::PartialSchema for Ss58Address {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        utoipa::openapi::schema::ObjectBuilder::new()
+            .schema_type(utoipa::openapi::schema::Type::String)
+            .pattern(Some("^5[1-9A-HJ-NP-Za-km-z]{47}$"))
+            .description(Some("An SS58 address with prefix 42"))
+            .examples([serde_json::json!(
+                "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY"
+            )])
+            .into()
+    }
+}
+
+impl utoipa::ToSchema for Ss58Address {}
+
+pub(crate) struct HotkeyPath(pub Hotkey);
+
+impl<S: Send + Sync> FromRequestParts<S> for HotkeyPath {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        let text = path_text(parts, state, "hotkey").await?;
+
+        Hotkey::from_ss58(&text).map(HotkeyPath).ok_or_else(|| {
+            ApiError::invalid("hotkey", "the hotkey is not an SS58 address with prefix 42")
+        })
     }
 }

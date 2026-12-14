@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH d AS MATERIALIZED (\n                   SELECT DISTINCT block_number AS b FROM subnet_price\n                   WHERE ts >= COALESCE($3::timestamptz, '-infinity') AND block_number BETWEEN $1 AND $2)\n               SELECT count(s.b) AS \"missing!\", min(s.b) AS first_missing\n               FROM (SELECT CASE WHEN $4::boolean THEN $1::integer ELSE min(b) END AS lo FROM d) r,\n                    generate_series(r.lo, $2::integer) s(b)\n               WHERE NOT EXISTS (SELECT 1 FROM d WHERE d.b = s.b)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "missing!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "first_missing",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Timestamptz",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "00cc5f08e125c54b64f5ed8c7add21769625fd8d4583af71f2055d3b1e8e4bb5"
+}

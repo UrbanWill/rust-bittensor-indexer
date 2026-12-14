@@ -1,20 +1,15 @@
 //! The `basket_snapshot` rows.
 
 use crate::StoreError;
-use crate::column::{amount_to_column, block_to_column};
+use crate::column::wrote;
+use crate::column::{basket_snapshot, block_to_column, rao_to_column};
 use bigdecimal::BigDecimal;
 use bt_domain::Baskets;
 use chrono::{DateTime, Utc};
 use sqlx::PgTransaction;
 
-const BLOCK_NUMBER: &str = "basket_snapshot.block_number";
-const NAV_TAO: &str = "basket_snapshot.nav_tao";
-
-/// Writes one row per basket of the batch in the caller's transaction. A row that already exists
-/// is kept. The caller commits.
-///
-/// A basket with no `rate_bits` writes no row, because its block's executing spec does not
-/// declare `BasketRate`.
+/// Writes one row per basket of the batch in the caller's transaction, keeping rows that
+/// exist. A basket with no `rate_bits` writes no row.
 pub async fn insert_basket_snapshots(
     tx: &mut PgTransaction<'_>,
     batch: &[Baskets],
@@ -34,7 +29,8 @@ pub async fn insert_basket_snapshots(
         &cols.nav_tao,
     )
     .execute(&mut **tx)
-    .await?;
+    .await
+    .map(wrote("basket_snapshot"))?;
 
     Ok(())
 }
@@ -53,8 +49,8 @@ struct BasketCols {
 fn columns(batch: &[Baskets]) -> Result<BasketCols, StoreError> {
     let mut cols = BasketCols::default();
     for block in batch {
-        let block_number = block_to_column(BLOCK_NUMBER, block.state.at.number)?;
-        for basket in &block.baskets {
+        let block_number = block_to_column(basket_snapshot::BLOCK_NUMBER, block.state.at.number)?;
+        for basket in block.baskets.present().into_iter().flatten() {
             let Some(rate_bits) = basket.rate_bits else {
                 continue;
             };
@@ -64,7 +60,7 @@ fn columns(batch: &[Baskets]) -> Result<BasketCols, StoreError> {
             cols.rate_bits.push(BigDecimal::from(rate_bits));
             cols.shares.push(BigDecimal::from(basket.shares));
             cols.nav_tao
-                .push(amount_to_column(NAV_TAO, basket.nav_tao.get())?);
+                .push(rao_to_column(basket_snapshot::NAV_TAO, basket.nav_tao)?);
         }
     }
 

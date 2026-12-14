@@ -2,7 +2,7 @@
 
 use crate::Job;
 use bt_chain::{BlockSource, Chain, ChainError};
-use bt_domain::{BlockRef, History, IDENTITIES, Identities, Schedule, Timestamp};
+use bt_domain::{BlockNumber, BlockRef, Identities, JobName, Keeps, Schedule, Start, Timestamp};
 use bt_store::{StoreError, sync_identities};
 use sqlx::PgTransaction;
 
@@ -10,16 +10,21 @@ use sqlx::PgTransaction;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct IdentitiesJob;
 
+impl IdentitiesJob {
+    /// The default of `jobs.identities.start`, and the only start a snapshot job takes.
+    pub const DEFAULT_START: Start = Start::Head;
+}
+
 impl Job for IdentitiesJob {
-    const NAME: &'static str = IDENTITIES.0;
+    const NAME: &'static str = JobName::Identities.as_str();
     type Rows = Identities;
 
     fn schedule(&self) -> Schedule {
-        IDENTITIES.1
+        JobName::Identities.schedule()
     }
 
-    fn history(&self) -> History {
-        History::Latest
+    fn keeps(&self) -> Keeps {
+        Keeps::Snapshot
     }
 
     async fn read<S: BlockSource>(
@@ -30,8 +35,8 @@ impl Job for IdentitiesJob {
         chain.identities(at).await
     }
 
-    fn block_ts(rows: &Identities) -> Timestamp {
-        rows.state.ts
+    fn block(rows: &Identities) -> (BlockNumber, Timestamp) {
+        (rows.state.at.number, rows.state.ts)
     }
 
     async fn write(
@@ -49,16 +54,5 @@ impl Job for IdentitiesJob {
             );
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use bt_domain::schedules;
-
-    #[test]
-    fn the_schedule_table_lists_the_job() {
-        assert!(schedules().contains(&(IdentitiesJob::NAME, IdentitiesJob.schedule())));
     }
 }

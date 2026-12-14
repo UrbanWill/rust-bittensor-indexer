@@ -1,30 +1,14 @@
-//! Text from chain byte strings, as the squid reads it.
-
-/// The code points of JavaScript's `String.prototype.trim`: the ECMAScript WhiteSpace set (tab,
-/// vertical tab, form feed, space, no-break space, byte order mark, and every Unicode `Zs`) and
-/// the LineTerminator set. It differs from `char::is_whitespace`, which counts U+0085 and not
-/// U+FEFF.
-const JS_WHITESPACE: [char; 25] = [
-    '\u{0009}', '\u{000A}', '\u{000B}', '\u{000C}', '\u{000D}', '\u{0020}', '\u{00A0}', '\u{1680}',
-    '\u{2000}', '\u{2001}', '\u{2002}', '\u{2003}', '\u{2004}', '\u{2005}', '\u{2006}', '\u{2007}',
-    '\u{2008}', '\u{2009}', '\u{200A}', '\u{2028}', '\u{2029}', '\u{202F}', '\u{205F}', '\u{3000}',
-    '\u{FEFF}',
-];
-
-fn trim_js(s: &str) -> &str {
-    s.trim_matches(|c| JS_WHITESPACE.contains(&c))
-}
-
-/// Turns a chain byte string into the string the squid serves.
+/// Turns a chain byte string, such as an identity's `name`, into text.
 ///
-/// Invalid UTF-8 becomes U+FFFD, every NUL is removed, and the ends are trimmed like JavaScript's
-/// `trim()`. An empty result is `None`.
+/// The chain types the field as bytes, not as text, so it may hold any bytes. Invalid UTF-8 becomes U+FFFD, every NUL is removed, and both ends lose what
+/// `str::trim` removes, the Unicode `White_Space` set. An empty result is `None`, because a
+/// field of no text and a missing field mean the same.
 pub fn chain_text(bytes: &[u8]) -> Option<String> {
     let text: String = String::from_utf8_lossy(bytes)
         .chars()
         .filter(|&c| c != '\0')
         .collect();
-    let trimmed = trim_js(&text);
+    let trimmed = text.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
@@ -33,18 +17,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn text_trims_like_javascript() {
-        assert_eq!(
-            chain_text("\u{FEFF}name\u{FEFF}".as_bytes()).as_deref(),
-            Some("name")
-        );
+    fn text_trims_unicode_white_space() {
         assert_eq!(
             chain_text("\u{00A0}\u{3000}name\u{2028}\r\n\t".as_bytes()).as_deref(),
             Some("name")
         );
         assert_eq!(
             chain_text("\u{0085}name\u{0085}".as_bytes()).as_deref(),
-            Some("\u{0085}name\u{0085}")
+            Some("name")
+        );
+        assert_eq!(
+            chain_text("  🦀 rust  ".as_bytes()).as_deref(),
+            Some("🦀 rust")
+        );
+    }
+
+    #[test]
+    fn text_keeps_format_characters_that_are_not_white_space() {
+        assert_eq!(
+            chain_text("\u{FEFF}name\u{FEFF}".as_bytes()).as_deref(),
+            Some("\u{FEFF}name\u{FEFF}")
         );
         assert_eq!(
             chain_text("\u{200B}name\u{200B}".as_bytes()).as_deref(),
@@ -53,10 +45,6 @@ mod tests {
         assert_eq!(
             chain_text("\u{180E}name".as_bytes()).as_deref(),
             Some("\u{180E}name")
-        );
-        assert_eq!(
-            chain_text("  🦀 rust  ".as_bytes()).as_deref(),
-            Some("🦀 rust")
         );
     }
 

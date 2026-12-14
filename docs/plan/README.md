@@ -1,5 +1,7 @@
 # Release 1 implementation plan
 
+> **History.** This plan was written before the code, and it is not kept up to date. Its route paths, limits, settings and rules can differ from the code. [The design documents](../design) and [the decisions](../decisions.md) describe the indexer as it is. Stages 6 and 7 were dropped with [D38](../decisions.md#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal).
+
 This plan turns the [design docs](../README.md) into 61 steps that build release 1 of the indexer. Each step is one commit. Each step ends with a command you run and the output you should see. You write the code that carries the learning, and a coding agent writes the mechanical parts and reviews your work.
 
 Start with [step 1](01-read-path.md#step-1-build-create-the-workspace-and-print-a-blocks-runtime-specs). It fits one sitting, and it prints a real value from the chain.
@@ -12,9 +14,9 @@ Release 1 depends on these facts, and no measurement has answered them yet.
 |---|---|---|
 | How long the full backfill takes with all five jobs on one runner, under 16 permits and the cap of 120 calls a second | The cap of 120 calls a second and each job's rate measured alone bound the time between 1 h 30 min and 5 h 35 min. Both bounds assume the node's fast rate and leave out its slow windows. | Step 42 |
 | Whether `chain.rpc_timeout = 90s` always covers `get_all_validator_baskets` | One call took 8.7 to 33.5 s depending on node load, and historic `state_call` latency ranges from 0.3 s to 19 s for one call. | Step 38 records the longest basket call and the `Timeout` count of its backfill, then step 42 |
-| How the product's `SubxtSource` behaves under the runner for the jobs other than `prices`, and with the real store | The three real calls of `prices` under the runner stages of `spikes/crates/runner`, on the in-memory store, committed every block in order with no gap through a dropped socket, an 8 s outage, hung calls, and two jobs (`spikes/crates/runner-live`, `wiring`, `backfill-ws`, `drop`, `outage`, `hung-call`). | The hour-long live run that closes stage 4 |
+| How the product's `SubxtSource` behaves under the runner for the jobs other than `prices`, and with the real store | The three real calls of `prices` under a prototype of the runner stages, on an in-memory store, committed every block in order with no gap through a dropped socket, an 8 s outage, hung calls, and two jobs. | The hour-long live run that closes stage 4 |
 | Whether the starvation test passes on real time with the real store | It passes on paused time against a fake store, and paused time cannot be used with real I/O. | Step 36 |
-| Whether `chain specs --from 4920349` writes `fixtures/specs.csv` with the spec 219 base row and then the same rows as `spikes/data/specs.csv` | The bisection that produced `spikes/data/specs.csv` is research code, not the product's command. | Step 13 |
+| Whether `chain specs --from 4920349` writes `fixtures/specs.csv` with the spec 219 base row and then the same rows as the bisection of 2026-11-12 | That bisection was a prototype, not the product's command. | Step 13 |
 | The size of the trimmed validator fixture, how many keys per prefix it keeps, whether it replays offline, and the call counts of `chain validators` | A whole snapshot is 56 to 117 MB. | Step 21 |
 | Whether SQLSTATE 57014 answers 503 | The research code answers it with 500, and the design's 503 mapping has not run yet. | Step 43, whose `/test/db` route cuts a query with `statement_timeout` |
 | Whether `middleware::shed(cfg)` and `middleware::common()` each compile over its own layers | The signature compiles over the whole stack. | Step 43 |
@@ -22,24 +24,24 @@ Release 1 depends on these facts, and no measurement has answered them yet.
 | The p99 with real queries, against the target of 100 ms, and whether the `ANY($netuids)` query slows after five runs | The load test has served only canned data, and only the hotkey-only query has shown the generic-plan slowdown. | Step 52, and step 46, which runs the `ANY($netuids)` query seven times with `EXPLAIN (ANALYZE)` |
 | Whether `/metrics` serves on its own port, and whether the log holds the full error chain for a 500 or a 503 | Metrics have rendered only in process, with no log subscriber installed. | Step 30 and step 31 serve `/metrics` on 9100 and 9101. Step 43 captures the log of a 500 and a 503 |
 | Real table sizes and compression | The sizes come from generated rows, which compress better than chain data. | Step 42 |
-| The headers tao-data-api sends under Cloudflare Workers | Only the Node runtime has been measured, and the code sets no header of its own. | Step 54 |
-| Whether a compat route needs `ValidatorPermit` or `Keys`, which the squid's snapshot also reads | The five responses pass the consumer's schemas without them, and value equality with the squid has not been checked. | Step 54 |
-| Rates above 40 calls a second, up to the default cap of 120 with 16 permits, and the WebSocket rates of the jobs other than `prices` | `prices` ran 10.99 blocks a second over one WebSocket under a cap of 40 for 2,000 blocks, two jobs on one WebSocket split the cap evenly, and every other per-job cost was measured over HTTP (`spikes/crates/runner-live`, `backfill-ws`, `two-jobs`). | Step 42 |
+| The headers tao-data-api sends under Cloudflare Workers | Only the Node runtime has been measured, and the code sets no header of its own. | No step. [D38](../decisions.md#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal) drops tao-data-api as the one client, so the answer no longer shapes the API |
+| Whether a compat route needs `ValidatorPermit` or `Keys`, which the squid's snapshot also reads | The five responses pass the consumer's schemas without them, and value equality with the squid has not been checked. | [D37](../decisions.md#d37-leave-validatorpermit-and-keys-out-of-the-validator-snapshot) |
+| Rates above 40 calls a second, up to the default cap of 120 with 16 permits, and the WebSocket rates of the jobs other than `prices` | `prices` ran 10.99 blocks a second over one WebSocket under a cap of 40 for 2,000 blocks, two jobs on one WebSocket split the cap evenly, and every other per-job cost was measured over HTTP. | Step 42 |
 | Whether the router with both OpenAPI documents merged serves `/docs` and `/openapi.json` | The router has been built only with both documents discarded, and it served neither path. | Step 51 |
-| Where JSON-RPC `-32004` comes from, and the public archive node's limit itself | No source for `-32004` is known, Substrate's state errors are 4001 to 4003, and no call has produced it, and it is in `RATE_LIMIT_CODES` (`spikes/crates/chain-errors`, `node-error-codes`). | No step answers it. Release 1 does not use that node |
-| Whether a hung `storage().fetch` on the real node also takes two client timeouts | On a local server a hung `runtime_apis().call_raw` took two client timeouts (`archive_v1_call`, then `state_call`) and `storage().fetch` took one, on `archive_v1_storage`, while the outer `rpc_timeout` bounds both and release 1 reads storage through raw calls only (`spikes/crates/chain-errors`, `client-request-timeout`). | No step answers it on the real node. Step 29's hung-call test uses a fake source |
-| How long a first start takes to fetch and store the metadata of the 11 specs that release 1's job windows touch, which later starts load from `runtime_version` | One `Metadata_metadata_at_version` fetch takes 0.9 to 8.8 s and 400 to 445 KB per spec, over specs 475, 482, and 490, and the store's part is not timed (`spikes/crates/chain-errors`, `metadata-fetch-time`). | Step 24 times the fetch and store of one spec. Step 42's backfill from an empty database times all 11 |
-| Whether the 100-block jobs stay live at the live concurrency of 4 in flight, which needs each snapshot to commit within 5 minutes, because `IndexerLagging` fires after 5 minutes above 50 blocks | One `validators` snapshot took 131 s at 8 in flight and 451 s at 1. | The 24-hour shadow run, step 55 |
+| Where JSON-RPC `-32004` comes from, and the public archive node's limit itself | No source for `-32004` is known, Substrate's state errors are 4001 to 4003, and no call has produced it, and it is in `RATE_LIMIT_CODES`. | No step answers it. Release 1 does not use that node |
+| Whether a hung `storage().fetch` on the real node also takes two client timeouts | On a local server a hung `runtime_apis().call_raw` took two client timeouts (`archive_v1_call`, then `state_call`) and `storage().fetch` took one, on `archive_v1_storage`, while the outer `rpc_timeout` bounds both and release 1 reads storage through raw calls only. | No step answers it on the real node. Step 29's hung-call test uses a fake source |
+| How long a first start takes to fetch and store the metadata of the 11 specs that release 1's job windows touch, which later starts load from `runtime_version` | One `Metadata_metadata_at_version` fetch takes 0.9 to 8.8 s and 400 to 445 KB per spec, over specs 475, 482, and 490, and the store's part is not timed. | Step 24 times the fetch and store of one spec. Step 42's backfill from an empty database times all 11 |
+| Whether the 100-block jobs stay live at the live concurrency of 4 in flight, which needs each snapshot to commit within 5 minutes, because `IndexerLagging` fires after 5 minutes above 50 blocks | One `validators` snapshot took 131 s at 8 in flight and 451 s at 1. | No step. The 24-hour shadow run of step 55 was to answer it, and D38 drops that run |
 | Whether a real Postgres commit is dropped or retried under node faults | Every node fault has run against the in-memory store only. | Step 29's `crash_mid_batch` fails real commits on the real store. No step combines that with node faults |
-| The cause of the node's slow windows | For windows of minutes `prices` fell to about 2 blocks a second with no error, while other clients whose load is not visible shared the key (`spikes/crates/runner-live`, `node-slow-windows`). | No step answers it. Step 42's log shows whether the windows recur |
-| Whether the gateway cuts a WebSocket call at 120 s | The gateway cut one HTTP `get_delegates` call at 120 s with a 504, and the longest basket call measured is 33.5 s (`spikes/crates/chain-errors`, `node-error-codes`). | Step 38 records the longest basket call |
-| Whether `classify` compiles with an optional spec, and what its `None` arm returns for a decode error | The two-layer call compiles and runs with `classify` taking a block and a spec (`spikes/crates/runner-live`, `wiring`) | Step 6 |
+| The cause of the node's slow windows | For windows of minutes `prices` fell to about 2 blocks a second with no error, while other clients whose load is not visible shared the key. | No step answers it. Step 42's log shows whether the windows recur |
+| Whether the gateway cuts a WebSocket call at 120 s | The gateway cut one HTTP `get_delegates` call at 120 s with a 504, and the longest basket call measured is 33.5 s. | Step 38 records the longest basket call |
+| Whether `classify` compiles with an optional spec, and what its `None` arm returns for a decode error | The two-layer call compiles and runs with `classify` taking a block and a spec | Step 6 |
 | Whether a node ever makes the client's own `RequestTimeout` fire | Our timeout sits 30 s below the client's, so it fires first in every run so far | Step 29 |
 | Whether the `bt_=debug` log filter selects only this workspace's crates on a running subscriber | The crate names all start with `bt_` | Step 30 |
 | Whether a test binary removes a leftover database container by its fixed name | A static container outlives its test binary | Step 9 |
 | Whether `block_ref` costs one request once it reads both specs from the shared `VersionTable` | The job costs were measured with one request for the block and the spec taken from a constant. | Step 24 builds it. Step 42 checks the call count, about 3 a block for `prices` |
 
-Three more open questions belong to release 2, and the [release 2 outline](release-2-outline.md) covers them: how to read prices for specs 290 to 390, whether a value changes its encoding in place across an upgrade, and what `stake_at_epoch` stores before spec 261. None of them affects release 1. No item it reads changes shape among the 11 mainnet specs it reads, 475 to 490 (`spikes/crates/chain-decode`, `shapes-r1-specs`), and in its window storage at an upgrade block decodes to the same values under the executing spec's metadata and the state spec's (`spikes/crates/chain-decode`, `storage-executing-spec`).
+Three more open questions belong to release 2, and the [release 2 outline](release-2-outline.md) covers them: how to read prices for specs 290 to 390, whether a value changes its encoding in place across an upgrade, and what `stake_at_epoch` stores before spec 261. None of them affects release 1. No item it reads changes shape among the 11 mainnet specs it reads, 475 to 490, and in its window storage at an upgrade block decodes to the same values under the executing spec's metadata and the state spec's.
 
 ## The files
 
@@ -47,7 +49,6 @@ Three more open questions belong to release 2, and the [release 2 outline](relea
 |---|---|
 | [Stage 1](01-read-path.md) to [stage 8](08-ship.md) | The steps, in order |
 | [Learning map](learning-map.md) | Every Rust and tokio concept in the plan, the step that first uses it, and one primary source |
-| Evidence ledger, `spikes/README.md` in `rust-bittensor-indexer-rnd` | Every claim the design and the plan rest on, with the command behind it and what it printed |
 | `gen-tables.py` | Regenerates the step table below and the learning map from the stage files |
 | [Release 2 outline](release-2-outline.md) | One page on what follows release 1 |
 
@@ -62,8 +63,8 @@ The [roadmap](../design/10-roadmap.md) orders the milestones by risk, with the d
 | [3. Every era, offline](03-eras.md) | 13 to 23 | Fixtures and offline tests for every era of every value, and the parent-metadata proof | M0 |
 | [4. The real runner](04-runner.md) | 24 to 31 | Concurrent reads, one writer, batch commits, shutdown, retries, metrics, `GET /status` | M1 |
 | [5. The other four jobs](05-jobs.md) | 32 to 42 | `validators`, `epochs`, `baskets`, and `identities` with backfill windows | M2 |
-| [6. The compat API](06-compat-api.md) | 43 to 52 | The five routes that tao-data-api calls, checked against its schemas | M3 |
-| [7. Shadow the squid](07-shadow-run.md) | 53 to 55 | `compat diff` clean for 24 hours | M4 |
+| [6. The compat API](06-compat-api.md) | 43 to 52 | The five original routes, with router tests and a load test | M3 |
+| [7. Shadow the squid](07-shadow-run.md) | 53 to 55 | History. `compat diff` was built and later deleted, and the 24-hour run was not recorded ([D38](../decisions.md#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal)) | None. M4 is now the `/v1` API, which no stage of this plan builds |
 | [8. Ship release 1](08-ship.md) | 56 to 61 | The image, compose, CI, alerts, the runbook, and a tagged release | M5 |
 
 Two facts measured against the node make the read path the first risk.
@@ -81,8 +82,8 @@ flowchart LR
 	s3 --> s4
 	s4 --> s5[5. Jobs<br/>32 to 42]
 	s5 --> s6[6. Compat API<br/>43 to 52]
-	s6 --> s7[7. Shadow run<br/>53 to 55]
-	s7 --> s8[8. Ship<br/>56 to 61]
+	s6 --> s7[7. Shadow run<br/>53 to 55, history]
+	s6 --> s8[8. Ship<br/>56 to 61]
 ```
 
 Inside a stage, each step builds on the ones before it. Across stages, each step uses only what earlier stages built, and the stage introductions name it. For example, step 11 uses the head price read of step 8, step 24 stores the spec boundaries that step 13 finds, and the runner tests of stage 4 serve recorded blocks from the `FixtureSource` of step 15. Step 2 (CI) can land any time after step 1. No step depends on a later one.
@@ -116,8 +117,7 @@ Rules for the history:
 ## What you need
 
 - **Rust 1.99.1**, pinned by `rust-toolchain.toml` in step 1.
-- **The research repository**, `rust-bittensor-indexer-rnd`, checked out beside this one. The plan cites its probes as worked references, and step 13 compares its output with `spikes/data/specs.csv` there ([where the evidence lives](../README.md#evidence)).
-- **An archive node**, with its URL in `BT_CHAIN__URLS`, which [stage 1](01-read-path.md) loads from a `.env` file with direnv. Every block the plan reads is historic. The keyed archive endpoint behind the measurements allows 200 calls a second, and the design caps the client at 120 ([D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight)). A public archive node runs at about 9 calls a second (measured on 2026-11-12). That is enough for stages 1 to 4, and too slow for the backfill in stage 5, which makes about 757,672 calls. Quote the URL when you export it. The keyed gateway without its `?apikey=` part accepts the connection and allows 10 calls a second (`spikes/crates/chain-errors`, `gateway-keyless`), so a URL that lost its key starts and then answers mostly `-32029`.
+- **An archive node**, with its URL in `BT_CHAIN__URLS`, which [stage 1](01-read-path.md) loads from a `.env` file with direnv. Every block the plan reads is historic. The keyed archive endpoint behind the measurements allows 200 calls a second, and the design caps the client at 120 ([D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight)). A public archive node runs at about 9 calls a second (measured on 2026-11-12). That is enough for stages 1 to 4, and too slow for the backfill in stage 5, which makes about 757,672 calls. Quote the URL when you export it. The keyed gateway without its `?apikey=` part accepts the connection and allows 10 calls a second, so a URL that lost its key starts and then answers mostly `-32029`.
 - **Docker**, from step 9, for PostgreSQL with TimescaleDB.
 - **Node.js**, from step 44, for the schema test.
 

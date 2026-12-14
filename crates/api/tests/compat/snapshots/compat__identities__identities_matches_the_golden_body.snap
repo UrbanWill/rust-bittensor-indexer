@@ -1,5 +1,0 @@
----
-source: crates/api/tests/compat/identities.rs
-expression: answer.body
----
-{"subnets":[{"netuid":1,"name":"Apex","description":null,"url":null,"githubRepo":null,"discord":null,"contact":null,"logoUrl":null,"additional":null,"updatedAtBlock":8900},{"netuid":64,"name":"Chutes","description":"Serverless compute","url":"https://chutes.ai","githubRepo":"https://github.com/chutesai/chutes","discord":"https://discord.gg/chutes","contact":"support@chutes.ai","logoUrl":"https://example.com/logo.png","additional":null,"updatedAtBlock":9000}]}

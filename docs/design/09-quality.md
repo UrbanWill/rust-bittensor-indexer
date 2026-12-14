@@ -1,6 +1,6 @@
 # Quality
 
-This document covers how we test the indexer, how we prove it is compatible with tao-data-api, what CI checks, how configuration loads, and how the indexer is built and deployed.
+This document covers how we test the indexer, what CI checks, how configuration loads, and how the indexer is built and deployed.
 
 ## Test what a user of each crate can observe
 
@@ -11,7 +11,7 @@ Each test asserts behavior that a caller of the crate sees, such as a decoded va
 The `domain` crate is pure, so its tests need no database and no node.
 
 - Unit tests for each conversion, such as fixed-point bits to a ratio and `TaoWeight` to a fraction.
-- Unit tests for the [compatibility number](08-analytics.md#compatibility-numbers) helpers, with expected strings taken from the squid's code, not from a run of ours. The cases include `"0"` for zero, a whole price with no decimal point, a 9-digit fraction with trailing zeros removed, a price change that truncates toward zero, the 16-digit cap, and a negative change.
+- Unit tests for the [number format](08-analytics.md#pools) helpers, with expected strings written from the definitions in analytics, not from a run of ours. The cases include `"0"` for zero, a whole price with no decimal point, and a 9-digit fraction with trailing zeros removed. The price change and the volume have a case each for a rise, a fall, no day-ago row, a day-ago price of 0, and a lifetime volume that went down.
 - `proptest` properties for arithmetic. An overflow returns an error and never wraps. Adding alpha from two subnets fails.
 - In release 2, `proptest` properties for the slippage quote, listed in [analytics](08-analytics.md#slippage-quote).
 
@@ -25,15 +25,16 @@ The `domain` crate is pure, so its tests need no database and no node.
 
 - `Chain::metadata` calls `block_ref(n − 1)` on a cache miss. For a recorded block n, `FixtureSource` answers `BlockRef { number: n − 1, hash: [0; 32], spec: SpecAt { executed_by: e, state: e } }`, where `e` is the fixture's `executed_by`.
 - Metadata calls never go in the fixture's `calls`. At an upgrade block the two fetches would collide on one key, because both specs serve V16 with the same argument.
-- For paged reads it flattens the recorded pages and cuts them again at the requested size after `start`, so a read returns the same keys at any page size.
+- For paged reads it flattens the recorded pages and cuts them again at the requested size after `start`, so a read returns the same keys at any page size. `with_page_cap` returns at most that many keys a page, as a provider that caps `state_getKeysPaged` does, and a test reads the 400 recorded `Delegates` through pages of 7.
+- A node finds a block by the hash a read sends. `FixtureSource` therefore compares the hash of a `storage` or `runtime_api` read with the hash it serves for the block's number, and a read with another hash is an error.
 
 We record at least one block per era for each value a job reads, one before and one after each shape change that `bt-indexer metadata diff` reports. For example, the price has eras at specs 290 (block 5,947,548) and 391 (block 7,782,857), and the basket runtime API dropped `weights` at mainnet spec 464 (block 9,088,597).
 
 Each decoder test loads a fixture, decodes it, and compares the result with an `insta` snapshot. A change in decoded output then appears as a reviewable diff of the snapshot file. Storage bytes decode through `frame-decode` with a `subxt::Metadata` built from the fixture's metadata file, the same path the online decoder takes, because subxt's own storage value type has a `pub(crate)` constructor. Storage and events of block n decode with the metadata of the spec that executed n, and runtime API responses at n with the metadata of n's own state spec ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)).
 
-`spikes/data/decode-cases.csv` lists 35 recorded cases. This path decodes all of them offline, across every era of every item, and the 8 upgrade blocks among them decode with the executing spec's metadata into the shapes that rule predicts (`spikes/crates/chain-decode`, `decode-table`). For release 1's window, the executing and state specs' metadatas give equal values for every key of every item at all 10 upgrade blocks of specs 477 to 490 (`spikes/crates/chain-decode`, `storage-executing-spec`).
+A survey on 2026-11-12 recorded 35 decode cases. This path decoded all of them offline, across every era of every item, and the 8 upgrade blocks among them decoded with the executing spec's metadata into the shapes that rule predicts. For release 1's window, the executing and state specs' metadatas give equal values for every key of every item at all 10 upgrade blocks of specs 477 to 490.
 
-**Which fixtures release 1 exercises.** Release 1 reads only specs 475 to 490, because its longest window reaches back only to about block 9,260,462 at the head of 9,490,862 on 2026-11-12 (`spikes/crates/chain-specs`, `P29`, [D3](../decisions.md#d3-set-the-milestone-scope-by-what-release-1-reads)). The fixtures for the older eras (before 261, before 290, 290, 391, 423, and the 441 to 459 basket shape with `weights`) serve release 2, so they stay in the repository.
+**Which fixtures release 1 exercises.** Release 1 reads only specs 475 to 490, because its longest window reaches back only to about block 9,260,462 at the head of 9,490,862 on 2026-11-12 ([D3](../decisions.md#d3-set-the-milestone-scope-by-what-release-1-reads)). The fixtures for the older eras (before 261, before 290, 290, 391, 423, and the 441 to 459 basket shape with `weights`) serve release 2, so they stay in the repository.
 
 **What is committed.** A metadata file is about 0.2 to 0.45 MB per spec, 201,451 bytes for spec 219 and 444,782 bytes for the largest, the V16 `490.scale`. Commit metadata only for the specs a test uses. A whole validator snapshot is 56 to 117 MB of state per block, so it is never committed whole. The `validators` decoder test uses a trimmed subset of that state.
 
@@ -43,7 +44,7 @@ In release 2, `fixtures/blocks/` adds recorded blocks with their events, for the
 
 ### Test the store against a real database
 
-Store tests start the pinned `timescale/timescaledb:2.31.0-pg17` image with `testcontainers`, one container per test binary, and run real queries. The harness migrates one template database once. Each test then gets its own database, cloned from that template, so tests run in parallel ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)). A mock database would not catch a wrong index, a TimescaleDB restriction, or a `NUMERIC` conversion error.
+Store tests run real queries against the pinned `timescale/timescaledb:2.31.0-pg17` image. The harness migrates one template database once per test binary. Each test then gets its own database, cloned from that template, so tests run in parallel ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)). A mock database would not catch a wrong index, a TimescaleDB restriction, or a `NUMERIC` conversion error.
 
 | Isolation | Time per test (measured on 2026-11-12) |
 |---|---|
@@ -51,14 +52,29 @@ Store tests start the pinned `timescale/timescaledb:2.31.0-pg17` image with `tes
 | Database per test, created and migrated | 103 to 184 ms |
 | Database per test, cloned from a migrated template | 28 ms |
 
-The clone keeps the hypertables, the retention jobs and the migration history, and a later `migrate` on it applies nothing (`spikes/crates/store`, `test-db-per-test`). The container starts with `-c timescaledb.max_background_workers=0`, so a scheduled retention run cannot drop back-dated test rows. A test that needs a policy to run calls `CALL run_job(id)` (`spikes/crates/store`, `test-bg-jobs`). The flag also keeps the TimescaleDB scheduler from holding a session in the template, which would make the clone fail with SQLSTATE 55006.
+The clone keeps the hypertables, the retention jobs and the migration history, and a later `migrate` on it applies nothing. The container starts with `-c timescaledb.max_background_workers=0`, so a scheduled retention run cannot drop back-dated test rows. A test that needs a policy to run calls `CALL run_job(id)`. The flag also keeps the TimescaleDB scheduler from holding a session in the template, which would make the clone fail with SQLSTATE 55006.
 
-The support module in `tests/support/mod.rs` follows these rules.
+The module `db` of the dev-only crate `bt-test-support` (`crates/test-support`) follows these rules. The tests and benchmarks of `bt-store`, `bt-ingest`, `bt-api` and `bt-indexer` take it as a dev-dependency, with the helpers of the ingest tests in `ingest` and of the API tests in `api`.
 
 - It holds one mutex around the clone, because two clones of one template at once fail with the same SQLSTATE 55006.
-- Each test binary names its container and removes a leftover one before it starts, because a container held in a static is not removed when the test binary exits.
-- The file opens with `#![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]`, because the clippy settings for tests cover only `#[test]` functions and each test binary uses only part of the module.
+- With `BT_TEST_DATABASE_URL` set, every test binary uses that server and starts no container. `scripts/test-db.sh` starts one such server for a test run, and `scripts/test-db.sh stop` removes it.
+- With the variable unset, each test binary starts its own container with `testcontainers`. The name starts with `bt-test-` and holds the test binary, the process id and a random suffix, so two runs at once never share a name. The container carries the label `bt-test=1`.
+- A container held in a static is not removed when the test binary exits. So the binary also starts a detached shell that waits for the binary's process to end, then removes the container. The shell ignores the signals of a Ctrl-C, so it also cleans up after an interrupted or killed run. The container also starts with auto-remove, so it goes away if it stops by itself.
+- Each process names its template and its databases after a random run id. Two runs that share a server never touch each other's databases. Each process holds a session advisory lock on its run id for its whole life. At start, a process drops every database of a run whose lock is free, because that run's process has ended. A run takes its lock before it creates a database, so a live run is never swept.
+- The crate allows `clippy::unwrap_used` and `clippy::expect_used`, because the clippy settings for tests cover only `#[test]` functions, and a failed step of a test helper should stop the test.
 - Tests never reuse a pool that ran migrations, because a failed run keeps its advisory lock on that pool's connection.
+
+### Test the node client against a JSON-RPC server
+
+`FixtureSource` replaces `SubxtSource`, so no test above sends a request. The `crates/chain/tests/node_*.rs` tests test `SubxtSource` itself, and share the helpers of `crates/chain/tests/node/mod.rs`. A JSON-RPC server over WebSocket listens on a loopback port (`crates/chain/tests/jsonrpc/mod.rs`). A test gives it a script per method. Each reply is a result, an error with a code and a message, `null`, or a closed socket. The server keeps every request it received.
+
+Each test connects through `connect`, makes one `BlockSource` call, and asserts three things:
+
+- the `ChainError` variant,
+- its disposition,
+- the raw requests of the call, in order, and for the reads their parameters, so a read that sent the wrong hash fails.
+
+The cases are a head, a block with and without a spec table, a paged read, a rate limit, an internal error, a pruned state, an unknown block, a `null` hash, header, and `:code` hash, a node whose finalized head is below the block, and a closed socket. The error messages are written by hand after the answers that finding B1 of [improvements](../improvements.md) quotes. No answer of a real node was recorded.
 
 ### Test the runner end to end without a node
 
@@ -87,132 +103,90 @@ These tests run the real runner against `FixtureSource` and a real database.
 
 - **The same blocks twice.** Run a job over a range, then over the same range again. Every table is identical after the second run.
 - **A crash in the middle of a batch.** `FixtureSource` fails on the 300th block of a 500-block batch, after every retry. The process stops with an error. A new run then covers the same range. Every table matches a run that never failed.
+- **A writer that fell behind.** One writer of `validators` opens its checkpoint, and a second commits the snapshot of a later block. The first then fails with `StaleCommit`, and the later snapshot stays ([ingestion](03-ingestion.md#one-ingest-process-per-database)).
+- **A commit made again.** A writer commits a batch that the checkpoint already holds, as after a lost reply. It succeeds, and its `write` is never called.
+- **The ingest lock.** A second lock on one database fails while the first is held, and succeeds once the first connection has closed.
 - **A panic in a read.** `FixtureSource` panics on one block. The runner returns an error, not success, and the checkpoint stays before that block.
-- **Shutdown while a stage waits.** Cancel the token while the writer holds rows and the read stage waits on a slow node call. The runner returns within 1 second, and the checkpoint includes the rows the writer held.
+- **Shutdown while a stage waits.** Cancel the token while the writer holds rows in a batch that waits for more. The test knows the writer holds them once the channel has room for all of them again. The writer returns `Ok`, and the checkpoint includes the rows it held. A cancel that comes before the writer has taken any block from its channel still commits every block in it. A cancel during a read's retry wait, or a commit's, stops the stage at once.
 - **Backpressure keeps other jobs running.** See below.
 
 ### Prove that a stalled writer does not starve other jobs
 
 Two jobs share the global RPC permits. If one job's writer stalls, its reads must give their permits back, or the other job stops too. Each read runs in its own task for this reason. A read future that sits in a paused `buffered` stream, never polled, keeps its permit.
 
-The test runs on real time. A's writer calls `store.begin()` on the real test database before its `write` reaches the blocked gate, and paused tokio time auto-advances during real I/O. On paused time, a 5 s timeout around a 200 ms socket reply fires after 21 µs of wall time (`spikes/crates/runner`, `paused-time`). With 50 ms calls and a 10 s window, the test takes seconds.
+The test runs on real time. A's writer calls `store.begin()` on the real test database before its `write` reaches the blocked gate, and paused tokio time auto-advances during real I/O. On paused time, a 5 s timeout around a 200 ms socket reply fires after 21 µs of wall time. So the test waits on what the code does, and never on a quiet period or a rate measured over a window. A loaded machine then makes it slower, and never makes it fail.
 
 1. Configure `chain.rpc_max_in_flight = 8`. Give job A a concurrency of 8 and a channel capacity of 8, and job B a concurrency of 4. `FixtureSource` answers every call after 50 ms.
-2. Run B alone and measure its node calls per second.
-3. Run A and B together, with A's writer blocked on a `Notify` that never fires.
-4. Over a 10 s window that starts once A's read stage has stopped sending, assert that B's rate is at least 80% of its rate when alone.
-5. Assert that `bt_rpc_in_flight{worker="A"}` reaches 0 while A's writer is blocked.
-6. Assert that A holds no permit: once B is idle, `permits.available_permits()` equals the total.
+2. Run A with its writer blocked on a `Notify` that never fires. Wait until A has read the 17 blocks it can hold (1 in the stalled batch, 8 in the channel, 1 waiting to be sent, and 7 in `buffered`) and A has no call in flight.
+3. Start B, and wait until it has committed 20 blocks.
+4. Stop B. Assert that A holds no permit: `permits.available_permits()` equals the total.
 
-Set the test's `chain.rpc_max_per_second` above B's rate alone. Under a cap at or below it, the rate check passes with broken reads. On the keyed node at a cap of 40, with 8 permits, a stalled job with unspawned reads holds 3 permits, and the other job still runs at 9.79 blocks a second against 10.51 alone. Only the free permit count, 5 of 8, shows the loss (`spikes/crates/runner-live`, `stalled-neighbour`). The rate assertion in step 4 is therefore the primary check above the cap, and step 6 catches what the rate hides under one.
+Each wait fails the test after 10 s. An earlier version compared B's call rate beside A with its rate alone, over two 2 s windows, and needed a cap above B's rate for the comparison to mean anything. A paused CI runner could fail it.
 
-B runs at 80.0 calls a second alone and at 100% of that with spawned reads (`spikes/crates/runner`, `read-starvation`, `two-jobs`). The window starts once A's read stage has stopped sending, and A's channel holds 8, because while A is still filling its channel B's measured rate sits close to the threshold.
+When you change the test, break it twice and confirm that it fails each time.
 
-When you write the test, break it twice and confirm that it fails each time.
+- **Remove the `tokio::spawn` once.** A's unpolled reads then hold 6 of the 8 permits, 2 in calls and 4 granted to semaphore waiters that no task polls. A never reaches 0 calls in flight, so step 2 fails, and step 4 would.
+- **Hold each permit across the send to the writer once.** A then holds all 8 permits, and B commits nothing, so step 3 fails.
 
-- **Remove the `tokio::spawn` once.** A's unpolled reads then hold 6 of the 8 permits, 2 in calls and 4 granted to semaphore waiters that no task polls, and B falls to 50% of its rate alone. The test fails on steps 4, 5, and 6.
-- **Hold each permit across the send to the writer once.** A then holds all 8 permits, B falls to 0%, and A's `bt_rpc_in_flight` reads 0. Step 5 passes, so steps 4 and 6 catch this version.
+A third test proves the bound on A's reads without a database. It runs the read stage alone on paused time, with a channel that nobody empties, and sleeps an hour. The hour passes only once no task can run, so the count of reads after it is final: the channel's capacity plus the concurrency.
 
 A test that checks only that each channel stays within its capacity cannot fail, because a bounded channel enforces its capacity itself.
 
 ### Test the API through the router
 
-API tests build the real router with a test database and send requests with `tower::ServiceExt::oneshot`. No port is opened. An overload test holds every compat permit and checks that a compat route answers 503 while `/healthz`, `/readyz` and `/status` still answer ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)). Each test checks the status, the headers, and the body. Response bodies are `insta` JSON snapshots. Error tests check that each failure in the [middleware table](06-error-handling.md#map-every-middleware-failure-to-apierror) returns a problem body with the right status.
+API tests build the real router with a test database and send requests with `tower::ServiceExt::oneshot`. No port is opened. An overload test holds every permit of the data routes and checks that a data route answers 503 while `/healthz`, `/readyz` and `/status` still answer ([D25](../decisions.md#d25-shed-load-on-the-compat-routes-and-do-not-rate-limit-or-cache-in-process)). Each test checks the status, the headers, and the body. Response bodies are `insta` JSON snapshots. Error tests check that each failure in the [middleware table](06-error-handling.md#map-every-middleware-failure-to-apierror) returns a problem body with the right status.
 
-## Prove compatibility with tao-data-api
+<a id="port-the-squids-golden-tests"></a>
 
-Release 1 is compatible when tao-data-api can point `INDEXER_DATA_API_1` or `INDEXER_DATA_API_2` at the indexer and get the same five calls answered with the same shapes and values. Four checks prove it, from the cheapest to the most complete.
+### Pin each route's rules with a router test
 
-### Port the squid's golden tests
+`crates/api/tests/v1/` holds the router tests of the data routes. Most tests seed rows in their own test database, send a request through the router, and assert the status, the headers, and the exact body. Each test's name states the rule it checks. Together they cover these rules.
 
-The squid has router tests that seed a real database and assert exact responses. We port their seeds and assertions to Rust router tests in `crates/api/tests/compat/`. The squid tests call the `/v1/` aliases. Our ports call the unversioned paths that tao-data-api uses, because we serve only those.
+- `/v1/subnets` compares each subnet at the tip with its row a day before, prints every number as [analytics](08-analytics.md#pools) defines, serves `null` for a subnet with no day-ago row beside one that has it, and answers an empty `data` for an empty table. Two tests read the query plan. The day-ago row comes through the primary key, and the read touches no chunk that the compression policy compressed.
+- `/v1/validators` lists the validators by their stored rank and leaves out a stake of 0. The store tests check that a snapshot ranks by stake and breaks a tie by hotkey, and that migration `0013` ranks the rows a database held.
+- The lists follow `next_cursor` to the last page, through a tie of equal stakes, with 100 rows by default and 1,000 at most. A `limit` outside that, a cursor of another route, and a `min_stake_rao` that is not a number answer 400. A cursor continues at the next rank of a newer snapshot. Each page and each filter has an `ETag` of its own.
+- `/v1/subnets/{netuid}` and `/v1/validators/{hotkey}` answer one row of their list, and 404 for an item that does not exist.
+- `/v1/subnets` gives each subnet the identity its owner set, with null for a field that was never set and a null `identity` for a subnet with none. It does not list an identity whose netuid has no pool. While the database is down it answers 503 without `Cache-Control`.
+- The stake routes serve a null APY below 10 epochs, a null gross APY at a take of 100 %, 0 for no dividend on a measurable subnet, and the root APR with a null gross APY at netuid 0. They order by stake and then by hotkey or netuid, and drop a stake of 0. They answer 404 for a netuid or a hotkey whose own route answers 404, an empty `data` for a subnet or a validator with no stake, and 400 for a hotkey that is not an SS58 prefix-42 address.
+- Every list is an object with `data`, `as_of`, and `next_cursor`. `as_of` names each job the answer reads with its block and time, takes the oldest of them, and is `null` for a job that has committed no block.
+- The stake windows end at the `epochs` and `baskets` checkpoints, and rows newer than a checkpoint do not count. The seeds sit relative to the checkpoints' `last_block_ts`, because the APY windows anchor there.
+- `stake_apys_equal_the_domain_values_of_the_same_rows` checks that the sums the `epochs` job stores give the same APYs as the functions of `bt-domain` on the same rows, and `stake_yields_follow_the_window_as_old_epochs_leave_it` checks the same while epochs leave the 30 days ([D36](../decisions.md#d36-sum-the-apy-and-apr-terms-in-sql), [D48](../decisions.md#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job)).
 
-| Squid test | Seeds | Assertions |
-|---|---|---|
-| `api/src/routes/validators.test.ts` | `:80-136` | A hotkey with 10 or more epochs has net and gross above 0 (`:176-180`). An idle hotkey on a measurable subnet has 0 and 0 (`:182-184`). A hotkey at 100% take has 0 and null (`:186-188`). A hotkey with fewer than 10 epochs has null and null (`:190-192`). The root APR equals its closed form to 10 decimal places, with gross null (`:203-215`). The root APR is null for a share-price step over 2 (`:217-222`), and for zero shares or zero NAV mid-window (`:224-229`). An idle hotkey is 0 on a measurable subnet and null on a young one (`:231-237`) |
-| `api/src/routes/subnet-identities.test.ts` | `:8-19` | The whole `/v1/subnet-identities` body, including the `subnets` envelope, camelCase keys, nulls for unset fields, and netuid order (`:25-61`) |
-
-The squid seeds rows relative to `NOW()`. Our ports set the `epochs` and `baskets` checkpoints' `last_block_ts` to the same instant, because our APY windows anchor there.
-
-No squid test covers `/pools` or `/validators`. New fixtures cover them:
-
-- `/pools` formatting, from the helper cases above, through the router.
-- The tip-block rule. A netuid with no row at the tip block is left out, and the day-ago row comes from the 24 to 26 hour window only.
-- `price_change_1_day` and `tao_volume_24_hr` are `"0"` with no day-ago row, and the volume is `"0"` when the counter went down.
-- `/validators` drops rows with `global_weighted_stake` 0, and `rank` breaks ties by hotkey.
-- `global_weighted_stake` and `stake` are JSON strings.
-
-### Validate our responses with tao-data-api's own schemas
-
-tao-data-api parses every indexer response with a Zod schema, and a response that fails it becomes a 502 for its clients. A test runs those schemas against our responses.
-
-tao-data-api does not export the schemas. They are module-level constants in `src/endpoints/pools.ts:21-29`, `validators.ts:18-25`, `subnetValidators.ts:29-34`, `validatorSubnets.ts:32-37`, and `subnetIdentities.ts:33-47`. tao-data-api is a private repository and this one is public, so `tests/compat/tda-schemas.mjs` does not copy those five declarations. It restates what each accepts, key by key, and `tests/compat/TDA_COMMIT` names the tao-data-api commit it was read at (`6a46bbf` at the time of writing). `tests/compat/package.json` pins `zod` to the version in tao-data-api's lock file, 3.25.76.
-
-- **Schema test.** A Rust test in `crates/api/tests/compat/` sends each compatibility request through the router and pipes the body to `node tests/compat/check.mjs <route>`. The script parses it with the matching schema and exits nonzero on failure. The test fails, not skips, when `node` is missing, so CI cannot pass it silently.
-- **Drift check.** `node tests/compat/drift.mjs <tao-data-api checkout>` loads the five declarations from the checkout's files and fails if any accepts a body that ours rejects, or rejects one that ours accepts. The texts differ by design, so it compares verdicts on generated bodies and not the source. A scheduled CI job runs it against tao-data-api's main branch every day. A schema change upstream therefore shows up as a failing job, and the response is to update the restatement and `TDA_COMMIT` together.
-
-### Diff live responses against the squid
-
-`bt-indexer compat diff --squid <url>` fetches the five routes from the squid and from the indexer and compares them. It reads our database directly as well as our API, so it can align the two sides to the same block. It prints every difference. It runs every 10 minutes during the shadow run.
-
-**What it fetches.** `/pools`, `/validators`, `/v1/subnet-identities`, `/subnets/{netuid}/validators` for every netuid in our `/pools` response plus 0, and `/validators/{hotkey}/subnets` for the top 50 hotkeys by rank and 50 random ones.
-
-**How it aligns the two sides.** Both indexers move every block, so two responses fetched at the same moment can describe different blocks.
-
-- For `/pools`, it finds the block in our last 100 `subnet_price` blocks whose `(netuid, total_tao, total_alpha)` set equals the squid's response, and compares against our response computed at that tip. It reads our blocks after the squid has answered, and up to 3 more times, 12 seconds apart, while none matches. No match after that is a difference.
-- For the validator and identity routes, it fetches only while our `validators` checkpoint is at a snapshot block `b` and the head is between `b + 20` and `b + 80`. Both sides then serve snapshot `b` while the squid is less than 20 blocks behind. `/v1/subnet-identities` uses the `identities` checkpoint in the same way.
-- A run waits for that window, for 9 minutes at most (`--wait`). A route whose window stays closed, or whose snapshot moves during the fetch, is reported as skipped. A skip is not a difference, and it is not a clean comparison either.
-
-**How it compares.**
-
-- It matches rows by `netuid`, by `hotkey`, or by both. A missing or extra row is a difference.
-- It compares only the keys that tao-data-api's schemas keep. Zod strips the rest, such as `nominator_stake`, `basket`, and `updatedAtBlock`, so their values never reach a client.
-- Strings and integers must match exactly. Null against a number is a difference.
-- APY fields compare through `apy_matches`, never `==`. serde_json writes `Some(0.0)` as `0.0` where the squid's JavaScript writes `0`, and `serde_json::Value` equality treats those two as different (`spikes/crates/api`, `value-zero`).
-- An APY value `a` matches the squid's `b` when `|a − b| ≤ 10^-4 × (1 + |b|)`. The squid annualizes from its own head timestamp and ours from the `epochs` checkpoint, which can differ by a few blocks. A shift of one minute in a 30-day window changes `ln(1 + APY)` by about 2 × 10^-5 of its value, so 10^-4 leaves room for that and for the unordered float sum. This bound is an estimate. Revisit it if the shadow run shows anchor differences larger than a few blocks.
-- Row order must match, except within a run of equal sort values.
-- A request that fails, or whose status is not 200, is sent once more after 1 second, and only the second answer counts. One timeout among the requests of 24 hours is then not a difference.
-
-**Documented deviations.** It reports these separately, not as differences.
-
-- A `rank` or row order that differs only within a tie, because we break ties by hotkey.
-- An APY value of a pair with an epoch row, or a hotkey with a basket snapshot, whose `ts` lies between the start of our 30-day window and the start of the squid's, or between the two ends. That row is inside one window and outside the other. Our window ends at the job's checkpoint and starts 30 days before it. The squid's starts 30 days before its clock and ends at the newest block it has committed, which the diff takes to be at most 20 blocks behind the clock. When an APY differs, the diff waits up to 2 minutes for our jobs to commit the rows the squid may already have.
-- A squid 500 on a route whose rows include a 100 % take with 10 or more earning epochs, or a compounded APY that overflows. The squid's SQL raises an error there, and ours serves null for that value ([D29](../decisions.md#d29-return-a-null-apy-where-the-squids-sql-errors)).
-
-Release 1 is done when `compat diff` reports no differences, apart from documented deviations, for 24 hours.
+`openapi_is_current` in `crates/api/src/openapi.rs` fails when the committed `openapi.json` differs from the document that the handlers generate. `crates/api/tests/v1/document.rs` checks the answers of every route, the failures included, against that document, with every object schema closed, so a body that differs from its schema by one key fails ([API](05-api.md#describe-the-api-with-openapi)). CI also lints the committed file with Redocly from `tools/openapi/`.
 
 ### Check the analytics against the chain
 
-- `global_weighted_stake` for a sample of 20 validators, recomputed from storage at a recorded block, matches the `validator` row to the rao.
+- `weighted_stake` for a sample of 20 validators, recomputed from storage at a recorded block, matches the `validator` row to the rao.
 - In release 2, the slippage port matches `sim_swap` results to the rao, as [analytics](08-analytics.md#slippage-quote) describes.
 - In release 2, the folded positions for a sample of 100 coldkeys match `get_stake_info_for_coldkeys` at a recorded block.
 
 ### Benchmark the hot paths
 
-`criterion` benchmarks cover decoding one `TotalHotkeyAlpha` page, building the `/pools` response for 128 subnets, and writing a 500-block batch of `subnet_price` rows to a test database. The README reports the numbers along with the machine they ran on. CI runs the benchmarks without comparing results, so they keep compiling. Compare results only on the same machine.
+`criterion` benchmarks cover decoding one `TotalHotkeyAlpha` page, building the `/v1/subnets` response for 128 subnets, writing a 500-block batch of `subnet_price` rows to a test database, and the expensive data routes through the router on the rows of `scripts/load-seed.sql`, whose largest subnet holds 598,000 `epoch_dividend` rows in 30 days. Run them with `--profile perf`, which builds into `target/perf`. The README reports the numbers along with the machine they ran on. CI builds the benchmarks with `--profile perf` and runs none, so they keep compiling. Compare results only on the same machine.
 
 ## CI checks every pull request
 
-GitHub Actions runs these jobs. A pull request merges only when all of them pass.
+GitHub Actions runs `.github/workflows/ci.yml` on each pull request and each push to `master`. A pull request merges only when every job passes.
 
-| Job | Command |
+| Job | Commands |
 |---|---|
-| Format | `cargo fmt --all --check` |
-| Lint | `cargo clippy --workspace --all-targets -- -D warnings`. Each `ChainError` variant that carries a `subxt::Error` boxes it, because it is 240 bytes by value and would otherwise trip `clippy::result_large_err` ([D22](../decisions.md#d22-classify-chain-errors-by-what-the-node-sends-and-bound-the-clients-waits-with-our-own-timeouts)) |
-| Test | `cargo nextest run --workspace`, with Docker available for `testcontainers` and Node.js for the schema test |
-| SQL metadata | `cargo sqlx prepare --workspace --check` |
-| Dependencies | `cargo deny check`, for licenses, security advisories, and duplicate versions |
-| Unused dependencies | `cargo machete` |
-| OpenAPI | Generate `openapi.json` and fail if it differs from the committed file |
-| Docs | `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS="-D warnings"` |
-| Coverage | `cargo llvm-cov nextest`, reported on the pull request. CI does not enforce a threshold |
-| Image | Build the Docker image |
+| `lint` | `cargo fmt --all --check`, then `cargo clippy --workspace --all-targets --locked -- -D warnings`, then `cargo doc --workspace --no-deps --locked` with `RUSTDOCFLAGS="-D warnings"`. Each `ChainError` variant that carries a `subxt::Error` boxes it, because it is 240 bytes by value and would otherwise trip `clippy::result_large_err` ([D22](../decisions.md#d22-classify-chain-errors-by-what-the-node-sends-and-bound-the-clients-waits-with-our-own-timeouts)) |
+| `test` | `cargo test --workspace --locked`, against the one TimescaleDB server that `scripts/test-db.sh` starts. Then `cargo sqlx prepare --workspace --check -- --all-targets --locked`, against a database that the migrations built |
+| `bench` | `cargo bench --workspace --profile perf --no-run --locked`, which builds every benchmark and runs none |
+| `deny` | `cargo deny --locked check`, with the policy of `deny.toml`: every RustSec advisory and yanked version fails, a licence outside its list fails, a crate from outside crates.io fails, and a duplicate version only warns |
+| `deploy` | `promtool test rules` on `deploy/prometheus/alerts.test.yaml`, with the Prometheus image that compose pins. Then Redocly from `tools/openapi` lints the committed `openapi.json` |
 
-A separate scheduled job runs the tao-data-api drift check once a day. It needs read access to the tao-data-api repository, so it does not run on pull requests from forks.
+`--locked` fails a build whose `Cargo.lock` does not match the manifests. The workflow may only read the repository, through `permissions: contents: read`. Each action is pinned by its commit, with the release tag in a comment, and `.github/dependabot.yml` proposes updates to the actions, the crates, and the Redocly package. A newer push to a pull request cancels the run of the older one. Each job has a time limit.
 
-`SQLX_OFFLINE=true` makes the build use the committed `.sqlx/` query data, so only the test job needs a database.
+`SQLX_OFFLINE=true` makes the build use the committed `.sqlx/` query data. Only the `test` job needs a database.
 
-The workspace sets lints once in `Cargo.toml` under `[workspace.lints]`. Each crate has `[lints] workspace = true`. [Error handling](06-error-handling.md#do-not-panic-in-library-code) lists the Clippy lints. The workspace also sets `unsafe_code = "forbid"` and `missing_docs = "warn"` for public items.
+These checks are planned and do not run yet ([plan step 58](../plan/08-ship.md#step-58-ci-add-sqlx-deny-machete-docs-coverage-openapi-and-image-jobs)):
+
+- `cargo machete`, for unused dependencies.
+- Coverage with `cargo llvm-cov`, reported on the pull request without a threshold.
+- The Docker image build, once a `Dockerfile` exists.
+
+The workspace sets lints once in `Cargo.toml` under `[workspace.lints]`. Each crate has `[lints] workspace = true`. [Error handling](06-error-handling.md#do-not-panic-in-library-code) lists the Clippy lints. The workspace also sets `unsafe_code = "forbid"`, `missing_docs = "warn"` for public items, and `unreachable_pub = "warn"`, so an item that no other crate can reach is `pub(crate)` or private. CI turns each warning into an error. An item stays `pub` only when another crate, or a test or a benchmark of its own crate, uses it ([D82](../decisions.md#d82-make-an-item-public-only-where-another-crate-uses-it)). `epoch_sums`, `root_window`, `EpochYield` and `BasketPoint`, which compute in Rust what the store computes in SQL, live in `bt_test_support::apy`, which only tests name.
 
 ## Configuration
 
@@ -223,17 +197,17 @@ The workspace sets lints once in `Cargo.toml` under `[workspace.lints]`. Each cr
 3. The file in `BT_CONFIG`, if set.
 4. Environment variables with the prefix `BT_`, where `__` separates levels. `BT_CHAIN__URLS` sets `chain.urls`, and `BT_DATABASE__URL` sets `database.url`.
 
-`chain.urls` accepts one bare URL string or a list, and a string is split on commas, so `BT_CHAIN__URLS=wss://...` loads. A test loads the bare form. Config tests use `figment::Jail`, never `std::env::set_var`, which is `unsafe` in edition 2024 and so forbidden by `unsafe_code = "forbid"`. `load()` boxes the figment error, which would otherwise trip `clippy::result_large_err` ([D30](../decisions.md#d30-read-the-node-urls-the-database-url-and-the-api-address-from-config)).
+`chain.urls` holds exactly one URL, as a bare string or a list of one, so `BT_CHAIN__URLS=wss://...` loads. A string is split on commas, and a value with two or more URLs fails at load with a message that says failover does not exist yet. A test loads the bare form, and a test reads that message. Config tests use `figment::Jail`, never `std::env::set_var`, which is `unsafe` in edition 2024 and so forbidden by `unsafe_code = "forbid"`. `load()` boxes the figment error, which would otherwise trip `clippy::result_large_err` ([D30](../decisions.md#d30-read-the-node-urls-the-database-url-and-the-api-address-from-config)).
 
-The result deserializes into one `Config` struct with typed fields, such as `Url`, `Duration`, and `NonZeroU32`. The binary validates the struct at start and exits with a clear message for an invalid value, before any job starts. Jobs receive their part of the struct and never read the environment.
+The result deserializes into one `Config` struct with typed fields, such as `Url`, `Duration`, and `NonZeroU32`. Before that, the load checks every key against the list of keys and their ranges ([D78](../decisions.md#d78-refuse-a-key-the-binary-does-not-read-and-a-count-or-a-time-outside-its-range)). For an unknown key, a value outside its range, or an invalid value, the binary prints a message that names the key and exits with code 78, before any job starts ([D79](../decisions.md#d79-give-each-kind-of-failure-its-own-exit-code)). Jobs receive their part of the struct and never read the environment.
 
-Secrets come only from environment variables. The database URL holds the password and each node URL holds the key, so `chain.urls` and `database.url` are both secrets. `Config` wraps them in `secrecy::SecretString`, so they never appear in `Debug` output or logs. A `chain.urls` held as `Url` would print `apikey=` in its `Debug` output.
+Secrets come only from environment variables. The database URL holds the password and the node URL holds the key, so `chain.urls` and `database.url` are both secrets. `Config` wraps them in `secrecy::SecretString`, so they never appear in `Debug` output or logs. A `chain.urls` held as `Url` would print `apikey=` in its `Debug` output.
 
 ## Build and deploy
 
 ### Build a small image
 
-The `Dockerfile` has three stages.
+Planned in [plan step 56](../plan/08-ship.md#step-56-builddocker-build-a-small-image-with-cargo-chef). No `Dockerfile` exists yet. It will have three stages.
 
 1. `cargo-chef` computes the dependency recipe.
 2. The builder compiles the dependencies from the recipe, then compiles the workspace. A code change then rebuilds only our crates.
@@ -243,7 +217,7 @@ The image has one entry point, `bt-indexer`. The subcommand selects the role.
 
 ### Run everything with Docker Compose
 
-`deploy/compose.yaml` starts the full stack for a demo or for local development.
+`deploy/compose.yaml` is to start the full stack for a demo or for local development ([plan step 57](../plan/08-ship.md#step-57-featdeploy-run-the-full-stack-with-docker-compose)). The table gives every service of that stack. Only `db`, `prometheus` and `grafana` exist today, and Prometheus scrapes an indexer that runs on the host.
 
 | Service | Image | Port |
 |---|---|---|
@@ -255,23 +229,23 @@ The image has one entry point, `bt-indexer`. The subcommand selects the role.
 | `prometheus` | `prom/prometheus` | 9090 |
 | `grafana` | `grafana/grafana` | 3000 |
 
-`ingest` and `api` start only after `migrate` has finished.
+In the planned stack, `ingest` and `api` start only after `migrate` has finished. Every listener of the binary defaults to loopback, so these two services set `BT_API__LISTEN_ADDR=0.0.0.0:8080` and `BT_TELEMETRY__METRICS_ADDR=0.0.0.0:9100` or `0.0.0.0:9101`, which the other containers reach and the host publishes only on `127.0.0.1` ([D61](../decisions.md#d61-bind-to-loopback-by-default-allow-only-get-and-head-in-cors-and-leave-the-per-client-limit-to-the-proxy)).
 
-The `db` service sets `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` to `bt`, and has a `pg_isready` healthcheck. It publishes `127.0.0.1:55432:5432`, because port 5432 on a development machine is often taken. From the host, `export BT_DATABASE__URL=postgres://bt:bt@127.0.0.1:55432/bt`. Start it with `docker compose -f deploy/compose.yaml up -d --wait db`, so that `migrate` runs only once the healthcheck passes. `sqlx::query!` reads `DATABASE_URL`, not `BT_DATABASE__URL`, so a build that checks queries online also needs `export DATABASE_URL=$BT_DATABASE__URL`.
+The `db` service sets `POSTGRES_USER` and `POSTGRES_DB` to `bt`. `bt` is the superuser, and only the setup uses it. It publishes port 55432 by default, because port 5432 on a development machine is often taken.
 
-The database has two roles. `migrate` and `ingest` connect as the owner role, which creates every table. `api` connects as a read-only role. Each process gets its role's URL in `database.url` ([D30](../decisions.md#d30-read-the-node-urls-the-database-url-and-the-api-address-from-config)). A script in `deploy/db/init/` sets up the read-only role before the first migration, with `ALTER DEFAULT PRIVILEGES FOR ROLE <migrate role>`, because default privileges cover only the tables that the named role creates ([D16](../decisions.md#d16-set-the-stores-rules-for-migrations-writes-and-tests)).
+`deploy/compose.yaml` runs `db`, `prometheus` and `grafana` today. Each has `restart: unless-stopped` and a healthcheck, and `grafana` starts once `prometheus` is healthy. Each publishes its port on `PUBLISH_ADDR`, which is `127.0.0.1` by default, and `DB_PORT`, `PROMETHEUS_PORT` and `GRAFANA_PORT` change the host ports. `db` has 1 GB of shared memory, because a parallel statement takes dynamic shared memory from `/dev/shm`, and the 64 MB that Docker gives by default ran out ([D36](../decisions.md#d36-sum-the-apy-and-apr-terms-in-sql)). Prometheus may use 1 GB of memory and Grafana 512 MB. `db` has no memory limit, because the image sizes `shared_buffers` from the memory it sees on the first start of its volume, and a later limit below that can get the server killed.
 
-```sql
-GRANT CONNECT ON DATABASE <database> TO <api role>;
-GRANT USAGE ON SCHEMA public TO <api role>;
-ALTER DEFAULT PRIVILEGES FOR ROLE <migrate role> IN SCHEMA public GRANT SELECT ON TABLES TO <api role>;
-```
+No password is in the file. Compose reads `DB_SUPERUSER_PASSWORD`, `DB_WRITER_PASSWORD`, `DB_READER_PASSWORD` and `GRAFANA_ADMIN_PASSWORD` from the environment or from `.env`, which git ignores and `.env.example` lists, and refuses to start while one is empty. The URLs in `.env.example` take the two role passwords from the same file. Start the database with `docker compose --env-file .env -f deploy/compose.yaml up -d --wait db`, so that `migrate` runs only once the healthcheck passes. Without `--env-file`, compose looks for `.env` in `deploy/`, beside the compose file. `sqlx::query!` reads `DATABASE_URL`, not `BT_DATABASE__URL`, so a build that checks queries online also needs `export DATABASE_URL=$BT_DATABASE__URL`.
 
-With this grant the API role reads every table and every hypertable chunk that later migrations create, and an `INSERT` or `UPDATE` fails with 42501 (`spikes/crates/store`, `api-role`). The node is not part of the stack. `BT_CHAIN__URLS` points at an archive node. Prometheus scrapes `ingest` as job `bt-ingest` and `api` as job `bt-api`, the names the [alerts](07-observability.md#alert-on-symptoms) use.
+The database has the two roles of [storage](04-storage.md#connect-as-a-writer-and-a-reader). On its first start the `db` service runs `deploy/roles.sql` through `deploy/initdb/roles.sh`, which creates `bt_writer` and `bt_reader`. `migrate`, `ingest` and `checkpoint` connect as `bt_writer` with `database.url`, and `serve` and `status` as `bt_reader` with `database.read_url`.
 
-`docker compose up` with a node URL brings up a working indexer, the API on `localhost:8080`, and dashboards on `localhost:3000`. `docker compose exec ingest bt-indexer status --watch` then shows each job's block, mode, and ETA. The README opens with those two commands.
+The node is not part of the stack. `BT_CHAIN__URLS` points at an archive node. Prometheus scrapes `ingest` as job `bt-ingest` and `api` as job `bt-api`, the names the [alerts](07-observability.md#alert-on-symptoms) use.
+
+Once the stack is complete, `docker compose up` with a node URL is to bring up a working indexer, the API on `localhost:8080`, and dashboards on `localhost:3000`. `docker compose exec ingest bt-indexer status --watch` then shows each job's block, mode, and ETA, and the README is to open with those two commands.
 
 ## Release
+
+Planned in [plan step 61](../plan/08-ship.md#step-61-chorerelease-tag-v010-with-a-generated-changelog). No release exists yet.
 
 - Versions follow SemVer. A `v*` tag builds the image, pushes it to GitHub Container Registry, and publishes a GitHub release.
 - `git-cliff` writes `CHANGELOG.md` from Conventional Commits.

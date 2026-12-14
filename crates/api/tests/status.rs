@@ -1,12 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! `GET /status`, `GET /healthz`, `GET /readyz`, and the `bt_api_ready` gauge, against a real
-//! database.
+//! `GET /status`, `GET /healthz`, `GET /readyz`, and the gauges `bt_api_ready` and
+//! `bt_history_seconds`, against a real database.
 
-mod support;
+use bt_test_support::api as support;
 
 use axum::http::StatusCode;
-use bt_api::{ApiConfig, AppState, refresh_ready_gauge, router};
-use bt_domain::{BlockNumber, Head, Timestamp};
+use bt_api::{ApiConfig, AppState, refresh_gauges, router};
+use bt_domain::{BlockNumber, Head, JobName, Timestamp};
 use bt_store::{PoolSettings, Store};
 use chrono::{DateTime, Utc};
 use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
@@ -16,11 +16,8 @@ use std::time::Duration;
 use support::{caught_up, db, no_database};
 use tokio_util::sync::CancellationToken;
 
-/// What `basket_floor` returns for the seeded version table.
-const BASKET_FLOOR: Option<BlockNumber> = Some(BlockNumber::new(8_765_684));
-
 fn state(store: Store) -> AppState {
-    support::state(store, ApiConfig::default(), BASKET_FLOOR)
+    support::state(store, ApiConfig::default())
 }
 
 async fn get(store: Store, path: &str) -> (StatusCode, String) {
@@ -39,7 +36,7 @@ fn time(rfc3339: &str) -> DateTime<Utc> {
 
 async fn insert_checkpoint(
     store: &Store,
-    (worker, mode): (&str, &str),
+    worker: &str,
     (start, last, target): (i32, i32, i32),
     last_block_ts: &str,
     blocks_per_sec: f32,
@@ -48,12 +45,11 @@ async fn insert_checkpoint(
     let mut tx = store.begin().await.unwrap();
     sqlx::query(
         "INSERT INTO checkpoint \
-             (worker, mode, start_block, last_block, last_block_ts, target_block, blocks_per_sec, \
+             (worker, start_block, last_block, last_block_ts, target_block, blocks_per_sec, \
               updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
     )
     .bind(worker)
-    .bind(mode)
     .bind(start)
     .bind(last)
     .bind(time(last_block_ts))
@@ -78,7 +74,7 @@ async fn status_lists_every_worker() {
         .unwrap();
     insert_checkpoint(
         &store,
-        ("prices", "live"),
+        "prices",
         (9_469_262, 9_491_343, 9_491_345),
         "2026-11-12T16:09:48Z",
         0.1,
@@ -87,13 +83,36 @@ async fn status_lists_every_worker() {
     .await;
     insert_checkpoint(
         &store,
-        ("newer-job", "backfill"),
+        "newer-job",
         (9_260_462, 9_450_000, 9_491_345),
         "2026-11-06T22:21:36Z",
         21.9,
         "2026-11-12T16:10:11.250Z",
     )
     .await;
+    insert_checkpoint(
+        &store,
+        "identities",
+        (9_480_000, 9_485_000, 9_485_010),
+        "2026-11-11T19:02:36Z",
+        0.0,
+        "2026-11-11T19:02:40Z",
+    )
+    .await;
+    db::execute(
+        &store,
+        "UPDATE checkpoint SET start_setting = 'window:2d', start_block_ts = '2026-11-10T16:09:48Z' \
+         WHERE worker = 'prices'",
+    )
+    .await;
+    store
+        .set_jobs_enabled(&[
+            (JobName::Prices, true),
+            (JobName::Identities, false),
+            (JobName::Baskets, false),
+        ])
+        .await
+        .unwrap();
 
     let before = Utc::now();
     let (status, body) = get(store, "/status").await;
@@ -121,10 +140,14 @@ async fn status_lists_every_worker() {
 }
 
 #[tokio::test]
-async fn status_before_the_first_head_has_no_chain_and_no_lag() {
+async fn status_before_the_first_head_and_commit_has_no_chain_no_block_and_no_lag() {
     let (store, _) = db::migrated().await;
     store
-        .create_checkpoint("prices", bt_domain::Mode::Live, BlockNumber::new(9_491_345))
+        .create_checkpoint(
+            "prices",
+            BlockNumber::new(9_491_345),
+            bt_domain::Start::Head,
+        )
         .await
         .unwrap();
 
@@ -135,9 +158,14 @@ async fn status_before_the_first_head_has_no_chain_and_no_lag() {
     assert_eq!(json["chain"], Value::Null);
     let worker = &json["workers"][0];
     assert_eq!(worker["worker"], "prices");
-    assert_eq!(worker["last_block"], 9_491_344);
-    assert_eq!(worker["last_block_time"], "1970-01-01T00:00:00Z");
-    for key in ["lag_blocks", "percent_done", "eta_seconds"] {
+    for key in [
+        "last_block",
+        "last_block_time",
+        "target_block",
+        "lag_blocks",
+        "percent_done",
+        "eta_seconds",
+    ] {
         assert_eq!(worker[key], Value::Null, "{key}");
     }
 }
@@ -153,27 +181,40 @@ async fn healthz_answers_while_the_database_is_down_and_status_does_not() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         body,
-        r#"{"detail":"database unavailable","status":503,"title":"Service Unavailable","type":"about:blank"}"#
+        r#"{"detail":"database unavailable","status":503,"title":"Service Unavailable","type":"/problems/unavailable"}"#
     );
 }
 
 /// `caught_up`, with `epochs` in a backfill 41,345 blocks behind.
 async fn backfilling_epochs(store: &Store) {
     caught_up(store).await;
-    let mut tx = store.begin().await.unwrap();
-    sqlx::query(
-        "UPDATE checkpoint SET mode = 'backfill', last_block = 9450000 WHERE worker = 'epochs'",
+    db::execute(
+        store,
+        "UPDATE checkpoint SET start_block = 9260462, last_block = 9450000 \
+         WHERE worker = 'epochs'",
     )
-    .execute(&mut *tx)
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
+    .await;
 }
 
 fn readiness_of(status_body: &str) -> (Value, Value) {
     let json: Value = serde_json::from_str(status_body).unwrap();
     let key = |name| json.get(name).cloned().unwrap();
     (key("ready"), key("not_ready"))
+}
+
+fn histories_of(status_body: &str) -> Vec<(String, Value)> {
+    let json: Value = serde_json::from_str(status_body).unwrap();
+    let workers = json.get("workers").and_then(Value::as_array).unwrap();
+    workers
+        .iter()
+        .map(|w| {
+            let worker = w.get("worker").and_then(Value::as_str).unwrap();
+            (
+                worker.to_owned(),
+                w.get("history_seconds").cloned().unwrap(),
+            )
+        })
+        .collect()
 }
 
 #[tokio::test]
@@ -187,19 +228,19 @@ async fn readyz_answers_503_during_a_backfill_and_lists_the_job_in_the_body_and_
     assert_eq!(ready, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         body,
-        r#"{"detail":"epochs: backfill, 41345 blocks behind","status":503,"title":"Service Unavailable","type":"about:blank"}"#
+        r#"{"detail":"epochs: 41345 blocks behind","status":503,"title":"Service Unavailable","type":"/problems/not-ready"}"#
     );
     assert_eq!(
         readiness_of(&status),
         (
             Value::Bool(false),
-            serde_json::json!(["epochs: backfill, 41345 blocks behind"])
+            serde_json::json!(["epochs: 41345 blocks behind"])
         )
     );
 }
 
 #[tokio::test]
-async fn readyz_answers_200_once_every_window_is_covered() {
+async fn readyz_answers_200_for_jobs_that_follow_the_head_and_status_gives_their_short_history() {
     let (store, _) = db::migrated().await;
     caught_up(&store).await;
 
@@ -211,32 +252,230 @@ async fn readyz_answers_200_once_every_window_is_covered() {
         readiness_of(&status),
         (Value::Bool(true), serde_json::json!([]))
     );
+    let histories = histories_of(&status);
+    let histories: Vec<(&str, Option<u64>)> = histories
+        .iter()
+        .map(|(worker, secs)| (worker.as_str(), secs.as_u64()))
+        .collect();
+    assert_eq!(
+        histories,
+        [
+            ("baskets", Some(42_000)),
+            ("epochs", Some(44_292)),
+            ("identities", Some(44_400)),
+            ("prices", Some(44_292)),
+            ("validators", Some(44_400)),
+        ]
+    );
+}
+
+async fn prices_and_validators_before_their_first_commit(store: &Store) {
+    caught_up(store).await;
+    for (worker, start) in [("prices", 9_491_345), ("validators", 9_491_300)] {
+        let sql = format!(
+            "UPDATE checkpoint SET start_block = {start}, start_block_ts = NULL, \
+                 last_block = {start} - 1, last_block_ts = NULL, target_block = NULL \
+             WHERE worker = '{worker}'"
+        );
+        db::execute(store, &sql).await;
+    }
 }
 
 #[tokio::test]
-async fn readyz_and_status_answer_200_while_compat_requests_hold_every_compat_connection() {
+async fn readyz_answers_503_until_each_job_has_committed_a_block() {
+    let (store, _) = db::migrated().await;
+    prices_and_validators_before_their_first_commit(&store).await;
+
+    let (ready, body) = get(store.clone(), "/readyz").await;
+    let (_, status) = get(store, "/status").await;
+
+    assert_eq!(ready, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        body,
+        r#"{"detail":"prices: no block committed; validators: no block committed","status":503,"title":"Service Unavailable","type":"/problems/not-ready"}"#
+    );
+    let histories = histories_of(&status);
+    assert_eq!(histories[3], ("prices".to_owned(), Value::Null));
+    assert_eq!(histories[4], ("validators".to_owned(), Value::Null));
+    assert_eq!(histories[1], ("epochs".to_owned(), Value::from(44_292)));
+}
+
+#[tokio::test]
+async fn readyz_answers_503_when_the_database_holds_a_migration_this_binary_lacks() {
+    let (store, _) = db::migrated().await;
+    caught_up(&store).await;
+    let (before, _) = get(store.clone(), "/readyz").await;
+    db::execute(
+        &store,
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \
+         VALUES (999, 'from the future', TRUE, '\\x00', 0)",
+    )
+    .await;
+
+    let (ready, body) = get(store.clone(), "/readyz").await;
+    let (status_code, status) = get(store, "/status").await;
+
+    assert_eq!(before, StatusCode::OK);
+    assert_eq!(ready, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        body,
+        r#"{"detail":"database: migrations do not match this binary","status":503,"title":"Service Unavailable","type":"/problems/not-ready"}"#
+    );
+    assert_eq!(status_code, StatusCode::OK);
+    assert_eq!(
+        readiness_of(&status),
+        (
+            Value::Bool(false),
+            serde_json::json!(["database: migrations do not match this binary"])
+        )
+    );
+}
+
+#[tokio::test]
+async fn readyz_answers_200_when_the_database_holds_a_later_additive_migration() {
+    let (store, _) = db::migrated().await;
+    caught_up(&store).await;
+    db::execute(
+        &store,
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \
+         VALUES (9001, 'additive subnet note', TRUE, '\\x00', 0)",
+    )
+    .await;
+
+    let (ready, body) = get(store, "/readyz").await;
+
+    assert_eq!(ready, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn readyz_does_not_count_a_job_that_is_turned_off() {
+    let (store, _) = db::migrated().await;
+    backfilling_epochs(&store).await;
+    db::execute(&store, "DELETE FROM checkpoint WHERE worker = 'baskets'").await;
+    let (with_both_on, body) = get(store.clone(), "/readyz").await;
+
+    store
+        .set_jobs_enabled(&[(JobName::Epochs, false), (JobName::Baskets, false)])
+        .await
+        .unwrap();
+    let (with_both_off, _) = get(store.clone(), "/readyz").await;
+    let (_, status) = get(store, "/status").await;
+
+    assert_eq!(with_both_on, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        body,
+        r#"{"detail":"epochs: 41345 blocks behind; baskets: no checkpoint","status":503,"title":"Service Unavailable","type":"/problems/not-ready"}"#
+    );
+    assert_eq!(with_both_off, StatusCode::OK);
+    let json: Value = serde_json::from_str(&status).unwrap();
+    assert_eq!(json["ready"], true);
+    assert_eq!(json["disabled"], serde_json::json!(["baskets", "epochs"]));
+    let enabled: Vec<(&str, bool)> = json["workers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| {
+            (
+                w["worker"].as_str().unwrap(),
+                w["enabled"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        enabled,
+        [
+            ("epochs", false),
+            ("identities", true),
+            ("prices", true),
+            ("validators", true),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn readyz_and_status_answer_200_while_data_requests_hold_every_data_connection() {
     let (ops, url) = db::migrated().await;
     caught_up(&ops).await;
     let settings = PoolSettings {
         acquire_timeout: Duration::from_millis(200),
         ..PoolSettings::api(1)
     };
-    let compat = Store::connect(&url, settings).await.unwrap();
-    let _held = compat.begin().await.unwrap();
-    let app = router(AppState::new(
-        compat,
-        ops,
-        ApiConfig::default(),
-        BASKET_FLOOR,
-    ));
+    let data = Store::connect_lazy(&url, settings).unwrap();
+    let _held = support::hold(&data).await;
+    let app = router(AppState::new(data, ops, ApiConfig::default()));
 
-    let (pools, _) = get_from(app.clone(), "/pools").await;
+    let (pools, _) = get_from(app.clone(), "/v1/subnets").await;
     let (ready, body) = get_from(app.clone(), "/readyz").await;
     let (status, _) = get_from(app, "/status").await;
 
     assert_eq!(pools, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!((ready, body.as_str()), (StatusCode::OK, ""));
     assert_eq!(status, StatusCode::OK);
+}
+
+const OVERLOADED: &str = r#"{"detail":"server overloaded","status":503,"title":"Service Unavailable","type":"/problems/overloaded"}"#;
+
+#[tokio::test]
+async fn readyz_answers_200_while_a_flood_of_status_requests_waits_on_the_database() {
+    let (admin, url) = db::migrated().await;
+    caught_up(&admin).await;
+    let config = ApiConfig::default();
+    let ops_pool = config.ops_pool();
+    let ops = Store::connect_lazy(&url, ops_pool).unwrap();
+    support::open_connections(&ops, usize::try_from(ops_pool.max_connections).unwrap()).await;
+    let app = router(AppState::new(admin.clone(), ops, config));
+    let mut lock = admin.begin().await.unwrap();
+    sqlx::query("LOCK TABLE checkpoint IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let flood: Vec<_> = (0..300)
+        .map(|_| tokio::spawn(support::get(app.clone(), "/status")))
+        .collect();
+    until_a_read_waits_for_a_lock(&admin).await;
+
+    let ready = tokio::spawn(get_from(app, "/readyz"));
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    lock.commit().await.unwrap();
+    let (ready, body) = ready.await.unwrap();
+
+    assert_eq!((ready, body.as_str()), (StatusCode::OK, ""));
+    let mut answers = (0, 0);
+    for request in flood {
+        let answer = request.await.unwrap();
+        match answer.status {
+            StatusCode::OK => answers.0 += 1,
+            _ => {
+                assert_eq!(answer.body, OVERLOADED);
+                assert_eq!(answer.header("retry-after"), Some("1"));
+                answers.1 += 1;
+            }
+        }
+    }
+    assert_eq!(answers, (1, 299));
+}
+
+async fn until_a_read_waits_for_a_lock(admin: &Store) {
+    let waiting = async {
+        loop {
+            let mut tx = admin.begin().await.unwrap();
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+            if waiting > 0 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+
+    tokio::time::timeout(Duration::from_secs(30), waiting)
+        .await
+        .expect("no read waits for the lock after 30 s");
 }
 
 #[tokio::test]
@@ -249,7 +488,7 @@ async fn readyz_before_the_first_head_lists_the_chain() {
     assert_eq!(ready, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         body,
-        r#"{"detail":"chain: no finalized head yet","status":503,"title":"Service Unavailable","type":"about:blank"}"#
+        r#"{"detail":"chain: no finalized head yet","status":503,"title":"Service Unavailable","type":"/problems/not-ready"}"#
     );
     assert_eq!(
         readiness_of(&status),
@@ -273,7 +512,7 @@ async fn readyz_answers_503_within_a_second_when_the_database_does_not_answer() 
     assert_eq!(ready, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         body,
-        r#"{"detail":"database: no answer to SELECT 1 within 1 s","status":503,"title":"Service Unavailable","type":"about:blank"}"#
+        r#"{"detail":"database: no answer to SELECT 1 within 1 s","status":503,"title":"Service Unavailable","type":"/problems/not-ready"}"#
     );
     assert!(
         (Duration::from_secs(1)..Duration::from_millis(1_500)).contains(&waited),
@@ -288,49 +527,98 @@ async fn readyz_answers_503_when_the_database_refuses() {
     assert_eq!(ready, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         body,
-        r#"{"detail":"database: unavailable","status":503,"title":"Service Unavailable","type":"about:blank"}"#
+        r#"{"detail":"database: unavailable","status":503,"title":"Service Unavailable","type":"/problems/not-ready"}"#
     );
 }
 
-fn ready_gauge(snapshotter: &Snapshotter) -> Option<f64> {
-    snapshotter
+fn gauges(snapshotter: &Snapshotter) -> Vec<(String, Option<String>, f64)> {
+    let mut gauges: Vec<_> = snapshotter
         .snapshot()
         .into_vec()
         .into_iter()
-        .find_map(|(key, _, _, value)| match value {
-            DebugValue::Gauge(v) if key.key().name() == "bt_api_ready" => Some(v.into_inner()),
-            _ => None,
+        .filter_map(|(key, _, _, value)| {
+            let DebugValue::Gauge(value) = value else {
+                return None;
+            };
+            let key = key.key();
+            let worker = key.labels().find(|label| label.key() == "worker");
+            let worker = worker.map(|label| label.value().to_owned());
+            Some((key.name().to_owned(), worker, value.into_inner()))
         })
+        .collect();
+    gauges.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    gauges
 }
 
-/// Runs `refresh_ready_gauge` until its first refresh sets the gauge, then cancels it. A
-/// snapshot resets the gauge it reads, so the value is taken once.
-async fn first_gauge_value(store: Store) -> f64 {
+async fn first_gauges(store: Store) -> Vec<(String, Option<String>, f64)> {
     let recorder = DebuggingRecorder::new();
     let snapshotter = recorder.snapshotter();
     let _local = metrics::set_default_local_recorder(&recorder);
     let token = CancellationToken::new();
     let stop = async {
         loop {
-            if let Some(value) = ready_gauge(&snapshotter) {
+            let gauges = gauges(&snapshotter);
+            if gauges.iter().any(|(name, _, _)| name == "bt_api_ready") {
                 token.cancel();
-                return value;
+                return gauges;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     };
 
-    let ((), value) = tokio::join!(refresh_ready_gauge(state(store), token.clone()), stop);
-    value
+    let ((), gauges) = tokio::join!(refresh_gauges(state(store), token.clone()), stop);
+    gauges
+}
+
+fn gauge(name: &str, worker: Option<&str>, value: f64) -> (String, Option<String>, f64) {
+    (name.to_owned(), worker.map(str::to_owned), value)
 }
 
 #[tokio::test]
-async fn the_ready_gauge_is_1_when_ready_and_0_during_a_backfill_and_stops_on_the_token() {
+async fn the_gauges_give_readiness_and_the_history_of_each_job_and_stop_on_the_token() {
     let (ready, _) = db::migrated().await;
     caught_up(&ready).await;
     let (backfill, _) = db::migrated().await;
     backfilling_epochs(&backfill).await;
 
-    assert_eq!(first_gauge_value(ready).await, 1.0);
-    assert_eq!(first_gauge_value(backfill).await, 0.0);
+    let of_ready = first_gauges(ready).await;
+    let of_backfill = first_gauges(backfill).await;
+
+    let with_ready = |ready| {
+        [
+            gauge("bt_api_ready", None, ready),
+            gauge("bt_history_seconds", Some("baskets"), 42_000.0),
+            gauge("bt_history_seconds", Some("epochs"), 44_292.0),
+            gauge("bt_history_seconds", Some("identities"), 44_400.0),
+            gauge("bt_history_seconds", Some("prices"), 44_292.0),
+            gauge("bt_history_seconds", Some("validators"), 44_400.0),
+        ]
+    };
+    assert_eq!(of_ready, with_ready(1.0));
+    assert_eq!(of_backfill, with_ready(0.0));
+}
+
+#[tokio::test]
+async fn the_history_gauge_has_no_series_for_a_job_that_has_committed_nothing() {
+    let (store, _) = db::migrated().await;
+    prices_and_validators_before_their_first_commit(&store).await;
+
+    let gauges = first_gauges(store).await;
+
+    assert_eq!(
+        gauges,
+        [
+            gauge("bt_api_ready", None, 0.0),
+            gauge("bt_history_seconds", Some("baskets"), 42_000.0),
+            gauge("bt_history_seconds", Some("epochs"), 44_292.0),
+            gauge("bt_history_seconds", Some("identities"), 44_400.0),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_gauges_report_not_ready_and_no_history_when_the_database_refuses() {
+    let gauges = first_gauges(no_database()).await;
+
+    assert_eq!(gauges, [gauge("bt_api_ready", None, 0.0)]);
 }

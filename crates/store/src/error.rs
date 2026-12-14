@@ -34,9 +34,55 @@ pub enum StoreError {
         /// The block the row came from.
         block: BlockNumber,
     },
+    /// A commit found the job's checkpoint above the last block of its batch.
+    #[error(
+        "the checkpoint of {worker} is at block {stored}, above block {batch}, the last block \
+         of this commit. Another ingest process writes this database"
+    )]
+    StaleCommit {
+        /// The job.
+        worker: &'static str,
+        /// The `last_block` of the job's checkpoint row.
+        stored: BlockNumber,
+        /// The last block of the batch that the commit holds.
+        batch: BlockNumber,
+    },
+    /// Another session holds the ingest lock of the database.
+    #[error(
+        "another `bt-indexer ingest` is running against this database. One database takes one \
+         ingest process"
+    )]
+    IngestRunning,
+    /// Every connection of the pool stayed in use for the whole acquire timeout.
+    #[error("every connection of the pool is in use")]
+    PoolBusy,
     /// The applied migrations differ from the ones this binary embeds.
     #[error("database migrations do not match this binary")]
     Version(#[source] MigrateError),
+    /// A statement of `migrate` waited `waited` for a lock that other sessions held.
+    #[error(
+        "a migration waited {waited:?} for a lock and stopped, so that no query of its table \
+         queues behind it. Held by {held_by}. Run `bt-indexer migrate` again once that session \
+         has ended"
+    )]
+    MigrationBlocked {
+        /// How long the statement waited.
+        waited: std::time::Duration,
+        /// The sessions that held the lock, each with its pid, `application_name`, role, and
+        /// query.
+        held_by: String,
+    },
+    /// `migrate` connected as `role`, and `_sqlx_migrations` belongs to `owner`.
+    #[error(
+        "`migrate` runs as {role}, and _sqlx_migrations belongs to {owner}. Run it as {owner}, \
+         or give every table to the writer with deploy/roles.sql first"
+    )]
+    MigrateAsAnotherRole {
+        /// The role `migrate` connected as.
+        role: String,
+        /// The owner of `_sqlx_migrations`.
+        owner: String,
+    },
     /// Any other database error.
     #[error("database error")]
     Db(#[source] sqlx::Error),
@@ -63,9 +109,15 @@ impl From<MigrateError> for StoreError {
 impl HasDisposition for StoreError {
     fn disposition(&self) -> Disposition {
         match self {
-            Self::NotFound | Self::Overflow { .. } | Self::Missing { .. } | Self::Version(_) => {
-                Disposition::StopProcess
-            }
+            Self::NotFound
+            | Self::Overflow { .. }
+            | Self::Missing { .. }
+            | Self::StaleCommit { .. }
+            | Self::IngestRunning
+            | Self::MigrationBlocked { .. }
+            | Self::MigrateAsAnotherRole { .. }
+            | Self::Version(_) => Disposition::StopProcess,
+            Self::PoolBusy => Disposition::Retry,
             Self::Db(err) => db_disposition(err),
         }
     }

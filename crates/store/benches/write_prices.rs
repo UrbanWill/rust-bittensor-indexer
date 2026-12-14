@@ -1,12 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Writes a 500-block batch of `subnet_price` rows to a test database, as the writer commits it.
 
-#[path = "../tests/support/mod.rs"]
-mod support;
+use bt_test_support::db as support;
 
 use bt_domain::{
-    BlockHash, BlockNumber, BlockRef, BlockState, NetUid, PricePoint, PriceSource, Prices, Rao,
-    SpecAt, SpecVersion, Timestamp,
+    Alpha, BlockHash, BlockNumber, BlockRef, BlockState, NetUid, PricePoint, PriceSource, Prices,
+    Rao, RaoSum, SpecAt, SpecVersion, Timestamp,
 };
 use bt_store::insert_prices;
 use chrono::{TimeZone, Utc};
@@ -15,6 +14,10 @@ use std::time::{Duration, Instant};
 
 const BLOCKS: u32 = 500;
 const SUBNETS: u16 = 128;
+#[expect(
+    clippy::as_conversions,
+    reason = "a u32 and a u16 widen to an i64 exactly, and `From` is not const"
+)]
 const ROWS: i64 = BLOCKS as i64 * SUBNETS as i64;
 const FIRST_BLOCK: u32 = 9_490_000;
 const FIRST_TS: i64 = 1_796_000_000;
@@ -30,9 +33,9 @@ fn batch() -> Vec<Prices> {
                         netuid: NetUid::new(netuid),
                         price: Rao::new(3_000_000 + n),
                         tao_reserve: Rao::new(40_000_000_000_000 + n),
-                        alpha_reserve: 1_500_000_000_000_000 + n,
-                        alpha_out: 2_100_000_000_000_000 + n,
-                        lifetime_volume: 900_000_000_000_000_000 + u128::from(n),
+                        alpha_reserve: Alpha::new(1_500_000_000_000_000 + n),
+                        alpha_out: Alpha::new(2_100_000_000_000_000 + n),
+                        lifetime_volume: RaoSum::new(900_000_000_000_000_000 + u128::from(n)),
                     }
                 })
                 .collect();
@@ -41,10 +44,7 @@ fn batch() -> Vec<Prices> {
                     at: BlockRef {
                         number: BlockNumber::new(FIRST_BLOCK + i),
                         hash: BlockHash([7; 32]),
-                        spec: SpecAt {
-                            executed_by: SpecVersion::new(490),
-                            state: SpecVersion::new(490),
-                        },
+                        spec: SpecAt::both(SpecVersion::new(490)),
                     },
                     ts: Timestamp(ts),
                 },
@@ -66,7 +66,7 @@ fn write_batch(c: &mut Criterion) {
     group.sampling_mode(SamplingMode::Flat);
     group.sample_size(10);
     group.measurement_time(Duration::from_secs(20));
-    group.throughput(Throughput::Elements(ROWS as u64));
+    group.throughput(Throughput::Elements(u64::try_from(ROWS).unwrap()));
     group.bench_function("subnet_price_500_blocks", |b| {
         b.iter_custom(|iters| {
             let mut timed = Duration::ZERO;

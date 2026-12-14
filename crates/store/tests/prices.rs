@@ -1,11 +1,11 @@
 //! The `subnet_price` batch insert against a real database.
 
-mod support;
+use bt_test_support::db as support;
 
 use bigdecimal::BigDecimal;
 use bt_domain::{
-    BlockHash, BlockNumber, BlockRef, BlockState, NetUid, PricePoint, PriceSource, Prices, Rao,
-    SpecAt, SpecVersion, Timestamp,
+    Alpha, BlockHash, BlockNumber, BlockRef, BlockState, NetUid, PricePoint, PriceSource, Prices,
+    Rao, RaoSum, SpecAt, SpecVersion, Timestamp,
 };
 use bt_store::{StoreError, insert_prices};
 use chrono::{DateTime, TimeZone, Utc};
@@ -24,10 +24,7 @@ fn block(number: u32, ts: DateTime<Utc>, points: Vec<PricePoint>) -> Prices {
             at: BlockRef {
                 number: BlockNumber::new(number),
                 hash: BlockHash([7; 32]),
-                spec: SpecAt {
-                    executed_by: SpecVersion::new(300),
-                    state: SpecVersion::new(300),
-                },
+                spec: SpecAt::both(SpecVersion::new(300)),
             },
             ts: Timestamp(ts),
         },
@@ -41,9 +38,9 @@ fn point(netuid: u16, n: u64, lifetime_volume: u128) -> PricePoint {
         netuid: NetUid::new(netuid),
         price: Rao::new(n * 10 + 1),
         tao_reserve: Rao::new(n * 10 + 2),
-        alpha_reserve: n * 10 + 3,
-        alpha_out: n * 10 + 4,
-        lifetime_volume,
+        alpha_reserve: Alpha::new(n * 10 + 3),
+        alpha_out: Alpha::new(n * 10 + 4),
+        lifetime_volume: RaoSum::new(lifetime_volume),
     }
 }
 
@@ -152,8 +149,10 @@ async fn an_amount_beyond_bigint_is_an_overflow_that_names_its_column() {
         ("subnet_price.tao_reserve", |p, v| {
             p.tao_reserve = Rao::new(v);
         }),
-        ("subnet_price.alpha_reserve", |p, v| p.alpha_reserve = v),
-        ("subnet_price.alpha_out", |p, v| p.alpha_out = v),
+        ("subnet_price.alpha_reserve", |p, v| {
+            p.alpha_reserve = Alpha::new(v)
+        }),
+        ("subnet_price.alpha_out", |p, v| p.alpha_out = Alpha::new(v)),
     ];
     let (store, url) = support::migrated().await;
 

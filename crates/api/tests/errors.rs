@@ -2,7 +2,7 @@
 //! Every failure through the router: its status, its problem body, its headers, and what it
 //! writes to the log.
 
-mod support;
+use bt_test_support::api as support;
 
 use axum::Router;
 use axum::body::Body;
@@ -10,18 +10,15 @@ use axum::http::{Method, Request, StatusCode};
 use axum::routing::get;
 use bt_api::{ApiConfig, ApiError, router, router_with};
 use bt_store::{Store, StoreError};
-use std::fmt::{self, Write};
+use serde_json::json;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use support::{Answer, caught_up, db, no_database};
+use support::{Answer, Events, JsonLines, caught_up, db, invalid_parameter, no_database};
 use tower::ServiceExt;
-use tracing::field::{Field, Visit};
-use tracing::span;
 
 const HOUR: Duration = Duration::from_secs(3600);
 
-/// The product router, with routes that fail on purpose in the place of the compat routes.
 struct Failing {
     router: Router,
     /// The `/test/slow` requests that reached the handler, each of which holds a slot.
@@ -30,10 +27,19 @@ struct Failing {
 
 impl Failing {
     fn new(store: Store, max_concurrent_requests: usize) -> Failing {
+        let config = ApiConfig {
+            max_concurrent_requests,
+            ..ApiConfig::default()
+        };
+        Failing::with(store, config)
+    }
+
+    fn with(store: Store, config: ApiConfig) -> Failing {
         let slow = Arc::new(AtomicUsize::new(0));
         let entered = Arc::clone(&slow);
         let db = store.clone();
-        let compat = Router::new()
+        let sleeper = store.clone();
+        let data = Router::new()
             .route(
                 "/test/slow",
                 get(move || async move {
@@ -42,14 +48,14 @@ impl Failing {
                 }),
             )
             .route("/test/panic", get(panics))
-            .route("/test/db", get(move || cut_by_statement_timeout(db)));
-        let config = ApiConfig {
-            max_concurrent_requests,
-            ..ApiConfig::default()
-        };
+            .route(
+                "/test/db",
+                get(move || cut_by_statement_timeout(db.clone())),
+            )
+            .route("/test/sleep", get(move || sleeps(sleeper.clone())));
 
         Failing {
-            router: router_with(compat, support::state(store, config, None)),
+            router: router_with(data, support::state(store, config)),
             slow,
         }
     }
@@ -86,6 +92,16 @@ async fn panics() {
     panic!("the test handler panics")
 }
 
+async fn sleeps(store: Store) -> Result<(), ApiError> {
+    let mut tx = store.begin().await?;
+    sqlx::query("SELECT pg_sleep(1)")
+        .execute(&mut *tx)
+        .await
+        .map_err(StoreError::from)?;
+
+    Ok(())
+}
+
 async fn cut_by_statement_timeout(store: Store) -> Result<(), ApiError> {
     let mut tx = store.begin().await?;
     for statement in ["SET LOCAL statement_timeout = '10ms'", "SELECT pg_sleep(1)"] {
@@ -98,74 +114,15 @@ async fn cut_by_statement_timeout(store: Store) -> Result<(), ApiError> {
     Ok(())
 }
 
-impl Answer {
-    /// Asserts the status and the body, and the headers that every failure carries.
-    fn assert_problem(&self, status: StatusCode, body: &str) {
-        assert_eq!(self.status, status);
-        assert_eq!(self.body, body);
-        assert_eq!(
-            self.header("content-type"),
-            Some("application/problem+json")
-        );
-        assert_eq!(self.header("access-control-allow-origin"), Some("*"));
-        assert_eq!(self.header("x-request-id"), Some("from-the-client"));
-    }
-}
-
-/// The log events of the thread it is the default subscriber of, each as its level and then its
-/// `name=value` fields, with a space after each. An event's text is its `message` field.
-#[derive(Clone, Default)]
-struct Events(Arc<Mutex<Vec<String>>>);
-
-impl Events {
-    /// Records the events of this thread until the guard is dropped.
-    fn record() -> (Events, tracing::subscriber::DefaultGuard) {
-        let events = Events::default();
-        let guard = tracing::subscriber::set_default(events.clone());
-        (events, guard)
-    }
-
-    /// The events recorded so far whose fields contain `text`.
-    fn with(&self, text: &str) -> Vec<String> {
-        let events = self.0.lock().unwrap();
-        events
-            .iter()
-            .filter(|event| event.contains(text))
-            .cloned()
-            .collect()
-    }
-}
-
-impl tracing::Subscriber for Events {
-    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
-        true
-    }
-
-    fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
-        span::Id::from_u64(1)
-    }
-
-    fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
-
-    fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
-
-    fn event(&self, event: &tracing::Event<'_>) {
-        let mut fields = Fields(format!("{} ", event.metadata().level()));
-        event.record(&mut fields);
-        self.0.lock().unwrap().push(fields.0);
-    }
-
-    fn enter(&self, _: &span::Id) {}
-
-    fn exit(&self, _: &span::Id) {}
-}
-
-struct Fields(String);
-
-impl Visit for Fields {
-    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
-        write!(self.0, "{}={value:?} ", field.name()).unwrap();
-    }
+fn assert_problem(answer: &Answer, status: StatusCode, body: &str) {
+    assert_eq!(answer.status, status);
+    assert_eq!(answer.body, body);
+    assert_eq!(
+        answer.header("content-type"),
+        Some("application/problem+json")
+    );
+    assert_eq!(answer.header("access-control-allow-origin"), Some("*"));
+    assert_eq!(answer.header("x-request-id"), Some("from-the-client"));
 }
 
 #[tokio::test]
@@ -174,37 +131,121 @@ async fn an_unknown_path_answers_404() {
 
     let answer = app.get("/nope").await;
 
-    answer.assert_problem(
+    assert_problem(
+        &answer,
         StatusCode::NOT_FOUND,
-        r#"{"detail":"route not found","status":404,"title":"Not Found","type":"about:blank"}"#,
+        r#"{"detail":"route not found","status":404,"title":"Not Found","type":"/problems/not-found"}"#,
     );
 }
 
 #[tokio::test]
-async fn a_netuid_that_is_not_a_u16_answers_400_before_any_query() {
-    let app = router(support::state(no_database(), ApiConfig::default(), None));
+async fn the_paths_of_the_first_design_answer_404() {
+    let app = router(support::state(no_database(), ApiConfig::default()));
 
-    for (netuid, detail) in [
-        ("70000", "Invalid URL: Cannot parse `70000` to a `u16`"),
-        ("65536", "Invalid URL: Cannot parse `65536` to a `u16`"),
-        ("-1", "Invalid URL: Cannot parse `-1` to a `u16`"),
-        ("1.5", "Invalid URL: Cannot parse `1.5` to a `u16`"),
-        ("root", "Invalid URL: Cannot parse `root` to a `u16`"),
+    for path in [
+        "/pools",
+        "/validators",
+        "/subnets/1/validators",
+        "/validators/5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY/subnets",
+        "/v1/subnet-identities",
     ] {
-        let request = Request::get(format!("/subnets/{netuid}/validators"))
-            .header("x-request-id", "from-the-client")
-            .body(Body::empty())
-            .unwrap();
+        let answer = support::get(app.clone(), path).await;
 
-        let answer = Answer::of(app.clone().oneshot(request).await.unwrap()).await;
-
-        answer.assert_problem(
-            StatusCode::BAD_REQUEST,
-            &format!(
-                r#"{{"detail":"{detail}","status":400,"title":"Bad Request","type":"about:blank"}}"#
-            ),
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(
+            answer.body,
+            r#"{"detail":"route not found","status":404,"title":"Not Found","type":"/problems/not-found"}"#,
+            "{path}"
         );
-        assert_eq!(answer.header("cache-control"), None, "{netuid}");
+        assert_eq!(answer.header("location"), None, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_netuid_that_is_not_a_whole_number_to_65535_answers_400_before_any_query() {
+    let app = router(support::state(no_database(), ApiConfig::default()));
+
+    for netuid in ["70000", "65536", "-1", "+7", "1.5", "0x7", "7%20", "root"] {
+        for path in [
+            format!("/v1/subnets/{netuid}"),
+            format!("/v1/subnets/{netuid}/stakes"),
+        ] {
+            let request = Request::get(&path)
+                .header("x-request-id", "from-the-client")
+                .body(Body::empty())
+                .unwrap();
+
+            let answer = Answer::of(app.clone().oneshot(request).await.unwrap()).await;
+
+            assert_problem(
+                &answer,
+                StatusCode::BAD_REQUEST,
+                &invalid_parameter("netuid", "the netuid is not a whole number from 0 to 65535"),
+            );
+            assert_eq!(answer.header("cache-control"), None, "{path}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_query_parameter_the_route_does_not_take_answers_400_before_any_query() {
+    let app = router(support::state(no_database(), ApiConfig::default()));
+    let alice = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
+    let takes_none = |name: &str| {
+        let detail = format!("{name} is not a query parameter of this route, which takes none");
+        invalid_parameter(name, &detail)
+    };
+    let takes_a_page = |name: &str| {
+        let detail =
+            format!("{name} is not a query parameter of this route, which takes limit, cursor");
+        invalid_parameter(name, &detail)
+    };
+    let twice = |name: &str| {
+        let detail = format!("the query parameter {name} is given more than once");
+        invalid_parameter(name, &detail)
+    };
+
+    for (path, body) in [
+        (
+            "/v1/subnets?min_stake=1".to_owned(),
+            takes_a_page("min_stake"),
+        ),
+        (
+            "/v1/subnets?limit=5&Limit=5".to_owned(),
+            takes_a_page("Limit"),
+        ),
+        ("/v1/subnets/1?limit=5".to_owned(), takes_none("limit")),
+        (
+            "/v1/subnets/1/stakes?min_stake_rao=1".to_owned(),
+            takes_a_page("min_stake_rao"),
+        ),
+        (
+            "/v1/validators?min_stake=1".to_owned(),
+            invalid_parameter(
+                "min_stake",
+                "min_stake is not a query parameter of this route, which takes limit, cursor, \
+                 min_stake_rao",
+            ),
+        ),
+        (
+            format!("/v1/validators/{alice}?cursor=01"),
+            takes_none("cursor"),
+        ),
+        (
+            format!("/v1/validators/{alice}/stakes?limit=1"),
+            takes_none("limit"),
+        ),
+        (format!("/v1/validators/{alice}/stakes?x"), takes_none("x")),
+        ("/v1/subnets?limit=1&limit=2".to_owned(), twice("limit")),
+        (
+            "/v1/validators?min_stake_rao=1&min_stake_rao=1".to_owned(),
+            twice("min_stake_rao"),
+        ),
+    ] {
+        let answer = support::get(app.clone(), &path).await;
+
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{path}");
+        assert_eq!(answer.body, body, "{path}");
     }
 }
 
@@ -215,9 +256,10 @@ async fn a_method_the_route_lacks_answers_405_and_names_the_ones_it_has() {
     for path in ["/healthz", "/test/slow"] {
         let answer = app.send(Method::POST, path).await;
 
-        answer.assert_problem(
+        assert_problem(
+            &answer,
             StatusCode::METHOD_NOT_ALLOWED,
-            r#"{"detail":"method not allowed","status":405,"title":"Method Not Allowed","type":"about:blank"}"#,
+            r#"{"detail":"method not allowed","status":405,"title":"Method Not Allowed","type":"/problems/method-not-allowed"}"#,
         );
         assert_eq!(answer.header("allow"), Some("GET,HEAD"), "{path}");
     }
@@ -232,9 +274,10 @@ async fn a_panic_answers_500_frees_its_slot_and_only_the_log_holds_its_message()
     for _ in 0..2 {
         let answer = app.get("/test/panic").await;
 
-        answer.assert_problem(
+        assert_problem(
+            &answer,
             StatusCode::INTERNAL_SERVER_ERROR,
-            r#"{"detail":"internal error","status":500,"title":"Internal Server Error","type":"about:blank"}"#,
+            r#"{"detail":"internal error","status":500,"title":"Internal Server Error","type":"/problems/internal"}"#,
         );
     }
     let logged = events.with("a request failed: internal error");
@@ -246,17 +289,68 @@ async fn a_panic_answers_500_frees_its_slot_and_only_the_log_holds_its_message()
     );
 }
 
+fn request_span(route: &str) -> serde_json::Value {
+    json!({"name": "request", "method": "GET", "route": route, "request_id": "from-the-client"})
+}
+
 #[tokio::test]
-async fn a_request_over_the_limit_answers_503_on_every_compat_route() {
+async fn a_failed_request_writes_one_line_in_its_span_and_only_a_500_is_an_error() {
+    let full = Failing::new(no_database(), 1);
+    full.hold(1).await;
+    let app = Failing::new(no_database(), 64);
+    let (lines, _recording) = JsonLines::record();
+
+    full.get("/test/slow").await;
+    app.get("/nope").await;
+    app.get("/healthz").await;
+    app.get("/test/panic").await;
+
+    assert_eq!(
+        lines.written(),
+        [
+            json!({
+                "level": "WARN",
+                "message": "a request failed: server overloaded",
+                "span": request_span("/test/slow"),
+            }),
+            json!({
+                "level": "ERROR",
+                "message": "a request failed: internal error",
+                "span": request_span("/test/panic"),
+            }),
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_that_times_out_writes_one_warning() {
+    let app = Failing::new(no_database(), 64);
+    let (lines, _recording) = JsonLines::record();
+
+    app.get("/test/slow").await;
+
+    assert_eq!(
+        lines.written(),
+        [json!({
+            "level": "WARN",
+            "message": "a request failed: request timed out",
+            "span": request_span("/test/slow"),
+        })]
+    );
+}
+
+#[tokio::test]
+async fn a_request_over_the_limit_answers_503_on_every_data_route() {
     let app = Failing::new(no_database(), 2);
     app.hold(2).await;
 
     for path in ["/test/slow", "/test/panic"] {
         let answer = app.get(path).await;
 
-        answer.assert_problem(
+        assert_problem(
+            &answer,
             StatusCode::SERVICE_UNAVAILABLE,
-            r#"{"detail":"server overloaded","status":503,"title":"Service Unavailable","type":"about:blank"}"#,
+            r#"{"detail":"server overloaded","status":503,"title":"Service Unavailable","type":"/problems/overloaded"}"#,
         );
         assert_eq!(answer.header("retry-after"), Some("1"), "{path}");
     }
@@ -269,11 +363,59 @@ async fn a_request_that_runs_10_seconds_answers_504() {
 
     let answer = app.get("/test/slow").await;
 
-    answer.assert_problem(
+    assert_problem(
+        &answer,
         StatusCode::GATEWAY_TIMEOUT,
-        r#"{"detail":"request timed out","status":504,"title":"Gateway Timeout","type":"about:blank"}"#,
+        r#"{"detail":"request timed out","status":504,"title":"Gateway Timeout","type":"/problems/timeout"}"#,
     );
     assert_eq!(started.elapsed().as_secs(), 10);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_answers_504_after_the_request_timeout_it_is_given() {
+    let config = ApiConfig {
+        request_timeout: Duration::from_secs(3),
+        ..ApiConfig::default()
+    };
+    let app = Failing::with(no_database(), config);
+    let started = tokio::time::Instant::now();
+
+    let answer = app.get("/test/slow").await;
+
+    assert_eq!(answer.status, StatusCode::GATEWAY_TIMEOUT);
+    assert_eq!(started.elapsed().as_secs(), 3);
+}
+
+#[tokio::test]
+async fn a_statement_runs_no_longer_than_the_statement_timeout_it_is_given() {
+    let (_, url) = db::migrated().await;
+    let config = ApiConfig {
+        db_max_connections: 1,
+        statement_timeout: Duration::from_millis(100),
+        ..ApiConfig::default()
+    };
+    let store = Store::connect(&url, config.data_pool()).await.unwrap();
+    let app = Failing::with(store, config);
+    let started = std::time::Instant::now();
+
+    let answer = app.get("/test/sleep").await;
+
+    assert_eq!(
+        answer.status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{}",
+        answer.body
+    );
+    assert!(
+        answer.body.contains("/problems/unavailable"),
+        "{}",
+        answer.body
+    );
+    assert!(
+        started.elapsed() < Duration::from_millis(900),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 #[tokio::test]
@@ -284,14 +426,15 @@ async fn a_query_cut_by_statement_timeout_answers_503_and_only_the_log_holds_its
 
     let answer = app.get("/test/db").await;
 
-    answer.assert_problem(
+    assert_problem(
+        &answer,
         StatusCode::SERVICE_UNAVAILABLE,
-        r#"{"detail":"database unavailable","status":503,"title":"Service Unavailable","type":"about:blank"}"#,
+        r#"{"detail":"database unavailable","status":503,"title":"Service Unavailable","type":"/problems/unavailable"}"#,
     );
     assert_eq!(answer.header("retry-after"), Some("1"));
     let logged = events.with("a request failed: database unavailable");
     assert_eq!(logged.len(), 1, "{logged:?}");
-    assert!(logged[0].starts_with("ERROR "), "{logged:?}");
+    assert!(logged[0].starts_with("WARN "), "{logged:?}");
     for cause in [
         r#"code: "57014""#,
         "canceling statement due to statement timeout",
@@ -349,4 +492,73 @@ async fn a_request_without_an_id_gets_a_uuid() {
         id.chars().all(|c| c == '-' || c.is_ascii_hexdigit()),
         "{id}"
     );
+}
+
+#[tokio::test]
+async fn a_client_request_id_is_kept_only_when_it_is_short_and_plain() {
+    let app = Failing::new(no_database(), 64);
+    let longest = "a".repeat(64);
+    let too_long = "a".repeat(65);
+    let id_of = async |ids: &[&str]| {
+        let mut request = Request::get("/nope");
+        for id in ids {
+            request = request.header("x-request-id", *id);
+        }
+        let request = request.body(Body::empty()).unwrap();
+        let answer = Answer::of(app.router.clone().oneshot(request).await.unwrap()).await;
+        answer.header("x-request-id").unwrap().to_owned()
+    };
+    let is_uuid = |id: &str| {
+        id.split('-').map(str::len).eq([8, 4, 4, 4, 12])
+            && id.chars().all(|c| c == '-' || c.is_ascii_hexdigit())
+    };
+
+    for kept in ["from-the-client", "Trace_1.2-x", longest.as_str()] {
+        assert_eq!(id_of(&[kept]).await, kept);
+    }
+    for replaced in [
+        &[too_long.as_str()][..],
+        &["two words"],
+        &["a\"quote"],
+        &["line\tbreak"],
+        &[""],
+        &["first", "second"],
+    ] {
+        let id = id_of(replaced).await;
+        assert!(is_uuid(&id), "{replaced:?} gave {id}");
+    }
+}
+
+#[tokio::test]
+async fn cors_allows_any_origin_to_get_and_no_other_method() {
+    let app = Failing::new(no_database(), 64);
+
+    for method in ["GET", "DELETE", "POST"] {
+        let request = Request::builder()
+            .method(Method::OPTIONS)
+            .uri("/healthz")
+            .header("origin", "https://example.com")
+            .header("access-control-request-method", method)
+            .header("access-control-request-headers", "if-none-match")
+            .body(Body::empty())
+            .unwrap();
+
+        let answer = Answer::of(app.router.clone().oneshot(request).await.unwrap()).await;
+
+        assert_eq!(
+            answer.header("access-control-allow-origin"),
+            Some("*"),
+            "{method}"
+        );
+        assert_eq!(
+            answer.header("access-control-allow-methods"),
+            Some("GET,HEAD"),
+            "{method}"
+        );
+        assert_eq!(
+            answer.header("access-control-allow-headers"),
+            Some("*"),
+            "{method}"
+        );
+    }
 }

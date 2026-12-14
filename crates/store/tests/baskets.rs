@@ -1,12 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 //! The `basket_snapshot` batch insert against a real database.
 
-mod support;
+use bt_test_support::db as support;
 
 use bigdecimal::BigDecimal;
 use bt_domain::{
-    BasketSnapshot, Baskets, BlockHash, BlockNumber, BlockRef, BlockState, Hotkey, Rao, SpecAt,
-    SpecVersion, Timestamp,
+    BasketSnapshot, Baskets, BlockHash, BlockNumber, BlockRef, BlockState, Declared, Hotkey, Rao,
+    SpecAt, SpecVersion, Timestamp,
 };
 use bt_store::{StoreError, insert_basket_snapshots};
 use chrono::{DateTime, TimeZone, Utc};
@@ -24,14 +24,11 @@ fn block(number: u32, ts: DateTime<Utc>, baskets: Vec<BasketSnapshot>) -> Basket
             at: BlockRef {
                 number: BlockNumber::new(number),
                 hash: BlockHash([7; 32]),
-                spec: SpecAt {
-                    executed_by: SpecVersion::new(490),
-                    state: SpecVersion::new(490),
-                },
+                spec: SpecAt::both(SpecVersion::new(490)),
             },
             ts: Timestamp(ts),
         },
-        baskets,
+        baskets: Declared::Present(baskets),
     }
 }
 
@@ -160,7 +157,10 @@ async fn writing_a_batch_twice_leaves_the_same_rows() {
 async fn a_basket_with_no_rate_bits_writes_no_row() {
     let (store, url) = support::migrated().await;
     let mut batch = batch();
-    batch[0].baskets[1].rate_bits = None;
+    let Declared::Present(baskets) = &mut batch[0].baskets else {
+        panic!("the block declares the baskets");
+    };
+    baskets[1].rate_bits = None;
 
     insert(&store, &batch).await.unwrap();
 
@@ -178,7 +178,10 @@ async fn a_nav_beyond_bigint_is_an_overflow_that_names_its_column() {
     let too_big = u64::try_from(i64::MAX).unwrap() + 1;
     let (store, url) = support::migrated().await;
     let mut bad = batch();
-    bad[2].baskets[0].nav_tao = Rao::new(too_big);
+    let Declared::Present(baskets) = &mut bad[2].baskets else {
+        panic!("the block declares the baskets");
+    };
+    baskets[0].nav_tao = Rao::new(too_big);
 
     let err = insert(&store, &bad).await.unwrap_err();
 
@@ -208,27 +211,4 @@ async fn the_table_rejects_a_null_rate_bits() {
 
     assert_eq!(sqlstate(&err).as_deref(), Some("23502"), "{err:?}");
     assert_eq!(rows(&url).await.unwrap(), []);
-}
-
-#[tokio::test]
-async fn basket_times_reads_a_time_range_with_both_of_its_ends() {
-    let (store, _) = support::migrated().await;
-    insert(&store, &batch()).await.unwrap();
-    let at = |s: i64| Timestamp(secs(s));
-    let snapshot = |hotkey: u8, s: i64| (Hotkey::new([hotkey; 32]), at(s));
-
-    let both_times = store.basket_times(at(1_759_000_000), at(1_759_012_000));
-    let the_later = store.basket_times(at(1_759_000_001), at(1_759_012_000));
-    let between = store.basket_times(at(1_759_000_001), at(1_759_011_999));
-
-    assert_eq!(
-        both_times.await.unwrap(),
-        [
-            snapshot(1, 1_759_000_000),
-            snapshot(2, 1_759_000_000),
-            snapshot(1, 1_759_012_000),
-        ]
-    );
-    assert_eq!(the_later.await.unwrap(), [snapshot(1, 1_759_012_000)]);
-    assert_eq!(between.await.unwrap(), []);
 }

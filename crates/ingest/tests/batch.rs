@@ -1,10 +1,10 @@
 //! The writer against a real database: a batch's rows and its checkpoint commit together, or
 //! neither does.
 
-mod support;
+use bt_test_support::ingest as support;
 
-use bt_chain::{BlockSource, Chain, ChainError, RetryPolicy};
-use bt_domain::{BlockNumber, BlockRef, History, Mode, Schedule, Timestamp};
+use bt_chain::{BlockSource, Chain, ChainError};
+use bt_domain::{BlockNumber, BlockRef, Keeps, Schedule, Start, Timestamp};
 use bt_ingest::{BatchSettings, Job, RunnerError, ToWriter, write_stage};
 use bt_store::StoreError;
 use sqlx::PgTransaction;
@@ -28,8 +28,8 @@ impl Job for TableJob {
         Schedule::EveryBlock
     }
 
-    fn history(&self) -> History {
-        History::Latest
+    fn keeps(&self) -> Keeps {
+        Keeps::Snapshot
     }
 
     async fn read<S: BlockSource>(
@@ -40,8 +40,8 @@ impl Job for TableJob {
         unreachable!("the test sends the writer its rows")
     }
 
-    fn block_ts(rows: &BlockNumber) -> Timestamp {
-        block_ts(*rows)
+    fn block(rows: &BlockNumber) -> (BlockNumber, Timestamp) {
+        (*rows, block_ts(*rows))
     }
 
     async fn write(
@@ -77,7 +77,11 @@ async fn batch_commits_rows_and_checkpoint_together() {
         .unwrap();
     schema.commit().await.unwrap();
     store
-        .create_checkpoint(WORKER, Mode::Backfill, BlockNumber::new(1))
+        .create_checkpoint(
+            WORKER,
+            BlockNumber::new(1),
+            Start::Block(BlockNumber::new(1)),
+        )
         .await
         .unwrap();
     let job = Arc::new(TableJob {
@@ -86,7 +90,7 @@ async fn batch_commits_rows_and_checkpoint_together() {
     });
     let (tx, rx) = mpsc::channel(8);
     for n in (1..=6).map(BlockNumber::new) {
-        tx.send(ToWriter::Rows(n, n)).await.unwrap();
+        tx.send(ToWriter::Rows(n)).await.unwrap();
     }
     tx.send(ToWriter::End).await.unwrap();
     let settings = BatchSettings {
@@ -100,7 +104,7 @@ async fn batch_commits_rows_and_checkpoint_together() {
         rx,
         watch::channel(None).1,
         support::in_every_mode(NonZeroUsize::MIN, settings),
-        RetryPolicy::default(),
+        support::commit_retry(),
         CancellationToken::new(),
     )
     .await
@@ -121,5 +125,5 @@ async fn batch_commits_rows_and_checkpoint_together() {
     assert_eq!(stored, [1, 2, 3]);
     let cp = store.checkpoint(WORKER).await.unwrap();
     assert_eq!(cp.last_block, BlockNumber::new(3));
-    assert_eq!(cp.last_block_ts, block_ts(BlockNumber::new(3)));
+    assert_eq!(cp.last_block_ts, Some(block_ts(BlockNumber::new(3))));
 }

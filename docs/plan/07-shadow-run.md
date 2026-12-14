@@ -1,10 +1,12 @@
 # Stage 7. Shadow the squid
 
+> **History.** This stage was built under the goal of compatibility with the reference squid for tao-data-api. [D38](../decisions.md#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal) drops that goal. `bt-indexer compat diff` and `scripts/shadow-run.sh` are deleted, the 24-hour run of step 55 has no record in this repository, and nothing waits on this stage. The design section on `compat diff` that this stage links to is removed from [quality](../design/09-quality.md). `git show 91015f0:docs/design/09-quality.md` prints it.
+
 This stage builds `bt-indexer compat diff`, which compares our five routes with the reference squid at the same block, and then runs it for 24 hours while a staging tao-data-api reads from us. It closes roadmap M4. Before you start, stage 6 must be done. You also need the URL of a running squid, written `$SQUID_URL` below, and a staging deploy of tao-data-api whose `INDEXER_DATA_API_2` you can point at the indexer.
 
 ## Step 53. `feat(cli): diff /pools against the squid at an aligned block`
 
-- **Goal.** `bt-indexer compat diff --squid <url> --route pools` finds our block whose `(netuid, total_tao, total_alpha)` set equals the squid's response, then prints every field that differs at that block ([diff live responses](../design/09-quality.md#diff-live-responses-against-the-squid)).
+- **Goal.** `bt-indexer compat diff --squid <url> --route pools` finds our block whose `(netuid, total_tao, total_alpha)` set equals the squid's response, then prints every field that differs at that block ([diff live responses](../design/09-quality.md)).
 - **Files.** `crates/indexer/src/compat_diff/{mod.rs,compare.rs,pools.rs}`, `crates/store/src/queries/pools.rs` (a query at a given block). Dependencies: see [the table](README.md#dependencies-by-step).
 - **Shape.**
 
@@ -25,7 +27,7 @@ This stage builds `bt-indexer compat diff`, which compares our five routes with 
   - No match is a difference, not a skip.
   - Only the keys that tao-data-api's schemas keep are compared.
   - Strings and integers match exactly, and a number against a string is a difference.
-  - Every key in `apy` compares through `apy_matches`, never `==`, because serde_json writes `Some(0.0)` as `0.0` where the squid writes `0`, and `serde_json::Value` treats the pair as unequal ([D29](../decisions.md#d29-return-a-null-apy-where-the-squids-sql-errors), `spikes/crates/api`, `value-zero`).
+  - Every key in `apy` compares through `apy_matches`, never `==`, because serde_json writes `Some(0.0)` as `0.0` where the squid writes `0`, and `serde_json::Value` treats the pair as unequal ([D29](../decisions.md#d29-return-a-null-apy-where-the-squids-sql-errors)).
 - **Concepts.**
   - *`tokio::join!`.* Both sides are fetched at once, so the two responses describe blocks as close together as possible. Trap: `Promise.all` habits. `join!` waits for every future and returns every result, while `try_join!` returns at the first error and drops the other future. Source: [tokio, `join!`](https://docs.rs/tokio/1.54.1/tokio/macro.join.html).
   - *`serde_json::Value` as the compared type.* The diff compares raw JSON, so a field that the squid sends as a number and we send as a string shows up. Trap: parsing both sides into our own DTO, which hides exactly the type differences that make tao-data-api fail. Source: [serde_json, `Value`](https://docs.rs/serde_json/1.0.154/serde_json/enum.Value.html).
@@ -50,7 +52,7 @@ This stage builds `bt-indexer compat diff`, which compares our five routes with 
 
 - **Who writes what.** You write `snapshot_window`, `split_deviations`, and `DeviationContext`, which holds what the three deviation checks need: both 30-day APY boundaries, the `ts` of each compared row, the keys of our rows that D29 names, and the squid's 500 answers by route and key. The agent writes the fetch loops, the sampling, and the output. Review checks:
   - `snapshot_window` returns `Some(b)` only while the `validators` checkpoint is at a snapshot block `b` and the head is between `b + 20` and `b + 80`.
-  - The route sample matches [Diff live responses against the squid](../design/09-quality.md#diff-live-responses-against-the-squid), every netuid in our `/pools` plus 0 and the top 50 hotkeys by rank plus 50 random ones.
+  - The route sample matches [Diff live responses against the squid](../design/09-quality.md), every netuid in our `/pools` plus 0 and the top 50 hotkeys by rank plus 50 random ones.
   - Null against a number is a difference.
   - Row order must match except within a run of equal sort values.
   - An APY counts as a window-edge deviation only when its row's `ts` lies between our 30-day boundary and the squid's.
@@ -58,8 +60,8 @@ This stage builds `bt-indexer compat diff`, which compares our five routes with 
 
   This step likely passes 400 lines. The natural second commit is `feat(cli): diff the per-subnet and per-hotkey routes against the squid`.
 - **Answer the two open questions.**
-  - *Headers under Workers.* Under Node, tao-data-api's requests carry `accept: */*`, `accept-encoding: gzip, deflate`, and `user-agent: node`, and its code adds only `signal` (`spikes/compat/consumer.mjs`; `spikes/crates/api`, `consumer-headers`). Point the staging deploy at us, log the headers of one request it sends, and record them in `docs/shadow-run.md`. Confirm that the `accept-encoding` it sends gets a body it decodes, with no Zod failure in the staging log.
-  - *`ValidatorPermit` and `Keys`.* The squid's validator snapshot also reads them (`main.ts:1565-1689`) for `validator_subnet.has_validator_permit` and nominator-only figures. Search the squid's five route queries for those columns. If one reads them, the stake-route diff shows it as Extra or Missing rows for hotkeys without a permit. Record the answer as a decisions entry, and open a fix before step 55 if a route needs them.
+  - *Headers under Workers.* Under Node, tao-data-api's requests carry `accept: */*`, `accept-encoding: gzip, deflate`, and `user-agent: node`, and its code adds only `signal`. Point the staging deploy at us, log the headers of one request it sends, and record them in `docs/shadow-run.md`. Confirm that the `accept-encoding` it sends gets a body it decodes, with no Zod failure in the staging log.
+  - *`ValidatorPermit` and `Keys`.* The squid's validator snapshot also reads them for `validator_subnet.has_validator_permit` and nominator-only figures. Search the squid's five route queries for those columns. If one reads them, the stake-route diff shows it as Extra or Missing rows for hotkeys without a permit. Record the answer as a decisions entry, and open a fix before step 55 if a route needs them.
 - **Concepts.** None new.
 - **Check.** `cargo run -p bt-indexer -- compat diff --squid $SQUID_URL` prints one line per route with `0 differences` and a count of documented deviations, then a total. The Workers headers and the `ValidatorPermit` answer are written down.
 

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO subnet_epoch (ts, block_number, netuid) SELECT * FROM UNNEST($1::timestamptz[], $2::integer[], $3::integer[]) ON CONFLICT (netuid, ts) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TimestamptzArray",
+        "Int4Array",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "87e8602e5cf37680e395634bd0456c7e245200cfc1ec387cfd96fcc587c34664"
+}

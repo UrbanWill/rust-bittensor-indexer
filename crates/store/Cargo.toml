@@ -2,16 +2,21 @@
 name = "bt-store"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]
 bigdecimal.workspace = true
 bt-domain.workspace = true
 chrono.workspace = true
+metrics.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
+bt-test-support.workspace = true
 criterion.workspace = true
 testcontainers-modules.workspace = true
 tokio.workspace = true

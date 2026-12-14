@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO validator_subnet (hotkey, netuid, alpha_stake, updated_block) SELECT u.*, $4 FROM UNNEST($1::bytea[], $2::integer[], $3::bigint[]) AS u(hotkey, netuid, alpha_stake) LEFT JOIN validator_subnet s ON s.hotkey = u.hotkey AND s.netuid = u.netuid WHERE s.alpha_stake IS DISTINCT FROM u.alpha_stake ON CONFLICT (hotkey, netuid) DO UPDATE SET alpha_stake = EXCLUDED.alpha_stake, updated_block = EXCLUDED.updated_block",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "ByteaArray",
+        "Int4Array",
+        "Int8Array",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cca9592a4adf5a1cfbac1397ad617787fd5af809dddf73cdff24e53a0be162d2"
+}

@@ -1,11 +1,9 @@
-//! The layers around the routes: one stack for every route, and one that sheds load for the
-//! compat routes only.
-
-use crate::{ApiConfig, ApiError};
+use crate::ApiError;
 use axum::BoxError;
 use axum::error_handling::HandleErrorLayer;
 use axum::extract::{MatchedPath, Request};
 use axum::http::Method;
+use axum::http::header::HeaderName;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::Route;
@@ -17,18 +15,13 @@ use tower::timeout::TimeoutLayer;
 use tower::{Layer, Service, ServiceBuilder};
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::compression::CompressionLayer;
-use tower_http::cors::CorsLayer;
+use tower_http::cors::{self, CorsLayer};
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::trace::TraceLayer;
 
-/// How long a compat request may run before it answers 504.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// The layers of the compat routes. At most `cfg.max_concurrent_requests` requests run at once
-/// across every route under it, the next one answers 503 at once, and one that runs past
-/// `REQUEST_TIMEOUT` answers 504.
-pub fn shed(
-    cfg: &ApiConfig,
+pub(crate) fn shed(
+    limit: usize,
+    timeout: Duration,
 ) -> impl Layer<
     Route,
     Service: Service<Request, Response = Response, Error = Infallible, Future: Send + 'static>
@@ -42,15 +35,13 @@ pub fn shed(
 + 'static {
     ServiceBuilder::new()
         .layer(HandleErrorLayer::new(middleware_error))
-        .layer(TimeoutLayer::new(REQUEST_TIMEOUT))
+        .layer(TimeoutLayer::new(timeout))
         .load_shed()
-        .layer(GlobalConcurrencyLimitLayer::new(
-            cfg.max_concurrent_requests,
-        ))
+        .layer(GlobalConcurrencyLimitLayer::new(limit))
 }
 
 /// The layers of every route.
-pub fn common() -> impl Layer<
+pub(crate) fn common() -> impl Layer<
     Route,
     Service: Service<Request, Response = Response, Error = Infallible, Future: Send + 'static>
                  + Clone
@@ -63,13 +54,67 @@ pub fn common() -> impl Layer<
 + 'static {
     ServiceBuilder::new()
         .map_response(IntoResponse::into_response)
+        .map_request(plain_request_id)
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
-        .layer(TraceLayer::new_for_http())
+        .layer(
+            TraceLayer::new_for_http()
+                .make_span_with(request_span)
+                .on_failure(()),
+        )
         .layer(axum::middleware::from_fn(http_metrics))
         .layer(PropagateRequestIdLayer::x_request_id())
-        .layer(CorsLayer::permissive())
+        .layer(
+            CorsLayer::new()
+                .allow_origin(cors::Any)
+                .allow_methods([Method::GET, Method::HEAD])
+                .allow_headers(cors::Any)
+                .expose_headers(cors::Any),
+        )
         .layer(CatchPanicLayer::custom(panic_response))
         .layer(CompressionLayer::new())
+}
+
+const X_REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
+
+const MAX_REQUEST_ID: usize = 64;
+
+fn plain_request_id(mut req: Request) -> Request {
+    let mut ids = req.headers().get_all(X_REQUEST_ID).iter();
+    let plain = match (ids.next(), ids.next()) {
+        (None, _) => true,
+        (Some(id), None) => {
+            let id = id.as_bytes();
+            (1..=MAX_REQUEST_ID).contains(&id.len())
+                && id
+                    .iter()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(byte))
+        }
+        (Some(_), Some(_)) => false,
+    };
+    if !plain {
+        req.headers_mut().remove(X_REQUEST_ID);
+    }
+    req
+}
+
+fn request_span(req: &Request) -> tracing::Span {
+    let route = route(req);
+    let request_id = req
+        .headers()
+        .get(X_REQUEST_ID)
+        .and_then(|id| id.to_str().ok());
+    tracing::info_span!(
+        "request",
+        method = method_label(req.method()),
+        route,
+        request_id
+    )
+}
+
+fn route(req: &Request) -> &str {
+    req.extensions()
+        .get::<MatchedPath>()
+        .map_or("unmatched", MatchedPath::as_str)
 }
 
 /// What a request answers when a layer of `shed` fails it before or instead of its handler.
@@ -97,11 +142,7 @@ fn panic_response(payload: Box<dyn Any + Send + 'static>) -> Response {
 /// Counts the request and records how long it took, by route template, so that a path with a
 /// netuid or a hotkey in it does not make a time series of its own.
 async fn http_metrics(req: Request, next: Next) -> Response {
-    let route = req
-        .extensions()
-        .get::<MatchedPath>()
-        .map_or("unmatched", MatchedPath::as_str)
-        .to_owned();
+    let route = route(&req).to_owned();
     let method = method_label(req.method());
     let started = Instant::now();
 

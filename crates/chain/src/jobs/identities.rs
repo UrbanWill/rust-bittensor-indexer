@@ -1,6 +1,6 @@
 //! The `identities` job: every subnet identity at one block.
 
-use bt_domain::{BlockRef, BlockState, Identities, NetUid, SubnetIdentity, chain_text};
+use bt_domain::{BlockRef, BlockState, Declared, Identities, NetUid, SubnetIdentity, chain_text};
 use scale_decode::DecodeAsType;
 
 use crate::decode::{decode_timestamp, timestamp_key};
@@ -42,26 +42,28 @@ impl ChainSubnetIdentity {
 impl<S: BlockSource> Chain<S> {
     /// Reads every `SubnetIdentitiesV3` entry at `at`, sorted by netuid.
     ///
-    /// An executing spec that does not declare the item gives no identities, never an error, as
-    /// `baskets` gives no baskets without its API (D6).
+    /// An executing spec that does not declare the item gives `Declared::Absent`, never an error
+    /// and never an empty set, as `baskets` does without its API (D6).
     pub async fn identities(&self, at: BlockRef) -> Result<Identities, ChainError> {
         let (_, md) = self.metadata(at, Decodes::Storage).await?;
+        let now = timestamp_key(&md, at)?;
         let page = self
-            .storage(at, StorageQuery::Keys(vec![timestamp_key(&md, at)?]))
+            .storage(at, StorageQuery::Keys(vec![now.clone()]))
             .await?;
-        let ts = decode_timestamp(&md, at, &mut page.values())?;
+        let ts = decode_timestamp(&md, at, &page.by_key(), &now)?;
 
-        let mut identities = Vec::new();
-        if declares(&md, Item::Storage(SUBTENSOR, IDENTITIES)) {
+        let identities = if declares(&md, Item::Storage(SUBTENSOR, IDENTITIES)) {
             let named: Vec<((u16,), ChainSubnetIdentity)> =
                 read_map(self, at, &md, IDENTITIES, ()).await?;
-            identities.extend(
-                named
-                    .into_iter()
-                    .map(|((id,), identity)| identity.into_identity(NetUid::new(id))),
-            );
-        }
-        identities.sort_by_key(|i| i.netuid);
+            let mut identities: Vec<SubnetIdentity> = named
+                .into_iter()
+                .map(|((id,), identity)| identity.into_identity(NetUid::new(id)))
+                .collect();
+            identities.sort_by_key(|i| i.netuid);
+            Declared::Present(identities)
+        } else {
+            Declared::Absent
+        };
 
         Ok(Identities {
             state: BlockState { at, ts },

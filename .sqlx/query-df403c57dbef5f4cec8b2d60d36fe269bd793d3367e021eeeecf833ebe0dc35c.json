@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO stake_yield (netuid, hotkey, epochs, log_growth, log_growth_gross, take) SELECT $1, e.hotkey, count(*)::integer, sum(ln(1 + y.net)), sum(CASE WHEN t.take < 1 THEN ln(1 + y.net / (1 - t.take)) END), t.raw FROM epoch_dividend e LEFT JOIN validator v ON v.hotkey = e.hotkey CROSS JOIN LATERAL ( SELECT COALESCE(v.take, 0) AS raw, COALESCE(v.take, 0)::float8 / 65535 AS take ) t CROSS JOIN LATERAL ( SELECT CASE WHEN e.stake_at_epoch > 0 THEN e.dividend::float8 / e.stake_at_epoch ELSE 0 END AS net ) y WHERE e.netuid = $1 AND e.ts > $2 AND e.block_number >= $3 AND e.block_number <= $4 GROUP BY e.hotkey, t.raw",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Timestamptz",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "df403c57dbef5f4cec8b2d60d36fe269bd793d3367e021eeeecf833ebe0dc35c"
+}

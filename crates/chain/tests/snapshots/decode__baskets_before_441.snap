@@ -22,5 +22,5 @@ Baskets {
             2026-07-16T19:30:24Z,
         ),
     },
-    baskets: [],
+    baskets: Absent,
 }

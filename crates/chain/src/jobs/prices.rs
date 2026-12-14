@@ -1,7 +1,8 @@
 //! The `prices` job: every subnet's price and reserves at one block.
 
 use bt_domain::{
-    BlockRef, BlockState, NetUid, PricePoint, PriceSource, Prices, Rao, Timestamp, storage_price,
+    Alpha, BlockRef, BlockState, NetUid, PricePoint, PriceSource, Prices, Rao, RaoSum, Timestamp,
+    storage_price,
 };
 use std::collections::BTreeMap;
 use subxt::Metadata;
@@ -10,7 +11,7 @@ use subxt::ext::scale_decode::IntoVisitor;
 use crate::decode::{decode_declared, decode_timestamp, storage_key, timestamp_key};
 use crate::items::SUBTENSOR;
 use crate::runtime_api::{decode_call, encode_call};
-use crate::source::Values;
+use crate::source::ByKey;
 use crate::{BlockSource, Chain, ChainError, DecodeError, Decodes, Item, StorageQuery, declares};
 
 const TAO: &str = "SubnetTAO";
@@ -36,7 +37,7 @@ const PRICE_ALL: &str = "current_alpha_price_all";
 /// Picks the price era from what `api_md` declares, never from a spec number.
 ///
 /// `api_md` is the `Decodes::RuntimeApi` metadata.
-pub fn price_source(api_md: &Metadata) -> PriceSource {
+pub(crate) fn price_source(api_md: &Metadata) -> PriceSource {
     if declares(api_md, Item::Api(SWAP_API, PRICE_ALL)) {
         PriceSource::AllSubnetsApi
     } else if declares(api_md, Item::Api(SWAP_API, PRICE)) {
@@ -50,13 +51,13 @@ pub fn price_source(api_md: &Metadata) -> PriceSource {
 struct Reserves {
     netuid: NetUid,
     tao: Rao,
-    alpha_in: u64,
-    alpha_out: u64,
-    volume: u128,
+    alpha_in: Alpha,
+    alpha_out: Alpha,
+    volume: RaoSum,
 }
 
 impl Reserves {
-    fn add_provided(self, at: BlockRef, tao: Rao, alpha_in: u64) -> Result<Self, DecodeError> {
+    fn add_provided(self, at: BlockRef, tao: Rao, alpha_in: Alpha) -> Result<Self, DecodeError> {
         let sum = |plain: u64, provided: u64, entry: &'static str| {
             plain.checked_add(provided).ok_or_else(|| {
                 DecodeError::state(at, Decodes::Storage, entry, "reserve sum overflows u64")
@@ -64,7 +65,7 @@ impl Reserves {
         };
         Ok(Self {
             tao: Rao::new(sum(self.tao.get(), tao.get(), TAO_PROVIDED)?),
-            alpha_in: sum(self.alpha_in, alpha_in, ALPHA_IN_PROVIDED)?,
+            alpha_in: Alpha::new(sum(self.alpha_in.get(), alpha_in.get(), ALPHA_IN_PROVIDED)?),
             ..self
         })
     }
@@ -138,7 +139,8 @@ impl<S: BlockSource> Chain<S> {
             self.netuids(at, &md).await?
         };
 
-        let mut keys = vec![timestamp_key(&md, at)?];
+        let now = timestamp_key(&md, at)?;
+        let mut keys = vec![now.clone()];
         for netuid in &netuids {
             for &entry in items {
                 keys.push(storage_key(&md, at, entry, (netuid.get(),))?);
@@ -146,11 +148,11 @@ impl<S: BlockSource> Chain<S> {
         }
         let page = self.storage(at, StorageQuery::Keys(keys)).await?;
 
-        let mut values = page.values();
-        let ts = decode_timestamp(&md, at, &mut values)?;
+        let values = page.by_key();
+        let ts = decode_timestamp(&md, at, &values, &now)?;
         let reserves = netuids
             .into_iter()
-            .map(|netuid| read_reserves(&md, at, netuid, items, &mut values))
+            .map(|netuid| read_reserves(&md, at, netuid, items, &values))
             .collect::<Result<_, _>>()?;
         Ok((ts, reserves))
     }
@@ -161,25 +163,28 @@ fn read_reserves(
     at: BlockRef,
     netuid: NetUid,
     items: &[&'static str],
-    values: &mut Values<'_>,
+    values: &ByKey<'_>,
 ) -> Result<Reserves, DecodeError> {
     let read = items
         .iter()
-        .map(|&entry| Ok((entry, values.next(at, entry)?)))
+        .map(|&entry| {
+            let key = storage_key(md, at, entry, (netuid.get(),))?;
+            Ok((entry, values.get(at, entry, &key)?))
+        })
         .collect::<Result<Vec<_>, DecodeError>>()?;
 
     let reserves = Reserves {
         netuid,
         tao: Rao::new(reserve(md, at, TAO, &read)?),
-        alpha_in: reserve(md, at, ALPHA_IN, &read)?,
-        alpha_out: reserve(md, at, ALPHA_OUT, &read)?,
-        volume: reserve(md, at, VOLUME, &read)?,
+        alpha_in: Alpha::new(reserve(md, at, ALPHA_IN, &read)?),
+        alpha_out: Alpha::new(reserve(md, at, ALPHA_OUT, &read)?),
+        volume: RaoSum::new(reserve(md, at, VOLUME, &read)?),
     };
     if !items.contains(&TAO_PROVIDED) {
         return Ok(reserves);
     }
     let tao = Rao::new(reserve(md, at, TAO_PROVIDED, &read)?);
-    let alpha_in = reserve(md, at, ALPHA_IN_PROVIDED, &read)?;
+    let alpha_in = Alpha::new(reserve(md, at, ALPHA_IN_PROVIDED, &read)?);
     reserves.add_provided(at, tao, alpha_in)
 }
 
@@ -283,9 +288,9 @@ mod tests {
         Reserves {
             netuid: NetUid::new(netuid),
             tao: Rao::new(tao),
-            alpha_in: 7,
-            alpha_out: 8,
-            volume: 9,
+            alpha_in: Alpha::new(7),
+            alpha_out: Alpha::new(8),
+            volume: RaoSum::new(9),
         }
     }
 
@@ -316,9 +321,16 @@ mod tests {
 
     #[test]
     fn provided_reserves_add_to_the_plain_reserves() {
-        let r = reserves(1, 100).add_provided(AT, Rao::new(5), 3).unwrap();
+        let r = reserves(1, 100)
+            .add_provided(AT, Rao::new(5), Alpha::new(3))
+            .unwrap();
         assert_eq!(
-            (r.tao.get(), r.alpha_in, r.alpha_out, r.volume),
+            (
+                r.tao.get(),
+                r.alpha_in.get(),
+                r.alpha_out.get(),
+                r.volume.get()
+            ),
             (105, 10, 8, 9)
         );
     }
@@ -326,7 +338,7 @@ mod tests {
     #[test]
     fn a_provided_sum_that_overflows_fails() {
         let err = reserves(1, u64::MAX)
-            .add_provided(AT, Rao::new(1), 0)
+            .add_provided(AT, Rao::new(1), Alpha::ZERO)
             .unwrap_err();
         assert_eq!(err.item, TAO_PROVIDED);
         assert_eq!(err.spec, AT.spec.executed_by);

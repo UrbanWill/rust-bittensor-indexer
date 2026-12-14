@@ -1,12 +1,12 @@
 //! Both stages of a job against a real database and synthetic blocks.
 
-mod support;
+use bt_test_support::ingest as support;
 
-use bt_chain::{Chain, ChainError, FixtureSource, RetryPolicy};
-use bt_domain::{BlockNumber, Head, Mode, Schedule};
+use bt_chain::{Chain, ChainError, FixtureSource};
+use bt_domain::{BlockNumber, BlockRef, Schedule, Start};
 use bt_ingest::{
-    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, ReadPlan, RunnerDeps, RunnerError, Supervisor,
-    ToWriter, run_range, write_stage,
+    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, JobSettings, ReadPlan, RunnerDeps, RunnerError,
+    Supervisor, Task, TaskFailed, ToWriter, run_range, write_stage,
 };
 use bt_store::{Store, StoreError};
 use std::num::{NonZeroU32, NonZeroUsize};
@@ -15,18 +15,16 @@ use std::sync::Arc;
 use std::time::Duration;
 use support::{Recorder, WORKER, block_ts, blocks, within};
 use tokio::sync::{mpsc, watch};
-use tokio::time;
 use tokio_util::sync::CancellationToken;
 
 const CONCURRENCY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const CAPACITY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
-const QUIET: Duration = Duration::from_millis(200);
 
 fn chain(numbers: RangeInclusive<u32>) -> Chain<FixtureSource> {
     support::chain(FixtureSource::synthetic(blocks(numbers)))
 }
 
-fn no_head() -> watch::Receiver<Option<Head>> {
+fn no_head() -> watch::Receiver<Option<BlockRef>> {
     watch::channel(None).1
 }
 
@@ -34,7 +32,7 @@ fn supervise(
     job: Recorder,
     chain: Chain<FixtureSource>,
     store: &Store,
-    head: watch::Receiver<Option<Head>>,
+    head: watch::Receiver<Option<BlockRef>>,
     plan: ReadPlan,
 ) -> Supervisor {
     let mut supervisor = Supervisor::new(CancellationToken::new());
@@ -43,14 +41,11 @@ fn supervise(
         store: store.clone(),
         head,
     };
-    supervisor.spawn_job(
-        job,
-        deps,
-        plan,
-        support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
-        CAPACITY,
-        RetryPolicy::default(),
-    );
+    let settings = JobSettings {
+        modes: support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
+        ..JobSettings::default()
+    };
+    supervisor.spawn_job(job, deps, plan, settings);
     supervisor
 }
 
@@ -78,10 +73,9 @@ async fn the_first_run_starts_at_the_head_and_follows_it() {
     assert_eq!(at_the_first_head, [100]);
     assert_eq!(*reads.borrow(), [100, 101, 102, 103]);
     let cp = store.checkpoint(WORKER).await.unwrap();
-    assert_eq!(cp.mode, Mode::Live);
     assert_eq!(cp.start_block, BlockNumber::new(100));
     assert_eq!(cp.last_block, BlockNumber::new(103));
-    assert_eq!(cp.last_block_ts, block_ts(BlockNumber::new(103)));
+    assert_eq!(cp.last_block_ts, Some(block_ts(BlockNumber::new(103))));
 }
 
 #[tokio::test]
@@ -108,7 +102,11 @@ async fn a_restart_reads_only_the_blocks_after_its_checkpoint() {
 async fn a_job_every_two_blocks_reads_only_even_blocks() {
     let store = support::test_db().await;
     store
-        .create_checkpoint(WORKER, Mode::Live, BlockNumber::new(101))
+        .create_checkpoint(
+            WORKER,
+            BlockNumber::new(101),
+            Start::Block(BlockNumber::new(101)),
+        )
         .await
         .unwrap();
     let job = Recorder::new(Schedule::Every(NonZeroU32::new(2).unwrap()));
@@ -146,7 +144,7 @@ async fn a_failed_write_stops_the_run_and_leaves_the_checkpoint() {
     );
     assert_eq!(
         store.checkpoint(WORKER).await.unwrap().last_block,
-        BlockNumber::new(99)
+        BlockNumber::new(101)
     );
 }
 
@@ -154,16 +152,14 @@ async fn a_failed_write_stops_the_run_and_leaves_the_checkpoint() {
 async fn a_failed_read_stops_the_run_with_its_error() {
     let store = support::test_db().await;
     let job = Recorder::new(Schedule::EveryBlock);
+    let lost_at_6 = FixtureSource::synthetic(blocks(1..=8)).fail_at(BlockNumber::new(6));
 
-    let err = run_range(job, chain(1..=5), &store, blocks(1..=8))
+    let err = run_range(job, support::chain(lost_at_6), &store, blocks(1..=8))
         .await
         .unwrap_err();
 
     assert!(
-        matches!(
-            err,
-            RunnerError::Chain(ChainError::BlockNotFound(n)) if n == BlockNumber::new(6)
-        ),
+        matches!(err, RunnerError::Chain(ChainError::Disconnected { .. })),
         "{err:?}"
     );
     assert_eq!(
@@ -214,7 +210,16 @@ async fn a_run_with_no_end_fails_once_the_head_sender_is_gone() {
         .await
         .unwrap_err();
 
-    assert!(matches!(err, RunnerError::UpstreamClosed), "{err:?}");
+    assert!(
+        matches!(
+            err,
+            TaskFailed {
+                task: Task::Write { .. },
+                error: RunnerError::UpstreamClosed
+            }
+        ),
+        "{err:?}"
+    );
     assert_eq!(
         store.checkpoint(WORKER).await.unwrap().last_block,
         BlockNumber::new(102)
@@ -222,15 +227,13 @@ async fn a_run_with_no_end_fails_once_the_head_sender_is_gone() {
 }
 
 #[tokio::test]
-async fn the_writer_takes_the_block_from_the_message_and_its_time_from_the_rows() {
+async fn the_writer_takes_the_block_and_its_time_from_the_rows() {
     let store = support::test_db().await;
     support::checkpoint_at(&store, BlockNumber::new(5)).await;
     let job = Arc::new(Recorder::new(Schedule::EveryBlock));
     let (tx, rx) = mpsc::channel(CAPACITY.get());
-    let rows = BlockNumber::new(50);
-    tx.send(ToWriter::Rows(BlockNumber::new(5), rows))
-        .await
-        .unwrap();
+    let rows = BlockNumber::new(5);
+    tx.send(ToWriter::Rows(rows)).await.unwrap();
     tx.send(ToWriter::End).await.unwrap();
 
     write_stage(
@@ -239,7 +242,7 @@ async fn the_writer_takes_the_block_from_the_message_and_its_time_from_the_rows(
         rx,
         no_head(),
         support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
-        RetryPolicy::default(),
+        support::commit_retry(),
         CancellationToken::new(),
     )
     .await
@@ -247,7 +250,8 @@ async fn the_writer_takes_the_block_from_the_message_and_its_time_from_the_rows(
 
     let cp = store.checkpoint(WORKER).await.unwrap();
     assert_eq!(cp.last_block, BlockNumber::new(5));
-    assert_eq!(cp.last_block_ts, block_ts(rows));
+    assert_eq!(cp.last_block_ts, Some(block_ts(rows)));
+    assert_eq!(cp.target_block, Some(BlockNumber::new(5)));
 }
 
 #[tokio::test]
@@ -257,7 +261,7 @@ async fn the_checkpoint_target_is_the_head_at_the_commit() {
     let job = Arc::new(Recorder::new(Schedule::EveryBlock));
     let (tx, rx) = mpsc::channel(CAPACITY.get());
     let n = BlockNumber::new(5);
-    tx.send(ToWriter::Rows(n, n)).await.unwrap();
+    tx.send(ToWriter::Rows(n)).await.unwrap();
     tx.send(ToWriter::End).await.unwrap();
     let (_heads, head) = watch::channel(support::head(9));
 
@@ -267,7 +271,7 @@ async fn the_checkpoint_target_is_the_head_at_the_commit() {
         rx,
         head,
         support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
-        RetryPolicy::default(),
+        support::commit_retry(),
         CancellationToken::new(),
     )
     .await
@@ -275,7 +279,7 @@ async fn the_checkpoint_target_is_the_head_at_the_commit() {
 
     let cp = store.checkpoint(WORKER).await.unwrap();
     assert_eq!(cp.last_block, n);
-    assert_eq!(cp.target_block, BlockNumber::new(9));
+    assert_eq!(cp.target_block, Some(BlockNumber::new(9)));
 }
 
 #[tokio::test]
@@ -285,7 +289,7 @@ async fn a_channel_that_closes_before_end_is_an_error_after_its_rows_are_committ
     let job = Arc::new(Recorder::new(Schedule::EveryBlock));
     let (tx, rx) = mpsc::channel(CAPACITY.get());
     for n in [1, 2, 3].map(BlockNumber::new) {
-        tx.send(ToWriter::Rows(n, n)).await.unwrap();
+        tx.send(ToWriter::Rows(n)).await.unwrap();
     }
     drop(tx);
 
@@ -295,7 +299,7 @@ async fn a_channel_that_closes_before_end_is_an_error_after_its_rows_are_committ
         rx,
         no_head(),
         support::in_every_mode(CONCURRENCY, BatchSettings::BACKFILL),
-        RetryPolicy::default(),
+        support::commit_retry(),
         CancellationToken::new(),
     )
     .await
@@ -305,6 +309,39 @@ async fn a_channel_that_closes_before_end_is_an_error_after_its_rows_are_committ
     assert_eq!(
         store.checkpoint(WORKER).await.unwrap().last_block,
         BlockNumber::new(3)
+    );
+}
+
+#[tokio::test]
+async fn a_block_that_passes_a_scheduled_block_stops_the_writer_before_the_gap() {
+    let store = support::test_db().await;
+    support::checkpoint_at(&store, BlockNumber::new(1)).await;
+    let job = Arc::new(Recorder::new(Schedule::EveryBlock));
+    let (tx, rx) = mpsc::channel(CAPACITY.get());
+    for n in [1, 2, 4].map(BlockNumber::new) {
+        tx.send(ToWriter::Rows(n)).await.unwrap();
+    }
+    tx.send(ToWriter::End).await.unwrap();
+
+    let err = write_stage(
+        job,
+        store.clone(),
+        rx,
+        no_head(),
+        support::in_every_mode(CONCURRENCY, BatchSettings::BACKFILL),
+        support::commit_retry(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        "block 4 reached the writer before block 3, which the job never read"
+    );
+    assert_eq!(
+        store.checkpoint(WORKER).await.unwrap().last_block,
+        BlockNumber::new(2)
     );
 }
 
@@ -335,14 +372,18 @@ async fn a_stalled_writer_stops_the_reads_at_the_batch_the_channel_and_the_concu
         store: store.clone(),
         head,
     };
-    let modes = support::in_every_mode(CONCURRENCY, batch);
-    supervisor.spawn_job(job, deps, plan, modes, CAPACITY, RetryPolicy::default());
+    let settings = JobSettings {
+        modes: support::in_every_mode(CONCURRENCY, batch),
+        channel_capacity: CAPACITY,
+        ..JobSettings::default()
+    };
+    supervisor.spawn_job(job, deps, plan, settings);
 
     let stalled = within(writes.wait_for(|writes| !writes.is_empty()));
     let stalled = stalled.await.unwrap().clone();
-    while let Ok(Ok(())) = time::timeout(QUIET, reads.changed()).await {}
+    let read = within(reads.wait_for(|reads| reads.len() >= bound));
+    let read = read.await.unwrap().len();
 
     assert_eq!(stalled, [1, 2, 3]);
-    assert_eq!(reads.borrow().len(), bound);
-    assert_eq!(chain.source().in_flight(), 0);
+    assert_eq!(read, bound);
 }

@@ -1,26 +1,25 @@
 //! Stopping a run: a cancel wakes every task that waits, a failed job stops the rest, and a task
 //! that does not stop is aborted.
 
-mod support;
+use bt_test_support::ingest as support;
 
 use bt_chain::{Chain, FixtureError, FixtureSource, RetryPolicy, RpcLimits, VersionTable};
-use bt_domain::{BlockNumber, Checkpoint, History, Schedule};
+use bt_domain::{BlockNumber, Checkpoint, Schedule, Start};
 use bt_ingest::{
-    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, PricesJob, ReadPlan, RunnerDeps, RunnerError,
-    Supervisor, open_checkpoint, read_stage,
+    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, HEAD_POLL_INTERVAL, JobSettings, PricesJob, ReadPlan,
+    RunnerDeps, RunnerError, Supervisor, Task, TaskFailed, ToWriter, read_stage, write_stage,
 };
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
-use support::{LIMIT, Recorder, WORKER, blocks, within};
+use support::{LIMIT, Recorder, WORKER, within};
 use tokio::sync::{mpsc, watch};
 use tokio::time;
 use tokio_util::sync::CancellationToken;
 
 const CONCURRENCY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const CAPACITY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
-const SECOND: Duration = Duration::from_secs(1);
 const HOUR: Duration = Duration::from_secs(3600);
 
 const HELD: BatchSettings = BatchSettings {
@@ -42,6 +41,13 @@ fn recorded() -> Result<FixtureSource, FixtureError> {
 
 fn follow(from: Checkpoint) -> ReadPlan {
     ReadPlan { from, until: None }
+}
+
+fn settings() -> JobSettings {
+    JobSettings {
+        modes: support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
+        ..JobSettings::default()
+    }
 }
 
 async fn until(ready: impl Fn() -> bool) {
@@ -74,41 +80,73 @@ async fn failed_once(chain: &Chain<FixtureSource>) {
 #[tokio::test]
 async fn shutdown_while_waiting() {
     let store = support::test_db().await;
-    let chain = Arc::new(support::chain(FixtureSource::synthetic(blocks(1..=4))));
-    let job = Recorder::new(Schedule::EveryBlock);
-    let mut reads = job.reads.subscribe();
-    let (_heads, head) = watch::channel(support::head(4));
-    let from = support::checkpoint_at(&store, BlockNumber::new(1)).await;
+    support::checkpoint_at(&store, BlockNumber::new(1)).await;
+    let (tx, rx) = mpsc::channel(CAPACITY.get());
     let token = CancellationToken::new();
-    let mut supervisor = Supervisor::new(token.clone());
-    let deps = RunnerDeps {
-        chain: Arc::clone(&chain),
-        store: store.clone(),
-        head,
-    };
-    supervisor.spawn_job(
-        job,
-        deps,
-        follow(from),
+    let writing = tokio::spawn(write_stage(
+        Arc::new(Recorder::new(Schedule::EveryBlock)),
+        store.clone(),
+        rx,
+        watch::channel(support::head(4)).1,
         support::in_every_mode(CONCURRENCY, HELD),
-        CAPACITY,
-        RetryPolicy::default(),
-    );
-    within(reads.wait_for(|reads| reads.len() == 4))
-        .await
-        .unwrap();
+        support::commit_retry(),
+        token.clone(),
+    ));
+    for n in (1..=4).map(BlockNumber::new) {
+        tx.send(ToWriter::Rows(n)).await.unwrap();
+    }
+    within(until(|| tx.capacity() == CAPACITY.get())).await;
     let before = store.checkpoint(WORKER).await.unwrap().last_block;
 
     token.cancel();
-    let stopped = time::timeout(SECOND, supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT)).await;
+    let stopped = within(writing).await.unwrap();
 
     assert_eq!(before, BlockNumber::new(0));
-    assert!(matches!(stopped, Ok(Ok(()))), "{stopped:?}");
+    assert!(stopped.is_ok(), "{stopped:?}");
     assert_eq!(
         store.checkpoint(WORKER).await.unwrap().last_block,
         BlockNumber::new(4)
     );
-    assert_eq!(chain.source().in_flight(), 0);
+}
+
+#[tokio::test]
+async fn shutdown_commits_the_blocks_still_in_the_channel() {
+    let store = support::test_db().await;
+    support::checkpoint_at(&store, BlockNumber::new(1)).await;
+    let job = Recorder::new(Schedule::EveryBlock);
+    let batches = job.batches.subscribe();
+    let (tx, rx) = mpsc::channel(CAPACITY.get());
+    for n in (1..=3).map(BlockNumber::new) {
+        tx.send(ToWriter::Rows(n)).await.unwrap();
+    }
+    let token = CancellationToken::new();
+    token.cancel();
+    let two_at_a_time = BatchSettings {
+        blocks: NonZeroUsize::new(2).unwrap(),
+        max_wait: HOUR,
+    };
+
+    let stopped = within(write_stage(
+        Arc::new(job),
+        store.clone(),
+        rx,
+        watch::channel(support::head(3)).1,
+        support::in_every_mode(CONCURRENCY, two_at_a_time),
+        support::commit_retry(),
+        token,
+    ))
+    .await;
+
+    assert!(stopped.is_ok(), "{stopped:?}");
+    assert_eq!(*batches.borrow(), [2, 1]);
+    assert_eq!(
+        store.checkpoint(WORKER).await.unwrap().last_block,
+        BlockNumber::new(3)
+    );
+    assert!(
+        tx.is_closed(),
+        "the writer still takes blocks after the cancel"
+    );
 }
 
 #[tokio::test]
@@ -119,8 +157,8 @@ async fn shutdown_failed_job_cancels_the_rest() {
     let slow = recorded().unwrap().with_latency(HOUR..=HOUR);
     let slow = Arc::new(support::chain(slow));
     let broken = FixtureSource::synthetic(HEAD..=HEAD).panic_at(HEAD);
-    let prices = PricesJob::new(History::Latest);
-    let prices_from = open_checkpoint(&store, &prices, HEAD, None).await.unwrap();
+    let prices = PricesJob;
+    let prices_from = support::open(&store, &prices, Start::Head, HEAD.get()).await;
     let failing_from = support::checkpoint_at(&store, HEAD).await;
     let token = CancellationToken::new();
     let mut supervisor = Supervisor::new(token.clone());
@@ -130,20 +168,15 @@ async fn shutdown_failed_job_cancels_the_rest() {
         store.clone(),
         Arc::new(RwLock::new(table)),
         heads,
+        HEAD_POLL_INTERVAL,
+        HOUR,
     );
     let deps = RunnerDeps {
         chain: Arc::clone(&slow),
         store: store.clone(),
         head: head.clone(),
     };
-    supervisor.spawn_job(
-        prices,
-        deps,
-        follow(prices_from),
-        support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
-        CAPACITY,
-        RetryPolicy::default(),
-    );
+    supervisor.spawn_job(prices, deps, follow(prices_from), settings());
     within(until(|| slow.source().in_flight() == 1)).await;
 
     let deps = RunnerDeps {
@@ -155,17 +188,17 @@ async fn shutdown_failed_job_cancels_the_rest() {
         Recorder::new(Schedule::EveryBlock),
         deps,
         follow(failing_from),
-        support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
-        CAPACITY,
-        RetryPolicy::default(),
+        settings(),
     );
-    let stopped = time::timeout(SECOND, supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT)).await;
+    let stopped = time::timeout(LIMIT, supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT)).await;
 
     assert!(
         matches!(
             &stopped,
-            Ok(Err(RunnerError::ReadPanicked { block, source }))
-                if *block == HEAD && source.is_panic()
+            Ok(Err(TaskFailed {
+                task: Task::Read { job: "test" },
+                error: RunnerError::ReadPanicked { block, source },
+            })) if *block == HEAD && source.is_panic()
         ),
         "{stopped:?}"
     );
@@ -199,14 +232,7 @@ async fn shutdown_stuck_task_is_aborted_at_timeout() {
         store: store.clone(),
         head,
     };
-    supervisor.spawn_job(
-        job,
-        deps,
-        follow(from),
-        support::in_every_mode(CONCURRENCY, BatchSettings::LIVE),
-        CAPACITY,
-        RetryPolicy::default(),
-    );
+    supervisor.spawn_job(job, deps, follow(from), settings());
     within(writes.wait_for(|writes| !writes.is_empty()))
         .await
         .unwrap();
@@ -237,7 +263,14 @@ async fn shutdown_during_the_head_retry_wait_is_ok() {
     let table = Arc::new(RwLock::new(VersionTable::seed().unwrap()));
     let (heads, _head) = watch::channel(None);
     let mut supervisor = Supervisor::new(token.clone());
-    supervisor.spawn_head(Arc::clone(&chain), store, table, heads);
+    supervisor.spawn_head(
+        Arc::clone(&chain),
+        store,
+        table,
+        heads,
+        HEAD_POLL_INTERVAL,
+        HOUR,
+    );
     let running = tokio::spawn(supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT));
     failed_once(&chain).await;
 

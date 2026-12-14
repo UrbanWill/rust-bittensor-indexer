@@ -1,15 +1,100 @@
 # Bittensor indexer
 
 A Rust indexer for the Bittensor chain. `bt-indexer ingest` reads prices, validators, epoch
-dividends, validator baskets, and subnet identities from an archive node into TimescaleDB.
+dividends, validator baskets, and subnet identities from a Subtensor node into TimescaleDB.
+A backfill needs an archive node. Once every job follows the head, the indexer reads state only
+at the head and its parent. A restart across a runtime upgrade needs the state of the blocks it
+missed ([chain data](docs/design/02-chain-data.md#what-still-needs-the-state-of-old-blocks)).
 `bt-indexer status` shows where each job is. The design is in [docs/design](docs/design)
 and the build plan in [docs/plan](docs/plan/README.md).
 
+To run the indexer, follow [docs/operations.md](docs/operations.md). It gives the steps for a
+first start, an upgrade, each alert, a gap, a new node, a backup, and the exit codes.
+
+## Set up the database
+
+The indexer connects as two roles. The writer owns the database and runs `migrate`, `ingest`
+and `checkpoint` with `BT_DATABASE__URL`. The reader only reads, and runs `serve` and `status`
+with `BT_DATABASE__READ_URL`. `deploy/compose.yaml` creates both on the first start of its
+database. On a server of your own, run [deploy/roles.sql](deploy/roles.sql) once as a superuser,
+and turn TimescaleDB's telemetry off
+([storage](docs/design/04-storage.md#connect-as-a-writer-and-a-reader)).
+
+```sh
+read -rs DB_WRITER_PASSWORD && read -rs DB_READER_PASSWORD
+export DB_WRITER_PASSWORD DB_READER_PASSWORD
+psql --dbname postgres -v writer=bt_writer -v reader=bt_reader -v database=bt \
+     -f deploy/roles.sql
+bt-indexer migrate
+```
+
+## Choose where each job starts
+
+Each job has a setting for where it starts the first time it runs, `jobs.<name>.start`, and one
+for whether it runs, `jobs.<name>.enabled`. [config/default.toml](config/default.toml) lists
+the defaults, and a `BT_` variable overrides one.
+
+| Value | The job starts at |
+|---|---|
+| `head` | The newest block it reads at or below the finalized head |
+| `block:<number>` | That block |
+| `window:<duration>` | The first block whose chain time is at most that long before the head's, such as `window:31d` |
+| `full` | The first block the job can read |
+
+By default `prices` starts 2 days back, and `epochs` and `baskets` 31 days back. A window start
+and the backfill after it read old state, so they need an archive node. To start at the head on
+a node that keeps no old state:
+
+```sh
+export BT_JOBS__PRICES__START=head BT_JOBS__EPOCHS__START=head BT_JOBS__BASKETS__START=head
+bt-indexer ingest
+```
+
+A yield is `null` until its job has 7 days of history, so a start at the head serves no yield
+for the first 7 days. `/readyz` does not wait for that history. It answers 200 once every job
+has committed a block and follows the head, and `GET /status` gives the `history_seconds` of
+each job.
+
+The setting is stored with the job's checkpoint. `ingest` refuses to start when the setting
+differs from the stored one, and its error names both. These commands show and change the
+stored state. `reset` and `set` need `ingest` to be stopped, and do nothing without `--yes`.
+
+```sh
+bt-indexer checkpoint show                      # every job's start setting, start block, and last block
+bt-indexer checkpoint reset epochs --yes        # start epochs again from jobs.epochs.start
+bt-indexer checkpoint set epochs 9400000 --yes  # read epochs again from block 9,400,001
+```
+
+`reset` keeps the rows the job stored. `set` only moves a job back, inside its history.
+[Ingestion](docs/design/03-ingestion.md#start-each-job-where-its-setting-says) gives the rules.
+
 ## Run the tests
 
-`cargo test --workspace` needs Docker, for the test databases, and Node.js, for the tests that
-run tao-data-api's schemas and lint the OpenAPI document. Install the Node packages once with
-`npm ci --prefix tests/compat`. Without them those tests fail. They do not skip.
+`cargo test --workspace` needs Docker, for the test databases. It needs no Node.js.
+
+By default each test binary starts its own TimescaleDB container and removes it when it exits.
+To share one server across a run, start it first. On 2026-12-12 a warm run of the 432 tests
+took 31 s with a shared server and 58 to 78 s without one, on the same machine.
+
+```sh
+eval "$(scripts/test-db.sh)"   # exports BT_TEST_DATABASE_URL
+cargo test --workspace
+scripts/test-db.sh stop
+```
+
+`bt-indexer` ignores `BT_TEST_DATABASE_URL` and `BT_TEST_DB_NAME`, so it still runs in that
+shell.
+
+Every test container, in both modes, has a name that starts with `bt-test-` and the label
+`bt-test=1`.
+
+CI also lints the committed `openapi.json` with Redocly. To run the lint locally, install
+Node.js and run:
+
+```sh
+npm ci --prefix tools/openapi
+npm exec --prefix tools/openapi --no -- redocly lint openapi.json
+```
 
 ## Measured backfill
 
@@ -83,9 +168,22 @@ These numbers replace the estimates in
 
 ## Load test on generated rows
 
-`scripts/load.sh` sends 200 requests a second to each compat route for 60 s. It then sets
-`api.max_concurrent_requests` to 2 and sends 400 a second to one route. The numbers below are not
-the run that closes M3. They come from generated rows on an Apple M1 Pro, not from the indexed
+`scripts/load.sh` sends 200 requests a second to each data route for 60 s. It then sets
+`api.max_concurrent_requests` to 2 and sends 400 a second to one route.
+
+The runs below are from before the routes moved under `/v1`
+([D51](docs/decisions.md#d51-serve-the-data-routes-under-v1-with-one-row-per-subnet-and-stakes-named-as-stakes)).
+Each table names a route by the path it had in that run, and the load test was not repeated on
+the new paths.
+
+| Path in the runs below | Path now |
+|---|---|
+| `/pools` and `/v1/subnet-identities` | `/v1/subnets`, which serves both in one row per subnet |
+| `/validators` | `/v1/validators` |
+| `/subnets/{netuid}/validators` | `/v1/subnets/{netuid}/stakes` |
+| `/validators/{hotkey}/subnets` | `/v1/validators/{hotkey}/stakes` |
+
+The numbers below are not the run that closes M3. They come from generated rows on an Apple M1 Pro, not from the indexed
 database on the machine above. That run is still to be done.
 
 The test ran on 2026-12-09, twice before and twice after the sums behind the stake routes moved
@@ -94,7 +192,29 @@ All four runs used a release build (`cargo build --release`, the default release
 time, `scripts/load.sh seed` filled the database `bt_load` from `scripts/load-seed.sql` with the
 row counts of [Sizes](#sizes). The server, `oha` 1.17.0, and the database ran on one machine. To
 repeat the runs, call `scripts/load.sh seed`, then `scripts/load.sh`, then
-`scripts/load.sh drop`. `LOAD_DB=bt scripts/load.sh` reads the indexed database instead.
+`scripts/load.sh drop`. `scripts/load-seed.sql` has since changed shape for the
+[route benchmark](#benchmark-of-the-data-routes), so a new run does not reproduce these tables. `LOAD_DB=bt scripts/load.sh` reads the indexed database instead.
+
+Since these runs, `api.max_concurrent_requests` defaults to 20, the size of the pool, and not
+to 64. A request over the limit is shed at once, and no request that is let in waits for one of
+the 20 connections
+([D49](docs/decisions.md#d49-let-in-no-more-requests-than-the-pool-serves)). The p95 and p99
+near 2 s in the tables below match the wait for a connection under the old default. The load
+test was not repeated with the new one.
+
+Also since these runs, the server keeps each answer's JSON and gzip in memory until a job
+commits, and answers 304 to a client that sends back the `ETag` of the newest answer
+([D50](docs/decisions.md#d50-tag-each-answer-with-the-commits-it-was-computed-from-and-keep-its-encoded-bodies)).
+In the runs below it encoded and compressed the body for every request, which took most of
+the server's time on `/validators`.
+
+Also since these runs, the sums behind the epoch APYs moved from the request to the `epochs` job
+([D48](docs/decisions.md#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job)).
+The figures below for `/subnets/1/validators` and `/validators/{hotkey}/subnets` are from before
+that change, and the load test was not repeated after it. Measured as prepared statements in
+`psql`, on generated rows where one subnet holds 598,000 `epoch_dividend` rows in its span, the
+read of that subnet's 594 stakes took 1.4 ms, where the sums alone took 370 ms. The root APR
+of `/subnets/0/validators` is computed as before.
 
 ### Before the sums moved to SQL
 
@@ -255,16 +375,62 @@ one request that runs, so nothing queued. A request whose query waited on a tabl
   after the one before. Both should make the generated database slightly easier to read. That
   was not measured.
 
+## Benchmark of the data routes
+
+`crates/api/benches/routes.rs` sends the expensive data routes through the router, with the
+response cache off, so each request reads the database and encodes its body. It creates the
+database `bt_bench` on the server of `BT_TEST_DATABASE_URL`, fills it from
+`scripts/load-seed.sql`, and computes the epoch APY sums as the `epochs` job does. The largest
+subnet there holds 598,000 `epoch_dividend` rows in its 30 days and 1,000 stakes, and 3,500
+validators have a rank. It needs no release build of the binary. The `perf` profile builds into
+`target/perf`, 1.2 GB, apart from `target/release`:
+
+```sh
+eval "$(BT_TEST_DB_NAME=bt-bench scripts/test-db.sh)"
+cargo bench -p bt-api --bench routes --profile perf
+BT_TEST_DB_NAME=bt-bench scripts/test-db.sh stop
+```
+
+Measured in the night of 2026-12-12 on the machine below, as criterion's median estimate. Four
+runs alternated between the commit `b7ea275`, before three statements were changed, and the
+commit that changed them. The load average was 9 to 18 over the runs, from other work on the
+machine. Every body kept its size to the byte.
+
+| Route | Rows | Body | Before, run 1 | Before, run 2 | After, run 1 | After, run 2 | What limits it now |
+|---|---|---|---|---|---|---|---|
+| `/v1/subnets/1/stakes?limit=1000` | 1,000 | 239,734 bytes | 116.7 ms | 132.0 ms | 17.4 ms | 11.3 ms | The stake statement takes 3.2 ms on the server with the transfer of its rows. The rest decodes 1,000 rows and encodes the body. Two runs of this route alone took 8.1 ms and 7.7 ms |
+| `/v1/subnets/1/stakes` | 100 | 24,703 bytes | 14.7 ms | 13.3 ms | 2.9 ms | 3.3 ms | Not traced |
+| `/v1/subnets/0/stakes?limit=1000` | 193 | 44,956 bytes | 143.7 ms | 134.5 ms | 86.1 ms | 70.9 ms | The root APR statement, 0.35 ms for the 432 snapshots of a hotkey. Under a fifth of it reads the index, and the rest is the arithmetic on each snapshot |
+| `/v1/validators/{rank 1}/stakes` | 129 | 25,773 bytes | 9.4 ms | 32.0 ms | 5.5 ms | 4.9 ms | Not traced. Its statement did not change, so the spread is the load on the machine |
+| `/v1/validators?limit=1000` | 1,000 | 164,319 bytes | 6.5 ms | 5.9 ms | 5.7 ms | 9.8 ms | Not traced. Its statement did not change |
+| `/v1/subnets?limit=1000` | 128 | 94,496 bytes | 25.7 ms | 27.4 ms | 5.1 ms | 5.1 ms | Not traced |
+
+The first runs of this benchmark found the three statements, and each now has a test that reads
+its plan on seven runs of the prepared statement. The times below are the median of 8 runs of
+`EXPLAIN (ANALYZE, TIMING OFF)` on the same rows, under the plan PostgreSQL keeps for every
+value from the sixth run of a prepared statement:
+
+| Statement | Before | After | What changed |
+|---|---|---|---|
+| The stakes of subnet 1, 1,000 rows | 107 ms | 2.2 ms | That plan expects one stake, and joined to each stake it read the newest `subnet_price` row again, 0.1 ms a row. The statement now reads what every row of the subnet shares once |
+| The root APR sums of 100 hotkeys | 50.5 ms | 34.5 ms | The rows of a hotkey lie on a heap page each, so the read fetched 432 pages per hotkey and then sorted. The primary key of `basket_snapshot` now holds every column, and the read stays in its index |
+| The subnets page, 128 rows | 21.0 ms | 2.1 ms | The tip rows were a range of `ts` from a minute before the tip, which that plan read by walking the whole primary key. The statement now asks for the tip's `ts` itself |
+
+The root APR is still the slowest route. A statement or an index cannot take it much further,
+because what is left is the arithmetic over every snapshot. The next step would be to store the
+sums when the `baskets` job commits, as the `epochs` job does for the epoch APY.
+
 ## Benchmarks of the hot paths
 
-`cargo bench --workspace` runs three `criterion` 0.8.2 benchmarks. Compare their numbers only with
+`cargo bench --workspace --profile perf` runs three more `criterion` 0.8.2 benchmarks, and the
+route benchmark above when `BT_TEST_DATABASE_URL` is set. Compare their numbers only with
 runs on the same machine. Both runs are from 2026-12-09, of the commit that added the benchmarks,
 whose parent is `4f916f0`. Each cell holds run 1, then run 2, as criterion's median estimate.
 
 | Benchmark | Work | Time | What limits it |
 |---|---|---|---|
 | `decode/total_hotkey_alpha_page` | Decode one recorded `TotalHotkeyAlpha` page, 7 entries | 11.46 µs, 11.32 µs | One core, walking the metadata's type registry for each key and value |
-| `pools_body_128_subnets` | Build and serialize the `/pools` body for 128 subnets | 87.39 µs, 85.97 µs | One core, allocating and formatting the 6 strings of each pool |
+| `pools_body_128_subnets`, now `subnets_body_128_subnets` | Build and serialize the `/pools` body for 128 subnets, which is now the `/v1/subnets` body | 87.39 µs, 85.97 µs | One core, allocating and formatting the 6 strings of each pool |
 | `store/subnet_price_500_blocks` | Commit 500 blocks of `subnet_price`, 64,000 rows | 653.1 ms, 603.1 ms | One PostgreSQL backend in the Docker VM, near 1.1 cores while the bench used under 0.1 |
 
 - **The decode page** is the one page that `fixtures/state/validators_head.json` records, which
@@ -276,3 +442,9 @@ whose parent is `4f916f0`. Each cell holds run 1, then run 2, as criterion's med
 - **Machine.** Apple M1 Pro, 8 cores, 32 GB of memory, macOS. The database is TimescaleDB 2.31.0
   on PostgreSQL 17 in Docker Desktop, with 6 cores and 11.7 GB. The load average was 4.3 to 5.0,
   from a desktop session and other containers.
+
+## License
+
+Licensed under either of [the Apache License, Version 2.0](LICENSE-APACHE) or [the MIT license](LICENSE-MIT), at your option. Unless you state otherwise, any contribution you submit for inclusion is licensed the same way, with no additional terms.
+
+To report a vulnerability, follow [SECURITY.md](SECURITY.md).

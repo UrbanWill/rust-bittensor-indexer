@@ -1,8 +1,8 @@
 //! The reads each job makes.
 
-pub mod baskets;
-pub mod epochs;
-pub mod identities;
-mod netuids;
-pub mod prices;
-pub mod validators;
+pub(crate) mod baskets;
+pub(crate) mod epochs;
+pub(crate) mod identities;
+pub(crate) mod netuids;
+pub(crate) mod prices;
+pub(crate) mod validators;

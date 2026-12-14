@@ -1,12 +1,14 @@
-//! Migrations, the version check, and error classification against a real database.
+#![allow(clippy::unwrap_used)]
+//! The migration runner and the version check against a real database.
 
 mod support;
 
 use bt_domain::{Disposition, HasDisposition};
-use bt_store::{MigrateReport, PoolSettings, Store, StoreError};
+use bt_store::{MigrateReport, PoolSettings, SchemaUse, Store, StoreError};
 use sqlx::migrate::MigrateError;
 use sqlx::{Connection, PgConnection};
 use std::time::Duration;
+use support::{MIGRATIONS, applied_from, migrate_through, run_migrations};
 
 #[tokio::test]
 async fn migrate_applies_once_then_reports_up_to_date() {
@@ -18,157 +20,64 @@ async fn migrate_applies_once_then_reports_up_to_date() {
     assert_eq!(
         first,
         MigrateReport {
-            applied: vec![
-                "0001_pipeline_state".to_owned(),
-                "0002_subnet_price".to_owned(),
-                "0003_validators".to_owned(),
-                "0004_epoch_dividend".to_owned(),
-                "0005_basket_snapshot".to_owned(),
-                "0006_subnet_identity".to_owned()
-            ]
+            applied: MIGRATIONS.map(str::to_owned).to_vec()
         }
     );
     assert_eq!(second, MigrateReport { applied: vec![] });
 }
 
-#[tokio::test]
-async fn migrate_creates_the_pipeline_tables() {
-    let url = support::empty().await;
-    Store::migrate(&url).await.unwrap();
-
-    let mut conn = PgConnection::connect(&url).await.unwrap();
-    let tables: Vec<String> = sqlx::query_scalar(
-        "SELECT table_name::text FROM information_schema.tables \
-         WHERE table_schema = 'public' AND table_name IN ('runtime_version', 'checkpoint', 'chain_head') \
-         ORDER BY 1",
-    )
-    .fetch_all(&mut conn)
-    .await
-    .unwrap();
-
-    assert_eq!(tables, ["chain_head", "checkpoint", "runtime_version"]);
+async fn migrate_with_later(url: &str, later: (&str, &str)) {
+    run_migrations(url, i64::MAX, Some(later)).await;
 }
 
-#[tokio::test]
-async fn migrate_makes_the_windowed_tables_hypertables() {
-    let url = support::empty().await;
-    Store::migrate(&url).await.unwrap();
-
-    let mut conn = PgConnection::connect(&url).await.unwrap();
-    let hypertables: Vec<String> = sqlx::query_scalar(
-        "SELECT hypertable_name::text FROM timescaledb_information.hypertables ORDER BY 1",
-    )
-    .fetch_all(&mut conn)
-    .await
-    .unwrap();
-
-    assert_eq!(
-        hypertables,
-        ["basket_snapshot", "epoch_dividend", "subnet_price"]
-    );
-}
-
-#[tokio::test]
-async fn migrate_gives_the_31_day_tables_7_day_chunks_and_a_33_day_retention() {
-    let url = support::empty().await;
-    Store::migrate(&url).await.unwrap();
-
-    let mut conn = PgConnection::connect(&url).await.unwrap();
-    for table in ["epoch_dividend", "basket_snapshot"] {
-        let chunk: String = sqlx::query_scalar(
-            "SELECT time_interval::text FROM timescaledb_information.dimensions \
-             WHERE hypertable_name = $1",
-        )
-        .bind(table)
-        .fetch_one(&mut conn)
-        .await
-        .unwrap();
-        let drop_after: Vec<String> = sqlx::query_scalar(
-            "SELECT config->>'drop_after' FROM timescaledb_information.jobs \
-             WHERE proc_name = 'policy_retention' AND hypertable_name = $1",
-        )
-        .bind(table)
-        .fetch_all(&mut conn)
-        .await
-        .unwrap();
-
-        assert_eq!(chunk, "7 days", "{table}");
-        assert_eq!(drop_after, ["33 days"], "{table}");
-    }
-}
-
-#[tokio::test]
-async fn connect_sets_the_statement_timeout_on_every_connection() {
-    let url = support::empty().await;
-    let settings = PoolSettings {
-        statement_timeout: Duration::from_millis(1500),
-        ..PoolSettings::ingest()
-    };
-    let store = Store::connect(&url, settings).await.unwrap();
-    let mut tx = store.begin().await.unwrap();
-
-    let timeout: String = sqlx::query_scalar("SHOW statement_timeout")
-        .fetch_one(&mut *tx)
-        .await
-        .unwrap();
-
-    assert_eq!(timeout, "1500ms");
-}
-
-#[tokio::test]
-async fn the_api_pool_cuts_a_statement_at_5_s_and_the_ingest_pool_at_60_s() {
-    let url = support::empty().await;
-    let api = Store::connect(&url, PoolSettings::api(2)).await.unwrap();
-    let ingest = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
-    let mut first = api.begin().await.unwrap();
-    let mut second = api.begin().await.unwrap();
-    let mut writer = ingest.begin().await.unwrap();
-
-    let mut timeouts = Vec::new();
-    for tx in [&mut first, &mut second, &mut writer] {
-        let timeout: String = sqlx::query_scalar("SHOW statement_timeout")
-            .fetch_one(&mut **tx)
+async fn waiting_for_a_lock(url: &str) -> String {
+    let mut conn = PgConnection::connect(url).await.unwrap();
+    let waiting = async {
+        loop {
+            let waiting: Option<String> = sqlx::query_scalar(
+                "SELECT application_name FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .fetch_optional(&mut conn)
             .await
             .unwrap();
-        timeouts.push(timeout);
-    }
-
-    assert_eq!(timeouts, ["5s", "5s", "1min"]);
+            if let Some(name) = waiting {
+                return name;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
-async fn the_api_pool_runs_no_parallel_workers_and_the_ingest_pool_as_many_as_the_server_allows() {
+async fn migrate_names_its_session_in_pg_stat_activity() {
     let url = support::empty().await;
-    let api = Store::connect(&url, PoolSettings::api(1)).await.unwrap();
-    let ingest = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
-    let mut reader = api.begin().await.unwrap();
-    let mut writer = ingest.begin().await.unwrap();
-    let mut outside_any_pool = PgConnection::connect(&url).await.unwrap();
-
-    let show = "SHOW max_parallel_workers_per_gather";
-    let of_the_api: String = sqlx::query_scalar(show)
-        .fetch_one(&mut *reader)
-        .await
-        .unwrap();
-    let of_ingest: String = sqlx::query_scalar(show)
-        .fetch_one(&mut *writer)
-        .await
-        .unwrap();
-    let of_the_server: String = sqlx::query_scalar(show)
-        .fetch_one(&mut outside_any_pool)
+    migrate_through(&url, 19).await;
+    let mut reader = PgConnection::connect(&url).await.unwrap();
+    sqlx::raw_sql("BEGIN; LOCK TABLE epoch_dividend IN ACCESS SHARE MODE")
+        .execute(&mut reader)
         .await
         .unwrap();
 
-    assert_eq!(of_the_api, "0");
-    assert_ne!(of_the_server, "0");
-    assert_eq!(of_ingest, of_the_server);
+    let releasing = async {
+        let waiting = waiting_for_a_lock(&url).await;
+        sqlx::raw_sql("COMMIT").execute(&mut reader).await.unwrap();
+        waiting
+    };
+    let (migrated, waiting) = tokio::join!(Store::migrate(&url), releasing);
+
+    assert_eq!(waiting, "bt-indexer migrate");
+    migrated.unwrap();
 }
 
 #[tokio::test]
 async fn check_version_passes_on_a_migrated_database() {
     let (store, _) = support::migrated().await;
 
-    store.check_version().await.unwrap();
+    store.check_version(SchemaUse::Write).await.unwrap();
 }
 
 #[tokio::test]
@@ -176,7 +85,7 @@ async fn check_version_reports_an_empty_database_as_behind_without_writing() {
     let url = support::empty().await;
     let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
 
-    let err = store.check_version().await.unwrap_err();
+    let err = store.check_version(SchemaUse::Write).await.unwrap_err();
 
     assert!(matches!(
         err,
@@ -193,7 +102,7 @@ async fn check_version_reports_an_empty_database_as_behind_without_writing() {
 #[tokio::test]
 async fn check_version_reports_a_database_ahead_of_the_binary() {
     let (store, url) = support::migrated().await;
-    execute(
+    support::execute_at(
         &url,
         "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \
          VALUES (999, 'from the future', TRUE, '\\x00', 0)",
@@ -201,7 +110,7 @@ async fn check_version_reports_a_database_ahead_of_the_binary() {
     .await
     .unwrap();
 
-    let err = store.check_version().await.unwrap_err();
+    let err = store.check_version(SchemaUse::Write).await.unwrap_err();
 
     assert!(matches!(
         err,
@@ -210,13 +119,117 @@ async fn check_version_reports_a_database_ahead_of_the_binary() {
 }
 
 #[tokio::test]
+async fn a_reader_runs_on_a_later_additive_migration_and_a_writer_does_not() {
+    let url = support::empty().await;
+    migrate_with_later(
+        &url,
+        (
+            "9001_additive_subnet_note.sql",
+            "ALTER TABLE subnet ADD COLUMN note TEXT",
+        ),
+    )
+    .await;
+    let store = Store::connect(&url, PoolSettings::api(1)).await.unwrap();
+
+    let read = store.check_version(SchemaUse::Read).await;
+    let write = store.check_version(SchemaUse::Write).await.unwrap_err();
+
+    assert!(read.is_ok(), "{read:?}");
+    assert!(matches!(
+        write,
+        StoreError::Version(MigrateError::VersionMissing(9001))
+    ));
+}
+
+#[tokio::test]
+async fn neither_a_reader_nor_a_writer_runs_on_a_later_migration_not_named_additive() {
+    let url = support::empty().await;
+    migrate_with_later(
+        &url,
+        (
+            "9001_subnet_note.sql",
+            "ALTER TABLE subnet ADD COLUMN note TEXT",
+        ),
+    )
+    .await;
+    let store = Store::connect(&url, PoolSettings::api(1)).await.unwrap();
+
+    for schema in [SchemaUse::Read, SchemaUse::Write] {
+        let err = store.check_version(schema).await.unwrap_err();
+
+        assert!(
+            matches!(err, StoreError::Version(MigrateError::VersionMissing(9001))),
+            "{schema:?}: {err:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_reader_does_not_run_on_a_database_behind_the_binary() {
+    let url = support::empty().await;
+    migrate_through(&url, 19).await;
+    let store = Store::connect(&url, PoolSettings::api(1)).await.unwrap();
+
+    let err = store.check_version(SchemaUse::Read).await.unwrap_err();
+
+    assert!(matches!(
+        err,
+        StoreError::Version(MigrateError::VersionNotPresent(20))
+    ));
+}
+
+#[tokio::test]
+async fn migrate_stops_behind_a_long_reader_and_names_it() {
+    let url = support::empty().await;
+    migrate_through(&url, 19).await;
+    let mut reader = PgConnection::connect(&format!("{url}?application_name=long%20reader"))
+        .await
+        .unwrap();
+    for sql in ["BEGIN", "SELECT count(*) FROM epoch_dividend"] {
+        sqlx::raw_sql(sql).execute(&mut reader).await.unwrap();
+    }
+
+    let started = std::time::Instant::now();
+    let blocked = Store::migrate(&url).await.unwrap_err();
+    let waited = started.elapsed();
+    let mut other = PgConnection::connect(&url).await.unwrap();
+    let read_meanwhile: i64 = sqlx::query_scalar("SELECT count(*) FROM epoch_dividend")
+        .fetch_one(&mut other)
+        .await
+        .unwrap();
+    sqlx::raw_sql("COMMIT").execute(&mut reader).await.unwrap();
+    let report = Store::migrate(&url).await.unwrap();
+
+    let message = blocked.to_string();
+    assert!(
+        message.starts_with(
+            "a migration waited 5s for a lock and stopped, so that no query of its table queues \
+             behind it. Held by pid "
+        ),
+        "{message}"
+    );
+    assert!(
+        message.contains("`long reader` (role postgres, idle in transaction since ")
+            && message.contains(
+                ": SELECT count(*) FROM epoch_dividend). Run `bt-indexer migrate` \
+             again once that session has ended"
+            ),
+        "{message}"
+    );
+    assert_eq!(blocked.disposition(), Disposition::StopProcess);
+    assert!(waited < Duration::from_secs(15), "{waited:?}");
+    assert_eq!(read_meanwhile, 0);
+    assert_eq!(report.applied.first().unwrap(), applied_from(20)[0]);
+}
+
+#[tokio::test]
 async fn check_version_reports_an_edited_migration() {
     let (store, url) = support::migrated().await;
-    execute(&url, "UPDATE _sqlx_migrations SET checksum = '\\x00'")
+    support::execute_at(&url, "UPDATE _sqlx_migrations SET checksum = '\\x00'")
         .await
         .unwrap();
 
-    let err = store.check_version().await.unwrap_err();
+    let err = store.check_version(SchemaUse::Write).await.unwrap_err();
 
     assert!(matches!(
         err,
@@ -227,83 +240,11 @@ async fn check_version_reports_an_edited_migration() {
 #[tokio::test]
 async fn check_version_reports_an_unsuccessful_migration() {
     let (store, url) = support::migrated().await;
-    execute(&url, "UPDATE _sqlx_migrations SET success = FALSE")
+    support::execute_at(&url, "UPDATE _sqlx_migrations SET success = FALSE")
         .await
         .unwrap();
 
-    let err = store.check_version().await.unwrap_err();
+    let err = store.check_version(SchemaUse::Write).await.unwrap_err();
 
     assert!(matches!(err, StoreError::Version(MigrateError::Dirty(1))));
-}
-
-#[test]
-fn row_not_found_is_not_found() {
-    let err = StoreError::from(sqlx::Error::RowNotFound);
-
-    assert!(matches!(err, StoreError::NotFound));
-}
-
-#[test]
-fn a_pool_timeout_retries() {
-    let err = StoreError::from(sqlx::Error::PoolTimedOut);
-
-    assert_eq!(err.disposition(), Disposition::Retry);
-}
-
-#[tokio::test]
-async fn a_statement_timeout_from_postgres_retries() {
-    let url = support::empty().await;
-    let mut conn = PgConnection::connect(&url).await.unwrap();
-    sqlx::query("SET statement_timeout = '50ms'")
-        .execute(&mut conn)
-        .await
-        .unwrap();
-
-    let err = sqlx::query("SELECT pg_sleep(5)")
-        .execute(&mut conn)
-        .await
-        .unwrap_err();
-
-    assert_eq!(StoreError::from(err).disposition(), Disposition::Retry);
-}
-
-#[tokio::test]
-async fn a_constraint_violation_stops_the_process() {
-    let (_, url) = support::migrated().await;
-    let mut conn = PgConnection::connect(&url).await.unwrap();
-
-    let err = sqlx::query(
-        "INSERT INTO chain_head (id, finalized_block, finalized_ts) VALUES (2, 1, now())",
-    )
-    .execute(&mut conn)
-    .await
-    .unwrap_err();
-
-    assert_eq!(
-        StoreError::from(err).disposition(),
-        Disposition::StopProcess
-    );
-}
-
-#[test]
-fn the_test_image_is_the_compose_image() {
-    let compose = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../deploy/compose.yaml"
-    ))
-    .unwrap();
-
-    let pinned = format!("image: {}:{}@sha256:", support::IMAGE, support::TAG);
-
-    assert!(
-        compose.contains(&pinned),
-        "compose.yaml must contain {pinned}"
-    );
-}
-
-async fn execute(url: &str, sql: &str) -> Result<(), sqlx::Error> {
-    let mut conn = PgConnection::connect(url).await?;
-    sqlx::query(sql).execute(&mut conn).await?;
-
-    Ok(())
 }

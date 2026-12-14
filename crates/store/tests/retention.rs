@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 //! The retention policies of the windowed tables, run by hand on back-dated rows.
 
-mod support;
+use bt_test_support::db as support;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use sqlx::{Connection, PgConnection};
@@ -14,7 +14,7 @@ struct Windowed {
     insert: &'static str,
 }
 
-const TABLES: [Windowed; 3] = [
+const TABLES: [Windowed; 4] = [
     Windowed {
         table: "subnet_price",
         policy: "4 days",
@@ -26,6 +26,12 @@ const TABLES: [Windowed; 3] = [
         policy: "33 days",
         chunk: "7 days",
         insert: "INSERT INTO epoch_dividend VALUES ($1, $2, 1, decode(repeat('00', 32), 'hex'), 1, 1)",
+    },
+    Windowed {
+        table: "subnet_epoch",
+        policy: "33 days",
+        chunk: "7 days",
+        insert: "INSERT INTO subnet_epoch VALUES ($1, $2, 1)",
     },
     Windowed {
         table: "basket_snapshot",
@@ -174,16 +180,21 @@ async fn interval(conn: &mut PgConnection, text: &str) -> TimeDelta {
 }
 
 #[tokio::test]
-async fn price_retention_reads_the_policy_and_none_without_one() {
+async fn retention_reads_the_policy_of_each_table_and_none_without_one() {
     let (store, url) = support::migrated().await;
+    let days = |n: u64| Some(Duration::from_secs(n * 24 * 60 * 60));
 
-    let kept = store.price_retention().await.unwrap();
-    assert_eq!(kept, Some(Duration::from_secs(4 * 24 * 60 * 60)));
+    assert_eq!(store.retention("subnet_price").await.unwrap(), days(4));
+    assert_eq!(store.retention("epoch_dividend").await.unwrap(), days(33));
+    assert_eq!(store.retention("subnet_epoch").await.unwrap(), days(33));
+    assert_eq!(store.retention("basket_snapshot").await.unwrap(), days(33));
+    assert_eq!(store.retention("validator").await.unwrap(), None);
 
     let mut conn = PgConnection::connect(&url).await.unwrap();
     sqlx::query("SELECT remove_retention_policy('subnet_price')")
         .execute(&mut conn)
         .await
         .unwrap();
-    assert_eq!(store.price_retention().await.unwrap(), None);
+    assert_eq!(store.retention("subnet_price").await.unwrap(), None);
+    assert_eq!(store.retention("epoch_dividend").await.unwrap(), days(33));
 }

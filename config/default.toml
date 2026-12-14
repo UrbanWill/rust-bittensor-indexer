@@ -1,21 +1,35 @@
 # The defaults of every key, which the binary embeds. A file named by BT_CONFIG and BT_ variables
 # override them. A test fails when a value here differs from the default compiled into the code.
 #
-# BT_CHAIN__URLS (chain.urls) and BT_DATABASE__URL (database.url) have no default. They carry
-# secrets, so set them only in the environment.
+# Every command refuses a key that is not in this file, and names the key it is nearest to. It
+# also refuses a count or a time outside its range, such as a 0, and names the key and the range.
+#
+# BT_CHAIN__URLS (chain.urls), BT_DATABASE__URL (database.url) and BT_DATABASE__READ_URL
+# (database.read_url) have no default. They carry secrets, so set them only in the environment.
+# chain.urls takes exactly one URL. A second URL is an error at start, because the indexer has no
+# failover between nodes yet.
+#
+# database.url is the URL of the writer, which owns the database: `migrate`, `ingest` and
+# `checkpoint` connect with it. database.read_url is the URL of the reader, which only reads:
+# `serve` and `status` connect with it, and `serve` refuses a role that can write.
+# deploy/roles.sql creates both roles.
 
-# Time to wait for tasks to finish when the process stops.
+# Time to wait for tasks to finish when the process stops. `ingest` waits for its jobs, and
+# `serve` for its requests in flight. `serve` logs how many requests it dropped at the deadline.
+# A second SIGTERM or SIGINT stops either at once.
 shutdown_timeout = "30s"
 
 [chain]
-# Node calls started per second across all jobs.
+# Node requests started per second across all jobs. A call that sends several requests takes a
+# token for each.
 rpc_max_per_second = 120
-# Node calls in flight across all jobs.
+# Node requests in flight across all jobs.
 rpc_max_in_flight = 16
-# Time limit for one node call, not counting the wait for a permit and a token.
+# Time limit for one node request, not counting the wait for a permit and a token.
 rpc_timeout = "90s"
-# Attempts before a node call fails.
-rpc_max_retries = 8
+# Time a node call that keeps failing with a retryable error is made again before it fails and
+# the process stops. The head tracker stops the process once no poll has succeeded for this time.
+rpc_retry_for = "10m"
 
 [ingest]
 # Connections in the ingest pool.
@@ -24,11 +38,11 @@ db_max_connections = 10
 acquire_timeout = "5s"
 # statement_timeout on each ingest connection.
 statement_timeout = "60s"
+# Time a commit that keeps failing with a retryable error, such as a lost connection, is made
+# again before it fails and the process stops. A restart of PostgreSQL must fit in it.
+commit_retry_for = "2m"
 # Blocks in the channel from a job's reads to its writer.
 channel_capacity = 256
-# Blocks subtracted from the head in the mode test. A job uses the live settings once its last
-# block is not below the newest block its schedule selects at or below the head minus this.
-live_threshold = 20
 
 [ingest.backfill]
 # Blocks a job reads at once in backfill.
@@ -44,31 +58,96 @@ concurrency = 4
 # Blocks per transaction in live mode. A live batch never waits.
 batch_blocks = 1
 
+# Every job has two keys.
+#
+# `enabled`: whether `ingest` runs the job. A job that is off does not start, and /readyz,
+# /status and `bt-indexer status` do not count it.
+#
+# `start`: where the job starts the first time it runs. The value is stored with the job's
+# checkpoint. `ingest` refuses to start when the value differs from the stored one, and
+# `bt-indexer checkpoint reset <job>` makes the job start again from the new value.
+#   "head"               the newest block the job reads at or below the finalized head
+#   "block:<number>"     that block
+#   "window:<duration>"  the first block whose chain time is at most that long before the
+#                        head's, such as "window:31d", "window:36h", "window:90m"
+#   "full"               the first block the job can read, which is block 4,920,350 for most
+# A window start reads old state, so it needs an archive node.
+#
+# A table "keeps rows" for an age counted back from the chain time of its job's last commit, not
+# from the wall clock, so a stopped ingest drops nothing.
+
 [jobs.prices]
-# How far back `prices` starts on its first run: a length of chain time, or "full" for every
-# block from the first dTAO block. A later run never moves the start.
-# `subnet_price` keeps rows for 4 days. `ingest` refuses a longer history until a migration
-# changes that retention policy.
-history = "2d"
+enabled = true
+# `subnet_price` keeps rows for 4 days. `ingest` refuses a start that reaches back further,
+# until a migration changes that retention policy.
+start = "window:2d"
+
+[jobs.validators]
+enabled = true
+# `validators` keeps only its newest snapshot, so it takes no start but "head".
+start = "head"
+
+[jobs.epochs]
+enabled = true
+# `epoch_dividend` keeps rows for 33 days. A yield is measured over the last 30 days.
+start = "window:31d"
 
 [jobs.baskets]
+enabled = true
+# `basket_snapshot` keeps rows for 33 days. The root APR is measured over the last 30 days.
+start = "window:31d"
 # Snapshots `baskets` reads at once, in either mode, when the mode's own concurrency is higher.
 # One snapshot is one heavy runtime call, and a node that runs many at once slows every call.
 concurrency = 2
 
+[jobs.identities]
+enabled = true
+# `identities` keeps only its newest snapshot, so it takes no start but "head".
+start = "head"
+
+# Every listener binds to loopback by default, so a first run on a laptop is reachable from no
+# other host. In production, put a reverse proxy in front of `serve` and set:
+#
+#   api.listen_addr            "0.0.0.0:8080" in a container, or an address the proxy reaches
+#   telemetry.metrics_addr     an address Prometheus reaches and the public does not
+#
+# The proxy terminates TLS, limits the rate of each client, and closes an idle connection to
+# `serve` within api.header_read_timeout. `serve` has no per-client limit of its own: it sheds
+# what its pool cannot serve, for every client alike.
+
 [api]
 # Address where `serve` binds the API.
-listen_addr = "0.0.0.0:8080"
-# Connections in the pool of the compat routes. The ops routes read through 2 more.
+listen_addr = "127.0.0.1:8080"
+# Connections in the pool of the data routes. The ops routes read through 2 more.
 db_max_connections = 20
-# Compat requests running at once before the next one is shed with 503.
-max_concurrent_requests = 64
-# Lag in blocks, against the schedule, above which /readyz reports a job behind.
-max_lag_blocks = 50
+# Data requests running at once before the next one is shed with 503. One request holds one
+# connection at a time, so `serve` refuses to start with a value above db_max_connections.
+max_concurrent_requests = 20
+# The most bytes of encoded response bodies the data routes keep in memory, here 64 MiB. Past
+# it, the answer asked for longest ago is dropped. 0 keeps none.
+response_cache_bytes = 67108864
+# Time a connection has to send a request head in full, counted from its start and from the end
+# of each response. A client that sends half a header is disconnected after it, and so is a
+# keep-alive connection that sends no next request. A reverse proxy that keeps connections to
+# `serve` open must close them sooner, or a request it sends as `serve` closes one fails.
+header_read_timeout = "10s"
+# Connections open at once. The next one waits in the listen backlog until one closes. Keep it
+# below the open-file limit of the process.
+max_connections = 512
+# Time a data request may run before it answers 504.
+request_timeout = "10s"
+# statement_timeout on each connection of the API. Below request_timeout.
+statement_timeout = "5s"
+# Time a request waits for a connection of the pool before it answers 503. Below
+# request_timeout.
+acquire_timeout = "2s"
 
 [telemetry]
 # "json" in production, "pretty" in development.
 log_format = "json"
-# The address of /metrics. `serve` defaults to 0.0.0.0:9101 instead.
-metrics_addr = "0.0.0.0:9100"
+# The address of /metrics. `serve` defaults to 127.0.0.1:9101 instead. Docker Desktop lets a
+# container reach a loopback listener of the host at host.docker.internal, so the Prometheus of
+# deploy/compose.yaml scrapes these defaults on macOS. On Linux, bind to an address the container
+# reaches, such as the docker0 gateway.
+metrics_addr = "127.0.0.1:9100"
 # otlp_endpoint has no default. Unset, spans appear only in the logs.

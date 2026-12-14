@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT netuid, registered_block, seen_ts FROM subnet",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "netuid",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "registered_block",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 2,
+        "name": "seen_ts",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1ad3cffa0b9f71ab752b78dc3f67f224df8bad3fff5e635da71f98af0b1ee84d"
+}

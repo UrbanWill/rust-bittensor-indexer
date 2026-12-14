@@ -9,7 +9,7 @@ use subxt::ext::frame_decode::storage::{
 use subxt::ext::scale_decode::IntoVisitor;
 
 use crate::items::SUBTENSOR;
-use crate::source::Values;
+use crate::source::ByKey;
 use crate::{DecodeError, Decodes, Item, declares};
 
 /// Decodes the value of `pallet.entry` at `at`.
@@ -72,22 +72,25 @@ pub(crate) fn storage_key<K: IntoEncodableValues>(
         .map_err(|e| DecodeError::state(at, Decodes::Storage, entry, e))
 }
 
+const NOW: &str = "Now";
+
 pub(crate) fn timestamp_key(md: &Metadata, at: BlockRef) -> Result<Vec<u8>, DecodeError> {
-    encode_storage_key("Timestamp", "Now", (), md, md.types())
-        .map_err(|e| DecodeError::state(at, Decodes::Storage, "Now", e))
+    encode_storage_key("Timestamp", NOW, (), md, md.types())
+        .map_err(|e| DecodeError::state(at, Decodes::Storage, NOW, e))
 }
 
 pub(crate) fn decode_timestamp(
     md: &Metadata,
     at: BlockRef,
-    values: &mut Values<'_>,
+    values: &ByKey<'_>,
+    key: &[u8],
 ) -> Result<Timestamp, DecodeError> {
-    let bytes = values.next(at, "Now")?;
-    let ms: u64 = decode_declared(md, at, "Timestamp", "Now", bytes)?;
-    let ms = i64::try_from(ms).map_err(|e| DecodeError::state(at, Decodes::Storage, "Now", e))?;
+    let bytes = values.get(at, NOW, key)?;
+    let ms: u64 = decode_declared(md, at, "Timestamp", NOW, bytes)?;
+    let ms = i64::try_from(ms).map_err(|e| DecodeError::state(at, Decodes::Storage, NOW, e))?;
     chrono::DateTime::from_timestamp_millis(ms)
         .map(Timestamp)
-        .ok_or_else(|| DecodeError::state(at, Decodes::Storage, "Now", "Timestamp out of range"))
+        .ok_or_else(|| DecodeError::state(at, Decodes::Storage, NOW, "Timestamp out of range"))
 }
 
 #[cfg(test)]

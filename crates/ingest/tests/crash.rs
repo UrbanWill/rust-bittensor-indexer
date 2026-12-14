@@ -1,25 +1,23 @@
-//! A run that stops partway through a batch: a read that fails after every retry, a commit that
-//! fails and is made again, and a cancel while a commit waits for its next attempt.
+//! A run that stops partway through a batch.
 
-mod support;
+use bt_test_support::ingest as support;
 
 use bt_chain::{BlockSource, Chain, ChainError, FixtureSource, RetryPolicy};
-use bt_domain::{BlockNumber, BlockRef, History, Schedule, Timestamp};
+use bt_domain::{BlockNumber, BlockRef, Checkpoint, Keeps, Schedule, Timestamp};
 use bt_ingest::{
-    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, Job, ReadPlan, RunnerDeps, RunnerError, Supervisor,
-    run_range,
+    BatchSettings, DEFAULT_SHUTDOWN_TIMEOUT, Job, JobSettings, ReadPlan, RunnerDeps, RunnerError,
+    Stopped, Supervisor, run_range,
 };
 use bt_store::{Store, StoreError};
 use sqlx::PgTransaction;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
-use support::{WORKER, block_ts, blocks, within};
+use support::{Events, LIMIT, WORKER, block_ts, blocks, within};
 use tokio::sync::watch;
-use tokio::time;
+use tokio::time::{self, Instant};
 use tokio_util::sync::CancellationToken;
 
-const SECOND: Duration = Duration::from_secs(1);
 const HOUR: Duration = Duration::from_secs(3600);
 const INSERT_THAT_FAILS_ON_A_DUPLICATE: &str =
     "INSERT INTO crash_rows SELECT * FROM UNNEST($1::int8[])";
@@ -46,8 +44,8 @@ impl Job for Numbers {
         Schedule::EveryBlock
     }
 
-    fn history(&self) -> History {
-        History::Full
+    fn keeps(&self) -> Keeps {
+        Keeps::History
     }
 
     async fn read<S: BlockSource>(
@@ -58,8 +56,8 @@ impl Job for Numbers {
         support::synthetic_number(chain, at).await
     }
 
-    fn block_ts(rows: &BlockNumber) -> Timestamp {
-        block_ts(*rows)
+    fn block(rows: &BlockNumber) -> (BlockNumber, Timestamp) {
+        (*rows, block_ts(*rows))
     }
 
     async fn write(
@@ -110,28 +108,38 @@ async fn follow(
     retry: RetryPolicy,
     token: CancellationToken,
 ) -> Result<Supervisor, StoreError> {
+    let from = support::checkpoint_at(store, BlockNumber::new(1)).await;
+
+    Ok(follow_from(job, store, from, retry, token))
+}
+
+fn follow_from(
+    job: Numbers,
+    store: &Store,
+    from: Checkpoint,
+    retry: RetryPolicy,
+    token: CancellationToken,
+) -> Supervisor {
     let first = BlockNumber::new(1);
     let plan = ReadPlan {
-        from: support::checkpoint_at(store, first).await,
+        from,
         until: Some(first),
     };
     let (_, head) = watch::channel(support::head(1));
     let deps = RunnerDeps {
-        chain: Arc::new(support::chain(FixtureSource::synthetic(first..=first))),
+        chain: Arc::new(support::chain(FixtureSource::synthetic(first..=first)).for_worker(WORKER)),
         store: store.clone(),
         head,
     };
     let mut supervisor = Supervisor::new(token);
-    supervisor.spawn_job(
-        job,
-        deps,
-        plan,
-        support::in_every_mode(NonZeroUsize::MIN, BatchSettings::LIVE),
-        NonZeroUsize::MIN,
-        retry,
-    );
+    let settings = JobSettings {
+        modes: support::in_every_mode(NonZeroUsize::MIN, BatchSettings::LIVE),
+        commit_retry: retry,
+        ..JobSettings::default()
+    };
+    supervisor.spawn_job(job, deps, plan, settings);
 
-    Ok(supervisor)
+    supervisor
 }
 
 #[tokio::test]
@@ -161,7 +169,7 @@ async fn crash_mid_batch() {
     assert!(
         matches!(
             crashed,
-            Err(RunnerError::Chain(ChainError::Disconnected(_)))
+            Err(RunnerError::Chain(ChainError::Disconnected { .. }))
         ),
         "{crashed:?}"
     );
@@ -182,15 +190,14 @@ async fn commit_that_fails_once_is_made_again_in_a_new_transaction() {
     let store = db().await.unwrap();
     let job = Numbers::new(1);
     let writes = job.writes.subscribe();
+    let retry = RetryPolicy {
+        give_up_after: support::LIMIT,
+        ..support::quick_retry()
+    };
 
-    let supervisor = follow(
-        job,
-        &store,
-        support::quick_retry(),
-        CancellationToken::new(),
-    )
-    .await
-    .unwrap();
+    let supervisor = follow(job, &store, retry, CancellationToken::new())
+        .await
+        .unwrap();
     within(supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT))
         .await
         .unwrap();
@@ -201,6 +208,95 @@ async fn commit_that_fails_once_is_made_again_in_a_new_transaction() {
         store.checkpoint(WORKER).await.unwrap().last_block,
         BlockNumber::new(1)
     );
+}
+
+#[tokio::test]
+async fn commit_of_a_batch_the_checkpoint_already_holds_succeeds_and_writes_nothing() {
+    let store = db().await.unwrap();
+    let before_block_1 = support::checkpoint_at(&store, BlockNumber::new(1)).await;
+    let first = follow(
+        Numbers::new(0),
+        &store,
+        support::quick_retry(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    within(first.run(DEFAULT_SHUTDOWN_TIMEOUT)).await.unwrap();
+    let committed = support::dump_tables(&store).await;
+    let again = Numbers::new(0);
+    let writes = again.writes.subscribe();
+
+    let second = follow_from(
+        again,
+        &store,
+        before_block_1,
+        support::quick_retry(),
+        CancellationToken::new(),
+    );
+    let ended = within(second.run(DEFAULT_SHUTDOWN_TIMEOUT)).await;
+
+    assert!(ended.is_ok(), "{ended:?}");
+    assert_eq!(*writes.borrow(), 0);
+    assert_eq!(support::dump_tables(&store).await, committed);
+    assert_eq!(committed["crash_rows"].len(), 1);
+    assert_eq!(
+        store.checkpoint(WORKER).await.unwrap().last_block,
+        BlockNumber::new(1)
+    );
+}
+
+#[tokio::test]
+async fn a_commit_that_keeps_failing_gives_up_at_its_own_time_bound() {
+    let (events, _recording) = Events::record();
+    let store = db().await.unwrap();
+    let job = Numbers::new(u32::MAX);
+    let writes = job.writes.subscribe();
+    let node_retry = support::quick_retry();
+    let commit_retry = RetryPolicy {
+        max: Duration::from_millis(2),
+        give_up_after: 5 * node_retry.give_up_after,
+        ..node_retry.clone()
+    };
+    let supervisor = follow(job, &store, commit_retry.clone(), CancellationToken::new())
+        .await
+        .unwrap();
+    let started = Instant::now();
+
+    let ended = within(supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT))
+        .await
+        .map_err(|failed| failed.error);
+
+    let took = started.elapsed();
+    assert!(
+        matches!(
+            ended,
+            Err(RunnerError::Store(StoreError::Db(
+                sqlx::Error::PoolTimedOut
+            )))
+        ),
+        "{ended:?}"
+    );
+    assert!(
+        took >= commit_retry.give_up_after,
+        "the commit gave up after {took:?}, and a node call gives up after {:?}",
+        node_retry.give_up_after
+    );
+    let attempts = usize::try_from(*writes.borrow()).unwrap();
+    assert!(attempts >= 3, "{attempts} attempts");
+    let warnings = events.warnings_with("the attempt failed");
+    assert_eq!(warnings.len(), attempts - 2, "{warnings:?}");
+    let second_attempt = &warnings[0];
+    for field in [
+        "worker=\"test\"",
+        "operation=\"commit\"",
+        "block=1 ",
+        "attempt=2 ",
+        "error=database error ",
+    ] {
+        assert!(second_attempt.contains(field), "{second_attempt}");
+    }
+    assert!(stored(&store).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -224,9 +320,9 @@ async fn cancel_during_commit_backoff() {
         .unwrap();
 
     token.cancel();
-    let stopped = time::timeout(SECOND, supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT)).await;
+    let stopped = time::timeout(LIMIT, supervisor.run(DEFAULT_SHUTDOWN_TIMEOUT)).await;
 
-    assert!(matches!(stopped, Ok(Ok(()))), "{stopped:?}");
+    assert!(matches!(stopped, Ok(Ok(Stopped::InTime))), "{stopped:?}");
     assert_eq!(*writes.borrow(), 1);
     assert!(stored(&store).await.unwrap().is_empty());
     assert_eq!(

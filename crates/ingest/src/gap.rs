@@ -1,8 +1,6 @@
-//! The gap check: counts the blocks missing below the `prices` checkpoint.
-
 use crate::{Job, PricesJob, RunnerError};
-use bt_domain::{Disposition, HasDisposition};
-use bt_store::Store;
+use bt_domain::{Disposition, HasDisposition, ToF64};
+use bt_store::{Scanned, Store};
 use std::time::Duration;
 use tokio::time::{MissedTickBehavior, interval};
 use tokio_util::sync::CancellationToken;
@@ -18,20 +16,28 @@ pub(crate) async fn check_gaps(
     let worker = PricesJob::NAME;
     let mut ticks = interval(every);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut scanned: Option<Scanned> = None;
+    let mut found = 0_u64;
     while token.run_until_cancelled(ticks.tick()).await.is_some() {
-        match token
-            .run_until_cancelled(store.missing_price_blocks())
-            .await
-        {
+        match token.run_until_cancelled(store.price_gaps(scanned)).await {
             None => break,
-            Some(Ok(missing)) => {
-                metrics::gauge!("bt_gap_blocks", "worker" => worker).set(missing as f64);
-                if missing > 0 {
-                    tracing::error!(worker, missing, "blocks are missing below the checkpoint");
+            Some(Ok(gaps)) => {
+                scanned = gaps.scanned;
+                found = found.saturating_add(gaps.missing);
+                metrics::gauge!("bt_gap_blocks", "worker" => worker).set(found.to_f64());
+                if let Some(first) = gaps.first_missing {
+                    let before = first.prev().map_or(0, |n| n.get());
+                    tracing::error!(
+                        worker,
+                        missing = gaps.missing,
+                        first_missing = first.get(),
+                        "blocks are missing below the checkpoint. To read them again, stop \
+                         ingest and run `bt-indexer checkpoint set {worker} {before} --yes`"
+                    );
                 }
             }
             Some(Err(err)) if err.disposition() == Disposition::Retry => {
-                tracing::warn!(worker, %err, "the gap check failed");
+                tracing::warn!(worker, error = %err, "the gap check failed");
             }
             Some(Err(err)) => return Err(err.into()),
         }

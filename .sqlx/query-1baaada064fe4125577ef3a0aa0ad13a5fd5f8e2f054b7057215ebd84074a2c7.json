@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runtime_version SET metadata = $2, fetched_at = now() WHERE spec_version = $1 AND metadata IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1baaada064fe4125577ef3a0aa0ad13a5fd5f8e2f054b7057215ebd84074a2c7"
+}

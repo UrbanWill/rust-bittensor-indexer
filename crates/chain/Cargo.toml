@@ -2,10 +2,13 @@
 name = "bt-chain"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]
 bt-domain.workspace = true
+futures.workspace = true
 hex.workspace = true
 metrics.workspace = true
 rand.workspace = true
@@ -24,7 +27,9 @@ tracing.workspace = true
 criterion.workspace = true
 insta.workspace = true
 metrics-util.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
+soketto.workspace = true
+tokio = { workspace = true, features = ["net", "test-util"] }
+tokio-util = { workspace = true, features = ["compat"] }
 
 [[bench]]
 name = "decode"

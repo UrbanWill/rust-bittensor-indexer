@@ -1,12 +1,7 @@
-//! The `subnet_identity` rows, as `GET /v1/subnet-identities` serves them.
-
-use crate::column::{block_from_column, fit};
-use crate::identities::UPDATED_BLOCK;
+use crate::column::{block_from_column, fit, subnet_identity};
 use crate::{Store, StoreError};
 use bt_domain::{BlockNumber, NetUid, SubnetIdentity};
 use sqlx::PgExecutor;
-
-const NETUID: &str = "subnet_identity.netuid";
 
 /// Every row with its `updated_block`, sorted by netuid.
 pub(crate) async fn read_identities<'e>(
@@ -23,7 +18,7 @@ pub(crate) async fn read_identities<'e>(
     rows.into_iter()
         .map(|r| {
             let identity = SubnetIdentity {
-                netuid: NetUid::new(fit(NETUID, r.netuid)?),
+                netuid: NetUid::new(fit(subnet_identity::NETUID, r.netuid)?),
                 name: r.name,
                 github_repo: r.github_repo,
                 contact: r.contact,
@@ -33,7 +28,10 @@ pub(crate) async fn read_identities<'e>(
                 logo_url: r.logo_url,
                 additional: r.additional,
             };
-            Ok((block_from_column(UPDATED_BLOCK, r.updated_block)?, identity))
+            Ok((
+                block_from_column(subnet_identity::UPDATED_BLOCK, r.updated_block)?,
+                identity,
+            ))
         })
         .collect()
 }
@@ -43,6 +41,6 @@ impl Store {
     pub async fn subnet_identities(
         &self,
     ) -> Result<Vec<(BlockNumber, SubnetIdentity)>, StoreError> {
-        read_identities(&self.pool).await
+        read_identities(&mut *self.conn().await?).await
     }
 }

@@ -14,15 +14,16 @@ use crate::VersionTable;
 /// the spec in the block's own state. Clones share the registered metadata.
 #[derive(Clone, Debug)]
 pub struct Subtensor {
-    table: Arc<VersionTable>,
+    table: Arc<RwLock<VersionTable>>,
     metadata: Arc<RwLock<HashMap<u32, ArcMetadata>>>,
 }
 
 impl Subtensor {
-    /// Builds the hook from `table`, with no metadata registered.
-    pub fn new(table: &VersionTable) -> Subtensor {
+    /// Builds the hook over `table`, with no metadata registered. It reads the table at each
+    /// block, so a spec added to the table later decodes the blocks it executed.
+    pub fn new(table: Arc<RwLock<VersionTable>>) -> Subtensor {
         Subtensor {
-            table: Arc::new(table.clone()),
+            table,
             metadata: Arc::default(),
         }
     }
@@ -41,7 +42,8 @@ impl Config for Subtensor {
     /// does, so it is always 1.
     fn spec_and_transaction_version_for_block_number(&self, n: u64) -> Option<(u32, u32)> {
         let n = BlockNumber::new(u32::try_from(n).ok()?);
-        let spec = self.table.spec_at(n)?;
+        let table = self.table.read().unwrap_or_else(PoisonError::into_inner);
+        let spec = table.spec_at(n)?;
         Some((spec.executed_by.get(), 1))
     }
 

@@ -2,38 +2,83 @@ name: bt-indexer
 services:
   db:
     image: timescale/timescaledb:2.31.0-pg17@sha256:b56a3f51991df1f79d0c1a0841cad5c5fa8058fdd6a3ee6886394a6d4c174538
+    # The passwords take effect only on the first start of the volume db-data.
     environment:
       POSTGRES_USER: bt
-      POSTGRES_PASSWORD: bt
+      POSTGRES_PASSWORD: ${DB_SUPERUSER_PASSWORD:?set DB_SUPERUSER_PASSWORD in .env, as .env.example shows}
       POSTGRES_DB: bt
+      DB_WRITER_PASSWORD: ${DB_WRITER_PASSWORD:?set DB_WRITER_PASSWORD in .env, as .env.example shows}
+      DB_READER_PASSWORD: ${DB_READER_PASSWORD:?set DB_READER_PASSWORD in .env, as .env.example shows}
+    # TimescaleDB sends installation data to its vendor at `basic`, its default.
+    command: ["postgres", "-c", "timescaledb.telemetry_level=off"]
+    # A parallel statement takes dynamic shared memory from /dev/shm. Docker's default of 64 MB
+    # ran out under parallel epoch sums (D36).
+    shm_size: 1gb
+    restart: unless-stopped
     ports:
-      - "127.0.0.1:55432:5432"
+      - "${PUBLISH_ADDR:-127.0.0.1}:${DB_PORT:-55432}:5432"
     volumes:
       - db-data:/var/lib/postgresql/data
+      - ./roles.sql:/bt/roles.sql:ro
+      - ./initdb/roles.sh:/docker-entrypoint-initdb.d/roles.sh:ro
+    # No memory limit: the image sizes shared_buffers from the memory it sees on the first start
+    # of the volume, and a later limit below that would get the server killed.
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U bt -d bt"]
-      interval: 1s
+      start_period: 60s
+      start_interval: 1s
+      interval: 10s
       timeout: 2s
-      retries: 60
+      retries: 3
   prometheus:
     image: prom/prometheus:v3.7.3@sha256:49214755b6153f90a597adcbff0252cc61069f8ab69ce8411285cd4a560e8038
+    restart: unless-stopped
     ports:
-      - "127.0.0.1:9090:9090"
+      - "${PUBLISH_ADDR:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts.yaml:/etc/prometheus/alerts.yaml:ro
       - prometheus-data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      start_period: 30s
+      start_interval: 1s
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 1g
   grafana:
     image: grafana/grafana:12.2.1@sha256:35c41e0fd0295f5d0ee5db7e780cf33506abfaf47686196f825364889dee878b
+    restart: unless-stopped
     depends_on:
-      - prometheus
+      prometheus:
+        condition: service_healthy
+    # Grafana reads the admin password only on the first start of the volume grafana-data.
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env, as .env.example shows}
     ports:
-      - "127.0.0.1:3000:3000"
+      - "${PUBLISH_ADDR:-127.0.0.1}:${GRAFANA_PORT:-3000}:3000"
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      start_period: 60s
+      start_interval: 1s
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 512m
 volumes:
   db-data:
   prometheus-data:

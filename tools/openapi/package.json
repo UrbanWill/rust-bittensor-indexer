@@ -1,0 +1,8 @@
+{
+	"name": "bt-openapi-lint",
+	"private": true,
+	"description": "Lints the committed openapi.json with Redocly.",
+	"dependencies": {
+		"@redocly/cli": "2.83.0"
+	}
+}

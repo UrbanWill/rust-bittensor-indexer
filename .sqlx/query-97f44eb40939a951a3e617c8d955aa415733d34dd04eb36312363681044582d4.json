@@ -1,0 +1,55 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT b.netuid AS \"netuid!\", b.since AS \"since!\", b.from_block AS \"from_block!\",\n               e.epochs AS \"epochs!\", e.first_epoch_ts, e.last_epoch_ts\n           FROM UNNEST($1::integer[], $2::timestamptz[], $3::integer[])\n               AS b(netuid, since, from_block)\n           CROSS JOIN LATERAL (\n               SELECT count(*)::integer AS epochs, min(e.ts) AS first_epoch_ts,\n                   max(e.ts) AS last_epoch_ts\n               FROM subnet_epoch e\n               WHERE e.netuid = b.netuid AND e.ts > b.since\n                   AND e.block_number >= b.from_block AND e.block_number <= $4\n           ) e\n           LEFT JOIN yield_span held ON held.netuid = b.netuid\n           WHERE held.netuid IS NULL\n               OR (held.epochs, held.first_epoch_ts, held.last_epoch_ts)\n                   IS DISTINCT FROM (e.epochs, e.first_epoch_ts, e.last_epoch_ts)\n               OR b.netuid IN (\n                   SELECT y.netuid FROM stake_yield y\n                   LEFT JOIN validator v ON v.hotkey = y.hotkey\n                   WHERE y.take <> COALESCE(v.take, 0)\n               )",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "netuid!",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "since!",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 2,
+        "name": "from_block!",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 3,
+        "name": "epochs!",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 4,
+        "name": "first_epoch_ts",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 5,
+        "name": "last_epoch_ts",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array",
+        "TimestamptzArray",
+        "Int4Array",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "97f44eb40939a951a3e617c8d955aa415733d34dd04eb36312363681044582d4"
+}

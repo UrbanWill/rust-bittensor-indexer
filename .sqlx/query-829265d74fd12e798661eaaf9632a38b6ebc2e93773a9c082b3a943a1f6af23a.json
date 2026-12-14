@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM validator v WHERE NOT EXISTS ( SELECT FROM UNNEST($1::bytea[]) AS u(hotkey) WHERE u.hotkey = v.hotkey)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "ByteaArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "829265d74fd12e798661eaaf9632a38b6ebc2e93773a9c082b3a943a1f6af23a"
+}

@@ -1,92 +1,69 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
-//! One TimescaleDB container per test binary, and a database of its own for each test.
+//! Helpers shared by the migration tests, beside the database helpers of `bt_test_support`.
 
-use bt_store::{PoolSettings, Store};
-use sqlx::{Connection, Executor, PgConnection};
-use std::process::Command;
+pub(crate) use bt_test_support::db::*;
+
+use sqlx::migrate::Migrator;
+use sqlx::{Connection, PgConnection};
+use std::fs;
+use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
-use testcontainers_modules::postgres::Postgres;
-use testcontainers_modules::testcontainers::runners::AsyncRunner;
-use testcontainers_modules::testcontainers::{ContainerAsync, ImageExt};
-use tokio::sync::{Mutex, OnceCell};
 
-pub const IMAGE: &str = "timescale/timescaledb";
-pub const TAG: &str = "2.31.0-pg17";
+pub(crate) const MIGRATIONS: [&str; 22] = [
+    "0001_pipeline_state",
+    "0002_subnet_price",
+    "0003_validators",
+    "0004_epoch_dividend",
+    "0005_basket_snapshot",
+    "0006_subnet_identity",
+    "0007_subnet",
+    "0008_checkpoint_start_ts",
+    "0009_runtime_version_metadata_optional",
+    "0010_job_start",
+    "0011_subnet_epoch",
+    "0012_stake_yield",
+    "0013_validator_rank",
+    "0014_basket_snapshot_covering_key",
+    "0015_checkpoint_mode",
+    "0016_checkpoint_nothing_committed",
+    "0017_validator_changed_rows",
+    "0018_validator_figure_names",
+    "0019_validator_invariants",
+    "0020_epoch_dividend_compression",
+    "0021_additive_read_grants",
+    "0022_retention_by_chain_time",
+];
 
-const TEMPLATE: &str = "bt_template";
-
-struct Server {
-    port: u16,
-    _container: ContainerAsync<Postgres>,
+pub(crate) fn applied_from(first: usize) -> &'static [&'static str] {
+    MIGRATIONS.get(first - 1..).unwrap()
 }
 
-static SERVER: OnceCell<Server> = OnceCell::const_new();
-static NEXT_DATABASE: AtomicU32 = AtomicU32::new(0);
-/// Two clones of one template at once fail with SQLSTATE 55006.
-static CLONE: Mutex<()> = Mutex::const_new(());
-
-pub async fn migrated() -> (Store, String) {
-    let url = clone_of(TEMPLATE).await;
-    let store = Store::connect(&url, PoolSettings::ingest()).await.unwrap();
-
-    (store, url)
+pub(crate) async fn migrate_through(url: &str, last: i64) {
+    run_migrations(url, last, None).await;
 }
 
-pub async fn empty() -> String {
-    clone_of("template0").await
-}
-
-async fn clone_of(template: &str) -> String {
-    let server = SERVER.get_or_init(start).await;
-    let database = format!("test_{}", NEXT_DATABASE.fetch_add(1, Ordering::Relaxed));
-    let _guard = CLONE.lock().await;
-    let mut admin = PgConnection::connect(&url(server.port, "postgres"))
-        .await
-        .unwrap();
-    admin
-        .execute(format!("CREATE DATABASE {database} TEMPLATE {template}").as_str())
-        .await
-        .unwrap();
-    admin.close().await.unwrap();
-
-    url(server.port, &database)
-}
-
-async fn start() -> Server {
-    let name = format!(
-        "bt-test-{}-{}",
-        env!("CARGO_PKG_NAME"),
-        env!("CARGO_CRATE_NAME")
-    );
-    Command::new("docker")
-        .args(["rm", "--force", "--volumes", &name])
-        .output()
-        .unwrap();
-    // The scheduler keeps a session open in the template, and cloning then fails with 55006.
-    let container = Postgres::default()
-        .with_name(IMAGE)
-        .with_tag(TAG)
-        .with_container_name(name)
-        .with_cmd(["-c", "timescaledb.max_background_workers=0"])
-        .start()
-        .await
-        .unwrap();
-    let port = container.get_host_port_ipv4(5432).await.unwrap();
-
-    let mut admin = PgConnection::connect(&url(port, "postgres")).await.unwrap();
-    admin
-        .execute(format!("CREATE DATABASE {TEMPLATE} TEMPLATE template0").as_str())
-        .await
-        .unwrap();
-    admin.close().await.unwrap();
-    Store::migrate(&url(port, TEMPLATE)).await.unwrap();
-
-    Server {
-        port,
-        _container: container,
+pub(crate) async fn run_migrations(url: &str, last: i64, later: Option<(&str, &str)>) {
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let dir = std::env::temp_dir().join(format!(
+        "bt-store-migrations-to-{last}-{}-{}",
+        std::process::id(),
+        CALLS.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    for entry in fs::read_dir(source).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+        let version: i64 = name.split('_').next().unwrap().parse().unwrap();
+        if version <= last {
+            fs::copy(&path, dir.join(name)).unwrap();
+        }
     }
-}
-
-fn url(port: u16, database: &str) -> String {
-    format!("postgres://postgres:postgres@127.0.0.1:{port}/{database}")
+    if let Some((name, sql)) = later {
+        fs::write(dir.join(name), sql).unwrap();
+    }
+    let migrator = Migrator::new(dir.as_path()).await.unwrap();
+    let mut conn = PgConnection::connect(url).await.unwrap();
+    migrator.run(&mut conn).await.unwrap();
+    fs::remove_dir_all(&dir).unwrap();
 }

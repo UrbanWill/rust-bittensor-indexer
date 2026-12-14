@@ -1,12 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 //! The `identities` job over recorded blocks, into a real database.
 
-mod support;
+use bt_test_support::ingest as support;
 
 use bt_chain::{Chain, FixtureSource};
 use bt_domain::{
-    BlockHash, BlockNumber, BlockRef, BlockState, Identities, NetUid, SpecAt, SpecVersion,
-    SubnetIdentity, Timestamp,
+    BlockHash, BlockNumber, BlockRef, BlockState, Declared, Identities, NetUid, SpecAt,
+    SpecVersion, SubnetIdentity, Timestamp,
 };
 use bt_ingest::{IdentitiesJob, Job, run_range};
 use bt_store::Store;
@@ -22,7 +22,14 @@ fn chain() -> Chain<FixtureSource> {
 
 async fn decoded(chain: &Chain<FixtureSource>, block: u32) -> Vec<SubnetIdentity> {
     let at = chain.block_ref(BlockNumber::new(block)).await.unwrap();
-    chain.identities(at).await.unwrap().identities
+    chain
+        .identities(at)
+        .await
+        .unwrap()
+        .identities
+        .present()
+        .cloned()
+        .unwrap()
 }
 
 async fn stored(store: &Store) -> Vec<(u32, SubnetIdentity)> {
@@ -78,20 +85,34 @@ async fn a_later_run_with_the_same_identities_keeps_each_updated_block() {
     assert_eq!(cp.last_block, BlockNumber::new(NEXT));
 }
 
+#[tokio::test]
+async fn a_block_whose_spec_does_not_declare_the_identities_keeps_the_stored_ones() {
+    const UNDECLARED: &str = "identities_before_290";
+    let undeclared = support::EditedFixtures::new("identities-undeclared");
+    undeclared.edit(UNDECLARED, |state| state["block"] = NEXT.into());
+    let want = decoded(&chain(), HEAD).await;
+    let store = support::test_db().await;
+    run(chain(), &store, HEAD).await;
+
+    run(undeclared.chain(&[UNDECLARED]), &store, NEXT).await;
+
+    assert_eq!(want.len(), 121);
+    assert_eq!(stored(&store).await, at_block(HEAD, &want));
+    let cp = store.checkpoint(IdentitiesJob::NAME).await.unwrap();
+    assert_eq!(cp.last_block, BlockNumber::new(NEXT));
+}
+
 fn block(number: u32, identities: Vec<SubnetIdentity>) -> Identities {
     Identities {
         state: BlockState {
             at: BlockRef {
                 number: BlockNumber::new(number),
                 hash: BlockHash([7; 32]),
-                spec: SpecAt {
-                    executed_by: SpecVersion::new(490),
-                    state: SpecVersion::new(490),
-                },
+                spec: SpecAt::both(SpecVersion::new(490)),
             },
             ts: Timestamp(DateTime::from_timestamp(1_762_000_000, 0).unwrap()),
         },
-        identities,
+        identities: Declared::Present(identities),
     }
 }
 

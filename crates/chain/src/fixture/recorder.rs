@@ -9,7 +9,7 @@ use subxt::ext::codec::Decode;
 use super::{Call, Entry, Fixture, FixtureError, Hex, Prefix, Specs};
 use super::{metadata_path, write_atomically};
 use crate::runtimes::{METADATA_AT_VERSION, METADATA_VERSIONS};
-use crate::{BlockSource, ChainError, RuntimeCall, StoragePage, StorageQuery};
+use crate::{BlockSource, ChainError, Gate, RuntimeCall, StoragePage, StorageQuery};
 
 /// A `BlockSource` that passes each call to `inner` and keeps what block `block` returned.
 ///
@@ -50,7 +50,7 @@ impl<S: BlockSource> Recorder<S> {
         if at.number == self.block {
             return Ok(());
         }
-        Err(ChainError::other(format!(
+        Err(ChainError::unexpected(format!(
             "the recorder keeps block {}, and the read asked for block {}",
             self.block, at.number
         )))
@@ -113,21 +113,26 @@ impl<S: BlockSource> Recorder<S> {
 }
 
 impl<S: BlockSource> BlockSource for Recorder<S> {
-    async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
-        self.inner.finalized_head().await
+    async fn finalized_head(&self, gate: &Gate) -> Result<BlockRef, ChainError> {
+        self.inner.finalized_head(gate).await
     }
 
-    async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
-        let at = self.inner.block_ref(n).await?;
+    async fn block_ref(&self, gate: &Gate, n: BlockNumber) -> Result<BlockRef, ChainError> {
+        let at = self.inner.block_ref(gate, n).await?;
         if n == self.block {
             self.kept().at = Some(at);
         }
         Ok(at)
     }
 
-    async fn storage(&self, at: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
+    async fn storage(
+        &self,
+        gate: &Gate,
+        at: BlockRef,
+        q: StorageQuery,
+    ) -> Result<StoragePage, ChainError> {
         self.check_block(at)?;
-        let page = self.inner.storage(at, q.clone()).await?;
+        let page = self.inner.storage(gate, at, q.clone()).await?;
         let mut kept = self.kept();
         match q {
             StorageQuery::Keys(_) => kept.storage.extend(page.entries.iter().cloned()),
@@ -141,13 +146,18 @@ impl<S: BlockSource> BlockSource for Recorder<S> {
         Ok(page)
     }
 
-    async fn runtime_api(&self, at: BlockRef, call: RuntimeCall) -> Result<Vec<u8>, ChainError> {
+    async fn runtime_api(
+        &self,
+        gate: &Gate,
+        at: BlockRef,
+        call: RuntimeCall,
+    ) -> Result<Vec<u8>, ChainError> {
         match call.name.as_str() {
-            METADATA_VERSIONS => self.inner.runtime_api(at, call).await,
+            METADATA_VERSIONS => self.inner.runtime_api(gate, at, call).await,
             METADATA_AT_VERSION => {
-                let result = self.inner.runtime_api(at, call).await?;
+                let result = self.inner.runtime_api(gate, at, call).await?;
                 let prefixed = Option::<Vec<u8>>::decode(&mut result.as_slice())
-                    .map_err(|e| ChainError::other(format!("the metadata result: {e}")))?;
+                    .map_err(|e| ChainError::unexpected(format!("the metadata result: {e}")))?;
                 if let Some(prefixed) = prefixed {
                     self.kept().metadata.insert(at.spec.state, prefixed);
                 }
@@ -155,7 +165,7 @@ impl<S: BlockSource> BlockSource for Recorder<S> {
             }
             _ => {
                 self.check_block(at)?;
-                let result = self.inner.runtime_api(at, call.clone()).await?;
+                let result = self.inner.runtime_api(gate, at, call.clone()).await?;
                 self.kept()
                     .calls
                     .insert((call.name, call.args), result.clone());
@@ -164,20 +174,25 @@ impl<S: BlockSource> BlockSource for Recorder<S> {
         }
     }
 
-    async fn code_hash(&self, n: BlockNumber) -> Result<[u8; 32], ChainError> {
-        self.inner.code_hash(n).await
+    async fn code_hash(&self, gate: &Gate, n: BlockNumber) -> Result<[u8; 32], ChainError> {
+        self.inner.code_hash(gate, n).await
     }
 
-    async fn spec(&self, n: BlockNumber) -> Result<SpecVersion, ChainError> {
-        self.inner.spec(n).await
+    async fn spec(&self, gate: &Gate, n: BlockNumber) -> Result<SpecVersion, ChainError> {
+        self.inner.spec(gate, n).await
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RpcLimits;
     use bt_domain::{BlockHash, SpecAt};
     use subxt::ext::codec::Encode;
+
+    fn gate() -> Gate {
+        Gate::new(RpcLimits::default(), "test")
+    }
 
     const N: BlockNumber = BlockNumber::new(4_920_351);
 
@@ -185,25 +200,27 @@ mod tests {
         BlockRef {
             number,
             hash: BlockHash([7; 32]),
-            spec: SpecAt {
-                executed_by: SpecVersion::new(233),
-                state: SpecVersion::new(233),
-            },
+            spec: SpecAt::both(SpecVersion::new(233)),
         }
     }
 
     struct Echo;
 
     impl BlockSource for Echo {
-        async fn finalized_head(&self) -> Result<BlockRef, ChainError> {
+        async fn finalized_head(&self, _: &Gate) -> Result<BlockRef, ChainError> {
             Ok(at(N))
         }
 
-        async fn block_ref(&self, n: BlockNumber) -> Result<BlockRef, ChainError> {
+        async fn block_ref(&self, _: &Gate, n: BlockNumber) -> Result<BlockRef, ChainError> {
             Ok(at(n))
         }
 
-        async fn storage(&self, _: BlockRef, q: StorageQuery) -> Result<StoragePage, ChainError> {
+        async fn storage(
+            &self,
+            _: &Gate,
+            _: BlockRef,
+            q: StorageQuery,
+        ) -> Result<StoragePage, ChainError> {
             let keys = match q {
                 StorageQuery::Keys(keys) => keys,
                 StorageQuery::Prefix { prefix, start, .. } => {
@@ -223,18 +240,23 @@ mod tests {
             Ok(StoragePage { entries })
         }
 
-        async fn runtime_api(&self, _: BlockRef, call: RuntimeCall) -> Result<Vec<u8>, ChainError> {
+        async fn runtime_api(
+            &self,
+            _: &Gate,
+            _: BlockRef,
+            call: RuntimeCall,
+        ) -> Result<Vec<u8>, ChainError> {
             if call.name == METADATA_AT_VERSION {
                 return Ok(Some(b"meta".to_vec()).encode());
             }
             Ok(call.args)
         }
 
-        async fn code_hash(&self, _: BlockNumber) -> Result<[u8; 32], ChainError> {
+        async fn code_hash(&self, _: &Gate, _: BlockNumber) -> Result<[u8; 32], ChainError> {
             Ok([0; 32])
         }
 
-        async fn spec(&self, _: BlockNumber) -> Result<SpecVersion, ChainError> {
+        async fn spec(&self, _: &Gate, _: BlockNumber) -> Result<SpecVersion, ChainError> {
             Ok(SpecVersion::new(233))
         }
     }
@@ -248,23 +270,37 @@ mod tests {
 
     async fn recorded() -> Recorder<Echo> {
         let r = Recorder::new(Echo, N);
-        let at = r.block_ref(N).await.unwrap();
-        r.storage(at, StorageQuery::Keys(vec![vec![3], vec![0], vec![1]]))
-            .await
-            .unwrap();
+        let at = r.block_ref(&gate(), N).await.unwrap();
+        r.storage(
+            &gate(),
+            at,
+            StorageQuery::Keys(vec![vec![3], vec![0], vec![1]]),
+        )
+        .await
+        .unwrap();
         let prefix = |start: Option<Vec<u8>>| StorageQuery::Prefix {
             prefix: vec![9],
             start,
             page: 2,
         };
-        r.storage(at, prefix(Some(vec![9, 2]))).await.unwrap();
-        r.storage(at, prefix(None)).await.unwrap();
-        r.runtime_api(at, call("SwapRuntimeApi_current_alpha_price", &[2]))
+        r.storage(&gate(), at, prefix(Some(vec![9, 2])))
             .await
             .unwrap();
-        r.runtime_api(at, call("SwapRuntimeApi_current_alpha_price", &[1]))
-            .await
-            .unwrap();
+        r.storage(&gate(), at, prefix(None)).await.unwrap();
+        r.runtime_api(
+            &gate(),
+            at,
+            call("SwapRuntimeApi_current_alpha_price", &[2]),
+        )
+        .await
+        .unwrap();
+        r.runtime_api(
+            &gate(),
+            at,
+            call("SwapRuntimeApi_current_alpha_price", &[1]),
+        )
+        .await
+        .unwrap();
         r
     }
 
@@ -302,12 +338,15 @@ mod tests {
     #[tokio::test]
     async fn metadata_calls_are_not_kept_as_calls() {
         let r = Recorder::new(Echo, N);
-        r.block_ref(N).await.unwrap();
-        let parent = r.block_ref(BlockNumber::new(4_920_350)).await.unwrap();
-        r.runtime_api(parent, call(METADATA_VERSIONS, &[]))
+        r.block_ref(&gate(), N).await.unwrap();
+        let parent = r
+            .block_ref(&gate(), BlockNumber::new(4_920_350))
             .await
             .unwrap();
-        r.runtime_api(parent, call(METADATA_AT_VERSION, &15u32.encode()))
+        r.runtime_api(&gate(), parent, call(METADATA_VERSIONS, &[]))
+            .await
+            .unwrap();
+        r.runtime_api(&gate(), parent, call(METADATA_AT_VERSION, &15u32.encode()))
             .await
             .unwrap();
         let fixture = r.fixture().unwrap();
@@ -320,9 +359,9 @@ mod tests {
         let r = Recorder::new(Echo, N);
         let other = at(BlockNumber::new(4_920_350));
         let err = r
-            .storage(other, StorageQuery::Keys(vec![vec![1]]))
+            .storage(&gate(), other, StorageQuery::Keys(vec![vec![1]]))
             .await
             .unwrap_err();
-        assert!(matches!(err, ChainError::Unknown(_)));
+        assert!(matches!(err, ChainError::Unexpected(_)));
     }
 }
