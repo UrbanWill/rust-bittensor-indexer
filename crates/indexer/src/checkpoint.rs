@@ -1,7 +1,7 @@
-use crate::status::{table, thousands};
+use crate::text::{table, thousands};
 use anyhow::{Context, bail};
 use bt_domain::{BlockNumber, Checkpoint};
-use bt_store::{IngestLock, PoolSettings, SchemaUse, Store, StoreError};
+use bt_store::{IngestLock, SchemaUse, Store, StoreError};
 
 const NONE: &str = "-";
 const HEADER: [&str; 6] = [
@@ -16,15 +16,7 @@ const HEADER: [&str; 6] = [
 const APPLICATION_NAME: &str = "bt-indexer checkpoint";
 
 async fn connect(database_url: &str) -> anyhow::Result<Store> {
-    let settings = PoolSettings {
-        max_connections: 1,
-        application_name: APPLICATION_NAME,
-        ..PoolSettings::ingest()
-    };
-    let store = Store::connect(database_url, settings).await?;
-    store.check_version(SchemaUse::Write).await?;
-
-    Ok(store)
+    crate::connect_one(database_url, APPLICATION_NAME, SchemaUse::Write).await
 }
 
 async fn stored(store: &Store, worker: &str) -> anyhow::Result<Checkpoint> {

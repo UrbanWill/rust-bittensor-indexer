@@ -20,6 +20,7 @@ mod node;
 mod serve;
 mod specs;
 mod status;
+mod text;
 mod validators;
 
 #[cfg(test)]
@@ -29,7 +30,7 @@ use bt_test_support::ingest as support;
 
 use crate::exit::Exit;
 use anyhow::Context;
-use bt_store::Store;
+use bt_store::{PoolSettings, SchemaUse, Store};
 use clap::Parser;
 use cli::{CheckpointCmd, Cli, Cmd};
 use std::process::ExitCode;
@@ -86,4 +87,21 @@ async fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// One connection named `application_name`, to a schema that `schema_use` can work with.
+async fn connect_one(
+    database_url: &str,
+    application_name: &'static str,
+    schema_use: SchemaUse,
+) -> anyhow::Result<Store> {
+    let settings = PoolSettings {
+        max_connections: 1,
+        application_name,
+        ..PoolSettings::ingest()
+    };
+    let store = Store::connect(database_url, settings).await?;
+    store.check_version(schema_use).await?;
+
+    Ok(store)
 }
