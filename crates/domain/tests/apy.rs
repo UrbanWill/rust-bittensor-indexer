@@ -7,10 +7,9 @@ use bt_domain::{
 };
 use bt_test_support::apy::{BasketPoint, EpochYield, epoch_sums, root_window};
 use chrono::DateTime;
-
-const MIN_SPAN_SECS: u64 = 7 * 86_400;
 use proptest::prelude::*;
 
+const MIN_SPAN_SECS: u64 = 7 * 86_400;
 const WEEK_SECS: u64 = 604_800;
 const TEN_DAYS_SECS: u64 = 864_000;
 const THIRTY_DAYS_SECS: u64 = 2_592_000;
@@ -23,10 +22,6 @@ const EARNED: EpochYield = EpochYield {
 
 fn at(secs: i64) -> Timestamp {
     Timestamp(DateTime::from_timestamp(secs, 0).unwrap())
-}
-
-fn take(raw: u16) -> Take {
-    Take::new(raw)
 }
 
 fn apy_of(yields: &[EpochYield], take: Take, measurable: bool, window_secs: u64) -> Yield {
@@ -152,12 +147,12 @@ fn apy_matches_each_case_of_the_table() {
     assert_eq!(ten_or_more.kind, YieldKind::Apy);
     assert_eq!((ten_or_more.window_secs, ten_or_more.points), (604_800, 12));
 
-    let with_take = apy_of(&earner, take(11_796), measurable, WEEK_SECS);
+    let with_take = apy_of(&earner, Take::new(11_796), measurable, WEEK_SECS);
     assert_close(with_take.net, EARNER_NET);
     assert_close(with_take.gross, 1.144_956_704_595_271);
 
     let mixed = mixed_epochs();
-    let thirty_days = apy_of(&mixed, take(11_796), young, THIRTY_DAYS_SECS);
+    let thirty_days = apy_of(&mixed, Take::new(11_796), young, THIRTY_DAYS_SECS);
     assert_close(thirty_days.net, 0.016_558_169_267_574_68);
     assert_close(thirty_days.gross, 0.020_229_013_617_652_98);
     let seven_days = apy_of(&mixed, Take::ZERO, young, WEEK_SECS);
@@ -172,10 +167,10 @@ fn apy_matches_each_case_of_the_table() {
         ZERO
     );
 
-    let earner_at_full_take = apy_of(&earner, take(65_535), measurable, WEEK_SECS);
+    let earner_at_full_take = apy_of(&earner, Take::new(65_535), measurable, WEEK_SECS);
     assert_close(earner_at_full_take.net, EARNER_NET);
     assert_eq!(earner_at_full_take.gross, None);
-    let idle_at_full_take = apy_of(&[], take(65_535), measurable, WEEK_SECS);
+    let idle_at_full_take = apy_of(&[], Take::new(65_535), measurable, WEEK_SECS);
     assert_eq!(values(idle_at_full_take), (Some(0.0), None));
 
     let idle = apy_of(&[], Take::ZERO, measurable, WEEK_SECS);
@@ -233,7 +228,7 @@ fn apy_null_rules() {
         NULL
     );
 
-    let gross_overflows = apy_of(&earner, take(65_534), measurable, WEEK_SECS);
+    let gross_overflows = apy_of(&earner, Take::new(65_534), measurable, WEEK_SECS);
     assert_close(gross_overflows.net, EARNER_NET);
     assert_eq!(gross_overflows.gross, None);
 }
@@ -467,7 +462,7 @@ proptest! {
             .into_iter()
             .map(|(dividend, stake_at_epoch)| EpochYield { dividend: Alpha::new(dividend), stake_at_epoch: Alpha::new(stake_at_epoch) })
             .collect();
-        let apy = apy_of(&yields, take(raw_take), measurable, window_secs);
+        let apy = apy_of(&yields, Take::new(raw_take), measurable, window_secs);
         prop_assert!(apy.net.is_none_or(f64::is_finite), "{apy:?}");
         prop_assert!(apy.gross.is_none_or(f64::is_finite), "{apy:?}");
         prop_assert!(window_secs >= MIN_SPAN_SECS || values(apy) == NULL, "{apy:?}");

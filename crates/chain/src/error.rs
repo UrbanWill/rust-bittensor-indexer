@@ -4,7 +4,7 @@ use bt_domain::{BlockNumber, BlockRef, Disposition, HasDisposition, MathError, S
 use std::fmt;
 use std::time::Duration;
 
-use crate::Decodes;
+use crate::{BoxError, Decodes};
 
 /// A node call: its RPC method, and the block it was made for. `block` is `None` for a call
 /// made before any block number is known, which is the read of the finalized head.
@@ -266,7 +266,7 @@ pub struct DecodeError {
     pub item: &'static str,
     /// The underlying decode failure.
     #[source]
-    pub reason: Box<dyn std::error::Error + Send + Sync>,
+    pub reason: BoxError,
 }
 
 impl DecodeError {
@@ -276,7 +276,7 @@ impl DecodeError {
         at: BlockRef,
         of: Decodes,
         item: &'static str,
-        reason: impl Into<Box<dyn std::error::Error + Send + Sync>>,
+        reason: impl Into<BoxError>,
     ) -> Self {
         Self {
             kind: DecodeKind::State,
@@ -291,7 +291,7 @@ impl DecodeError {
         block: BlockNumber,
         spec: SpecVersion,
         item: &'static str,
-        reason: impl Into<Box<dyn std::error::Error + Send + Sync>>,
+        reason: impl Into<BoxError>,
     ) -> Self {
         Self {
             kind: DecodeKind::Event,

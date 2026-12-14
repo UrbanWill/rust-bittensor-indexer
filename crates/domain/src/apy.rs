@@ -4,7 +4,7 @@ use std::num::NonZeroU64;
 
 const YEAR_SECS: f64 = 365.25 * 86_400.0;
 
-pub(crate) const MIN_SPAN_SECS: u64 = 7 * 86_400;
+const MIN_SPAN_SECS: u64 = 7 * 86_400;
 
 const MIN_POINTS: u64 = 10;
 

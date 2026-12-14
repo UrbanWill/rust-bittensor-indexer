@@ -39,7 +39,7 @@ pub fn next_range(
     (first <= head).then_some(first..=head)
 }
 
-pub(crate) const BEHIND_BLOCKS: u32 = 50;
+const BEHIND_BLOCKS: u32 = 50;
 
 /// The mode of a job whose last block is `last_block` when the finalized head is `head`.
 ///

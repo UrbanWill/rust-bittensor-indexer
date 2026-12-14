@@ -69,8 +69,7 @@ impl<S: BlockSource> Chain<S> {
             Ok::<_, ChainError>((delegates, owners, names))
         };
         let alpha = async {
-            let entries =
-                read_all_pages(self, at, storage_key(&md, at, ALPHA, ())?, self.page).await?;
+            let entries = read_all_pages(self, at, storage_key(&md, at, ALPHA, ())?).await?;
             let mut alpha = decode_total_hotkey_alpha(&md, at, &entries)?;
             alpha.sort_unstable();
             Ok(alpha)
@@ -133,7 +132,7 @@ impl<S: BlockSource> Chain<S> {
             .iter()
             .map(|(hotkey, _)| storage_key(md, at, OWNER, (*hotkey.bytes(),)))
             .collect::<Result<Vec<_>, _>>()?;
-        let page = read_keys(self, at, keys.clone(), self.page).await?;
+        let page = read_keys(self, at, &keys).await?;
 
         let values = page.by_key();
         let owners = delegates
@@ -158,7 +157,7 @@ impl<S: BlockSource> Chain<S> {
             .iter()
             .map(|coldkey| storage_key(md, at, IDENTITIES, (*coldkey.bytes(),)))
             .collect::<Result<Vec<_>, _>>()?;
-        let page = read_keys(self, at, keys.clone(), self.page).await?;
+        let page = read_keys(self, at, &keys).await?;
 
         let values = page.by_key();
         let names = coldkeys
@@ -190,10 +189,10 @@ impl<S: BlockSource> Chain<S> {
             .iter()
             .map(|netuid| storage_key(md, at, MOVING_PRICE, (netuid.get(),)))
             .collect::<Result<Vec<_>, _>>()?;
-        let keys = std::iter::once(weight_key.clone())
+        let keys: Vec<Vec<u8>> = std::iter::once(weight_key.clone())
             .chain(price_keys.iter().cloned())
             .collect();
-        let page = read_keys(self, at, keys, self.page).await?;
+        let page = read_keys(self, at, &keys).await?;
 
         let values = page.by_key();
         let tao_weight = decode_declared(

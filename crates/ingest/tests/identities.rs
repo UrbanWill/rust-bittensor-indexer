@@ -27,7 +27,8 @@ async fn decoded(chain: &Chain<FixtureSource>, block: u32) -> Vec<SubnetIdentity
         .await
         .unwrap()
         .identities
-        .into_present()
+        .present()
+        .cloned()
         .unwrap()
 }
 

@@ -20,22 +20,15 @@ pub enum Declared<T> {
 impl<T> Declared<T> {
     /// `held` when the spec declares the item, `Absent` otherwise.
     pub fn when(declared: bool, held: T) -> Self {
-        match declared {
-            true => Declared::Present(held),
-            false => Declared::Absent,
+        if declared {
+            Declared::Present(held)
+        } else {
+            Declared::Absent
         }
     }
 
     /// What the item holds, or `None` when the spec does not declare it.
     pub fn present(&self) -> Option<&T> {
-        match self {
-            Declared::Absent => None,
-            Declared::Present(held) => Some(held),
-        }
-    }
-
-    /// What the item holds, or `None` when the spec does not declare it.
-    pub fn into_present(self) -> Option<T> {
         match self {
             Declared::Absent => None,
             Declared::Present(held) => Some(held),

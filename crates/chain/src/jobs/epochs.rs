@@ -46,12 +46,13 @@ impl<S: BlockSource> Chain<S> {
             .iter()
             .map(|netuid| storage_key(&md, at, LAST_STEP, (netuid.get(),)))
             .collect::<Result<Vec<_>, _>>()?;
-        let registered_keys = match registered {
-            true => netuids
+        let registered_keys = if registered {
+            netuids
                 .iter()
                 .map(|netuid| storage_key(&md, at, REGISTERED_AT, (netuid.get(),)))
-                .collect::<Result<Vec<_>, _>>()?,
-            false => Vec::new(),
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            Vec::new()
         };
         let keys = std::iter::once(now.clone())
             .chain(step_keys.iter().cloned())

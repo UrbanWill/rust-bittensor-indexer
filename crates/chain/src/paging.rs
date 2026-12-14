@@ -22,7 +22,6 @@ pub(crate) async fn read_all_pages<S: BlockSource>(
     chain: &Chain<S>,
     at: BlockRef,
     prefix: Vec<u8>,
-    page: NonZeroU32,
 ) -> Result<Vec<(Vec<u8>, Vec<u8>)>, ChainError> {
     let mut entries = Vec::new();
     let mut start: Option<Vec<u8>> = None;
@@ -36,7 +35,7 @@ pub(crate) async fn read_all_pages<S: BlockSource>(
             let query = StorageQuery::Prefix {
                 prefix: prefix.clone(),
                 start: start.clone(),
-                page: page.get(),
+                page: chain.page.get(),
             };
             chain.storage(at, query).await.map(Some)
         };
@@ -106,7 +105,7 @@ where
     V: IntoVisitor,
 {
     let prefix = storage_key(md, at, entry, under)?;
-    let entries = read_all_pages(chain, at, prefix, chain.page).await?;
+    let entries = read_all_pages(chain, at, prefix).await?;
     Ok(decode_map(md, at, entry, &entries)?)
 }
 
@@ -138,10 +137,9 @@ where
 pub(crate) async fn read_keys<S: BlockSource>(
     chain: &Chain<S>,
     at: BlockRef,
-    keys: Vec<Vec<u8>>,
-    page: NonZeroU32,
+    keys: &[Vec<u8>],
 ) -> Result<StoragePage, ChainError> {
-    let size = usize::try_from(page.get()).unwrap_or(usize::MAX);
+    let size = usize::try_from(chain.page.get()).unwrap_or(usize::MAX);
     let reads = keys
         .chunks(size)
         .map(|chunk| chain.storage(at, StorageQuery::Keys(chunk.to_vec())));
@@ -257,8 +255,9 @@ mod tests {
     }
 
     async fn read(map: Map) -> (Result<usize, ChainError>, Vec<Option<Vec<u8>>>) {
-        let chain = Chain::new(map, RpcLimits::default(), CancellationToken::new());
-        let read = read_all_pages(&chain, at(), PREFIX.to_vec(), NonZeroU32::new(3).unwrap()).await;
+        let chain = Chain::new(map, RpcLimits::default(), CancellationToken::new())
+            .with_page_size(NonZeroU32::new(3).unwrap());
+        let read = read_all_pages(&chain, at(), PREFIX.to_vec()).await;
         let starts = chain.source().starts.lock().unwrap().clone();
         (read.map(|entries| entries.len()), starts)
     }
