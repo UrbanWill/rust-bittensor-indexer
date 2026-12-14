@@ -1053,6 +1053,61 @@ The audit also found practices that work and should survive the changes above.
 - Should the gross yield use the take at each epoch, and not the current take (S1)?
 - Has a netuid been reused on mainnet inside a 30-day window? The answer decides how soon A11 shows.
 
+## Final review
+
+After the 75 findings were fixed, the whole branch was reviewed again in four passes. Each pass read the diff against `master`.
+
+| Pass | What it looked for | Result |
+|---|---|---|
+| Bugs and security | Wrong behaviour, breaking changes, and security problems in the changes | 20 findings: no P0, one P1, five P2, fourteen P3. 16 fixed, 4 left |
+| Code quality | Structure, file size, duplicated rules, and test-only surface | 31 findings. 15 fixed, 3 of them partly. 16 left |
+| Comments | Comments that restate the code or excuse a workaround | About 2,050 comment lines removed. 23 places where a comment stood in for structure, 2 of them fixed |
+| Cleanup | Dead code, one-caller helpers, guards that cannot fire, and repeated expressions | 32 findings. 28 fixed, 4 left |
+
+Each bug below was first shown by a test that failed, and then fixed.
+
+| Severity | Bug | Commit |
+|---|---|---|
+| P1 | The jobs started before the head tracker published a head, so a first start across a runtime upgrade stored metadata under the wrong spec | `4a33698` |
+| P2 | After a long stop, the gap check scanned history that the resume rule had skipped | `fedd017` |
+| P2 | Migration 0021 gave the reader no access to tables that the writer creates later | `d0ff83f` |
+| P2 | A job stopped past its retention kept no start time, so its yields never got a span | `29d7492` |
+| P2 | A burst of `/status` requests filled the pool of the ops routes, and `/readyz` answered 503 | `2f5bf22` |
+| P2 | `BT_TEST_DATABASE_URL` from `scripts/test-db.sh` made every command fail as an unknown setting | `eb586fa` |
+| P3 | After a reconnect, a hash could be read above the new backend's finalized head | `b2992d5` |
+| P3 | One lock for every spec let a slow metadata fetch hold up the head tracker | `a836c8f` |
+| P3 | `checkpoint set` to before the start left a target block and a start time on an empty row | `d31e1be` |
+| P3 | Between a `validators` commit and the next `epochs` commit, a new take was paired with a gross sum of the old take | `b11e5c2` |
+| P3 | `deploy/roles.sql` took passwords as `psql` arguments, which `ps` shows | `3f428fe` |
+| P3 | `If-None-Match: *` on an unknown netuid or hotkey answered 304, not 404 | `fb53742` |
+| P3 | A `limit` or `min_stake_rao` with a leading `+` was accepted against the documented pattern | `8e6338d` |
+| P3 | The `ETag` did not change across a deploy that fixed a computed value | `78a413e` |
+| P3 | A client's `x-request-id` of any length went into every log line | `a365cf6` |
+| P3 | A 404 left a slot in the response cache, so random hotkeys could evict cached bodies | `71feec0` |
+
+Three tests that failed on a loaded machine were changed in `6df59d9` and `0a7cc40` so that they pass under load.
+
+The structure changes:
+
+| Change | Commit |
+|---|---|
+| The request gate is an argument of each `BlockSource` method, not a task-local ([D91](decisions.md#d91-pass-the-request-gate-to-each-blocksource-method)) | `543653b` |
+| `source.rs` and `tests/node.rs` of `bt-chain` are split by concern | `d04dda8` |
+| A cancelled retry returns its own outcome, so no code guesses a cancel from an error | `2994c37` |
+| The head channel carries a block reference without an invented timestamp | `0feab04` |
+| JSON-RPC method names are written once | `042c850` |
+| The `test-util` feature of `bt-domain` is gone, and its helpers are in `bt-test-support` | `8495e94` |
+| `config.rs` and `main.rs` of `bt-indexer` are split into modules | `f50e91c`, `a0e1eb0` |
+| `ResponseCache::body` runs the whole cache protocol, and the fields of `Bodies` are private | `675b6b1` |
+| Store reads return named types, and each column name is declared once | `08af9ee`, `b29ef22` |
+| `plan_cache_mode` is reset after the yield refresh | `c2f0ade` |
+| The migration tests keep one list, and the test crates share one `execute` | `33eb7b8`, `e397f63` |
+| The image digest and the roles script each have one home | `c1e31f6`, `46b4ad4` |
+| Comments that restate the code are removed | `cf9b391` |
+| Dead helpers, redundant parameters, and guards that cannot fire are removed | `578383a`, `bf45f2e`, `a750381` |
+
+The standing checks (`cargo fmt --check`, `cargo clippy -D warnings`, and `cargo test`, 783 tests) ran twice on the last commit and passed both times.
+
 ## What is left
 
 Each item below is work that a Status line above says was not done. An item that a later finding finished is not listed.
@@ -1077,3 +1132,54 @@ Each item below is work that a Status line above says was not done. An item that
 - **G5.** `arithmetic_side_effects` is denied in `bt-domain` only.
 - **H2.** CI runs no `cargo machete`, no coverage, and no image build.
 - **H5.** The release profile was not measured. The OTLP exporter is not behind a cargo feature. The advisory `RUSTSEC-2026-0543` against chrono is ignored until sqlx supports another time crate.
+
+The final review left these items. None is a known wrong answer of the API.
+
+Behaviour:
+
+- The stored chain head never moves down. A database pointed at another network, or one head that is too high, leaves readiness and lag wrong, and no command clears the row.
+- An advisory lock needs no privilege. A session with the reader's credentials can hold the ingest lock or the migration lock, and then `ingest`, `checkpoint` and `migrate` wait or fail.
+- With `api.max_connections` connections open, a health probe waits for a free one. The proxy's upstream pool must stay below that number. Nothing times out a slow response write.
+- Requests that wait on one cache entry retry one after another when the database is slow, and each holds an admission permit.
+- A burst of `/readyz` requests can still fill the pool of the ops routes. Only `/status` is limited.
+- `/status` lists a disabled job only when the job has a `JobName`.
+- `serve` speaks HTTP/1.1 only.
+- The gauge `bt_gap_blocks` counts every gap since the process started, so its alert stays on until a restart.
+- A hotkey with no `validator` row is summed with a take of 0 in the yield refresh.
+- The rate-limit code `-32004` is mapped although no node is known to send it.
+
+Structure that the review named and that did not change:
+
+- `SubxtSource` holds three caches with half-filled states, and `ChainError` stores a call in two shapes.
+- The five chain reads repeat one keyed-read pattern. The `Job` trait repeats the facts of a job that `JobName` also holds, and the five jobs are listed by hand in about eight places.
+- `write_stage` is one long loop that resolves the head in three ways.
+- `Checkpoint` encodes "nothing committed" as `last_block < start_block`, and one `None` in `last_block_ts` means two states. `Checkpoint.start` is optional only for rows from before migration 0010.
+- The start and retention rules are split between `bt-domain` and `runner.rs`.
+- Every config key is kept by hand in five or six tables. `DatabaseConfig` and `ReadDatabaseConfig` are still two structs.
+- Every list route repeats the paging steps, and the two stake DTOs are copies.
+- The head, the checkpoints and the disabled jobs are read as three statements in three places.
+- Test-only public items remain: `router_with`, `subnet_dtos`, `connect_lazy`, `exporter`, `CONNECTIONS_PER_REQUEST`, `decode_total_hotkey_alpha`, `Chain::with_page_size`, `Store::runtimes` and `Store::subnet_identities`.
+- The snapshots of `crates/chain/tests/decode.rs` pin the debug formatting of whole rows.
+- The log capture for tests exists in several copies.
+- Column names are declared once, but no trait ties a row type to its columns.
+- `Batch` in the writer stores a first and a last block that its rows already carry.
+
+Rules that only the order of statements keeps, where a type could keep them:
+
+- `advance` must run before `Job::write` in the commit, and the yield refresh reads the checkpoint that `advance` moved.
+- A head is saved after its upgrades, and the restart depends on that order.
+- The ingest lock lives until the last commit because a binding in `run_ingest` holds it.
+- Job setup relies on the spec table being complete up to the published head.
+- `page::split` works only when the caller read one row more than the limit.
+- In `respond::answer`, the version is read before the rows, and the second check of `If-None-Match: *` runs after the body.
+- The retry gauge is set under the lock of `Retrying`.
+- A head read rewrites `BlockNotFound` into `HeadNotFound` after the error is built.
+- `Scanned` in the gap check does not record the start block it scanned under.
+- The first page of the subnet stakes uses an "after" key that no row can exceed.
+- `subnet_at_tip` reads a page that starts one netuid below, because the store has no read by netuid. The rank of a validator is optional in the row type although every row has one.
+
+Tests:
+
+- `hold` in `bt-test-support` retries a pool timeout for up to 30 s, two tests in `crates/ingest/tests/crash.rs` have limits tuned for a slow machine, and `crates/api/tests/serve.rs` keeps a quiet period of 300 ms.
+- The expected yields in `crates/api/tests/v1/stake.rs` are written as float literals, not computed.
+- `bt-store`'s `ingest_lock` test failed once with "Connection reset by peer" from the test database. The cause was not found.
