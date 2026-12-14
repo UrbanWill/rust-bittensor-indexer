@@ -3,6 +3,6 @@
 	"private": true,
 	"description": "Lints the committed openapi.json with Redocly.",
 	"dependencies": {
-		"@redocly/cli": "2.83.0"
+		"@redocly/cli": "2.90.0"
 	}
 }
