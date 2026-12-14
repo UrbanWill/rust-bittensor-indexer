@@ -220,3 +220,6 @@ impl<S: BlockSource> JobStarter<S> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -73,3 +73,95 @@ async fn refuse_a_writer(db: &Store) -> anyhow::Result<()> {
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ingest::start_ingest;
+    use crate::testing::{ingest_config, recorded};
+    use bt_test_support::ingest::{self as support, within};
+    use std::time::Duration;
+
+    #[allow(clippy::result_large_err)]
+    fn serve_config(read_url: &str) -> config::Serve {
+        let mut loaded = None;
+        figment::Jail::expect_with(|jail| {
+            jail.clear_env();
+            jail.set_env("BT_DATABASE__READ_URL", read_url);
+            loaded = Some(config::load_serve().map_err(|err| *err)?);
+            Ok(())
+        });
+        loaded.unwrap()
+    }
+
+    async fn reader_url(url: &str) -> String {
+        support::db::login_role("bt_test_reader").await;
+        support::db::as_role(url, "bt_test_reader")
+    }
+
+    #[tokio::test]
+    async fn serve_refuses_a_role_that_can_write() {
+        let (_store, url) = support::db::migrated().await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+
+        let refused = run_serve(serve_config(&url), listener, CancellationToken::new()).await;
+
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            "database.read_url connects as role `postgres`, which can write table \
+             `_sqlx_migrations`. `serve` takes a role that only reads, such as the reader of \
+             deploy/roles.sql"
+        );
+    }
+
+    async fn sessions(store: &Store) -> Vec<String> {
+        let mut tx = store.begin().await.unwrap();
+        sqlx::query_scalar(
+            "SELECT DISTINCT application_name FROM pg_stat_activity \
+             WHERE datname = current_database() AND application_name LIKE 'bt-indexer %' \
+             ORDER BY 1",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn ingest_and_serve_name_each_of_their_sessions() {
+        let (ingest_observer, url) = support::db::migrated().await;
+        let token = CancellationToken::new();
+        let source = recorded();
+        let config = ingest_config(&url, &[]);
+        let (lock, supervisor) = start_ingest(&config, &token, async |_table| anyhow::Ok(source))
+            .await
+            .unwrap();
+        let of_ingest = sessions(&ingest_observer).await;
+        token.cancel();
+        let _ = within(supervisor.run(Duration::from_secs(5))).await;
+        drop(lock);
+
+        let (serve_observer, url) = support::db::migrated().await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let token = CancellationToken::new();
+        let serving = tokio::spawn(run_serve(
+            serve_config(&reader_url(&url).await),
+            listener,
+            token.clone(),
+        ));
+        let of_serve = within(async {
+            loop {
+                let names = sessions(&serve_observer).await;
+                if names.len() == 2 {
+                    break names;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        token.cancel();
+        within(serving).await.unwrap().unwrap();
+
+        assert_eq!(of_ingest, ["bt-indexer ingest", "bt-indexer ingest lock"]);
+        assert_eq!(of_serve, ["bt-indexer serve", "bt-indexer serve ops"]);
+    }
+}

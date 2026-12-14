@@ -117,7 +117,7 @@ pub(crate) async fn unless_cancelled<T>(
 mod tests {
 
     use super::*;
-    use crate::support;
+    use bt_test_support::ingest as support;
     use std::future::pending;
 
     #[tokio::test]

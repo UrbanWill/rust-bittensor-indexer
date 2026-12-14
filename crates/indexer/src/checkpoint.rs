@@ -133,9 +133,9 @@ pub(crate) async fn set(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::support;
     use bt_domain::Start;
     use bt_store::{CheckpointUpdate, lock_checkpoint};
+    use bt_test_support::ingest as support;
     use chrono::{TimeZone, Utc};
 
     const START: u32 = 9_267_662;

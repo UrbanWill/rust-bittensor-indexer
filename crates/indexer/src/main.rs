@@ -24,9 +24,10 @@ mod text;
 mod validators;
 
 #[cfg(test)]
-mod start_test;
+mod observability_test;
 #[cfg(test)]
-use bt_test_support::ingest as support;
+#[allow(clippy::result_large_err)]
+mod testing;
 
 use crate::exit::Exit;
 use anyhow::Context;
