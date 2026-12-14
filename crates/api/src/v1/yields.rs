@@ -1,7 +1,7 @@
 use crate::amount::AmountString;
 use bt_domain::{
     Checkpoint, Hotkey, JobName, NetUid, RootWindow, Span, Yield, YieldKind, alpha_value,
-    epoch_apy, root_apr,
+    checkpoint_of, epoch_apy, root_apr,
 };
 use bt_store::{Stake, Store, StoreError};
 use serde::Serialize;
@@ -88,9 +88,7 @@ impl Yields {
         if on_root.is_empty() {
             return Ok(Yields::default());
         }
-        let anchor = checkpoints
-            .iter()
-            .find(|checkpoint| checkpoint.job() == Some(JobName::Baskets));
+        let anchor = checkpoint_of(checkpoints, JobName::Baskets);
 
         Ok(Yields {
             baskets: Baskets::read(db, anchor, &on_root).await?,

@@ -44,7 +44,7 @@ pub use netuid::NetUid;
 pub use plan::{BLOCK_SECS, Ewma, mode, next_range};
 pub use pool::{VolumeWentDown, alpha_value, price_change_1d, volume_1d};
 pub use price::{PricePoint, PriceSource, storage_price};
-pub use progress::{Checkpoint, Mode, Progress, progress, progress_of};
+pub use progress::{Checkpoint, Mode, Progress, checkpoint_of, progress, progress_of};
 pub use readiness::{NotReady, readiness};
 pub use rows::{Baskets, BlockState, Declared, Epochs, Identities, Prices, Validators};
 pub use runtime::StoredRuntime;

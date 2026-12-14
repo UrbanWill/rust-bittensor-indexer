@@ -1,6 +1,7 @@
 use crate::envelope::AsOf;
 use bt_domain::{
     Alpha, BLOCK_SECS, BlockNumber, Checkpoint, Hotkey, JobName, NetUid, RaoSum, Timestamp,
+    checkpoint_of,
 };
 use bt_store::Page;
 
@@ -32,7 +33,7 @@ impl Resource {
 
     pub(crate) fn freshness(self, checkpoints: &[Checkpoint], now: Timestamp) -> (Version, u64) {
         let rows = self.feeds().iter().map(|&job| {
-            let row = checkpoints.iter().find(|cp| cp.job() == Some(job));
+            let row = checkpoint_of(checkpoints, job);
             (row, job.schedule())
         });
         let version = rows

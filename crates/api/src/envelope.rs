@@ -1,4 +1,4 @@
-use bt_domain::{BlockNumber, Checkpoint, JobName, Timestamp};
+use bt_domain::{BlockNumber, Checkpoint, JobName, Timestamp, checkpoint_of};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use utoipa::openapi::schema::{ObjectBuilder, OneOfBuilder, Schema, Type};
@@ -110,7 +110,7 @@ impl AsOf {
         let sources: BTreeMap<&'static str, Option<Source>> = feeds
             .iter()
             .map(|&job| {
-                let row = checkpoints.iter().find(|cp| cp.job() == Some(job));
+                let row = checkpoint_of(checkpoints, job);
                 (job.as_str(), row.and_then(Source::of))
             })
             .collect();

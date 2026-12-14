@@ -1,4 +1,4 @@
-use crate::{BlockNumber, Checkpoint, JobName, Mode, progress};
+use crate::{BlockNumber, Checkpoint, JobName, Mode, checkpoint_of, progress};
 use std::fmt;
 
 /// A job that is not ready, and why.
@@ -36,7 +36,7 @@ pub fn readiness(
         .into_iter()
         .filter(|job| !disabled.contains(job))
         .filter_map(|job| {
-            let reason = match jobs.iter().find(|cp| cp.job() == Some(job)) {
+            let reason = match checkpoint_of(jobs, job) {
                 Some(cp) => why_not_ready(cp, job, head)?,
                 None => "no checkpoint".to_owned(),
             };

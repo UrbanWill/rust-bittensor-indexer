@@ -103,6 +103,13 @@ impl Checkpoint {
     }
 }
 
+/// The row of `job` among `checkpoints`. `None` when the job has no row.
+pub fn checkpoint_of(checkpoints: &[Checkpoint], job: JobName) -> Option<&Checkpoint> {
+    checkpoints
+        .iter()
+        .find(|checkpoint| checkpoint.job() == Some(job))
+}
+
 /// How far a job is from the newest block its schedule selects.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Progress {
