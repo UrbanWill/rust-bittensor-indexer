@@ -233,6 +233,14 @@ async fn validators_answers_400_for_a_cursor_or_a_filter_it_cannot_read() {
         ("cursor=", "cursor is not a next_cursor of this route"),
         ("cursor=010007", "cursor is not a next_cursor of this route"),
         (
+            "cursor=020000%2B001",
+            "cursor is not a next_cursor of this route",
+        ),
+        (
+            "cursor=020000000A",
+            "cursor is not a next_cursor of this route",
+        ),
+        (
             "min_stake_rao=1.5",
             "min_stake_rao must be a whole number of rao",
         ),
