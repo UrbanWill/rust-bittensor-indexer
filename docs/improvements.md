@@ -1106,7 +1106,44 @@ The structure changes:
 | Comments that restate the code are removed | `cf9b391` |
 | Dead helpers, redundant parameters, and guards that cannot fire are removed | `578383a`, `bf45f2e`, `a750381` |
 
-The standing checks (`cargo fmt --check`, `cargo clippy -D warnings`, and `cargo test`, 783 tests) ran twice on the last commit and passed both times.
+### Review of the pull request
+
+The pull request was then reviewed once more, by five reviewers that each read one part of the diff. Three looked for bugs and two for structure. They read the fix and refactor commits of the first review first, because no one had reviewed those.
+
+| Pass | Result |
+|---|---|
+| Bugs and security | 7 findings: no P0 or P1, two P2, five P3. 5 fixed, 2 left |
+| Code quality | 26 findings. 20 fixed, 4 of them partly. 6 left |
+
+| Severity | Finding | Commit |
+|---|---|---|
+| P2 | `docs/operations.md` told an operator of an older stack to change the passwords of two roles that the older stack never had | `eba3810` |
+| P2 | The description of the pull request left out the move of `database.url` to the writer before `migrate` | description only |
+| P3 | A cursor with a `+` or an upper-case digit was accepted against the documented pattern | `0d7eb22` |
+| P3 | A request dropped during a read, by the request timeout or by the client, left an empty slot in the response cache | `6f8913e` |
+| P3 | Nothing said that the server sees a new role password in a statement that `log_statement` can log | `eba3810` |
+
+The steps of the first row were run against a volume that the older compose file created.
+
+The structure changes:
+
+| Change | Commit |
+|---|---|
+| One function finds the checkpoint row of a job | `2239962` |
+| The `start_setting` column is named like the others, with one decode error | `b463113` |
+| `checkpoint set` decides its preview on `--yes`, and the text helpers have a module of their own | `5bc70b1`, `9b729f3` |
+| `ApiConfig` builds both pools of `serve` | `bf661c7` |
+| The run settings of a job are one struct, `JobSettings`, with the defaults that `ingest` runs | `e144654` |
+| The schedule functions, `mode`, and the window search of `bt-domain` each sit with their type | `ae7c34d` |
+| The metadata tasks of `bt-ingest` are in `runtimes.rs`, not in the head tracker | `0aa112e` |
+| `Timestamp::since`, `Timestamp::unix_secs`, `SpecAt::both`, and `From<BlockState> for Head` replace repeated expressions | `7d6e7e8`, `e0e2028`, `51c17ee` |
+| The retention policy of a job is a struct, not a tuple | `3da87a9` |
+| The migration runner of `bt-store` is in `migrate.rs` | `a66453c` |
+| Three test files that mixed subjects are split: the migration tests, the stake route tests (1,662 lines), and `start_test.rs` | `3662a5e`, `3d5a1d9`, `1a5d758` |
+| The development commands of `bt-indexer` are under `dev/` | `dad3ca8` |
+| Test helpers that were copies are shared | `3e70f8b`, `7954633` |
+
+The standing checks (`cargo fmt --check`, `cargo clippy -D warnings`, and `cargo test`, 786 tests) ran twice on the last code commit and passed both times.
 
 ## What is left
 
@@ -1147,6 +1184,8 @@ Behaviour:
 - The gauge `bt_gap_blocks` counts every gap since the process started, so its alert stays on until a restart.
 - A hotkey with no `validator` row is summed with a take of 0 in the yield refresh.
 - The rate-limit code `-32004` is mapped although no node is known to send it.
+- After a reconnect that no request saw fail, a hash can be read above the new backend's finalized head until the next head poll, at most 3 s later. The client reports a reconnect only to a request that was in flight.
+- When a request is dropped while a second request waits on the same read, the second answers correctly but its body is not cached.
 
 Structure that the review named and that did not change:
 
@@ -1163,6 +1202,13 @@ Structure that the review named and that did not change:
 - The log capture for tests exists in several copies.
 - Column names are declared once, but no trait ties a row type to its columns.
 - `Batch` in the writer stores a first and a last block that its rows already carry.
+- A cancel travels inside `ChainError` with the disposition of the last error, so each consumer matches the variant before it reads the disposition.
+- `FixtureSource`, a test double, is compiled into the `bt-chain` library.
+- `Chain::for_worker` copies seven fields by hand, five of them shared by every worker.
+- The gauges of a job are reported from three modules, and the head that the start mode falls back to is worked out in three ways.
+- The modules of `bt-test-support` are grouped by the crate that uses them, and the API tests insert `validator`, `checkpoint`, `subnet`, and price rows with their own SQL.
+- The upgrade tests of `bt-chain` keep a hand-written node, because `FixtureSource` cannot report a spec that goes down.
+- The CI workflow repeats the toolchain and cache steps in four jobs.
 
 Rules that only the order of statements keeps, where a type could keep them:
 
@@ -1181,5 +1227,6 @@ Rules that only the order of statements keeps, where a type could keep them:
 Tests:
 
 - `hold` in `bt-test-support` retries a pool timeout for up to 30 s, two tests in `crates/ingest/tests/crash.rs` have limits tuned for a slow machine, and `crates/api/tests/serve.rs` keeps a quiet period of 300 ms.
-- The expected yields in `crates/api/tests/v1/stake.rs` are written as float literals, not computed.
+- The expected yields in `crates/api/tests/v1/stake/` are written as float literals, not computed.
+- `scripts/test-db.sh` reuses a test server that an earlier commit of this branch started, and then fails because that container has no `roles.sql`. `scripts/test-db.sh stop` clears it.
 - `bt-store`'s `ingest_lock` test failed once with "Connection reset by peer" from the test database. The cause was not found.
