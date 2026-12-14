@@ -1,8 +1,6 @@
 //! Reads Bittensor chain data from an archive node.
 
-use bt_domain::{
-    BlockNumber, BlockRef, BlockState, Head, SpecVersion, Step, Timestamp, WindowSearch,
-};
+use bt_domain::{BlockNumber, BlockRef, BlockState, SpecVersion, Step, Timestamp, WindowSearch};
 use std::future::Future;
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -221,11 +219,7 @@ impl<S: BlockSource> Chain<S> {
         window: Duration,
         floor: BlockNumber,
     ) -> Result<BlockNumber, ChainError> {
-        let head = Head {
-            number: head.at.number,
-            ts: head.ts,
-        };
-        let mut search = WindowSearch::new(head, window, floor);
+        let mut search = WindowSearch::new(head.into(), window, floor);
         loop {
             match search.step() {
                 Step::Found(block) => return Ok(block),

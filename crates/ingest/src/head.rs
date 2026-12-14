@@ -82,14 +82,10 @@ async fn poll_head<S: BlockSource>(
         None => store.chain_head().await?.map(|head| head.number),
     };
     learn_upgrades(chain, store, table, checked, at).await?;
-    let (ts, _) = chain.timestamp(at).await?;
-    let stored = Head {
-        number: at.number,
-        ts,
-    };
+    let stored = Head::from(chain.block_state(at).await?);
     if store.upsert_chain_head(&stored).await? {
         metrics::gauge!("bt_chain_finalized_block").set(at.number.get());
-        let chain_time = ts.0.timestamp_micros().to_f64() / 1e6;
+        let chain_time = stored.ts.0.timestamp_micros().to_f64() / 1e6;
         metrics::gauge!("bt_chain_finalized_timestamp_seconds").set(chain_time);
     } else {
         tracing::warn!(
