@@ -97,7 +97,7 @@ pub(crate) async fn set(
     yes: bool,
 ) -> anyhow::Result<String> {
     let store = connect(database_url).await?;
-    let lock = if yes {
+    let _lock = if yes {
         Some(lock(database_url).await?)
     } else {
         None
@@ -120,7 +120,7 @@ pub(crate) async fn set(
             cp.start_block,
         );
     }
-    if lock.is_none() {
+    if !yes {
         bail!(
             "`checkpoint set {worker} {block}` moves the checkpoint of {worker} from block {} \
              back to block {block}. The next `bt-indexer ingest` reads {worker} again from the \
