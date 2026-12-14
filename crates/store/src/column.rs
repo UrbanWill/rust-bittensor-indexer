@@ -16,6 +16,7 @@ pub(crate) mod chain_head {
 pub(crate) mod checkpoint {
     pub(crate) const LAST_BLOCK: &str = "checkpoint.last_block";
     pub(crate) const START_BLOCK: &str = "checkpoint.start_block";
+    pub(crate) const START_SETTING: &str = "checkpoint.start_setting";
     pub(crate) const TARGET_BLOCK: &str = "checkpoint.target_block";
 }
 
@@ -158,11 +159,16 @@ pub(crate) fn account_from_column(
     column: &'static str,
     value: &[u8],
 ) -> Result<[u8; 32], StoreError> {
-    <[u8; 32]>::try_from(value).map_err(|err| {
-        StoreError::from(sqlx::Error::ColumnDecode {
-            index: column.to_owned(),
-            source: Box::new(err),
-        })
+    <[u8; 32]>::try_from(value).map_err(|err| decode_error(column, err))
+}
+
+pub(crate) fn decode_error(
+    column: &'static str,
+    err: impl std::error::Error + Send + Sync + 'static,
+) -> StoreError {
+    StoreError::from(sqlx::Error::ColumnDecode {
+        index: column.to_owned(),
+        source: Box::new(err),
     })
 }
 

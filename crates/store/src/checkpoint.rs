@@ -1,6 +1,6 @@
 //! The `checkpoint` rows.
 
-use crate::column::{block_from_column, block_to_column, checkpoint};
+use crate::column::{block_from_column, block_to_column, checkpoint, decode_error};
 use crate::{Store, StoreError};
 use bt_domain::{BlockNumber, Checkpoint, JobName, JobStart, Start, Timestamp};
 use chrono::{DateTime, Utc};
@@ -276,10 +276,7 @@ impl TryFrom<CheckpointRow> for Checkpoint {
             .start_setting
             .map(|text| text.parse::<Start>())
             .transpose()
-            .map_err(|err| sqlx::Error::ColumnDecode {
-                index: "start_setting".to_owned(),
-                source: Box::new(err),
-            })?;
+            .map_err(|err| decode_error(checkpoint::START_SETTING, err))?;
 
         Ok(Checkpoint {
             worker: row.worker,

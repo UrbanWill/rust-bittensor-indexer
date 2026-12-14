@@ -479,7 +479,7 @@ async fn a_stored_start_setting_that_is_no_setting_fails_the_read() {
     };
     assert_eq!(
         source.to_string(),
-        "error occurred while decoding column start_setting: `latest` is not `head`, \
+        "error occurred while decoding column checkpoint.start_setting: `latest` is not `head`, \
          `block:<number>`, `window:<duration>`, or `full`"
     );
 }
