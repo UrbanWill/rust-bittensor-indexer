@@ -133,6 +133,16 @@ pub fn newest_scheduled(schedule: Schedule, head: BlockNumber) -> BlockNumber {
     }
 }
 
+pub(crate) fn first_scheduled(schedule: Schedule, n: BlockNumber) -> BlockNumber {
+    match schedule {
+        Schedule::EveryBlock => n,
+        Schedule::Every(k) => n
+            .get()
+            .checked_next_multiple_of(k.get())
+            .map_or_else(|| newest_scheduled(schedule, n), BlockNumber::new),
+    }
+}
+
 /// What a job's tables hold of the blocks it reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Keeps {

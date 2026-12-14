@@ -1,21 +1,9 @@
-use crate::{BlockNumber, Checkpoint, Keeps, Mode, Schedule, newest_scheduled};
+use crate::{BlockNumber, Checkpoint, Keeps, Schedule, newest_scheduled};
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
-pub(crate) const FIRST_DTAO_BLOCK: BlockNumber = BlockNumber::new(4_920_350);
-
 /// The slot time of the chain. A block takes this long or, after a missed slot, longer.
 pub const BLOCK_SECS: u64 = 12;
-
-pub(crate) fn first_scheduled(schedule: Schedule, n: BlockNumber) -> BlockNumber {
-    match schedule {
-        Schedule::EveryBlock => n,
-        Schedule::Every(k) => n
-            .get()
-            .checked_next_multiple_of(k.get())
-            .map_or_else(|| newest_scheduled(schedule, n), BlockNumber::new),
-    }
-}
 
 /// The blocks the job behind `cp` goes through next, when the finalized head is `head`. The job
 /// reads the blocks of the range that `s` selects. `None` when the head is not past the
@@ -37,23 +25,6 @@ pub fn next_range(
     };
 
     (first <= head).then_some(first..=head)
-}
-
-const BEHIND_BLOCKS: u32 = 50;
-
-/// The mode of a job whose last block is `last_block` when the finalized head is `head`.
-///
-/// The job is behind, and in `Backfill`, while `last_block` is below the newest block `schedule`
-/// selects at or below `head - BEHIND_BLOCKS`. Otherwise it is `Live`. So a job every 100 blocks
-/// is not behind when the head reaches its next block, only when that block is `BEHIND_BLOCKS`
-/// blocks old and still not its last. Nothing else counts, so the mode is never stored.
-pub fn mode(schedule: Schedule, last_block: BlockNumber, head: BlockNumber) -> Mode {
-    let due = BlockNumber::new(head.get().saturating_sub(BEHIND_BLOCKS));
-    if last_block < newest_scheduled(schedule, due) {
-        Mode::Backfill
-    } else {
-        Mode::Live
-    }
 }
 
 /// A rate in blocks a second, averaged over about the last `window`.
@@ -193,49 +164,6 @@ mod tests {
             ),
             None
         );
-    }
-
-    fn mode_at(schedule: Schedule, last: u32, head: u32) -> Mode {
-        mode(schedule, block(last), block(head))
-    }
-
-    #[test]
-    fn a_job_far_below_the_head_is_in_backfill() {
-        let epochs = mode_at(Schedule::EveryBlock, 9_450_000, 9_491_345);
-        let baskets = mode_at(every(500), 9_440_000, 9_491_345);
-
-        assert_eq!((epochs, baskets), (Mode::Backfill, Mode::Backfill));
-    }
-
-    #[test]
-    fn a_job_within_the_threshold_of_the_head_is_live() {
-        let prices = mode_at(Schedule::EveryBlock, 9_491_343, 9_491_345);
-        let validators = mode_at(every(100), 9_491_300, 9_491_345);
-
-        assert_eq!((prices, validators), (Mode::Live, Mode::Live));
-        assert_eq!(
-            mode_at(Schedule::EveryBlock, 9_491_295, 9_491_345),
-            Mode::Live
-        );
-        assert_eq!(
-            mode_at(Schedule::EveryBlock, 9_491_294, 9_491_345),
-            Mode::Backfill
-        );
-    }
-
-    #[test]
-    fn a_job_every_100_blocks_stays_live_when_the_head_reaches_its_next_block() {
-        for head in [9_491_399, 9_491_400, 9_491_449] {
-            assert_eq!(mode_at(every(100), 9_491_300, head), Mode::Live, "{head}");
-        }
-        assert_eq!(mode_at(every(100), 9_491_300, 9_491_450), Mode::Backfill);
-        assert_eq!(mode_at(every(100), 9_491_400, 9_491_450), Mode::Live);
-    }
-
-    #[test]
-    fn a_threshold_above_the_head_subtracts_to_block_0() {
-        assert_eq!(mode_at(Schedule::EveryBlock, 0, 5), Mode::Live);
-        assert_eq!(mode_at(every(100), 0, 149), Mode::Live);
     }
 
     const MINUTE: Duration = Duration::from_secs(60);

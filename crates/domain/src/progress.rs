@@ -1,6 +1,6 @@
 //! Where each job is.
 
-use crate::{BlockNumber, JobName, JobStart, Schedule, Start, Timestamp, mode, newest_scheduled};
+use crate::{BlockNumber, JobName, JobStart, Schedule, Start, Timestamp, newest_scheduled};
 use std::fmt;
 use std::time::Duration;
 
@@ -36,6 +36,23 @@ impl serde::Serialize for Mode {
     /// Writes the column name, `"backfill"` or `"live"`.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.as_str())
+    }
+}
+
+const BEHIND_BLOCKS: u32 = 50;
+
+/// The mode of a job whose last block is `last_block` when the finalized head is `head`.
+///
+/// The job is behind, and in `Backfill`, while `last_block` is below the newest block `schedule`
+/// selects at or below `head - BEHIND_BLOCKS`. Otherwise it is `Live`. So a job every 100 blocks
+/// is not behind when the head reaches its next block, only when that block is `BEHIND_BLOCKS`
+/// blocks old and still not its last. Nothing else counts, so the mode is never stored.
+pub fn mode(schedule: Schedule, last_block: BlockNumber, head: BlockNumber) -> Mode {
+    let due = BlockNumber::new(head.get().saturating_sub(BEHIND_BLOCKS));
+    if last_block < newest_scheduled(schedule, due) {
+        Mode::Backfill
+    } else {
+        Mode::Live
     }
 }
 
@@ -212,6 +229,49 @@ mod tests {
 
     fn every(k: u32) -> Schedule {
         Schedule::Every(NonZeroU32::new(k).unwrap())
+    }
+
+    fn mode_at(schedule: Schedule, last: u32, head: u32) -> Mode {
+        mode(schedule, BlockNumber::new(last), BlockNumber::new(head))
+    }
+
+    #[test]
+    fn a_job_far_below_the_head_is_in_backfill() {
+        let epochs = mode_at(Schedule::EveryBlock, 9_450_000, 9_491_345);
+        let baskets = mode_at(every(500), 9_440_000, 9_491_345);
+
+        assert_eq!((epochs, baskets), (Mode::Backfill, Mode::Backfill));
+    }
+
+    #[test]
+    fn a_job_within_the_threshold_of_the_head_is_live() {
+        let prices = mode_at(Schedule::EveryBlock, 9_491_343, 9_491_345);
+        let validators = mode_at(every(100), 9_491_300, 9_491_345);
+
+        assert_eq!((prices, validators), (Mode::Live, Mode::Live));
+        assert_eq!(
+            mode_at(Schedule::EveryBlock, 9_491_295, 9_491_345),
+            Mode::Live
+        );
+        assert_eq!(
+            mode_at(Schedule::EveryBlock, 9_491_294, 9_491_345),
+            Mode::Backfill
+        );
+    }
+
+    #[test]
+    fn a_job_every_100_blocks_stays_live_when_the_head_reaches_its_next_block() {
+        for head in [9_491_399, 9_491_400, 9_491_449] {
+            assert_eq!(mode_at(every(100), 9_491_300, head), Mode::Live, "{head}");
+        }
+        assert_eq!(mode_at(every(100), 9_491_300, 9_491_450), Mode::Backfill);
+        assert_eq!(mode_at(every(100), 9_491_400, 9_491_450), Mode::Live);
+    }
+
+    #[test]
+    fn a_threshold_above_the_head_subtracts_to_block_0() {
+        assert_eq!(mode_at(Schedule::EveryBlock, 0, 5), Mode::Live);
+        assert_eq!(mode_at(every(100), 0, 149), Mode::Live);
     }
 
     fn first_committed_at(first_block_secs: i64) -> Checkpoint {
