@@ -26,6 +26,7 @@ tests:
               instance: down
             exp_annotations:
               summary: The ingest process cannot be scraped.
+              runbook_url: https://github.com/UrbanWill/rust-bittensor-indexer/blob/master/docs/operations.md#indexerdown
 
   - name: IndexerStalled fires for a job past five intervals, and not for a slower job
     interval: 1m
@@ -55,6 +56,7 @@ tests:
               instance: stalled
             exp_annotations:
               summary: prices has not committed for five of its schedule intervals.
+              runbook_url: https://github.com/UrbanWill/rust-bittensor-indexer/blob/master/docs/operations.md#indexerstalled
 
   - name: IndexerLagging fires for a live job that lags, and not for one in backfill
     interval: 1m
@@ -83,6 +85,7 @@ tests:
               worker: prices
             exp_annotations:
               summary: prices is live and more than 50 blocks behind the head.
+              runbook_url: https://github.com/UrbanWill/rust-bittensor-indexer/blob/master/docs/operations.md#indexerlagging
 
   - name: ApiNotReady fires for an API that is not ready, and not for one that is
     interval: 1m
@@ -108,6 +111,7 @@ tests:
               instance: behind
             exp_annotations:
               summary: The API is not ready, or cannot be scraped.
+              runbook_url: https://github.com/UrbanWill/rust-bittensor-indexer/blob/master/docs/operations.md#apinotready
 
   - name: ApiErrorRate fires on 500 responses
     interval: 1m
@@ -124,6 +128,7 @@ tests:
               severity: page
             exp_annotations:
               summary: More than 1% of the API responses are 5xx other than 503.
+              runbook_url: https://github.com/UrbanWill/rust-bittensor-indexer/blob/master/docs/operations.md#apierrorrate
 
   - name: ApiErrorRate stays silent on 503 responses
     interval: 1m
@@ -152,6 +157,7 @@ tests:
               severity: ticket
             exp_annotations:
               summary: The API sheds more than 1% of its requests.
+              runbook_url: https://github.com/UrbanWill/rust-bittensor-indexer/blob/master/docs/operations.md#apioverloaded
 
   - name: ApiOverloaded stays silent when only /readyz answers 503
     interval: 1m
@@ -182,6 +188,7 @@ tests:
               instance: gap
             exp_annotations:
               summary: The gap check found 3 blocks missing below the prices checkpoint.
+              runbook_url: https://github.com/UrbanWill/rust-bittensor-indexer/blob/master/docs/operations.md#blockgap
 
   - name: ApiLatency fires for a slow route, and not for a fast one
     interval: 1m
@@ -211,6 +218,7 @@ tests:
               route: /slow
             exp_annotations:
               summary: The p99 latency of /slow is above 1 s.
+              runbook_url: https://github.com/UrbanWill/rust-bittensor-indexer/blob/master/docs/operations.md#apilatency
 
   - name: ChainHeadStale fires for a head that stopped, and not for one that moves
     interval: 1m
@@ -231,3 +239,4 @@ tests:
               instance: stopped
             exp_annotations:
               summary: The finalized head is more than 5 minutes old, so the node has stopped finalizing or fallen behind.
+              runbook_url: https://github.com/UrbanWill/rust-bittensor-indexer/blob/master/docs/operations.md#chainheadstale

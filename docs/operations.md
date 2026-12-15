@@ -155,17 +155,235 @@ $ curl -s http://127.0.0.1:9090/api/v1/rules | grep -o '"name":"[A-Za-z]*"'
 "name":"ChainHeadStale"
 ```
 
-| Alert | Severity | What it means | What to do |
-|---|---|---|---|
-| `IndexerDown` | page | Prometheus cannot scrape `ingest`. The process has exited, or its metrics address is wrong. | Read the exit code and the last `error` line of the log. See [Read an exit code](#read-an-exit-code). Start `ingest` again once the cause is fixed. |
-| `IndexerStalled` | page | A job has not committed for five of its schedule intervals, and for at least 2 minutes. | Look for `warn` lines with `the attempt failed`, which show a node or a database that keeps failing. Check `ChainHeadStale` and `bt_job_retrying`. If the node is the cause, [move to a new node](#move-to-a-new-node-url). |
-| `IndexerLagging` | page | A job in live mode is more than 50 blocks behind the head for 5 minutes. | Check the node's latency in the Node row of the dashboard. A slow node or a low `chain.rpc_max_per_second` holds the job back. |
-| `ApiNotReady` | page | `/readyz` has answered 503 for 5 minutes, or `serve` cannot be scraped. | Run `curl -s http://<serve>/readyz`. Its `detail` names the cause: the database, the migrations, or the job that is behind. |
-| `ApiErrorRate` | page | More than 1% of the answers are 5xx other than 503. A 500 is a bug. | Find the `error` lines of `serve` with `a request failed: internal error`. Each names its `route` and `request_id`. File the bug with them. |
-| `ApiOverloaded` | ticket | `serve` sheds more than 1% of its requests with 503. | Raise `api.db_max_connections` and `api.max_concurrent_requests` together, or run a second `serve`. |
-| `BlockGap` | ticket | The hourly gap check found blocks of `prices` with no row. | [Repair the gap](#repair-a-gap). |
-| `ApiLatency` | ticket | The p99 latency of a route is above 1 s for 10 minutes. | Check the database row of the dashboard for the pool and the commit time. A long backfill on the same database slows the reads. |
-| `ChainHeadStale` | ticket | The finalized head is more than 5 minutes old by chain time. The node has stopped finalizing, or it is behind the head that `ingest` stored before. | Ask the node operator, or [move to a new node](#move-to-a-new-node-url). |
+The bundled Prometheus evaluates the rules once a minute and lists each pending and firing alert at `http://127.0.0.1:9090/alerts`. It sends them nowhere, because a receiver needs an address that only you have. To be paged, run an Alertmanager whose `route` and `receivers` name your pager or mail, and add an `alerting` block to `deploy/prometheus/prometheus.yml` that points Prometheus at it:
+
+```yaml
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+```
+
+Each rule has a `runbook_url` annotation that links to its section below. Alertmanager receives the annotations with each alert.
+
+| Alert | Severity |
+|---|---|
+| [IndexerDown](#indexerdown) | page |
+| [IndexerStalled](#indexerstalled) | page |
+| [IndexerLagging](#indexerlagging) | page |
+| [ApiNotReady](#apinotready) | page |
+| [ApiErrorRate](#apierrorrate) | page |
+| [ApiOverloaded](#apioverloaded) | ticket |
+| [BlockGap](#blockgap) | ticket |
+| [ApiLatency](#apilatency) | ticket |
+| [ChainHeadStale](#chainheadstale) | ticket |
+
+The commands below run from the repository root against the compose stack. `dc` stands for the compose command, and `promq` sends a query to the bundled Prometheus:
+
+```sh
+alias dc='docker compose --env-file .env -f deploy/compose.yaml'
+promq() { curl -s -G http://127.0.0.1:9090/api/v1/query --data-urlencode "query=$1"; }
+```
+
+Outside compose, run `bt-indexer status` in place of `dc exec ingest bt-indexer status`, read the log where your supervisor writes it, and send the queries to your own Prometheus. Each log line is one JSON object, so `grep '"level":"ERROR"'` finds the errors.
+
+A step that changes a setting of `ingest` or `api` in compose needs an override file, because compose passes on only the node URL and the job starts. For example, `deploy/compose.override.yaml`:
+
+```yaml
+services:
+  ingest:
+    environment:
+      BT_CHAIN__RPC_MAX_PER_SECOND: "60"
+```
+
+Then add `-f deploy/compose.override.yaml` after `-f deploy/compose.yaml` in every command, and run `up -d ingest`, which recreates `ingest` with the new setting.
+
+### IndexerDown
+
+Prometheus has not scraped `ingest` for 2 minutes (`up{job="bt-ingest"} == 0`). Without a scrape, no metric of a job exists, so `IndexerStalled`, `IndexerLagging` and `ChainHeadStale` cannot fire in its place.
+
+To confirm, see whether the process runs, and read its last errors:
+
+```sh
+dc ps -a ingest
+dc logs --since 30m ingest | grep '"level":"ERROR"'
+```
+
+`Restarting (<code>)` or `Exited (<code>)` gives the exit code of the last run. `Up` means that the process runs and the scrape fails.
+
+The causes, most likely first:
+
+1. **The process stops on an error.** Compose restarts it after each stop. The last `ERROR` line names the failure. A failed task logs `<task> failed, and every task stops`, such as `the writer of prices failed, and every task stops`, with the cause in `error`. A start that fails logs `ingest stopped on an error`, and its `error` names the step, such as `cannot connect to the node`. Act on the exit code:
+   - 1: a task failed while it ran. Follow [IndexerStalled](#indexerstalled) for the cause that `error` names.
+   - 69: the database or the node did not answer at the start. Run `dc ps db`, and check the node. A restart after a wait may succeed.
+   - 75: another `ingest` holds the lock of the database, such as one that runs on the host. Stop it. One database takes one `ingest`.
+   - 78: a setting is wrong, or it contradicts what the database holds. The message names the key. Fix it, then run `dc up -d ingest`. A restart alone does not help.
+2. **Someone stopped `ingest`.** `dc ps -a ingest` shows `Exited (0)`. Start it with `dc start ingest` once that work is done.
+3. **Prometheus cannot reach the metrics address.** `ingest` is `Up`, and the `bt-ingest` row of `http://127.0.0.1:9090/targets` shows the scrape error. In compose, `ingest` listens on `0.0.0.0:9100` and Prometheus scrapes `ingest:9100`. The bundled Prometheus does not scrape a process outside compose. Point your own Prometheus at `telemetry.metrics_addr`, and check that the address answers with `curl -s http://10.0.0.5:9100/metrics | grep bt_build_info`.
+
+A process that fails within 2 minutes of each start may never be down for 2 minutes. `IndexerStalled` fires for it instead, because the age of the last commit survives a restart.
+
+### IndexerStalled
+
+A job has not committed for five of its schedule intervals at 12 s a block: 120 s for `prices` and `epochs`, 6,000 s for `validators` and `identities`, and 30,000 s for `baskets`. The `worker` label names the job. The alert also fires for a process that fails and restarts in a loop, because the age of the last commit survives a restart.
+
+To confirm, look at the job's panel in the Progress row of the Indexer dashboard. Its `Alert` value reads `firing` on red. `status` shows the age of each job's last commit in `COMMITTED`:
+
+```sh
+dc exec ingest bt-indexer status
+promq 'bt_job_retrying == 1'
+```
+
+`bt_job_retrying` is 1 for a worker while one of its node calls or commits waits for its next attempt.
+
+The causes, most likely first:
+
+1. **The node fails or limits the job's calls.** Each wait after the first logs a warning:
+
+   ```sh
+   dc logs --since 15m ingest | grep 'the attempt failed' | grep '"worker":"prices"'
+   ```
+
+   `operation` names the node method, and `error` says why it failed. `the node limited the request rate with code -32029` means that the calls exceed the rate of the node's key. Lower `chain.rpc_max_per_second`, which is 120 by default, with an override file as above. A timeout or a refused connection means that the node is slow or down. [Move to a new node](#move-to-a-new-node-url).
+2. **The commit waits on the database.** A commit runs for at most `ingest.statement_timeout` (60 s), and is retried for `ingest.commit_retry_for` (2 minutes). The process then stops with `the writer of <job> failed, and every task stops`, and `error` holds `canceling statement due to statement timeout`. Find what holds the commit back:
+
+   ```sh
+   dc exec db psql -U bt -d bt -c "SELECT pid, application_name, wait_event_type, wait_event, now() - query_start AS running, left(query, 60) AS query FROM pg_stat_activity WHERE datname = 'bt' AND state <> 'idle' ORDER BY query_start"
+   ```
+
+   A `bt-indexer ingest` row with `wait_event_type` `Lock` waits for another session's lock, most often the oldest row. When that session is not one you must wait for, end it with `SELECT pg_terminate_backend(<pid>)` in the same `psql`. Outside compose, run the query as a superuser, which sees every session.
+3. **The finalized head does not move.** A live job commits only when new blocks arrive. If `ChainHeadStale` fires too, follow [ChainHeadStale](#chainheadstale).
+4. **A read fails on data that it cannot decode.** The `ERROR` line is `the read stage of <job> failed, and every task stops`, with the cause in `error`. If `error` says that `runtime_version` stores metadata of another spec, [clear that metadata](#clear-metadata-stored-under-the-wrong-spec). Otherwise, file the line as a bug. A runtime upgrade past the newest spec that the decoder fixtures cover is a likely cause.
+
+### IndexerLagging
+
+A job in live mode has been more than 50 blocks behind the newest block of its schedule for 5 minutes. A job in backfill does not fire it.
+
+To confirm, look at the job's panel in the Progress row. `Mode` reads `live`, `Lag` is above 50, and `Alert` reads `firing` on red. `status` shows the same values in `MODE` and `LAG`:
+
+```sh
+dc exec ingest bt-indexer status
+```
+
+The causes, most likely first:
+
+1. **The node limits or slows the calls.** In the Node row, `Requests per second by method and outcome` shows `retry` or `timeout`, and `Latency p99 by method` rises. The log shows the same warnings as cause 1 of [IndexerStalled](#indexerstalled), with the same steps.
+2. **Another stage holds the job back.** Walk the rules of [Find the slow stage](design/07-observability.md#find-the-slow-stage), from the writer back to the node. Each rule names its cause and the setting to change: the database when the writer is busy close to 100% of the time in `Stage busy, fraction of time`, `chain.rpc_max_per_second` or `chain.rpc_max_in_flight`, the job's concurrency, or the node's latency.
+3. **A snapshot takes longer than 5 minutes.** `validators` and `identities` read a snapshot every 100 blocks, and `baskets` every 500. Their lag jumps to 100 or 500 at each scheduled block, and falls to 0 when the snapshot commits. A `validators` snapshot took 131 s at 8 calls in flight and 451 s at 1. The rules of cause 2 apply to it too.
+
+### ApiNotReady
+
+`/readyz` has answered 503 for 5 minutes (`bt_api_ready` is 0), or Prometheus cannot scrape `api`.
+
+To confirm, ask `/readyz`, and check the process:
+
+```sh
+curl -s http://127.0.0.1:8080/readyz
+dc ps -a api
+```
+
+A 503 answer is a JSON problem whose `detail` lists each failure, separated by `; `. Find each failure in the table. The rows go from the most likely cause to the least.
+
+| `detail` holds | Cause | Steps |
+|---|---|---|
+| `<job>: <n> blocks behind` | The job is in backfill. After a first start this is expected until the backfill ends | Read the job's `ETA` in `dc exec ingest bt-indexer status`. If the job was live before, follow [IndexerLagging](#indexerlagging) and [IndexerStalled](#indexerstalled) |
+| `<job>: no checkpoint` or `<job>: no block committed` | The job has not committed its first block. `ingest` is down, or the job has just started | Follow [IndexerDown](#indexerdown) |
+| `chain: no finalized head yet` | `ingest` has never stored a head | Follow [IndexerDown](#indexerdown) |
+| `database: unavailable` or `database: no answer to SELECT 1 within 1 s` | `serve` cannot reach the database | Run `dc ps db` and `dc logs --tail 50 db`. `serve` logs `the readiness check cannot read the database` with the error |
+| `database: migrations do not match this binary` | The database holds migrations other than those of this `serve` | Follow [Upgrade to a release with a migration](#upgrade-to-a-release-with-a-migration) |
+
+When `curl` gets no answer, or `api` is not `Up`, `serve` has stopped. Read its errors with `dc logs --since 30m api | grep '"level":"ERROR"'`, and its exit code as in [Read an exit code](#read-an-exit-code). `serve` exits with code 78 when its role can write a table.
+
+### ApiErrorRate
+
+More than 1% of the API's answers have been 5xx other than 503 for 5 minutes. That is a 500 or a 504.
+
+To confirm, look at `Errors per second by status` in the API row, or count by route and status and by message:
+
+```sh
+promq 'sum by (route, status) (rate(bt_http_requests_total{status=~"5.."}[5m]))'
+dc logs --since 30m api | grep -o 'a request failed: [a-z ]*' | sort | uniq -c
+```
+
+The causes, most likely first:
+
+1. **504, `request timed out`.** A data request ran past `api.request_timeout` (10 s). Slow queries cause it. Follow [ApiLatency](#apilatency).
+2. **500, `internal error`.** The code failed on a request, from a bug or from a stored value that it does not expect. A restart does not help. Each one logs an `ERROR` line with the cause in `error`, and the `route` and `request_id` in `span`. File a bug with those lines:
+
+   ```sh
+   dc logs --since 30m api | grep 'a request failed: internal error'
+   ```
+
+### ApiOverloaded
+
+For 10 minutes, the API has answered more than 1% of its requests with 503 on a route other than `/readyz`.
+
+To confirm, count the 503 answers by route, and the reasons that `serve` logged:
+
+```sh
+promq 'sum by (route) (rate(bt_http_requests_total{status="503", route!="/readyz"}[5m]))'
+dc logs --since 30m api | grep -o 'a request failed: [a-z ]*' | sort | uniq -c
+```
+
+The causes, most likely first:
+
+1. **`server overloaded` on the data routes.** `api.max_concurrent_requests` (20) requests ran at once, or every connection of the pool stayed in use for `api.acquire_timeout` (2 s). In the Database row, `Pool connections` shows `used` of pool `api` at `api.db_max_connections`. Raise `api.max_concurrent_requests` and `api.db_max_connections` together, with an override file as above. `serve` refuses a `max_concurrent_requests` above `db_max_connections`. First check that the database has room for the connections: compare `dc exec db psql -U bt -d bt -c 'SHOW max_connections'` with `SELECT count(*) FROM pg_stat_activity`. Or run a second `serve` behind your proxy.
+2. **`server overloaded` on `/status`.** `GET /status` runs one request at a time. A client that polls it in parallel gets 503 with `Retry-After: 1`. Make the client wait a second between requests.
+3. **`database unavailable`.** A connection broke, or a query ran past `api.statement_timeout` (5 s). The warning holds the error. For slow queries, follow [ApiLatency](#apilatency). For a database that is down, run `dc ps db` and `dc logs --tail 50 db`.
+
+### BlockGap
+
+The hourly gap check found blocks below the `prices` checkpoint with no row. `bt_gap_blocks` counts them since `ingest` started.
+
+To confirm, find the line that the check logged:
+
+```sh
+dc logs --since 2h ingest | grep 'blocks are missing below the checkpoint'
+```
+
+The line has `missing`, `first_missing`, and the command that repairs the gap, with the block before `first_missing`. Run it with `ingest` stopped. In compose, `dc run` starts a one-off container of `ingest`, which has the writer's URL:
+
+```sh
+dc stop ingest
+dc run --rm --no-deps ingest checkpoint set prices <block> --yes
+dc start ingest
+```
+
+The job reads the blocks again from the block after `<block>`, and `BlockGap` clears at the restart. [Repair a gap](#repair-a-gap) shows each step's output, and the same steps outside compose.
+
+### ApiLatency
+
+The p99 latency of one route has been above 1 s for 10 minutes. The `route` label names it.
+
+To confirm, look at `Latency p99 by route` in the API row.
+
+The causes, most likely first:
+
+1. **A query is slow.** sqlx logs each statement that runs 1 s or more at `warn`, with the statement in `db.statement` and its time in `elapsed_secs`:
+
+   ```sh
+   dc logs --since 30m api | grep 'slow statement'
+   ```
+
+   Then see what else the database runs, with the `pg_stat_activity` query of [IndexerStalled](#indexerstalled). A backfill on the same database competes with the API. `status` shows `backfill` in `MODE` for it, and `Commit time p99 by job` in the Database row rises. The latency falls when the backfill ends.
+2. **Requests wait for a connection.** `Pool connections` shows `used` of pool `api` at `api.db_max_connections`. Follow cause 1 of [ApiOverloaded](#apioverloaded).
+
+### ChainHeadStale
+
+The chain time of the finalized head has been more than 5 minutes old, which is 25 blocks, for 2 minutes. The node has stopped finalizing, or it is behind the head that `ingest` stored before. Every live job waits for new blocks, so `IndexerStalled` pages for the jobs too.
+
+To confirm, look at `Finalized head age` in the Progress row, which is red above 300 s. The first line of `status` gives the head and its age, as in `HEAD 9,724,186 finalized 29s ago`. Then read what the head tracker logged:
+
+```sh
+dc exec ingest bt-indexer status
+dc logs --since 15m ingest | grep 'head poll failed\|finalized head below\|"worker":"head"'
+```
+
+The causes, most likely first:
+
+1. **The node fails or limits the head poll.** The log shows `the head poll failed, and the next tick polls again`, or `the attempt failed` with `"worker":"head"`. For `the node limited the request rate with code -32029`, lower `chain.rpc_max_per_second`. For a node that does not answer, [move to a new node](#move-to-a-new-node-url). Once no poll has succeeded for `chain.rpc_retry_for` (10 minutes), `ingest` stops with code 1, and `IndexerDown` follows.
+2. **The node is behind the stored head.** The log shows `the node reports a finalized head below the one in chain_head, which keeps its head`. This happens after a move to a node that is behind. Wait for the node to catch up, or move to another node.
+3. **The chain has stopped finalizing.** The poll succeeds and the log shows neither line. Compare the head with another node. When every node agrees, nothing in the indexer needs a change. The jobs go on when the chain does.
 
 ## Repair a gap
 
@@ -236,6 +454,8 @@ runtime_version stores metadata for spec 488 that declares spec 490. Clear it as
    ```
 
 3. Start `ingest`. Each job goes on from its checkpoint.
+
+In compose, set `BT_CHAIN__URLS` in `.env` and run `docker compose --env-file .env -f deploy/compose.yaml up -d ingest`. Compose stops `ingest` and starts it again with the new URL.
 
 If the new node does not answer within `chain.rpc_timeout`, `ingest` exits with code 69 and logs `cannot connect to the node`. If the new node is behind the old one, `ingest` keeps the stored head, logs a warning, and waits until the node catches up. `ChainHeadStale` fires while it waits.
 

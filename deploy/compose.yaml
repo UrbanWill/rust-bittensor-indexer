@@ -93,9 +93,14 @@ services:
       - --datasource.uri=db:5432/bt?sslmode=disable
       # The reader may not list the WAL directory.
       - --no-collector.wal
+      # v0.21.1 logs this flag as deprecated, and still runs the queries. The hypertable size and
+      # compression panels read them.
+      - --extend.query-path=/etc/postgres-exporter/queries.yaml
     environment:
       DATA_SOURCE_USER: bt_reader
       DATA_SOURCE_PASS: ${DB_READER_PASSWORD}
+    volumes:
+      - ./postgres-exporter/queries.yaml:/etc/postgres-exporter/queries.yaml:ro
     deploy:
       resources:
         limits:

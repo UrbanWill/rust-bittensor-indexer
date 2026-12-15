@@ -8,6 +8,7 @@ groups:
           severity: page
         annotations:
           summary: The ingest process cannot be scraped.
+          runbook_url: https://github.com/UrbanWill/rust-bittensor-indexer/blob/master/docs/operations.md#indexerdown
 
       - alert: IndexerStalled
         expr: time() - bt_last_commit_timestamp_seconds > clamp_min(5 * 12 * bt_job_interval_blocks, 120)
@@ -16,6 +17,7 @@ groups:
           severity: page
         annotations:
           summary: "{{ $labels.worker }} has not committed for five of its schedule intervals."
+          runbook_url: https://github.com/UrbanWill/rust-bittensor-indexer/blob/master/docs/operations.md#indexerstalled
 
       - alert: IndexerLagging
         expr: bt_lag_blocks > 50 and on(worker) bt_worker_mode{mode="live"} == 1
@@ -24,6 +26,7 @@ groups:
           severity: page
         annotations:
           summary: "{{ $labels.worker }} is live and more than 50 blocks behind the head."
+          runbook_url: https://github.com/UrbanWill/rust-bittensor-indexer/blob/master/docs/operations.md#indexerlagging
 
       - alert: ApiNotReady
         expr: bt_api_ready == 0 or up{job="bt-api"} == 0
@@ -32,6 +35,7 @@ groups:
           severity: page
         annotations:
           summary: The API is not ready, or cannot be scraped.
+          runbook_url: https://github.com/UrbanWill/rust-bittensor-indexer/blob/master/docs/operations.md#apinotready
 
       - alert: ApiErrorRate
         expr: |
@@ -42,6 +46,7 @@ groups:
           severity: page
         annotations:
           summary: More than 1% of the API responses are 5xx other than 503.
+          runbook_url: https://github.com/UrbanWill/rust-bittensor-indexer/blob/master/docs/operations.md#apierrorrate
 
       - alert: ApiOverloaded
         expr: |
@@ -52,6 +57,7 @@ groups:
           severity: ticket
         annotations:
           summary: The API sheds more than 1% of its requests.
+          runbook_url: https://github.com/UrbanWill/rust-bittensor-indexer/blob/master/docs/operations.md#apioverloaded
 
       - alert: BlockGap
         expr: bt_gap_blocks > 0
@@ -60,6 +66,7 @@ groups:
           severity: ticket
         annotations:
           summary: "The gap check found {{ $value }} blocks missing below the {{ $labels.worker }} checkpoint."
+          runbook_url: https://github.com/UrbanWill/rust-bittensor-indexer/blob/master/docs/operations.md#blockgap
 
       - alert: ApiLatency
         expr: histogram_quantile(0.99, sum by (le, route) (rate(bt_http_request_seconds_bucket[5m]))) > 1
@@ -68,6 +75,7 @@ groups:
           severity: ticket
         annotations:
           summary: "The p99 latency of {{ $labels.route }} is above 1 s."
+          runbook_url: https://github.com/UrbanWill/rust-bittensor-indexer/blob/master/docs/operations.md#apilatency
 
       - alert: ChainHeadStale
         expr: time() - bt_chain_finalized_timestamp_seconds > 300
@@ -76,3 +84,4 @@ groups:
           severity: ticket
         annotations:
           summary: The finalized head is more than 5 minutes old, so the node has stopped finalizing or fallen behind.
+          runbook_url: https://github.com/UrbanWill/rust-bittensor-indexer/blob/master/docs/operations.md#chainheadstale
