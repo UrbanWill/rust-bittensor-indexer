@@ -172,19 +172,15 @@ GitHub Actions runs `.github/workflows/ci.yml` on each pull request and each pus
 |---|---|
 | `lint` | `cargo fmt --all --check`, then `cargo clippy --workspace --all-targets --locked -- -D warnings`, then `cargo doc --workspace --no-deps --locked` with `RUSTDOCFLAGS="-D warnings"`. Each `ChainError` variant that carries a `subxt::Error` boxes it, because it is 240 bytes by value and would otherwise trip `clippy::result_large_err` ([D22](../decisions.md#d22-classify-chain-errors-by-what-the-node-sends-and-bound-the-clients-waits-with-our-own-timeouts)) |
 | `test` | `cargo test --workspace --locked`, against the one TimescaleDB server that `scripts/test-db.sh` starts. Then `cargo sqlx prepare --workspace --check -- --all-targets --locked`, against a database that the migrations built |
+| `coverage` | `cargo llvm-cov --workspace --locked --no-report`, which runs the same tests with coverage instrumentation against a test server of its own. Then `cargo llvm-cov report --summary-only`, whose table goes into the job summary. No number fails the job |
 | `bench` | `cargo bench --workspace --profile perf --no-run --locked`, which builds every benchmark and runs none |
-| `deny` | `cargo deny --locked check`, with the policy of `deny.toml`: every RustSec advisory and yanked version fails, a licence outside its list fails, a crate from outside crates.io fails, and a duplicate version only warns |
+| `deny` | `cargo deny --locked check`, with the policy of `deny.toml`: every RustSec advisory and yanked version fails, a licence outside its list fails, a crate from outside crates.io fails, and a duplicate version only warns. Then `cargo machete`, which fails on a dependency that a manifest names and no source file uses |
 | `deploy` | `promtool test rules` on `deploy/prometheus/alerts.test.yaml`, with the Prometheus image that compose pins. Then Redocly from `tools/openapi` lints the committed `openapi.json` |
+| `image` | `scripts/smoke.sh`, which builds the image through `deploy/compose.yaml`, starts `db`, `migrate` and `api` with passwords made for the run, and passes when `bt-indexer --version` names the commit and `/healthz` and `/v1/subnets` answer 200 |
 
 `--locked` fails a build whose `Cargo.lock` does not match the manifests. The workflow may only read the repository, through `permissions: contents: read`. Each action is pinned by its commit, with the release tag in a comment, and `.github/dependabot.yml` proposes updates to the actions, the crates, and the Redocly package. A newer push to a pull request cancels the run of the older one. Each job has a time limit.
 
-`SQLX_OFFLINE=true` makes the build use the committed `.sqlx/` query data. Only the `test` job needs a database.
-
-These checks are planned and do not run yet ([plan step 58](../plan/08-ship.md#step-58-ci-add-sqlx-deny-machete-docs-coverage-openapi-and-image-jobs)):
-
-- `cargo machete`, for unused dependencies.
-- Coverage with `cargo llvm-cov`, reported on the pull request without a threshold.
-- The Docker image build, once a `Dockerfile` exists.
+`SQLX_OFFLINE=true` makes the build use the committed `.sqlx/` query data. The `test` and `coverage` jobs each start a test database server, and the `image` job starts the `db` service of compose.
 
 The workspace sets lints once in `Cargo.toml` under `[workspace.lints]`. Each crate has `[lints] workspace = true`. [Error handling](06-error-handling.md#do-not-panic-in-library-code) lists the Clippy lints. The workspace also sets `unsafe_code = "forbid"`, `missing_docs = "warn"` for public items, and `unreachable_pub = "warn"`, so an item that no other crate can reach is `pub(crate)` or private. CI turns each warning into an error. An item stays `pub` only when another crate, or a test or a benchmark of its own crate, uses it ([D82](../decisions.md#d82-make-an-item-public-only-where-another-crate-uses-it)). `epoch_sums`, `root_window`, `EpochYield` and `BasketPoint`, which compute in Rust what the store computes in SQL, live in `bt_test_support::apy`, which only tests name.
 

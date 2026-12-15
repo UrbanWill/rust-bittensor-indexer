@@ -1166,7 +1166,6 @@ Each item below is work that a Status line above says was not done. An item that
 - **G1.** No independent check recomputes served values from node storage.
 - **G4.** `bt-domain` still derives `DecodeAsType` for `Hotkey` and `Coldkey` and implements `Serialize` for five types.
 - **G5.** `arithmetic_side_effects` is denied in `bt-domain` only.
-- **H2.** CI runs no `cargo machete`, no coverage, and no image build.
 - **H5.** The release profile was not measured. The OTLP exporter is not behind a cargo feature. The advisory `RUSTSEC-2026-0543` against chrono is ignored until sqlx supports another time crate.
 
 The final review left these items. None is a known wrong answer of the API.
