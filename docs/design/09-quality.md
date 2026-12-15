@@ -255,8 +255,9 @@ The node is not part of the stack. `BT_CHAIN__URLS` points at an archive node. C
 
 ## Release
 
-Planned in [plan step 61](../plan/08-ship.md#step-61-chorerelease-tag-v010-with-a-generated-changelog). No release exists yet.
+[Plan step 61](../plan/08-ship.md#step-61-chorerelease-tag-v010-with-a-generated-changelog) added the release workflow. No tag and no release exist yet, so the workflow has not run. [Cut a release](../operations.md#cut-a-release) gives the steps.
 
-- Versions follow SemVer. A `v*` tag builds the image, pushes it to GitHub Container Registry, and publishes a GitHub release.
-- `git-cliff` writes `CHANGELOG.md` from Conventional Commits.
-- Each release notes the highest runtime spec it has decoder fixtures for. A chain upgrade beyond that spec needs a run of `bt-indexer metadata diff` before the next deploy.
+- Versions follow SemVer. The version is `version` under `[workspace.package]` in `Cargo.toml`, and a tag is that version with a `v` in front.
+- `git-cliff` writes `CHANGELOG.md` from the Conventional Commit subjects, with `cliff.toml`. It groups them by type, and inside a type by scope. It leaves out every subject that is not a Conventional Commit, which today is only the merge commits.
+- `.github/workflows/release.yml` runs on a push of a `v*` tag. It refuses a tag that does not match the version in `Cargo.toml`. It builds the image from the `Dockerfile` with the tagged commit, pushes it to GitHub Container Registry as `ghcr.io/urbanwill/rust-bittensor-indexer:<version>`, and then publishes a GitHub release for the tag.
+- The release notes are the tag's section of the changelog and one sentence that names the highest runtime spec with decoder fixtures, the highest `<spec>.scale` in `fixtures/metadata/`. A chain upgrade beyond that spec needs a run of `bt-indexer metadata diff` before the next deploy.

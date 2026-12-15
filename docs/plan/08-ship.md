@@ -71,6 +71,7 @@ This stage packages the indexer so that someone else can run it: the Docker imag
 
 ## Step 61. `chore(release): tag v0.1.0 with a generated changelog`
 
+- **Done already.** `cliff.toml` groups the Conventional Commits by type and scope, and leaves out the merge commits. `CHANGELOG.md` is generated with `git cliff --tag v0.1.0 -o CHANGELOG.md`. `.github/workflows/release.yml` runs on a `v*` tag. It refuses a tag that differs from the version in `Cargo.toml`, pushes the image to `ghcr.io/urbanwill/rust-bittensor-indexer:<version>`, and publishes a release whose notes name the highest spec in `fixtures/metadata/`. The `v0.1.0` tag is not pushed, so the workflow has not run. The review check on unscoped entries does not hold for this history: besides `ci:`, `docs:` and `build:`, older commits have unscoped `refactor:`, `chore:`, `test:`, `style:` and one `feat:` subject, and the changelog keeps them under their type.
 - **Goal.** A `v0.1.0` tag that builds and pushes the image and publishes a GitHub release ([release](../design/09-quality.md#release)).
 - **Files.** `cliff.toml`, `CHANGELOG.md`, `.github/workflows/release.yml`.
 - **Brief for the agent.** Configure `git-cliff` to group Conventional Commits by type and scope. The release workflow runs on `v*` tags, builds the image, pushes it to GitHub Container Registry, and publishes a release whose notes name the highest runtime spec with decoder fixtures.

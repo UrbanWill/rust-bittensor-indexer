@@ -125,6 +125,38 @@ bt-indexer checkpoint reset prices --yes
 
 To turn a job off, set `jobs.<name>.enabled` to `false`. `/readyz`, `GET /status` and `bt-indexer status` then do not count it.
 
+## Cut a release
+
+A tag such as `v0.1.0` publishes a release. The image goes to `ghcr.io/urbanwill/rust-bittensor-indexer:0.1.0`, and the GitHub release holds the tag's section of `CHANGELOG.md`. You need `git-cliff` 2.x.
+
+1. Set `version` under `[workspace.package]` in `Cargo.toml` to the new version, and commit it with `Cargo.lock`.
+
+2. Write the changelog from the commits, and commit it:
+
+   ```sh
+   git cliff --tag v0.1.0 -o CHANGELOG.md
+   git add CHANGELOG.md
+   git commit -m "chore(release): v0.1.0"
+   ```
+
+   Do not edit `CHANGELOG.md` by hand. To change how it groups the commits, change `cliff.toml`.
+
+3. Merge the commit to `master`. Then check that the version on `master` is the one you will tag:
+
+   ```console
+   $ sed -n '/^\[workspace.package\]/,/^\[/s/^version = //p' Cargo.toml
+   "0.1.0"
+   ```
+
+4. Tag that commit and push the tag:
+
+   ```sh
+   git tag -a v0.1.0 -m v0.1.0
+   git push origin v0.1.0
+   ```
+
+The push starts the `release` workflow. It stops when the tag is not `v` followed by the version in `Cargo.toml`. It then builds the image, checks that it prints its version, and pushes it. Last, it publishes the release, with the notes from `git cliff --current` and a sentence that names the highest spec in `fixtures/metadata/`. When a job fails, no release is published. A failure outside the code, such as a registry that did not answer, needs only a rerun of the failed jobs. A failure in the code needs a fix and the next version, because a rerun builds the same tagged commit.
+
 ## Upgrade to a release with a migration
 
 A migration whose name contains `additive`, such as `0021_additive_read_grants`, keeps the old `serve` working. Every other migration is a contract migration, and the old binaries stop working on it. Read the names of the new files in `crates/store/migrations` before you upgrade.
