@@ -1927,3 +1927,22 @@ A build outside git, such as from a source archive, reports `unknown`. Two such 
 **Alternatives considered.**
 - *The source holds the gate that `Chain::for_worker` gives it.* Each worker would need its own source value that shares the node client and the caches of the others, so `SubxtSource`, `FixtureSource`, `Recorder`, and `Counted` would each move their state behind an `Arc`. The parameter changes the signatures and nothing else.
 - *Keep the task-local value and fail a request outside a call.* The gate would still be hidden from the reader of a source, and a wrapping source would still have to know about it.
+
+## D92. Build the image from a listed context and give it the commit as an argument
+
+**Decision.**
+- **`.dockerignore` excludes everything, then lists what the release binary compiles from.** These are the manifests, `Cargo.lock`, `.cargo`, `.sqlx`, `crates`, `config/default.toml`, `openapi.json`, and `fixtures/specs.csv`.
+- **`rust-toolchain.toml` stays out of the context.** The tag of the builder image names the toolchain.
+- **The build argument `BT_GIT_COMMIT` gives the binary its commit.** `crates/indexer/build.rs` takes the commit from that variable when the builder sets it, then from git, and otherwise writes `unknown`.
+- **The binary keeps its symbols in the image,** as the release profile of D84 builds it.
+
+**Reason.** A list of what to exclude lets a new file into the context until someone adds it to the list, and `.env` holds the node URL and the passwords. A list of what to include fails the build when a needed file is missing, which is seen at once.
+
+`rust-toolchain.toml` asks for `clippy`, `rustfmt` and `rust-analyzer`. With the file in the context, rustup downloads them on each build of the dependency layer, and the build uses none of them. `rust-version` in `Cargo.toml` names the same toolchain, so Cargo refuses the build when the image's toolchain is older.
+
+The commit is part of every `ETag` ([D89](#d89-hash-the-build-commit-into-every-etag)), and `--version` and the startup log print it. A context with `.git` would make every commit, fetch and stash a new context, and would send the whole history to the builder. One argument changes only the last layer.
+
+**Alternatives considered.**
+- *List what to exclude.* See the reason.
+- *Mount `.git` as a second build context.* A plain `docker build .` would then give a different binary from a build with the mount, and the mount changes on every git command.
+- *Strip the binary.* The image would be smaller, and a backtrace and a profile would lose their function names (D84).

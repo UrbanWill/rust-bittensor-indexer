@@ -207,11 +207,21 @@ Secrets come only from environment variables. The database URL holds the passwor
 
 ### Build a small image
 
-Planned in [plan step 56](../plan/08-ship.md#step-56-builddocker-build-a-small-image-with-cargo-chef). No `Dockerfile` exists yet. It will have three stages.
+The `Dockerfile` at the repository root builds the image in three stages ([D92](../decisions.md#d92-build-the-image-from-a-listed-context-and-give-it-the-commit-as-an-argument)).
 
 1. `cargo-chef` computes the dependency recipe.
-2. The builder compiles the dependencies from the recipe, then compiles the workspace. A code change then rebuilds only our crates.
-3. The runtime stage copies the binary into `gcr.io/distroless/cc-debian12` and runs as a non-root user.
+2. The builder compiles the dependencies from the recipe, then compiles the workspace with `SQLX_OFFLINE=true`. A code change then rebuilds only our crates.
+3. The runtime stage copies the binary into `gcr.io/distroless/cc-debian12` and runs as the user `nonroot`. That image has CA certificates, and no shell, no package manager and no compiler.
+
+Both base images are pinned by digest. The builder's tag is the toolchain of `rust-toolchain.toml`.
+
+`.dockerignore` keeps everything out of the build context and then lists what the binary compiles from: the manifests, `Cargo.lock`, `.cargo`, `.sqlx`, `crates`, `config/default.toml`, `openapi.json`, and `fixtures/specs.csv`, which `bt-chain` embeds. `.env` and `target/` never reach the builder.
+
+The context has no `.git`, so the build argument `BT_GIT_COMMIT` gives the binary its commit. Without it, `bt-indexer --version` prints `commit unknown`.
+
+```sh
+docker build --build-arg BT_GIT_COMMIT="$(git rev-parse --short=12 HEAD)" -t bt-indexer .
+```
 
 The image has one entry point, `bt-indexer`. The subcommand selects the role.
 

@@ -6,6 +6,7 @@ This stage packages the indexer so that someone else can run it: the Docker imag
 
 ## Step 56. `build(docker): build a small image with cargo-chef`
 
+- **Done already.** The `Dockerfile` has the three stages, with both base images pinned by digest. `.dockerignore` lists what the build context holds, so `.env` and `target/` stay out. The build argument `BT_GIT_COMMIT` gives the binary its commit ([D92](../decisions.md#d92-build-the-image-from-a-listed-context-and-give-it-the-commit-as-an-argument)).
 - **Goal.** One image with one entry point, `bt-indexer`, where a code change rebuilds only our crates ([build a small image](../design/09-quality.md#build-a-small-image)).
 - **Files.** `Dockerfile`, `.dockerignore`.
 - **Brief for the agent.** Three stages. `cargo-chef` computes the recipe, the builder compiles the dependencies from it and then the workspace with `SQLX_OFFLINE=true`, and the runtime stage copies the binary into `gcr.io/distroless/cc-debian12` as a non-root user. The subcommand picks the role.
