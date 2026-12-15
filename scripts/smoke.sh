@@ -35,7 +35,10 @@ compose up --detach --wait --build db migrate api
 
 version=$(compose exec -T api bt-indexer --version)
 echo "$version"
-[[ $version == *"(commit $BT_GIT_COMMIT)" ]]
+[[ $version == *"(commit $BT_GIT_COMMIT)" ]] || {
+	echo "smoke.sh: the image does not name commit $BT_GIT_COMMIT" >&2
+	exit 1
+}
 
 api=http://127.0.0.1:$API_PORT
 curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 1 --output /dev/null "$api/healthz"
