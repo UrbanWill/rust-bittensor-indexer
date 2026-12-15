@@ -180,6 +180,7 @@ Every change, grouped by type and then by scope. `git-cliff` writes this file fr
 - give the database shared memory, and make the stack restart and its ports configurable
 - pass the role passwords to roles.sql in the environment
 - lay out each Progress panel as rows, and count a job at the head as done
+- set the shutdown timeout beside compose's grace period
 
 #### indexer
 
@@ -209,6 +210,8 @@ Every change, grouped by type and then by scope. `git-cliff` writes this file fr
 - keep the run in progress when a signal stops the record
 - give the role passwords to the roles.sh call alone
 - seed the load test for the current schema
+- say why the smoke test fails on a wrong commit
+- build the smoke test's image under a tag of its own
 
 #### serve
 
@@ -300,6 +303,10 @@ Every change, grouped by type and then by scope. `git-cliff` writes this file fr
 - name each route in one place
 - rename the row pipeline to compare_exchanges
 
+#### deploy
+
+- give ingest and api one lifecycle block in compose
+
 #### domain
 
 - derive a job's mode and name each job with JobName
@@ -356,22 +363,30 @@ Every change, grouped by type and then by scope. `git-cliff` writes this file fr
 - drop the last two tao-data-api file names from stage 6 of the plan
 - record the final review and what it left
 - record the review of the pull request
+- list the dashboard copies and the line-by-line YAML reads as open work
 
 #### decisions
 
 - record how historic decoding works
 - keep the fact tables partitioned by ts
 
+#### design
+
+- drop the sentence that said a job at its first block shows 0% done
+
 #### operations
 
 - write the how-to guide for running the indexer
 - describe the upgrade from a stack that had no roles
+- move ingest and serve from the host into the stack
 
 #### readme
 
 - record measured backfill time per job
 - say what the tests need
 - open with docker compose up and the measured numbers
+- build the compose image with its commit
+- set job starts in .env when compose runs ingest
 
 ### Tests
 
@@ -410,6 +425,7 @@ Every change, grouped by type and then by scope. `git-cliff` writes this file fr
 - cover the order of the start and name the step that fails
 - move each start_test group beside the module it tests
 - pass the coverage file path to the binary under test
+- name the exporter's metric prefix as a prefix
 
 #### ingest
 
@@ -451,6 +467,12 @@ Every change, grouped by type and then by scope. `git-cliff` writes this file fr
 - move the cache action to v5 for Node 24
 - lock the build, pin the actions, and add the docs, sqlx, and bench checks
 - add sqlx, deny, machete, docs, coverage, OpenAPI, and image jobs
+- check that the Dockerfile builds with the pinned toolchain
+- check that Cargo.toml's rust-version is the pinned toolchain too
+
+#### release
+
+- refuse a tag whose version has no section in CHANGELOG.md
 
 ### Style
 
@@ -462,3 +484,8 @@ Every change, grouped by type and then by scope. `git-cliff` writes this file fr
 - added plan and updated design
 - setup .env, example and load them with direnv
 - remove comments that restate the code
+- remove comments that restate the code or the tool
+
+#### release
+
+- tag v0.1.0 with a generated changelog
