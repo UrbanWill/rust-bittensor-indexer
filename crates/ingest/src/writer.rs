@@ -286,8 +286,6 @@ async fn commit_batch<J: Job>(
     retry_with_backoff(&retry.policy, token, &retried, traced).await
 }
 
-/// Exports where a job stands before its first commit of this run. A job every 500 blocks
-/// commits once in 100 minutes, and its panel and `IndexerLagging` read the lag until then.
 pub(crate) fn report_start(
     worker: &'static str,
     cp: &Checkpoint,

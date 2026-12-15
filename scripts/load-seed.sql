@@ -63,7 +63,6 @@ INSERT INTO subnet (netuid, registered_block, seen_block, seen_ts)
 SELECT n, 4000000 + n * 1000, history_start, pg_temp.ts(history_start)
 FROM k, generate_series(1, 128) AS n;
 
--- `validator_ranked_check` is checked on each row as it is written, so the rank goes in with it.
 INSERT INTO validator (hotkey, owner_coldkey, name, take, weighted_stake, nominators,
     active_subnets, updated_block, rank)
 SELECT v.*, row_number() OVER (ORDER BY v.weighted_stake DESC, v.hotkey)

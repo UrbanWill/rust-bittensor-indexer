@@ -1,6 +1,5 @@
-# The build context holds only what the release binary compiles from. Everything else stays out,
-# .env and target/ among them. rust-toolchain.toml stays out too: it asks for components that the
-# build does not use, and rustup would download them.
+# rust-toolchain.toml stays out: it asks for components that the build does not use, and rustup
+# would download them.
 *
 !.cargo
 !.sqlx

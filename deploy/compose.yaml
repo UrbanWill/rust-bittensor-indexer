@@ -1,7 +1,5 @@
 name: bt-indexer
 
-# migrate, ingest and api run one image, which compose builds from the repository when it is
-# missing. BT_GIT_COMMIT is the commit that `bt-indexer --version` and every ETag carry.
 x-indexer: &indexer
   image: bt-indexer
   build:
@@ -52,7 +50,6 @@ services:
     <<: *indexer
     command: ["ingest"]
     restart: unless-stopped
-    # Longer than the 30 s of shutdown_timeout, so a stop lets the last batch commit.
     stop_grace_period: 40s
     depends_on:
       migrate:
@@ -60,7 +57,6 @@ services:
     environment:
       BT_CHAIN__URLS: ${BT_CHAIN__URLS:?set BT_CHAIN__URLS in .env, as .env.example shows}
       BT_DATABASE__URL: *writer-url
-      # `docker compose exec ingest bt-indexer status` reads as the reader.
       BT_DATABASE__READ_URL: &reader-url postgres://bt_reader:${DB_READER_PASSWORD}@db:5432/bt
       BT_TELEMETRY__METRICS_ADDR: 0.0.0.0:9100
       # Passed on only when set. Unset, each job starts where config/default.toml says.
@@ -93,8 +89,7 @@ services:
       - --datasource.uri=db:5432/bt?sslmode=disable
       # The reader may not list the WAL directory.
       - --no-collector.wal
-      # v0.21.1 logs this flag as deprecated, and still runs the queries. The hypertable size and
-      # compression panels read them.
+      # v0.21.1 logs this flag as deprecated, and still runs the queries.
       - --extend.query-path=/etc/postgres-exporter/queries.yaml
     environment:
       DATA_SOURCE_USER: bt_reader

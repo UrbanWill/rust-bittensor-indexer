@@ -1,7 +1,4 @@
 //! Sets `BT_GIT_COMMIT` to the commit the binary is built from.
-//!
-//! The builder's own `BT_GIT_COMMIT` wins, for a build with no git checkout such as the image.
-//! Without it the commit comes from git, and outside git it is `unknown`.
 
 use std::env;
 use std::path::Path;

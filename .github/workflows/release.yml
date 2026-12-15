@@ -75,7 +75,6 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-          # git-cliff reads every commit since the previous tag.
           fetch-depth: 0
 
       - name: Install git-cliff
@@ -94,7 +93,6 @@ jobs:
             echo "::error::No <spec>.scale file in fixtures/metadata"
             exit 1
           fi
-          # --current is the section of the tag at HEAD, the one this run is for.
           git cliff --current --strip all > "$RUNNER_TEMP/notes.md"
           printf '\n%s\n' "The decoders have fixtures up to runtime spec $spec, so run \`bt-indexer metadata diff\` before you deploy this release on a chain past that spec." >> "$RUNNER_TEMP/notes.md"
 

@@ -39,7 +39,6 @@ echo "$version"
 
 api=http://127.0.0.1:$API_PORT
 curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 1 --output /dev/null "$api/healthz"
-# A list route reads a table that `migrate` created, as the reader.
 curl --fail --silent --show-error "$api/v1/subnets"
 echo
 compose exec -T api bt-indexer status

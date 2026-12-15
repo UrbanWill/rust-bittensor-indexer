@@ -9,7 +9,6 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 alerts=$root/deploy/prometheus/alerts.yaml
 runbook=$root/docs/operations.md
 
-# One line per rule: the alert's name, a tab, and its runbook_url, empty when it has none.
 rules=$(awk '
 	/^[[:space:]]*- alert:/ { if (name != "") print name "\t" url; name = $3; url = "" }
 	/^[[:space:]]*runbook_url:/ { url = $2 }

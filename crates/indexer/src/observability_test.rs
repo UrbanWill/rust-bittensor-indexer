@@ -13,7 +13,6 @@ const DASHBOARD: &str = include_str!("../../../deploy/grafana/dashboards/indexer
 const ALERTS: &str = include_str!("../../../deploy/prometheus/alerts.yaml");
 const QUERIES: &str = include_str!("../../../deploy/postgres-exporter/queries.yaml");
 
-/// The prefix of the metrics that the custom queries of `postgres_exporter` export.
 const EXPORTER: &str = "timescaledb_hypertable_";
 
 fn names_in(text: &str, prefix: &str) -> BTreeSet<String> {
@@ -42,7 +41,6 @@ fn documented(prefix: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// `<query>_<column>` for each `GAUGE` column of the exporter's queries file.
 fn queried_by_exporter() -> BTreeSet<String> {
     let (mut query, mut column) = ("", "");
     let mut names = BTreeSet::new();
@@ -65,7 +63,6 @@ fn queried_by_exporter() -> BTreeSet<String> {
     names
 }
 
-/// The alert names that an expression reads from Prometheus' `ALERTS` series.
 fn alerts_in(expr: &str) -> Vec<&str> {
     expr.split("ALERTS{alertname=~\"")
         .skip(1)

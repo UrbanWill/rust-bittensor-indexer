@@ -149,7 +149,6 @@ jobs:
       - name: Tests with coverage
         run: cargo llvm-cov --workspace --locked --no-report
 
-      # The job reports the numbers and fails on none of them.
       - name: Report the coverage
         run: |
           {

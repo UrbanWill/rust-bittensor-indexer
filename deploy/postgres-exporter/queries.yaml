@@ -1,5 +1,3 @@
-# Custom queries of postgres-exporter. Each metric is named <query name>_<column>, and
-# docs/design/07-observability.md lists them. bt_reader runs both.
 timescaledb_hypertable_size:
   query: |
     SELECT h.hypertable_name AS hypertable, s.table_bytes, s.index_bytes, s.toast_bytes, s.total_bytes
