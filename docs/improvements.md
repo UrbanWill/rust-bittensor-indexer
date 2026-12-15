@@ -1158,7 +1158,7 @@ Each item below is work that a Status line above says was not done. An item that
 - **C3.** A block with only some subnets missing in `subnet_price` is not found. The cost of the bounded gap query was not measured.
 - **C5.** `start_ingest` is still in `bt-indexer` and not in `bt-ingest`.
 - **S1.** The take is not stored per `epoch_dividend` row, so the gross yield uses the current take.
-- **E1, E3, E4, S1, H5.** `scripts/load.sh` was not run again after these changes. The README tables are from before them.
+- **E1, E3, E4, S1, H5.** `scripts/load.sh` ran again on 2026-12-15, on generated rows. With the response cache off, the stake routes miss a p99 of 100 ms at 200 requests a second. No load test has run on an indexed database.
 - **E3.** `GET /v1/validators/{hotkey}/stakes` is not paged, and the stakes of a subnet have no stake filter.
 - **F3.** The start line of `serve`, and the order of the head tracker before the jobs, have no test.
 - **F7.** `status --json` is not built.

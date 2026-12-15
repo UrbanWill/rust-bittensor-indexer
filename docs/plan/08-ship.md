@@ -58,6 +58,7 @@ This stage packages the indexer so that someone else can run it: the Docker imag
 
 ## Step 60. `docs(readme): open with docker compose up and the measured numbers`
 
+- **Done already.** The README opens with the two compose commands, the `status` output, a dashboard screenshot from `docs/images/dashboard.png`, the architecture diagram of the overview, the measured first start, and the known limits, release 2's missing events and positions among them. `scripts/load.sh` ran again on 2026-12-15, with the response cache on and off. The check ran on a fresh clone with its own compose project, with `prices`, `epochs` and `baskets` 6 hours back: `/readyz` answered 200 after 50 min 38 s.
 - **Goal.** Close M5 with the README of [the roadmap](../design/10-roadmap.md#m5-ship-release-1): the two commands, the `status` output, a dashboard screenshot, the architecture diagram, the measured numbers from steps 42 and 52, and the known limits.
 - **Files.** `README.md`, `docs/images/`.
 - **Shape.** No code. The README opens with `docker compose -f deploy/compose.yaml up -d` and `docker compose -f deploy/compose.yaml exec ingest bt-indexer status --watch`, as [Run everything with Docker Compose](../design/09-quality.md#run-everything-with-docker-compose) asks.
