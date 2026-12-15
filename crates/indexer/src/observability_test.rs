@@ -13,7 +13,7 @@ const DASHBOARD: &str = include_str!("../../../deploy/grafana/dashboards/indexer
 const ALERTS: &str = include_str!("../../../deploy/prometheus/alerts.yaml");
 const QUERIES: &str = include_str!("../../../deploy/postgres-exporter/queries.yaml");
 
-const EXPORTER: &str = "timescaledb_hypertable_";
+const EXPORTER_METRIC_PREFIX: &str = "timescaledb_hypertable_";
 
 fn names_in(text: &str, prefix: &str) -> BTreeSet<String> {
     text.match_indices(prefix)
@@ -156,7 +156,7 @@ async fn a_short_run_exports_every_documented_metric_and_no_other() {
 fn every_dashboard_panel_queries_documented_metrics() {
     let documented: BTreeSet<String> = documented("bt_")
         .into_iter()
-        .chain(documented(EXPORTER))
+        .chain(documented(EXPORTER_METRIC_PREFIX))
         .collect();
     let rules: BTreeSet<&str> = ALERTS
         .lines()
@@ -179,7 +179,7 @@ fn every_dashboard_panel_queries_documented_metrics() {
         for target in targets {
             let expr = target["expr"].as_str().unwrap();
             let mut names = names_in(expr, "bt_");
-            names.extend(names_in(expr, EXPORTER));
+            names.extend(names_in(expr, EXPORTER_METRIC_PREFIX));
             let alerts = alerts_in(expr);
             assert!(!names.is_empty() || !alerts.is_empty(), "{title}: {expr}");
             for name in &names {
@@ -197,7 +197,7 @@ fn the_documented_exporter_metrics_are_those_of_its_queries() {
     let queried = queried_by_exporter();
 
     assert!(queried.len() > 5, "{queried:?}");
-    assert_eq!(documented(EXPORTER), queried);
+    assert_eq!(documented(EXPORTER_METRIC_PREFIX), queried);
 }
 
 #[test]
