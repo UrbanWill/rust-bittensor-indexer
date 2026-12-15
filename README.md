@@ -11,11 +11,11 @@ set `BT_CHAIN__URLS` and the four passwords (`openssl rand -hex 24` makes one), 
 repository root:
 
 ```sh
-docker compose --env-file .env -f deploy/compose.yaml up -d --wait
+BT_GIT_COMMIT=$(git rev-parse --short=12 HEAD) docker compose --env-file .env -f deploy/compose.yaml up -d --wait
 docker compose --env-file .env -f deploy/compose.yaml exec ingest bt-indexer status --watch
 ```
 
-The first command builds the image, creates the database and its two roles, runs `migrate`, and
+The first command builds the image, with the commit that `bt-indexer --version` prints, creates the database and its two roles, runs `migrate`, and
 starts `ingest`, `api`, Prometheus, and Grafana. The second shows where each job is:
 
 ```console
