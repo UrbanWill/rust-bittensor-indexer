@@ -7,6 +7,17 @@ x-indexer: &indexer
     args:
       BT_GIT_COMMIT: ${BT_GIT_COMMIT:-unknown}
 
+# stop_grace_period stays above BT_SHUTDOWN_TIMEOUT, so that a stop lets the last batch commit.
+x-long-running: &long-running
+  <<: *indexer
+  restart: unless-stopped
+  stop_grace_period: 40s
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+x-stop-env: &stop-env
+  BT_SHUTDOWN_TIMEOUT: 30s
+
 services:
   db:
     image: timescale/timescaledb:2.31.0-pg17@sha256:b56a3f51991df1f79d0c1a0841cad5c5fa8058fdd6a3ee6886394a6d4c174538
@@ -47,19 +58,14 @@ services:
     environment:
       BT_DATABASE__URL: &writer-url postgres://bt_writer:${DB_WRITER_PASSWORD}@db:5432/bt
   ingest:
-    <<: *indexer
+    <<: *long-running
     command: ["ingest"]
-    restart: unless-stopped
-    stop_grace_period: 40s
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
     environment:
+      <<: *stop-env
       BT_CHAIN__URLS: ${BT_CHAIN__URLS:?set BT_CHAIN__URLS in .env, as .env.example shows}
       BT_DATABASE__URL: *writer-url
       BT_DATABASE__READ_URL: &reader-url postgres://bt_reader:${DB_READER_PASSWORD}@db:5432/bt
       BT_TELEMETRY__METRICS_ADDR: 0.0.0.0:9100
-      BT_SHUTDOWN_TIMEOUT: 30s
       # Passed on only when set. Unset, each job starts where config/default.toml says.
       BT_JOBS__PRICES__START:
       BT_JOBS__VALIDATORS__START:
@@ -67,18 +73,13 @@ services:
       BT_JOBS__BASKETS__START:
       BT_JOBS__IDENTITIES__START:
   api:
-    <<: *indexer
+    <<: *long-running
     command: ["serve"]
-    restart: unless-stopped
-    stop_grace_period: 40s
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
     environment:
+      <<: *stop-env
       BT_DATABASE__READ_URL: *reader-url
       BT_API__LISTEN_ADDR: 0.0.0.0:8080
       BT_TELEMETRY__METRICS_ADDR: 0.0.0.0:9101
-      BT_SHUTDOWN_TIMEOUT: 30s
     ports:
       - "${PUBLISH_ADDR:-127.0.0.1}:${API_PORT:-8080}:8080"
   postgres-exporter:
