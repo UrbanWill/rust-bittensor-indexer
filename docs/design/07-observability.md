@@ -239,7 +239,7 @@ The Progress row has one stat panel per job, and one panel with the age of the f
 
 Two colours follow the alerts. A job panel's `Alert` value turns red while `IndexerStalled` or `IndexerLagging` fires for its job. Prometheus keeps each firing alert as the series `ALERTS`, with the labels of the alert, so the panel reads the alert itself and not a copy of its threshold. The head age turns red above 300 s, the threshold of `ChainHeadStale`. The other values have no colour.
 
-`bt-indexer status` is the reference for percent done. It follows [D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule), which gives 100 when the divisor is not positive, as it is for a job that has committed exactly its first snapshot with no lag. The panel's expression clamps that divisor to 1 and shows 0 % in that case.
+`bt-indexer status` is the reference for percent done. It follows [D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule), which gives 100 when the divisor is not positive, as it is for a job that has committed exactly its first snapshot with no lag.
 
 ## Find the slow stage
 
