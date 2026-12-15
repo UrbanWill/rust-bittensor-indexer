@@ -155,7 +155,7 @@ A tag such as `v0.1.0` publishes a release. The image goes to `ghcr.io/urbanwill
    git push origin v0.1.0
    ```
 
-The push starts the `release` workflow. It stops when the tag is not `v` followed by the version in `Cargo.toml`. It then builds the image, checks that it prints its version, and pushes it. Last, it publishes the release, with the notes from `git cliff --current` and a sentence that names the highest spec in `fixtures/metadata/`. When a job fails, no release is published. A failure outside the code, such as a registry that did not answer, needs only a rerun of the failed jobs. A failure in the code needs a fix and the next version, because a rerun builds the same tagged commit.
+The push starts the `release` workflow. It stops when the tag is not `v` followed by the version in `Cargo.toml`, or when `CHANGELOG.md` has no section for that version. It then builds the image, checks that it prints its version, and pushes it. Last, it publishes the release, with the notes from `git cliff --current` and a sentence that names the highest spec in `fixtures/metadata/`. When a job fails, no release is published. A failure outside the code, such as a registry that did not answer, needs only a rerun of the failed jobs. A failure in the code needs a fix and the next version, because a rerun builds the same tagged commit.
 
 ## Upgrade to a release with a migration
 

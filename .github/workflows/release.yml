@@ -40,6 +40,10 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"
             exit 1
           fi
+          if ! grep -q "^## $version - " CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no section for $version. Run git cliff --tag $GITHUB_REF_NAME -o CHANGELOG.md and commit it"
+            exit 1
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   image:
