@@ -169,6 +169,10 @@ export BT_JOBS__PRICES__START=head BT_JOBS__EPOCHS__START=head BT_JOBS__BASKETS_
 bt-indexer ingest
 ```
 
+With Docker Compose, set the same variables in `.env`, not in the shell. Compose passes them on
+to `ingest` from either place, so a later `up` from a shell without them would recreate `ingest`
+with another start, and `ingest` refuses a start that differs from the stored one.
+
 A yield is `null` until its job has 7 days of history, so a start at the head serves no yield
 for the first 7 days. `/readyz` does not wait for that history. It answers 200 once every job
 has committed a block and follows the head, and `GET /status` gives the `history_seconds` of
