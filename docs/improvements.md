@@ -1160,7 +1160,6 @@ Each item below is work that a Status line above says was not done. An item that
 - **S1.** The take is not stored per `epoch_dividend` row, so the gross yield uses the current take.
 - **E1, E3, E4, S1, H5.** `scripts/load.sh` was not run again after these changes. The README tables are from before them.
 - **E3.** `GET /v1/validators/{hotkey}/stakes` is not paged, and the stakes of a subnet have no stake filter.
-- **F1.** The dashboard rows were checked by a test and not viewed in Grafana.
 - **F3.** The start line of `serve`, and the order of the head tracker before the jobs, have no test.
 - **F7.** `status --json` is not built.
 - **G1.** No independent check recomputes served values from node storage.

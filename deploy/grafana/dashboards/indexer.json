@@ -82,7 +82,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * (bt_checkpoint_block{worker=\"prices\"} - bt_start_block{worker=\"prices\"}) / clamp_min(bt_checkpoint_block{worker=\"prices\"} + bt_lag_blocks{worker=\"prices\"} - bt_start_block{worker=\"prices\"}, 1)",
+          "expr": "100 - 100 * bt_lag_blocks{worker=\"prices\"} / clamp_min(bt_checkpoint_block{worker=\"prices\"} + bt_lag_blocks{worker=\"prices\"} - bt_start_block{worker=\"prices\"}, 1)",
           "refId": "D",
           "legendFormat": "Percent done",
           "instant": true
@@ -119,7 +119,7 @@
         "colorMode": "background",
         "graphMode": "none",
         "textMode": "value_and_name",
-        "orientation": "vertical"
+        "orientation": "horizontal"
       },
       "fieldConfig": {
         "defaults": {
@@ -314,7 +314,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * (bt_checkpoint_block{worker=\"validators\"} - bt_start_block{worker=\"validators\"}) / clamp_min(bt_checkpoint_block{worker=\"validators\"} + bt_lag_blocks{worker=\"validators\"} - bt_start_block{worker=\"validators\"}, 1)",
+          "expr": "100 - 100 * bt_lag_blocks{worker=\"validators\"} / clamp_min(bt_checkpoint_block{worker=\"validators\"} + bt_lag_blocks{worker=\"validators\"} - bt_start_block{worker=\"validators\"}, 1)",
           "refId": "D",
           "legendFormat": "Percent done",
           "instant": true
@@ -351,7 +351,7 @@
         "colorMode": "background",
         "graphMode": "none",
         "textMode": "value_and_name",
-        "orientation": "vertical"
+        "orientation": "horizontal"
       },
       "fieldConfig": {
         "defaults": {
@@ -546,7 +546,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * (bt_checkpoint_block{worker=\"epochs\"} - bt_start_block{worker=\"epochs\"}) / clamp_min(bt_checkpoint_block{worker=\"epochs\"} + bt_lag_blocks{worker=\"epochs\"} - bt_start_block{worker=\"epochs\"}, 1)",
+          "expr": "100 - 100 * bt_lag_blocks{worker=\"epochs\"} / clamp_min(bt_checkpoint_block{worker=\"epochs\"} + bt_lag_blocks{worker=\"epochs\"} - bt_start_block{worker=\"epochs\"}, 1)",
           "refId": "D",
           "legendFormat": "Percent done",
           "instant": true
@@ -583,7 +583,7 @@
         "colorMode": "background",
         "graphMode": "none",
         "textMode": "value_and_name",
-        "orientation": "vertical"
+        "orientation": "horizontal"
       },
       "fieldConfig": {
         "defaults": {
@@ -778,7 +778,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * (bt_checkpoint_block{worker=\"baskets\"} - bt_start_block{worker=\"baskets\"}) / clamp_min(bt_checkpoint_block{worker=\"baskets\"} + bt_lag_blocks{worker=\"baskets\"} - bt_start_block{worker=\"baskets\"}, 1)",
+          "expr": "100 - 100 * bt_lag_blocks{worker=\"baskets\"} / clamp_min(bt_checkpoint_block{worker=\"baskets\"} + bt_lag_blocks{worker=\"baskets\"} - bt_start_block{worker=\"baskets\"}, 1)",
           "refId": "D",
           "legendFormat": "Percent done",
           "instant": true
@@ -815,7 +815,7 @@
         "colorMode": "background",
         "graphMode": "none",
         "textMode": "value_and_name",
-        "orientation": "vertical"
+        "orientation": "horizontal"
       },
       "fieldConfig": {
         "defaults": {
@@ -1010,7 +1010,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * (bt_checkpoint_block{worker=\"identities\"} - bt_start_block{worker=\"identities\"}) / clamp_min(bt_checkpoint_block{worker=\"identities\"} + bt_lag_blocks{worker=\"identities\"} - bt_start_block{worker=\"identities\"}, 1)",
+          "expr": "100 - 100 * bt_lag_blocks{worker=\"identities\"} / clamp_min(bt_checkpoint_block{worker=\"identities\"} + bt_lag_blocks{worker=\"identities\"} - bt_start_block{worker=\"identities\"}, 1)",
           "refId": "D",
           "legendFormat": "Percent done",
           "instant": true
@@ -1047,7 +1047,7 @@
         "colorMode": "background",
         "graphMode": "none",
         "textMode": "value_and_name",
-        "orientation": "vertical"
+        "orientation": "horizontal"
       },
       "fieldConfig": {
         "defaults": {

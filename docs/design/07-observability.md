@@ -233,7 +233,7 @@ The Progress row has one stat panel per job, and one panel with the age of the f
 | Block | `bt_checkpoint_block{worker="$w"}` |
 | Mode | `bt_worker_mode{worker="$w", mode="live"}`, mapped to `live` for 1 and `backfill` for 0 |
 | Lag | `bt_lag_blocks{worker="$w"}` |
-| Percent done | `100 * (bt_checkpoint_block - bt_start_block) / clamp_min(bt_checkpoint_block + bt_lag_blocks - bt_start_block, 1)` for `worker="$w"` |
+| Percent done | `100 - 100 * bt_lag_blocks / clamp_min(bt_checkpoint_block + bt_lag_blocks - bt_start_block, 1)` for `worker="$w"`. A job with no lag is at 100, also when it has committed only its first block |
 | ETA | `bt_lag_blocks / rate(bt_blocks_advanced_total[5m])` for `worker="$w"` |
 | Alert | `max(ALERTS{alertname=~"IndexerStalled|IndexerLagging", alertstate="firing", worker="$w"}) or vector(0)`, mapped to `firing` for 1 and `none` for 0 |
 
