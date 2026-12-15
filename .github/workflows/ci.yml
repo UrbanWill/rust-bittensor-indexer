@@ -225,10 +225,11 @@ jobs:
             prom/prometheus:v3.7.3@sha256:49214755b6153f90a597adcbff0252cc61069f8ab69ce8411285cd4a560e8038 \
             test rules /p/alerts.test.yaml
 
-      - name: Check that the image builds with the pinned toolchain
+      - name: Check that the Dockerfile and Cargo.toml name the pinned toolchain
         run: |
           channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
           grep -q "^FROM rust:$channel-bookworm@" Dockerfile
+          grep -q "^rust-version = \"$channel\"$" Cargo.toml
 
       - name: Check that every alert has a runbook section
         run: scripts/check-runbook.sh
