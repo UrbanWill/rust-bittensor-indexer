@@ -1,4 +1,23 @@
 name: bt-indexer
+
+x-indexer: &indexer
+  image: ${BT_IMAGE:-bt-indexer}
+  build:
+    context: ..
+    args:
+      BT_GIT_COMMIT: ${BT_GIT_COMMIT:-unknown}
+
+# stop_grace_period stays above BT_SHUTDOWN_TIMEOUT, so that a stop lets the last batch commit.
+x-long-running: &long-running
+  <<: *indexer
+  restart: unless-stopped
+  stop_grace_period: 40s
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+x-stop-env: &stop-env
+  BT_SHUTDOWN_TIMEOUT: 30s
+
 services:
   db:
     image: timescale/timescaledb:2.31.0-pg17@sha256:b56a3f51991df1f79d0c1a0841cad5c5fa8058fdd6a3ee6886394a6d4c174538
@@ -30,13 +49,65 @@ services:
       interval: 10s
       timeout: 2s
       retries: 3
+  migrate:
+    <<: *indexer
+    command: ["migrate"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      BT_DATABASE__URL: &writer-url postgres://bt_writer:${DB_WRITER_PASSWORD}@db:5432/bt
+  ingest:
+    <<: *long-running
+    command: ["ingest"]
+    environment:
+      <<: *stop-env
+      BT_CHAIN__URLS: ${BT_CHAIN__URLS:?set BT_CHAIN__URLS in .env, as .env.example shows}
+      BT_DATABASE__URL: *writer-url
+      BT_DATABASE__READ_URL: &reader-url postgres://bt_reader:${DB_READER_PASSWORD}@db:5432/bt
+      BT_TELEMETRY__METRICS_ADDR: 0.0.0.0:9100
+      # Passed on only when set. Unset, each job starts where config/default.toml says.
+      BT_JOBS__PRICES__START:
+      BT_JOBS__VALIDATORS__START:
+      BT_JOBS__EPOCHS__START:
+      BT_JOBS__BASKETS__START:
+      BT_JOBS__IDENTITIES__START:
+  api:
+    <<: *long-running
+    command: ["serve"]
+    environment:
+      <<: *stop-env
+      BT_DATABASE__READ_URL: *reader-url
+      BT_API__LISTEN_ADDR: 0.0.0.0:8080
+      BT_TELEMETRY__METRICS_ADDR: 0.0.0.0:9101
+    ports:
+      - "${PUBLISH_ADDR:-127.0.0.1}:${API_PORT:-8080}:8080"
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.21.1@sha256:3b8e05a84282cd1199ad2fb6c66f362738bf4c68c1547d8f4226a34a7dd6d8d7
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    command:
+      - --datasource.uri=db:5432/bt?sslmode=disable
+      # The reader may not list the WAL directory.
+      - --no-collector.wal
+      # v0.21.1 logs this flag as deprecated, and still runs the queries.
+      - --extend.query-path=/etc/postgres-exporter/queries.yaml
+    environment:
+      DATA_SOURCE_USER: bt_reader
+      DATA_SOURCE_PASS: ${DB_READER_PASSWORD}
+    volumes:
+      - ./postgres-exporter/queries.yaml:/etc/postgres-exporter/queries.yaml:ro
+    deploy:
+      resources:
+        limits:
+          memory: 128m
   prometheus:
     image: prom/prometheus:v3.7.3@sha256:49214755b6153f90a597adcbff0252cc61069f8ab69ce8411285cd4a560e8038
     restart: unless-stopped
     ports:
       - "${PUBLISH_ADDR:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/alerts.yaml:/etc/prometheus/alerts.yaml:ro

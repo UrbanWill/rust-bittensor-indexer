@@ -85,7 +85,7 @@ A request that fails logs one line, from `ApiError`: a 500 at `error`, with the 
 
 ## Export these metrics
 
-The `metrics` crate records the values, and `metrics-exporter-prometheus` serves them on `telemetry.metrics_addr`. It defaults to `127.0.0.1:9100`, where `ingest` exports, and `serve` overrides the default to `127.0.0.1:9101`, so both processes can run on one host and neither is reachable from another host until a deployment names an address ([D31](../decisions.md#d31-export-ingest-metrics-on-9100-and-serve-metrics-on-9101)). Every name that the indexer exports has the prefix `bt_`. The database dashboard also reads `pg_*` metrics, which `postgres_exporter` exports. Every label has a fixed, small set of values. No label holds an account, a hash, or a raw path.
+The `metrics` crate records the values, and `metrics-exporter-prometheus` serves them on `telemetry.metrics_addr`. It defaults to `127.0.0.1:9100`, where `ingest` exports, and `serve` overrides the default to `127.0.0.1:9101`, so both processes can run on one host and neither is reachable from another host until a deployment names an address ([D31](../decisions.md#d31-export-ingest-metrics-on-9100-and-serve-metrics-on-9101)). Every name that the indexer exports has the prefix `bt_`. The Database row also reads the metrics of two custom queries of `postgres_exporter`, which start with `timescaledb_hypertable_` and which [Hypertables](#hypertables) lists. Prometheus scrapes the exporter's own `pg_*` metrics too, and no panel reads them. Every label has a fixed, small set of values. No label holds an account, a hash, or a raw path.
 
 The `worker` label names who made the call or the commit. That is a job, `prices`, `validators`, `epochs`, `baskets`, or `identities`, with `events`, `subnets`, and `positions` in release 2, or `head` for the head tracker's node calls.
 
@@ -182,6 +182,23 @@ The second bounds reach `chain.rpc_timeout` (90 s) and the 10 minutes a node cal
 
 The test `a_short_run_exports_every_documented_metric_and_no_other` in `crates/indexer` starts `ingest` against recorded blocks and a test database, serves one API request, and compares the names that the exporter renders with the names in the tables above, release 2 left out. A metric that the code adds or drops without this document fails it.
 
+### Hypertables
+
+`postgres_exporter` runs the queries of `deploy/postgres-exporter/queries.yaml` as `bt_reader` at each scrape. Each metric is named after its query and its column. Each has the label `hypertable`, the name of a hypertable, which is one of a fixed, small set: four tables today. The exporter adds `server`, the database's host and port.
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `timescaledb_hypertable_size_table_bytes` | gauge | Bytes of the rows of every chunk, from `hypertable_detailed_size` |
+| `timescaledb_hypertable_size_index_bytes` | gauge | Bytes of the indexes of every chunk |
+| `timescaledb_hypertable_size_toast_bytes` | gauge | Bytes of the TOAST tables of every chunk |
+| `timescaledb_hypertable_size_total_bytes` | gauge | Bytes of the hypertable on disk, the sum of the three |
+| `timescaledb_hypertable_compression_chunks` | gauge | Chunks of a hypertable with compression on, from `hypertable_compression_stats` |
+| `timescaledb_hypertable_compression_compressed_chunks` | gauge | Chunks that are compressed |
+| `timescaledb_hypertable_compression_before_bytes` | gauge | Bytes of the compressed chunks before compression. NaN until a chunk is compressed |
+| `timescaledb_hypertable_compression_after_bytes` | gauge | Bytes of the compressed chunks after compression. NaN until a chunk is compressed |
+
+A hypertable without compression, such as `basket_snapshot`, has no `timescaledb_hypertable_compression_` series. The names do not start with `bt_`, because the indexer does not export them. The test `the_documented_exporter_metrics_are_those_of_its_queries` in `crates/indexer` compares this table with the queries file.
+
 ### Release 2
 
 | Metric | Type | Labels |
@@ -201,23 +218,28 @@ One dashboard, `deploy/grafana/dashboards/indexer.json`, has five rows.
 2. **Runner.** The fraction of time each stage is busy, the fraction of time each read stage waits to send, and the blocks each job reads at once.
 3. **API.** Requests per second by route, errors per second by status, and p50 and p99 latency by route.
 4. **Node.** Requests per second by method and outcome, p99 latency by method, calls in flight per job, and `bt_job_retrying` with the rate of disconnects.
-5. **Database.** Pool connections by pool and state, p99 commit time per job, and rows per batch by table.
+5. **Database.** Pool connections by pool and state, p99 commit time per job, rows per batch by table, the size of each hypertable, and the compression ratio of each hypertable with compression on.
 
-The test `every_dashboard_panel_queries_documented_metrics` in `crates/indexer` checks that each panel has the Prometheus data source and a query, and that each query reads only metrics that this document lists.
+The test `every_dashboard_panel_queries_documented_metrics` in `crates/indexer` checks that each panel has the Prometheus data source and a query, and that each query reads only metrics that this document lists, or alerts that `alerts.yaml` defines. A panel labels its series by route template, worker, table, pool, or hypertable, and never by an account, a hash, or a raw path.
+
+The compression ratio is `timescaledb_hypertable_compression_before_bytes / (timescaledb_hypertable_compression_after_bytes > 0)`. It covers the compressed chunks only. Before a hypertable's first chunk is compressed, both byte counts are NaN, the comparison drops the series, and the panel shows no data instead of a wrong number.
 
 ### The Progress row shows every job at a glance
 
-The Progress row has one stat panel per job, and one panel with the age of the finalized head, `time() - bt_chain_finalized_timestamp_seconds`. Each job panel shows five values, from these expressions.
+The Progress row has one stat panel per job, and one panel with the age of the finalized head, `time() - bt_chain_finalized_timestamp_seconds`. Each job panel shows six values, from these expressions.
 
 | Value | Expression |
 |---|---|
 | Block | `bt_checkpoint_block{worker="$w"}` |
 | Mode | `bt_worker_mode{worker="$w", mode="live"}`, mapped to `live` for 1 and `backfill` for 0 |
 | Lag | `bt_lag_blocks{worker="$w"}` |
-| Percent done | `100 * (bt_checkpoint_block - bt_start_block) / clamp_min(bt_checkpoint_block + bt_lag_blocks - bt_start_block, 1)` for `worker="$w"` |
+| Percent done | `100 - 100 * bt_lag_blocks / clamp_min(bt_checkpoint_block + bt_lag_blocks - bt_start_block, 1)` for `worker="$w"`. A job with no lag is at 100, also when it has committed only its first block |
 | ETA | `bt_lag_blocks / rate(bt_blocks_advanced_total[5m])` for `worker="$w"` |
+| Alert | `max(ALERTS{alertname=~"IndexerStalled|IndexerLagging", alertstate="firing", worker="$w"}) or vector(0)`, mapped to `firing` for 1 and `none` for 0 |
 
-`bt-indexer status` is the reference for percent done. It follows [D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule), which gives 100 when the divisor is not positive, as it is for a job that has committed exactly its first snapshot with no lag. The panel's expression clamps that divisor to 1 and shows 0 % in that case.
+Two colours follow the alerts. A job panel's `Alert` value turns red while `IndexerStalled` or `IndexerLagging` fires for its job. Prometheus keeps each firing alert as the series `ALERTS`, with the labels of the alert, so the panel reads the alert itself and not a copy of its threshold. The head age turns red above 300 s, the threshold of `ChainHeadStale`. The other values have no colour.
+
+`bt-indexer status` is the reference for percent done. It follows [D20](../decisions.md#d20-measure-lag-and-readiness-against-the-schedule), which gives 100 when the divisor is not positive, as it is for a job that has committed exactly its first snapshot with no lag.
 
 ## Find the slow stage
 
@@ -236,7 +258,7 @@ Change one setting at a time, and compare blocks per second over at least 10 min
 
 ## Alert on symptoms
 
-Prometheus loads the rules from `deploy/prometheus/alerts.yaml`, which `prometheus.yml` names and `deploy/compose.yaml` mounts. The scrape configuration names the ingest process `bt-ingest` and the API process `bt-api`. `deploy/prometheus/alerts.test.yaml` holds one `promtool test rules` case per alert, which shows that it fires on a failing series and stays silent on a healthy one, and CI runs it with the Prometheus image that compose pins. The test `every_alert_reads_documented_metrics` in `crates/indexer` checks that each rule reads only metrics that this document lists. No rule is routed to a receiver yet, and no alert has a runbook section yet ([plan step 59](../plan/08-ship.md#step-59-featdeploy-add-a-runbook-section-per-alert)).
+Prometheus loads the rules from `deploy/prometheus/alerts.yaml`, which `prometheus.yml` names and `deploy/compose.yaml` mounts. The scrape configuration names the ingest process `bt-ingest` and the API process `bt-api`. `deploy/prometheus/alerts.test.yaml` holds one `promtool test rules` case per alert, which shows that it fires on a failing series and stays silent on a healthy one, and CI runs it with the Prometheus image that compose pins. The test `every_alert_reads_documented_metrics` in `crates/indexer` checks that each rule reads only metrics that this document lists. Each rule has a `runbook_url` annotation that links to its section of [Respond to an alert](../operations.md#respond-to-an-alert), and `scripts/check-runbook.sh`, which CI runs, fails when an alert has no section or no link to it. No rule is routed to a receiver yet. The operations guide says what an operator adds for that.
 
 | Alert | Expression | For | Severity |
 |---|---|---|---|

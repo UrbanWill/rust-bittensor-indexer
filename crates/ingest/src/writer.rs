@@ -286,10 +286,17 @@ async fn commit_batch<J: Job>(
     retry_with_backoff(&retry.policy, token, &retried, traced).await
 }
 
-pub(crate) fn report_start(worker: &'static str, cp: &Checkpoint, mode: Mode) {
+pub(crate) fn report_start(
+    worker: &'static str,
+    cp: &Checkpoint,
+    schedule: Schedule,
+    head: BlockNumber,
+) {
+    let at_start = progress(cp, schedule, head);
     metrics::gauge!("bt_start_block", "worker" => worker).set(cp.start_block.get());
     metrics::gauge!("bt_checkpoint_block", "worker" => worker).set(cp.last_block.get());
-    report_mode(worker, mode);
+    metrics::gauge!("bt_lag_blocks", "worker" => worker).set(at_start.lag);
+    report_mode(worker, at_start.mode);
     let updated_at = cp.updated_at.unix_secs();
     metrics::gauge!("bt_last_commit_timestamp_seconds", "worker" => worker).set(updated_at);
 }

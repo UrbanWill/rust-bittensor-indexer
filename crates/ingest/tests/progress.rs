@@ -117,5 +117,8 @@ async fn progress_commit_age_starts_from_the_stored_updated_at() {
         recorded(&metrics, "bt_checkpoint_block", &worker),
         Some(&DebugValue::Gauge(99.0.into()))
     );
-    assert_eq!(recorded(&metrics, "bt_lag_blocks", &worker), None);
+    assert_eq!(
+        recorded(&metrics, "bt_lag_blocks", &worker),
+        Some(&DebugValue::Gauge(1.0.into()))
+    );
 }

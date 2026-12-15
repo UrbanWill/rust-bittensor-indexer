@@ -1927,3 +1927,48 @@ A build outside git, such as from a source archive, reports `unknown`. Two such 
 **Alternatives considered.**
 - *The source holds the gate that `Chain::for_worker` gives it.* Each worker would need its own source value that shares the node client and the caches of the others, so `SubxtSource`, `FixtureSource`, `Recorder`, and `Counted` would each move their state behind an `Arc`. The parameter changes the signatures and nothing else.
 - *Keep the task-local value and fail a request outside a call.* The gate would still be hidden from the reader of a source, and a wrapping source would still have to know about it.
+
+## D92. Build the image from a listed context and give it the commit as an argument
+
+**Decision.**
+- **`.dockerignore` excludes everything, then lists what the release binary compiles from.** These are the manifests, `Cargo.lock`, `.cargo`, `.sqlx`, `crates`, `config/default.toml`, `openapi.json`, and `fixtures/specs.csv`.
+- **`rust-toolchain.toml` stays out of the context.** The tag of the builder image names the toolchain.
+- **The build argument `BT_GIT_COMMIT` gives the binary its commit.** `crates/indexer/build.rs` takes the commit from that variable when the builder sets it, then from git, and otherwise writes `unknown`.
+- **The binary keeps its symbols in the image,** as the release profile of D84 builds it.
+
+**Reason.** A list of what to exclude lets a new file into the context until someone adds it to the list, and `.env` holds the node URL and the passwords. A list of what to include fails the build when a needed file is missing, which is seen at once.
+
+`rust-toolchain.toml` asks for `clippy`, `rustfmt` and `rust-analyzer`. With the file in the context, rustup downloads them on each build of the dependency layer, and the build uses none of them. `rust-version` in `Cargo.toml` names the same toolchain, so Cargo refuses the build when the image's toolchain is older.
+
+The commit is part of every `ETag` ([D89](#d89-hash-the-build-commit-into-every-etag)), and `--version` and the startup log print it. A context with `.git` would make every commit, fetch and stash a new context, and would send the whole history to the builder. One argument changes only the last layer.
+
+**Alternatives considered.**
+- *List what to exclude.* See the reason.
+- *Mount `.git` as a second build context.* A plain `docker build .` would then give a different binary from a build with the mount, and the mount changes on every git command.
+- *Strip the binary.* The image would be smaller, and a backtrace and a profile would lose their function names (D84).
+
+## D93. Run the indexer in compose and scrape it there
+
+**Decision.**
+- **`deploy/compose.yaml` runs `migrate`, `ingest` and `api` from one image,** which it builds from the repository. `migrate` runs once per `up`, and the other two wait for it with `service_completed_successfully`.
+- **Compose builds each service's database URL from the role passwords.** `migrate` has the writer's URL. `api` has only the reader's. `ingest` has both, because `status` reads as the reader.
+- **`ingest` gets the node URL and the five `BT_JOBS__<NAME>__START` variables, each only when it is set.** Any other setting needs a compose override file.
+- **Only the API port is published, on `PUBLISH_ADDR`.** The two metrics ports stay inside the compose network.
+- **Prometheus scrapes `ingest:9100`, `api:9101` and `postgres-exporter:9187`.** It no longer scrapes the host, so it does not see an indexer that runs outside compose.
+- **`postgres-exporter` connects as the reader, with its `wal` collector off.**
+- **`ingest` and `api` have no healthcheck.**
+
+**Reason.** One command should bring up a working indexer on a clean machine (roadmap M5). A one-shot `migrate` keeps the rule of [D86](#d86-run-migrate-only-as-the-owner-of-the-migrations-table): the migrations run once, as the writer, before any process reads the schema. `api` cannot write by mistake when it never holds the writer's URL.
+
+A scrape target for the host beside the one for the service would always have one of the two down, and `IndexerDown` and `ApiNotReady` fire on `up == 0`. This replaces the part of [D61](#d61-bind-to-loopback-by-default-allow-only-get-and-head-in-cors-and-leave-the-per-client-limit-to-the-proxy) that had the bundled Prometheus scrape the host.
+
+The reader can read every table, which is what the size and statistics collectors of the exporter need. Listing the WAL directory needs `pg_monitor`, and no panel reads that.
+
+The image has no shell and no HTTP client, so a healthcheck would need a new subcommand. Prometheus already scrapes both processes, and `IndexerDown` and `ApiNotReady` report one that stops answering.
+
+**Alternatives considered.**
+- *Give `ingest` the whole `.env` with `env_file`.* The container would then hold the superuser's password and the Grafana password.
+- *Keep the host targets, for an indexer run with `cargo run`.* See the reason. A developer who runs the binary on the host reads its `/metrics` directly.
+- *A third role with `pg_monitor` for the exporter.* It is one more password to set, for the one collector that no panel uses.
+- *A `health` subcommand for a compose healthcheck.* It is new code that only compose would call.
+

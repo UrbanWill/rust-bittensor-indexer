@@ -172,19 +172,15 @@ GitHub Actions runs `.github/workflows/ci.yml` on each pull request and each pus
 |---|---|
 | `lint` | `cargo fmt --all --check`, then `cargo clippy --workspace --all-targets --locked -- -D warnings`, then `cargo doc --workspace --no-deps --locked` with `RUSTDOCFLAGS="-D warnings"`. Each `ChainError` variant that carries a `subxt::Error` boxes it, because it is 240 bytes by value and would otherwise trip `clippy::result_large_err` ([D22](../decisions.md#d22-classify-chain-errors-by-what-the-node-sends-and-bound-the-clients-waits-with-our-own-timeouts)) |
 | `test` | `cargo test --workspace --locked`, against the one TimescaleDB server that `scripts/test-db.sh` starts. Then `cargo sqlx prepare --workspace --check -- --all-targets --locked`, against a database that the migrations built |
+| `coverage` | `cargo llvm-cov --workspace --locked --no-report`, which runs the same tests with coverage instrumentation against a test server of its own. Then `cargo llvm-cov report --summary-only`, whose table goes into the job summary. No number fails the job |
 | `bench` | `cargo bench --workspace --profile perf --no-run --locked`, which builds every benchmark and runs none |
-| `deny` | `cargo deny --locked check`, with the policy of `deny.toml`: every RustSec advisory and yanked version fails, a licence outside its list fails, a crate from outside crates.io fails, and a duplicate version only warns |
-| `deploy` | `promtool test rules` on `deploy/prometheus/alerts.test.yaml`, with the Prometheus image that compose pins. Then Redocly from `tools/openapi` lints the committed `openapi.json` |
+| `deny` | `cargo deny --locked check`, with the policy of `deny.toml`: every RustSec advisory and yanked version fails, a licence outside its list fails, a crate from outside crates.io fails, and a duplicate version only warns. Then `cargo machete`, which fails on a dependency that a manifest names and no source file uses |
+| `deploy` | `promtool test rules` on `deploy/prometheus/alerts.test.yaml`, with the Prometheus image that compose pins. Then `scripts/check-runbook.sh`, which fails when an alert of `alerts.yaml` has no `###` section of its name in `docs/operations.md`, or when its `runbook_url` does not link to that section. Then Redocly from `tools/openapi` lints the committed `openapi.json` |
+| `image` | `scripts/smoke.sh`, which builds the image through `deploy/compose.yaml`, starts `db`, `migrate` and `api` with passwords made for the run, and passes when `bt-indexer --version` names the commit and `/healthz` and `/v1/subnets` answer 200 |
 
 `--locked` fails a build whose `Cargo.lock` does not match the manifests. The workflow may only read the repository, through `permissions: contents: read`. Each action is pinned by its commit, with the release tag in a comment, and `.github/dependabot.yml` proposes updates to the actions, the crates, and the Redocly package. A newer push to a pull request cancels the run of the older one. Each job has a time limit.
 
-`SQLX_OFFLINE=true` makes the build use the committed `.sqlx/` query data. Only the `test` job needs a database.
-
-These checks are planned and do not run yet ([plan step 58](../plan/08-ship.md#step-58-ci-add-sqlx-deny-machete-docs-coverage-openapi-and-image-jobs)):
-
-- `cargo machete`, for unused dependencies.
-- Coverage with `cargo llvm-cov`, reported on the pull request without a threshold.
-- The Docker image build, once a `Dockerfile` exists.
+`SQLX_OFFLINE=true` makes the build use the committed `.sqlx/` query data. The `test` and `coverage` jobs each start a test database server, and the `image` job starts the `db` service of compose.
 
 The workspace sets lints once in `Cargo.toml` under `[workspace.lints]`. Each crate has `[lints] workspace = true`. [Error handling](06-error-handling.md#do-not-panic-in-library-code) lists the Clippy lints. The workspace also sets `unsafe_code = "forbid"`, `missing_docs = "warn"` for public items, and `unreachable_pub = "warn"`, so an item that no other crate can reach is `pub(crate)` or private. CI turns each warning into an error. An item stays `pub` only when another crate, or a test or a benchmark of its own crate, uses it ([D82](../decisions.md#d82-make-an-item-public-only-where-another-crate-uses-it)). `epoch_sums`, `root_window`, `EpochYield` and `BasketPoint`, which compute in Rust what the store computes in SQL, live in `bt_test_support::apy`, which only tests name.
 
@@ -207,46 +203,61 @@ Secrets come only from environment variables. The database URL holds the passwor
 
 ### Build a small image
 
-Planned in [plan step 56](../plan/08-ship.md#step-56-builddocker-build-a-small-image-with-cargo-chef). No `Dockerfile` exists yet. It will have three stages.
+The `Dockerfile` at the repository root builds the image in three stages ([D92](../decisions.md#d92-build-the-image-from-a-listed-context-and-give-it-the-commit-as-an-argument)).
 
 1. `cargo-chef` computes the dependency recipe.
-2. The builder compiles the dependencies from the recipe, then compiles the workspace. A code change then rebuilds only our crates.
-3. The runtime stage copies the binary into `gcr.io/distroless/cc-debian12` and runs as a non-root user.
+2. The builder compiles the dependencies from the recipe, then compiles the workspace with `SQLX_OFFLINE=true`. A code change then rebuilds only our crates.
+3. The runtime stage copies the binary into `gcr.io/distroless/cc-debian12` and runs as the user `nonroot`. That image has CA certificates, and no shell, no package manager and no compiler.
+
+Both base images are pinned by digest. The builder's tag is the toolchain of `rust-toolchain.toml`.
+
+`.dockerignore` keeps everything out of the build context and then lists what the binary compiles from: the manifests, `Cargo.lock`, `.cargo`, `.sqlx`, `crates`, `config/default.toml`, `openapi.json`, and `fixtures/specs.csv`, which `bt-chain` embeds. `.env` and `target/` never reach the builder.
+
+The context has no `.git`, so the build argument `BT_GIT_COMMIT` gives the binary its commit. Without it, `bt-indexer --version` prints `commit unknown`.
+
+```sh
+docker build --build-arg BT_GIT_COMMIT="$(git rev-parse --short=12 HEAD)" -t bt-indexer .
+```
 
 The image has one entry point, `bt-indexer`. The subcommand selects the role.
 
 ### Run everything with Docker Compose
 
-`deploy/compose.yaml` is to start the full stack for a demo or for local development ([plan step 57](../plan/08-ship.md#step-57-featdeploy-run-the-full-stack-with-docker-compose)). The table gives every service of that stack. Only `db`, `prometheus` and `grafana` exist today, and Prometheus scrapes an indexer that runs on the host.
+`deploy/compose.yaml` starts the full stack for a demo, for local development, or for a small deployment ([D93](../decisions.md#d93-run-the-indexer-in-compose-and-scrape-it-there)).
 
 | Service | Image | Port |
 |---|---|---|
 | `db` | `timescale/timescaledb:2.31.0-pg17`, pinned as `timescale/timescaledb@sha256:b56a3f51991df1f79d0c1a0841cad5c5fa8058fdd6a3ee6886394a6d4c174538` | 5432 inside, published at `127.0.0.1:55432` |
 | `migrate` | `bt-indexer migrate` | none. It runs once, then exits |
-| `ingest` | `bt-indexer ingest` | 9100 for metrics |
-| `api` | `bt-indexer serve` | 8080 for the API, 9101 for metrics |
-| `postgres-exporter` | `prometheuscommunity/postgres-exporter` | 9187 |
+| `ingest` | `bt-indexer ingest` | 9100 for metrics, not published |
+| `api` | `bt-indexer serve` | 8080 for the API, published at `127.0.0.1:8080`. 9101 for metrics, not published |
+| `postgres-exporter` | `prometheuscommunity/postgres-exporter` | 9187, not published |
 | `prometheus` | `prom/prometheus` | 9090 |
 | `grafana` | `grafana/grafana` | 3000 |
 
-In the planned stack, `ingest` and `api` start only after `migrate` has finished. Every listener of the binary defaults to loopback, so these two services set `BT_API__LISTEN_ADDR=0.0.0.0:8080` and `BT_TELEMETRY__METRICS_ADDR=0.0.0.0:9100` or `0.0.0.0:9101`, which the other containers reach and the host publishes only on `127.0.0.1` ([D61](../decisions.md#d61-bind-to-loopback-by-default-allow-only-get-and-head-in-cors-and-leave-the-per-client-limit-to-the-proxy)).
+`migrate`, `ingest` and `api` run the one image `bt-indexer`, which compose builds from the repository when it is missing. `ingest` and `api` start only after `migrate` has exited with code 0, through `service_completed_successfully`. `migrate` runs again on every `up`, and does nothing when the database is up to date.
+
+Every listener of the binary defaults to loopback, so the two services set `BT_API__LISTEN_ADDR=0.0.0.0:8080` and `BT_TELEMETRY__METRICS_ADDR=0.0.0.0:9100` or `0.0.0.0:9101`, which the other containers reach ([D61](../decisions.md#d61-bind-to-loopback-by-default-allow-only-get-and-head-in-cors-and-leave-the-per-client-limit-to-the-proxy)). The host publishes only the API, and only on `PUBLISH_ADDR`.
 
 The `db` service sets `POSTGRES_USER` and `POSTGRES_DB` to `bt`. `bt` is the superuser, and only the setup uses it. It publishes port 55432 by default, because port 5432 on a development machine is often taken.
 
-`deploy/compose.yaml` runs `db`, `prometheus` and `grafana` today. Each has `restart: unless-stopped` and a healthcheck, and `grafana` starts once `prometheus` is healthy. Each publishes its port on `PUBLISH_ADDR`, which is `127.0.0.1` by default, and `DB_PORT`, `PROMETHEUS_PORT` and `GRAFANA_PORT` change the host ports. `db` has 1 GB of shared memory, because a parallel statement takes dynamic shared memory from `/dev/shm`, and the 64 MB that Docker gives by default ran out ([D36](../decisions.md#d36-sum-the-apy-and-apr-terms-in-sql)). Prometheus may use 1 GB of memory and Grafana 512 MB. `db` has no memory limit, because the image sizes `shared_buffers` from the memory it sees on the first start of its volume, and a later limit below that can get the server killed.
+Every service but `migrate` has `restart: unless-stopped`. `db`, `prometheus` and `grafana` have a healthcheck, and `grafana` starts once `prometheus` is healthy. The image of the indexer has no shell and no HTTP client, so `ingest` and `api` have no healthcheck. Prometheus scrapes them, and `IndexerDown` and `ApiNotReady` fire when one stops answering. Both get 40 s to stop, which is longer than `shutdown_timeout`.
 
-No password is in the file. Compose reads `DB_SUPERUSER_PASSWORD`, `DB_WRITER_PASSWORD`, `DB_READER_PASSWORD` and `GRAFANA_ADMIN_PASSWORD` from the environment or from `.env`, which git ignores and `.env.example` lists, and refuses to start while one is empty. The URLs in `.env.example` take the two role passwords from the same file. Start the database with `docker compose --env-file .env -f deploy/compose.yaml up -d --wait db`, so that `migrate` runs only once the healthcheck passes. Without `--env-file`, compose looks for `.env` in `deploy/`, beside the compose file. `sqlx::query!` reads `DATABASE_URL`, not `BT_DATABASE__URL`, so a build that checks queries online also needs `export DATABASE_URL=$BT_DATABASE__URL`.
+Each published port is on `PUBLISH_ADDR`, which is `127.0.0.1` by default, and `DB_PORT`, `API_PORT`, `PROMETHEUS_PORT` and `GRAFANA_PORT` change the host ports. `db` has 1 GB of shared memory, because a parallel statement takes dynamic shared memory from `/dev/shm`, and the 64 MB that Docker gives by default ran out ([D36](../decisions.md#d36-sum-the-apy-and-apr-terms-in-sql)). Prometheus may use 1 GB of memory, Grafana 512 MB, and the exporter 128 MB. `db` has no memory limit, because the image sizes `shared_buffers` from the memory it sees on the first start of its volume, and a later limit below that can get the server killed.
 
-The database has the two roles of [storage](04-storage.md#connect-as-a-writer-and-a-reader). On its first start the `db` service runs `deploy/roles.sql` through `deploy/initdb/roles.sh`, which creates `bt_writer` and `bt_reader`. `migrate`, `ingest` and `checkpoint` connect as `bt_writer` with `database.url`, and `serve` and `status` as `bt_reader` with `database.read_url`.
+No password is in the file. Compose reads `BT_CHAIN__URLS`, `DB_SUPERUSER_PASSWORD`, `DB_WRITER_PASSWORD`, `DB_READER_PASSWORD` and `GRAFANA_ADMIN_PASSWORD` from the environment or from `.env`, which git ignores and `.env.example` lists, and refuses to start while one is empty. It builds the two database URLs of the services from the role passwords, so a password must need no escaping in a URL. Without `--env-file`, compose looks for `.env` in `deploy/`, beside the compose file. `sqlx::query!` reads `DATABASE_URL`, not `BT_DATABASE__URL`, so a build on the host that checks queries online also needs `export DATABASE_URL=$BT_DATABASE__URL`.
 
-The node is not part of the stack. `BT_CHAIN__URLS` points at an archive node. Prometheus scrapes `ingest` as job `bt-ingest` and `api` as job `bt-api`, the names the [alerts](07-observability.md#alert-on-symptoms) use.
+The database has the two roles of [storage](04-storage.md#connect-as-a-writer-and-a-reader). On its first start the `db` service runs `deploy/roles.sql` through `deploy/initdb/roles.sh`, which creates `bt_writer` and `bt_reader`. `migrate` and `ingest` connect as `bt_writer` with `database.url`. `api` has only `database.read_url` and connects as `bt_reader`. `ingest` has that URL too, for `docker compose exec ingest bt-indexer status`. `postgres-exporter` also connects as `bt_reader`, with its `wal` collector off, because the reader may not list the WAL directory. It also runs the custom queries of `deploy/postgres-exporter/queries.yaml`, which compose mounts and names with `--extend.query-path`, for the hypertable size and compression panels ([observability](07-observability.md#hypertables)). v0.21.1 logs that flag as deprecated and still runs the queries.
 
-Once the stack is complete, `docker compose up` with a node URL is to bring up a working indexer, the API on `localhost:8080`, and dashboards on `localhost:3000`. `docker compose exec ingest bt-indexer status --watch` then shows each job's block, mode, and ETA, and the README is to open with those two commands.
+The node is not part of the stack. `BT_CHAIN__URLS` points at an archive node. Compose passes `BT_JOBS__<NAME>__START` on to `ingest` for each of the five jobs when it is set. Prometheus scrapes `ingest` as job `bt-ingest` and `api` as job `bt-api`, the names the [alerts](07-observability.md#alert-on-symptoms) use, and the exporter as job `postgres`.
+
+`docker compose up` with a node URL brings up a working indexer, the API on `localhost:8080`, and dashboards on `localhost:3000`. `docker compose exec ingest bt-indexer status --watch` then shows each job's block, mode, and ETA.
 
 ## Release
 
-Planned in [plan step 61](../plan/08-ship.md#step-61-chorerelease-tag-v010-with-a-generated-changelog). No release exists yet.
+[Plan step 61](../plan/08-ship.md#step-61-chorerelease-tag-v010-with-a-generated-changelog) added the release workflow. No tag and no release exist yet, so the workflow has not run. [Cut a release](../operations.md#cut-a-release) gives the steps.
 
-- Versions follow SemVer. A `v*` tag builds the image, pushes it to GitHub Container Registry, and publishes a GitHub release.
-- `git-cliff` writes `CHANGELOG.md` from Conventional Commits.
-- Each release notes the highest runtime spec it has decoder fixtures for. A chain upgrade beyond that spec needs a run of `bt-indexer metadata diff` before the next deploy.
+- Versions follow SemVer. The version is `version` under `[workspace.package]` in `Cargo.toml`, and a tag is that version with a `v` in front.
+- `git-cliff` writes `CHANGELOG.md` from the Conventional Commit subjects, with `cliff.toml`. It groups them by type, and inside a type by scope. It leaves out every subject that is not a Conventional Commit, which today is only the merge commits.
+- `.github/workflows/release.yml` runs on a push of a `v*` tag. It refuses a tag that does not match the version in `Cargo.toml`, and a version that `CHANGELOG.md` has no section for. It builds the image from the `Dockerfile` with the tagged commit, pushes it to GitHub Container Registry as `ghcr.io/urbanwill/rust-bittensor-indexer:<version>`, and then publishes a GitHub release for the tag.
+- The release notes are the tag's section of the changelog and one sentence that names the highest runtime spec with decoder fixtures, the highest `<spec>.scale` in `fixtures/metadata/`. A chain upgrade beyond that spec needs a run of `bt-indexer metadata diff` before the next deploy.

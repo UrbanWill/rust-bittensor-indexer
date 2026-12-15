@@ -1158,16 +1158,15 @@ Each item below is work that a Status line above says was not done. An item that
 - **C3.** A block with only some subnets missing in `subnet_price` is not found. The cost of the bounded gap query was not measured.
 - **C5.** `start_ingest` is still in `bt-indexer` and not in `bt-ingest`.
 - **S1.** The take is not stored per `epoch_dividend` row, so the gross yield uses the current take.
-- **E1, E3, E4, S1, H5.** `scripts/load.sh` was not run again after these changes. The README tables are from before them.
+- **E1, E3, E4, S1, H5.** `scripts/load.sh` ran again on 2026-12-15, on generated rows. With the response cache off, the stake routes miss a p99 of 100 ms at 200 requests a second. No load test has run on an indexed database.
 - **E3.** `GET /v1/validators/{hotkey}/stakes` is not paged, and the stakes of a subnet have no stake filter.
-- **E7, H4.** The compose file has no `migrate`, `ingest` or `api` service, because no image exists (plan steps 56 and 57).
-- **F1.** The dashboard rows were checked by a test and not viewed in Grafana.
 - **F3.** The start line of `serve`, and the order of the head tracker before the jobs, have no test.
 - **F7.** `status --json` is not built.
 - **G1.** No independent check recomputes served values from node storage.
 - **G4.** `bt-domain` still derives `DecodeAsType` for `Hotkey` and `Coldkey` and implements `Serialize` for five types.
 - **G5.** `arithmetic_side_effects` is denied in `bt-domain` only.
-- **H2.** CI runs no `cargo machete`, no coverage, and no image build.
+- **Dashboard.** The five Progress panels are copies that differ only in the worker. A Grafana variable and a repeated panel would make one panel of them.
+- **Alert rules.** `scripts/check-runbook.sh` and `observability_test.rs` each read `alerts.yaml` line by line, and the test reads the exporter's queries the same way. A YAML parser would make both one check.
 - **H5.** The release profile was not measured. The OTLP exporter is not behind a cargo feature. The advisory `RUSTSEC-2026-0543` against chrono is ignored until sqlx supports another time crate.
 
 The final review left these items. None is a known wrong answer of the API.

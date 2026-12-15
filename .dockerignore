@@ -1,0 +1,11 @@
+# rust-toolchain.toml stays out: it asks for components that the build does not use, and rustup
+# would download them.
+*
+!.cargo
+!.sqlx
+!Cargo.lock
+!Cargo.toml
+!config/default.toml
+!crates
+!fixtures/specs.csv
+!openapi.json

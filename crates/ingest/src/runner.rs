@@ -6,8 +6,8 @@ use crate::{
 };
 use bt_chain::{BlockSource, Chain, ChainError};
 use bt_domain::{
-    BlockNumber, BlockRef, Checkpoint, Start, first_readable, mode, newest_scheduled,
-    retention_covers, start_block,
+    BlockNumber, BlockRef, Checkpoint, Start, first_readable, newest_scheduled, retention_covers,
+    start_block,
 };
 use bt_store::{Store, StoreError};
 use std::fmt;
@@ -151,11 +151,7 @@ pub async fn open_checkpoint<J: Job, S: BlockSource>(
         }
         Err(err) => return Err(err.into()),
     };
-    report_start(
-        J::NAME,
-        &cp,
-        mode(job.schedule(), cp.last_block, head.number),
-    );
+    report_start(J::NAME, &cp, job.schedule(), head.number);
 
     Ok(cp)
 }
@@ -286,7 +282,7 @@ async fn open_at<J: Job>(
         .create_checkpoint(J::NAME, first, Start::Block(first))
         .await?;
     let cp = store.checkpoint(J::NAME).await?;
-    report_start(J::NAME, &cp, mode(job.schedule(), cp.last_block, last));
+    report_start(J::NAME, &cp, job.schedule(), last);
 
     Ok(cp)
 }

@@ -1,15 +1,134 @@
 # Bittensor indexer
 
 A Rust indexer for the Bittensor chain. `bt-indexer ingest` reads prices, validators, epoch
-dividends, validator baskets, and subnet identities from a Subtensor node into TimescaleDB.
-A backfill needs an archive node. Once every job follows the head, the indexer reads state only
-at the head and its parent. A restart across a runtime upgrade needs the state of the blocks it
-missed ([chain data](docs/design/02-chain-data.md#what-still-needs-the-state-of-old-blocks)).
-`bt-indexer status` shows where each job is. The design is in [docs/design](docs/design)
-and the build plan in [docs/plan](docs/plan/README.md).
+dividends, validator baskets, and subnet identities from a Subtensor node into TimescaleDB, and
+`bt-indexer serve` answers them over HTTP under `/v1`.
 
-To run the indexer, follow [docs/operations.md](docs/operations.md). It gives the steps for a
-first start, an upgrade, each alert, a gap, a new node, a backup, and the exit codes.
+## Run it with Docker Compose
+
+You need Docker with Compose v2, and the URL of a Subtensor node. Copy `.env.example` to `.env`,
+set `BT_CHAIN__URLS` and the four passwords (`openssl rand -hex 24` makes one), and run from the
+repository root:
+
+```sh
+BT_GIT_COMMIT=$(git rev-parse --short=12 HEAD) docker compose --env-file .env -f deploy/compose.yaml up -d --wait
+docker compose --env-file .env -f deploy/compose.yaml exec ingest bt-indexer status --watch
+```
+
+The first command builds the image, with the commit that `bt-indexer --version` prints, creates the database and its two roles, runs `migrate`, and
+starts `ingest`, `api`, Prometheus, and Grafana. The second shows where each job is:
+
+```console
+HEAD 9,724,579 finalized 2m ago
+WORKER      MODE      BLOCK      HEAD       LAG  DONE    RATE   ETA  COMMITTED
+baskets     live      9,724,500  9,724,579  0    100.0%  0.3/s  -    16m ago
+epochs      live      9,724,579  9,724,579  0    100.0%  0.1/s  -    1m ago
+identities  live      9,724,500  9,724,579  0    100.0%  0.1/s  -    16m ago
+prices      backfill  9,724,522  9,724,579  57   97.2%   1.5/s  38s  0s ago
+validators  live      9,724,500  9,724,579  0    100.0%  0.1/s  -    16m ago
+```
+
+The API answers on `http://127.0.0.1:8080`, and `/readyz` answers 200 once every job follows
+the head. Grafana is on `http://127.0.0.1:3000`, as `admin` with the password from `.env`.
+
+![The Indexer dashboard in Grafana, one hour after a first start](docs/images/dashboard.png)
+
+By default `prices` reads 2 days back, and `epochs` and `baskets` 31 days back, which needs an
+archive node. [Choose where each job starts](#choose-where-each-job-starts) shows how to start
+nearer the head. [docs/operations.md](docs/operations.md) gives the steps for an upgrade, each
+alert, a gap, a new node, a backup, and the exit codes.
+
+### Measured first start
+
+On 2026-12-15, a fresh clone of commit `cbe31b4` went from `up` to `/readyz` 200 in 50 min 38 s,
+on an Apple M1 Pro with 6 cores and 11.7 GB given to Docker Desktop. `prices`, `epochs` and
+`baskets` started 6 hours back (`window:6h`), and `validators` and `identities` at the head.
+
+| Step | Time from `up` |
+|---|---|
+| The image built, the database started, `migrate` ran, every service up | 2 min 52 s |
+| `/readyz` answers 503 with `prices` and `epochs` 1,792 blocks behind, and no block of `validators` | 3 min 58 s |
+| Every job committed, `prices` and `epochs` in backfill | at most 4 min 58 s, the next sample |
+| `/readyz` answers 200 | 50 min 38 s |
+
+The node set the time. It was a hosted node whose key limited the request rate. Over the backfill
+the indexer sent about 20 requests a second, and about half came back with
+`the node limited the request rate`, each retried after a wait. `prices` read 0.4 to 1.5 blocks a
+second. With the defaults and an archive node without that limit, see
+[Measured backfill](#measured-backfill).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    node[(Subtensor<br/>archive node)]
+
+    subgraph ingest[bt-indexer ingest]
+        direction TB
+        heads[Head tracker] --> runner
+        subgraph runner[Runner]
+            direction TB
+            prices[prices]
+            validators[validators]
+            epochs[epochs]
+            baskets[baskets]
+            identities[identities]
+            events[events<br/>release 2]
+        end
+        events -.-> folder[Position folder<br/>release 2]
+        recon[Reconciler<br/>release 2]
+    end
+
+    subgraph pg[PostgreSQL + TimescaleDB]
+        progress[(checkpoint,<br/>chain_head)]
+        state[(Current state,<br/>hypertables)]
+        r2[(Facts, positions,<br/>candles<br/>release 2)]
+    end
+
+    api[bt-indexer serve<br/>Axum]
+    status[bt-indexer status]
+    clients[API clients]
+    prom[Prometheus] --> graf[Grafana]
+
+    node -- finalized heads --> heads
+    node -- storage, runtime APIs --> runner
+    node -. stake info .-> recon
+    runner --> state
+    runner --> progress
+    heads --> progress
+    events -.-> r2
+    folder -.-> r2
+    recon -.-> r2
+    pg --> api
+    progress --> status
+    api -- HTTP routes --> clients
+    ingest -. /metrics .-> prom
+    api -. /metrics .-> prom
+```
+
+Dotted lines are release 2. `ingest` and `serve` are two processes of one binary, and they share
+nothing but the database. [The overview](docs/design/01-overview.md) explains each part, and
+[docs/design](docs/design) holds the full design.
+
+## Known limits
+
+- **No events and no positions.** Release 1 indexes state, not events. Staking actions,
+  transfers, positions, and candles are release 2
+  ([roadmap](docs/design/10-roadmap.md#release-2)), and none is started.
+- **One node.** `BT_CHAIN__URLS` takes one URL, and the indexer has no failover. A backfill, and a
+  restart across a runtime upgrade, need an archive node.
+- **The stake routes depend on the response cache under load.** With the cache on, the default,
+  every data route kept a p99 near 4 ms at 200 requests a second on generated rows. With the cache
+  off, the three stake routes missed the target of 100 ms and shed up to 29% of their requests
+  ([Load test on generated rows](#load-test-on-generated-rows)). The cache holds an answer until
+  the next commit of a job, so a stream of distinct pages or validators reaches the database.
+- **A yield is `null` for the first 7 days** of a job's history.
+- **No alert routing.** The bundled Prometheus evaluates the alert rules and shows them at
+  `/alerts`. It sends them nowhere until you add an Alertmanager
+  ([Respond to an alert](docs/operations.md#respond-to-an-alert)).
+- **New runtime specs.** The decoders have fixtures up to spec 490. A chain upgrade past it needs
+  `bt-indexer metadata diff` before the next deploy.
+- [docs/improvements.md](docs/improvements.md#what-is-left) lists the smaller items left.
 
 ## Set up the database
 
@@ -49,6 +168,10 @@ a node that keeps no old state:
 export BT_JOBS__PRICES__START=head BT_JOBS__EPOCHS__START=head BT_JOBS__BASKETS__START=head
 bt-indexer ingest
 ```
+
+With Docker Compose, set the same variables in `.env`, not in the shell. Compose passes them on
+to `ingest` from either place, so a later `up` from a shell without them would recreate `ingest`
+with another start, and `ingest` refuses a start that differs from the stored one.
 
 A yield is `null` until its job has 7 days of history, so a start at the head serves no yield
 for the first 7 days. `/readyz` does not wait for that history. It answers 200 once every job
@@ -171,10 +294,63 @@ These numbers replace the estimates in
 `scripts/load.sh` sends 200 requests a second to each data route for 60 s. It then sets
 `api.max_concurrent_requests` to 2 and sends 400 a second to one route.
 
+### Run of 2026-12-15
+
+Two runs of commit `583577e` with a release build, on generated rows. `scripts/load.sh seed`
+filled `bt_load` with 1,017,728 `subnet_price` rows, 1,246,368 `epoch_dividend` rows, 86,271
+`basket_snapshot` rows, 3,500 validators and 11,140 stakes. Subnet 1 holds 598,000
+`epoch_dividend` rows in its 30 days. The seed writes no stored APY sums, so the stake rows off
+root carry a `null` net yield. The first run used the default response cache of 64 MiB. The second
+set `BT_API__RESPONSE_CACHE_BYTES=0`, so that each request read the database.
+
+```sh
+scripts/load.sh seed
+scripts/load.sh
+BT_API__RESPONSE_CACHE_BYTES=0 scripts/load.sh
+scripts/load.sh drop
+```
+
+Latency in ms, from each request's scheduled start to its last byte. 12,000 requests went to each
+route.
+
+| Route | Cache | p50 | p95 | p99 | 503 | Items |
+|---|---|---|---|---|---|---|
+| `/v1/subnets` | on | 1.76 | 2.81 | 4.15 | 0 | 100 |
+| | off | 6.62 | 12.06 | 26.41 | 0 | |
+| `/v1/validators` | on | 1.76 | 2.77 | 4.20 | 0 | 100 |
+| | off | 6.12 | 62.04 | 92.51 | 72 | |
+| `/v1/subnets/1/stakes` | on | 1.79 | 2.87 | 4.42 | 0 | 100 |
+| | off | 40.84 | 137.87 | 212.43 | 1,469 | |
+| `/v1/subnets/0/stakes` | on | 1.78 | 2.85 | 4.14 | 0 | 100 |
+| | off | 63.08 | 168.56 | 216.64 | 3,443 | |
+| `/v1/validators/{rank 1}/stakes` | on | 1.78 | 2.88 | 4.32 | 0 | 129 |
+| | off | 26.25 | 87.30 | 132.70 | 336 | |
+
+- **With the cache on,** every route passed: every request got 200 with items, and every p99 was
+  below 100 ms. After the first request each answer came from memory, so this run measured HTTP
+  and the cache. The database container used 4% to 7% of a core.
+- **With the cache off,** the script failed four routes. Each 503 was `server overloaded`: a
+  request over `api.max_concurrent_requests` (20) was shed at once. The three stake routes also
+  missed the p99 of 100 ms. `/v1/subnets/0/stakes` is the slowest, as in the
+  [route benchmark](#benchmark-of-the-data-routes), because the root APR sums every snapshot of
+  each hotkey. The cache helps a client that asks again for an answer it holds. A stream of
+  distinct pages or validators reaches the database at these rates.
+- **Overload,** at a limit of 2 and 400 requests a second to `/v1/subnets/1/stakes` for 20 s:
+  with the cache on, 7,985 answered 200 and 15 answered 503, at a p99 of 2.81 ms. With it off,
+  5,792 answered 200 and 2,208 answered 503, at a p99 of 27.47 ms. Each 503 carried
+  `Retry-After: 1`, and `/healthz` answered every poll with 200 in both runs.
+- **Machine.** Apple M1 Pro, 8 cores, 32 GB of memory, macOS. The server, `oha` 1.17.0, and the
+  database ran on it. The database is TimescaleDB 2.31.0 on PostgreSQL 17 in Docker Desktop, with
+  6 cores and 11.7 GB. A compose stack of the indexer that followed the head ran beside it and
+  used under 0.07 of a core at every sample of the first run. An Android emulator used 9% to 32%
+  of a core.
+
+### Runs of 2026-12-09, before `/v1`
+
 The runs below are from before the routes moved under `/v1`
 ([D51](docs/decisions.md#d51-serve-the-data-routes-under-v1-with-one-row-per-subnet-and-stakes-named-as-stakes)).
-Each table names a route by the path it had in that run, and the load test was not repeated on
-the new paths.
+Each table names a route by the path it had in that run. The [run of 2026-12-15](#run-of-2026-12-15)
+uses the new paths.
 
 | Path in the runs below | Path now |
 |---|---|
@@ -183,8 +359,9 @@ the new paths.
 | `/subnets/{netuid}/validators` | `/v1/subnets/{netuid}/stakes` |
 | `/validators/{hotkey}/subnets` | `/v1/validators/{hotkey}/stakes` |
 
-The numbers below are not the run that closes M3. They come from generated rows on an Apple M1 Pro, not from the indexed
-database on the machine above. That run is still to be done.
+These numbers come from generated rows on an Apple M1 Pro, not from the indexed database on the
+machine of [Measured backfill](#measured-backfill). A run on an indexed database is still to be
+done.
 
 The test ran on 2026-12-09, twice before and twice after the sums behind the stake routes moved
 from the API process into SQL ([D36](docs/decisions.md#d36-sum-the-apy-and-apr-terms-in-sql)).
@@ -199,8 +376,8 @@ Since these runs, `api.max_concurrent_requests` defaults to 20, the size of the 
 to 64. A request over the limit is shed at once, and no request that is let in waits for one of
 the 20 connections
 ([D49](docs/decisions.md#d49-let-in-no-more-requests-than-the-pool-serves)). The p95 and p99
-near 2 s in the tables below match the wait for a connection under the old default. The load
-test was not repeated with the new one.
+near 2 s in the tables below match the wait for a connection under the old default. The run of 2026-12-15
+uses the new default.
 
 Also since these runs, the server keeps each answer's JSON and gzip in memory until a job
 commits, and answers 304 to a client that sends back the `ETag` of the newest answer
@@ -211,12 +388,12 @@ the server's time on `/validators`.
 Also since these runs, the sums behind the epoch APYs moved from the request to the `epochs` job
 ([D48](docs/decisions.md#d48-store-the-sums-behind-an-epoch-apy-and-bring-them-up-to-date-in-every-commit-of-the-epochs-job)).
 The figures below for `/subnets/1/validators` and `/validators/{hotkey}/subnets` are from before
-that change, and the load test was not repeated after it. Measured as prepared statements in
+that change, and the run of 2026-12-15 is after it. Measured as prepared statements in
 `psql`, on generated rows where one subnet holds 598,000 `epoch_dividend` rows in its span, the
 read of that subnet's 594 stakes took 1.4 ms, where the sums alone took 370 ms. The root APR
 of `/subnets/0/validators` is computed as before.
 
-### Before the sums moved to SQL
+#### Before the sums moved to SQL
 
 Both runs are of the commit that added the script, whose parent is `3e523dd`. Each latency cell
 holds run 1, then run 2, in milliseconds.
@@ -253,7 +430,7 @@ holds run 1, then run 2, in milliseconds.
   11.7 GB. It fits in the 2,987 MB of `shared_buffers`, and the plans showed buffer hits only.
   Before the runs the load average was 2.4 to 3.8, from a desktop session and other containers.
 
-### After the sums moved to SQL
+#### After the sums moved to SQL
 
 Both runs are of commit `b7a349e`, on the same machine, with the same flags and the same
 generated rows.
@@ -292,7 +469,7 @@ load and misses a p99 of 100 ms.
   connection, which fall into the 5 s of load before each count. In the 30 s run below, no
   parallel worker ran in any of 12 samples.
 
-### What limits each number
+#### What limits each number
 
 - **`/pools` and `/v1/subnet-identities`** have about the same p50 in all four runs. Their p99
   moved between 8.6 and 72.9 ms, so the tail is noise from the rest of the machine.
@@ -343,7 +520,7 @@ load and misses a p99 of 100 ms.
   with 37,000 rows a request, answered 66 of 200 requests a second. A validator with stake on
   root and on 16 subnets held the rate at a p99 of 29 ms. Neither was measured again.
 
-### Overload
+#### Overload
 
 With a limit of 2, 400 requests a second went to `/subnets/1/validators` for 20 s.
 

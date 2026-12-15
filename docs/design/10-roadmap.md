@@ -75,6 +75,8 @@ M4 was a 24-hour shadow run against the reference squid. [D38](../decisions.md#d
 
 M5 starts once M4 is closed. It no longer waits for a shadow run.
 
+The check passed on 2026-12-15, on a fresh clone in a compose project of its own, which stood in for a clean machine ([README](../README.md#measured-first-start)). M5 closes with the `v0.1.0` tag of [plan step 61](../plan/08-ship.md#step-61-chorerelease-tag-v010-with-a-generated-changelog).
+
 - The Docker image and `deploy/compose.yaml`.
 - CI with every job in [quality](09-quality.md).
 - The dashboards, the alert rules, and a runbook section for each alert.

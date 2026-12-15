@@ -1,5 +1,6 @@
-//! Sets `BT_GIT_COMMIT` to the commit the binary is built from, or `unknown` outside git.
+//! Sets `BT_GIT_COMMIT` to the commit the binary is built from.
 
+use std::env;
 use std::path::Path;
 use std::process::Command;
 
@@ -21,6 +22,11 @@ fn main() {
             println!("cargo:rerun-if-changed={path}");
         }
     }
-    let commit = git(&["rev-parse", "--short=12", "HEAD"]).unwrap_or_else(|| "unknown".to_owned());
+    println!("cargo:rerun-if-env-changed=BT_GIT_COMMIT");
+    let commit = env::var("BT_GIT_COMMIT")
+        .ok()
+        .filter(|commit| !commit.is_empty())
+        .or_else(|| git(&["rev-parse", "--short=12", "HEAD"]))
+        .unwrap_or_else(|| "unknown".to_owned());
     println!("cargo:rustc-env=BT_GIT_COMMIT={commit}");
 }

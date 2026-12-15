@@ -82,7 +82,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * (bt_checkpoint_block{worker=\"prices\"} - bt_start_block{worker=\"prices\"}) / clamp_min(bt_checkpoint_block{worker=\"prices\"} + bt_lag_blocks{worker=\"prices\"} - bt_start_block{worker=\"prices\"}, 1)",
+          "expr": "100 - 100 * bt_lag_blocks{worker=\"prices\"} / clamp_min(bt_checkpoint_block{worker=\"prices\"} + bt_lag_blocks{worker=\"prices\"} - bt_start_block{worker=\"prices\"}, 1)",
           "refId": "D",
           "legendFormat": "Percent done",
           "instant": true
@@ -96,6 +96,16 @@
           "refId": "E",
           "legendFormat": "ETA",
           "instant": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(ALERTS{alertname=~\"IndexerStalled|IndexerLagging\", alertstate=\"firing\", worker=\"prices\"}) or vector(0)",
+          "refId": "F",
+          "legendFormat": "Alert",
+          "instant": true
         }
       ],
       "options": {
@@ -106,14 +116,18 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "none",
+        "colorMode": "background",
         "graphMode": "none",
         "textMode": "value_and_name",
-        "orientation": "vertical"
+        "orientation": "horizontal"
       },
       "fieldConfig": {
         "defaults": {
-          "noValue": "no data"
+          "noValue": "no data",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "transparent"
+          }
         },
         "overrides": [
           {
@@ -199,9 +213,56 @@
                 "value": "s"
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "F"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "none"
+                      },
+                      "1": {
+                        "text": "firing"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
           }
         ]
-      }
+      },
+      "description": "Turns red while IndexerStalled or IndexerLagging fires for prices."
     },
     {
       "id": 11,
@@ -253,7 +314,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * (bt_checkpoint_block{worker=\"validators\"} - bt_start_block{worker=\"validators\"}) / clamp_min(bt_checkpoint_block{worker=\"validators\"} + bt_lag_blocks{worker=\"validators\"} - bt_start_block{worker=\"validators\"}, 1)",
+          "expr": "100 - 100 * bt_lag_blocks{worker=\"validators\"} / clamp_min(bt_checkpoint_block{worker=\"validators\"} + bt_lag_blocks{worker=\"validators\"} - bt_start_block{worker=\"validators\"}, 1)",
           "refId": "D",
           "legendFormat": "Percent done",
           "instant": true
@@ -267,6 +328,16 @@
           "refId": "E",
           "legendFormat": "ETA",
           "instant": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(ALERTS{alertname=~\"IndexerStalled|IndexerLagging\", alertstate=\"firing\", worker=\"validators\"}) or vector(0)",
+          "refId": "F",
+          "legendFormat": "Alert",
+          "instant": true
         }
       ],
       "options": {
@@ -277,14 +348,18 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "none",
+        "colorMode": "background",
         "graphMode": "none",
         "textMode": "value_and_name",
-        "orientation": "vertical"
+        "orientation": "horizontal"
       },
       "fieldConfig": {
         "defaults": {
-          "noValue": "no data"
+          "noValue": "no data",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "transparent"
+          }
         },
         "overrides": [
           {
@@ -370,9 +445,56 @@
                 "value": "s"
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "F"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "none"
+                      },
+                      "1": {
+                        "text": "firing"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
           }
         ]
-      }
+      },
+      "description": "Turns red while IndexerStalled or IndexerLagging fires for validators."
     },
     {
       "id": 12,
@@ -424,7 +546,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * (bt_checkpoint_block{worker=\"epochs\"} - bt_start_block{worker=\"epochs\"}) / clamp_min(bt_checkpoint_block{worker=\"epochs\"} + bt_lag_blocks{worker=\"epochs\"} - bt_start_block{worker=\"epochs\"}, 1)",
+          "expr": "100 - 100 * bt_lag_blocks{worker=\"epochs\"} / clamp_min(bt_checkpoint_block{worker=\"epochs\"} + bt_lag_blocks{worker=\"epochs\"} - bt_start_block{worker=\"epochs\"}, 1)",
           "refId": "D",
           "legendFormat": "Percent done",
           "instant": true
@@ -438,6 +560,16 @@
           "refId": "E",
           "legendFormat": "ETA",
           "instant": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(ALERTS{alertname=~\"IndexerStalled|IndexerLagging\", alertstate=\"firing\", worker=\"epochs\"}) or vector(0)",
+          "refId": "F",
+          "legendFormat": "Alert",
+          "instant": true
         }
       ],
       "options": {
@@ -448,14 +580,18 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "none",
+        "colorMode": "background",
         "graphMode": "none",
         "textMode": "value_and_name",
-        "orientation": "vertical"
+        "orientation": "horizontal"
       },
       "fieldConfig": {
         "defaults": {
-          "noValue": "no data"
+          "noValue": "no data",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "transparent"
+          }
         },
         "overrides": [
           {
@@ -541,9 +677,56 @@
                 "value": "s"
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "F"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "none"
+                      },
+                      "1": {
+                        "text": "firing"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
           }
         ]
-      }
+      },
+      "description": "Turns red while IndexerStalled or IndexerLagging fires for epochs."
     },
     {
       "id": 13,
@@ -595,7 +778,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * (bt_checkpoint_block{worker=\"baskets\"} - bt_start_block{worker=\"baskets\"}) / clamp_min(bt_checkpoint_block{worker=\"baskets\"} + bt_lag_blocks{worker=\"baskets\"} - bt_start_block{worker=\"baskets\"}, 1)",
+          "expr": "100 - 100 * bt_lag_blocks{worker=\"baskets\"} / clamp_min(bt_checkpoint_block{worker=\"baskets\"} + bt_lag_blocks{worker=\"baskets\"} - bt_start_block{worker=\"baskets\"}, 1)",
           "refId": "D",
           "legendFormat": "Percent done",
           "instant": true
@@ -609,6 +792,16 @@
           "refId": "E",
           "legendFormat": "ETA",
           "instant": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(ALERTS{alertname=~\"IndexerStalled|IndexerLagging\", alertstate=\"firing\", worker=\"baskets\"}) or vector(0)",
+          "refId": "F",
+          "legendFormat": "Alert",
+          "instant": true
         }
       ],
       "options": {
@@ -619,14 +812,18 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "none",
+        "colorMode": "background",
         "graphMode": "none",
         "textMode": "value_and_name",
-        "orientation": "vertical"
+        "orientation": "horizontal"
       },
       "fieldConfig": {
         "defaults": {
-          "noValue": "no data"
+          "noValue": "no data",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "transparent"
+          }
         },
         "overrides": [
           {
@@ -712,9 +909,56 @@
                 "value": "s"
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "F"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "none"
+                      },
+                      "1": {
+                        "text": "firing"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
           }
         ]
-      }
+      },
+      "description": "Turns red while IndexerStalled or IndexerLagging fires for baskets."
     },
     {
       "id": 14,
@@ -766,7 +1010,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * (bt_checkpoint_block{worker=\"identities\"} - bt_start_block{worker=\"identities\"}) / clamp_min(bt_checkpoint_block{worker=\"identities\"} + bt_lag_blocks{worker=\"identities\"} - bt_start_block{worker=\"identities\"}, 1)",
+          "expr": "100 - 100 * bt_lag_blocks{worker=\"identities\"} / clamp_min(bt_checkpoint_block{worker=\"identities\"} + bt_lag_blocks{worker=\"identities\"} - bt_start_block{worker=\"identities\"}, 1)",
           "refId": "D",
           "legendFormat": "Percent done",
           "instant": true
@@ -780,6 +1024,16 @@
           "refId": "E",
           "legendFormat": "ETA",
           "instant": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(ALERTS{alertname=~\"IndexerStalled|IndexerLagging\", alertstate=\"firing\", worker=\"identities\"}) or vector(0)",
+          "refId": "F",
+          "legendFormat": "Alert",
+          "instant": true
         }
       ],
       "options": {
@@ -790,14 +1044,18 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "none",
+        "colorMode": "background",
         "graphMode": "none",
         "textMode": "value_and_name",
-        "orientation": "vertical"
+        "orientation": "horizontal"
       },
       "fieldConfig": {
         "defaults": {
-          "noValue": "no data"
+          "noValue": "no data",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "transparent"
+          }
         },
         "overrides": [
           {
@@ -883,9 +1141,56 @@
                 "value": "s"
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "F"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "none"
+                      },
+                      "1": {
+                        "text": "firing"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
           }
         ]
-      }
+      },
+      "description": "Turns red while IndexerStalled or IndexerLagging fires for identities."
     },
     {
       "id": 15,
@@ -1575,6 +1880,90 @@
           },
           "expr": "sum by (table) (rate(bt_batch_rows_sum[5m])) / sum by (table) (rate(bt_batch_rows_count[5m]))",
           "legendFormat": "{{table}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 119,
+      "type": "timeseries",
+      "title": "Hypertable size",
+      "description": "Bytes on disk of each hypertable, its indexes and TOAST included.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 46
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "timescaledb_hypertable_size_total_bytes",
+          "legendFormat": "{{hypertable}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 120,
+      "type": "timeseries",
+      "title": "Compression ratio",
+      "description": "Bytes before compression over bytes after, for the compressed chunks of each hypertable with compression on. A hypertable shows no data until its first chunk is compressed, because the byte counts are NaN until then.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 46
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "timescaledb_hypertable_compression_before_bytes / (timescaledb_hypertable_compression_after_bytes > 0)",
+          "legendFormat": "{{hypertable}}",
           "refId": "A"
         }
       ]

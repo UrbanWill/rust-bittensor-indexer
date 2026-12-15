@@ -11,9 +11,12 @@ use tower::ServiceExt;
 const OBSERVABILITY: &str = include_str!("../../../docs/design/07-observability.md");
 const DASHBOARD: &str = include_str!("../../../deploy/grafana/dashboards/indexer.json");
 const ALERTS: &str = include_str!("../../../deploy/prometheus/alerts.yaml");
+const QUERIES: &str = include_str!("../../../deploy/postgres-exporter/queries.yaml");
 
-fn names_in(text: &str) -> BTreeSet<String> {
-    text.match_indices("bt_")
+const EXPORTER_METRIC_PREFIX: &str = "timescaledb_hypertable_";
+
+fn names_in(text: &str, prefix: &str) -> BTreeSet<String> {
+    text.match_indices(prefix)
         .filter(|(at, _)| {
             let before = text[..*at].chars().next_back();
             !before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -27,13 +30,43 @@ fn names_in(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
-fn documented() -> BTreeSet<String> {
+fn documented(prefix: &str) -> BTreeSet<String> {
     let start = OBSERVABILITY.find("## Export these metrics").unwrap();
     let end = OBSERVABILITY.find("### Release 2").unwrap();
+    let row = format!("| `{prefix}");
     OBSERVABILITY[start..end]
         .lines()
-        .filter_map(|line| line.strip_prefix("| `bt_"))
-        .map(|rest| format!("bt_{}", rest.split('`').next().unwrap()))
+        .filter_map(|line| line.strip_prefix(row.as_str()))
+        .map(|rest| format!("{prefix}{}", rest.split('`').next().unwrap()))
+        .collect()
+}
+
+fn queried_by_exporter() -> BTreeSet<String> {
+    let (mut query, mut column) = ("", "");
+    let mut names = BTreeSet::new();
+    for line in QUERIES.lines() {
+        if let Some(key) = line
+            .strip_suffix(':')
+            .filter(|key| !key.starts_with([' ', '#']))
+        {
+            query = key;
+        } else if let Some(key) = line
+            .trim()
+            .strip_prefix("- ")
+            .and_then(|key| key.strip_suffix(':'))
+        {
+            column = key;
+        } else if line.trim() == "usage: GAUGE" {
+            names.insert(format!("{query}_{column}"));
+        }
+    }
+    names
+}
+
+fn alerts_in(expr: &str) -> Vec<&str> {
+    expr.split("ALERTS{alertname=~\"")
+        .skip(1)
+        .flat_map(|rest| rest.split('"').next().unwrap().split('|'))
         .collect()
 }
 
@@ -93,7 +126,7 @@ async fn a_short_run_exports_every_documented_metric_and_no_other() {
     token.cancel();
     let _ = within(supervisor.run(Duration::from_secs(5))).await;
 
-    let documented = documented();
+    let documented = documented("bt_");
     let exported = exported(&text);
     let missing: Vec<_> = documented.difference(&exported).collect();
     let undocumented: Vec<_> = exported.difference(&documented).collect();
@@ -121,7 +154,14 @@ async fn a_short_run_exports_every_documented_metric_and_no_other() {
 
 #[test]
 fn every_dashboard_panel_queries_documented_metrics() {
-    let documented = documented();
+    let documented: BTreeSet<String> = documented("bt_")
+        .into_iter()
+        .chain(documented(EXPORTER_METRIC_PREFIX))
+        .collect();
+    let rules: BTreeSet<&str> = ALERTS
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("- alert: "))
+        .collect();
     let dashboard: serde_json::Value = serde_json::from_str(DASHBOARD).unwrap();
     let panels = dashboard["panels"].as_array().unwrap();
     let queried: Vec<&serde_json::Value> = panels
@@ -130,6 +170,7 @@ fn every_dashboard_panel_queries_documented_metrics() {
         .collect();
 
     assert!(queried.len() > 5, "{} panels", queried.len());
+    assert!(rules.len() > 5, "{rules:?}");
     for panel in queried {
         let title = &panel["title"];
         assert_eq!(panel["datasource"]["uid"], "prometheus", "{title}");
@@ -137,19 +178,32 @@ fn every_dashboard_panel_queries_documented_metrics() {
         assert!(!targets.is_empty(), "{title} has no query");
         for target in targets {
             let expr = target["expr"].as_str().unwrap();
-            let names = names_in(expr);
-            assert!(!names.is_empty(), "{title}: {expr}");
+            let mut names = names_in(expr, "bt_");
+            names.extend(names_in(expr, EXPORTER_METRIC_PREFIX));
+            let alerts = alerts_in(expr);
+            assert!(!names.is_empty() || !alerts.is_empty(), "{title}: {expr}");
             for name in &names {
                 assert!(documented.contains(metric_of(name)), "{title}: {name}");
+            }
+            for alert in &alerts {
+                assert!(rules.contains(alert), "{title}: {alert} is not a rule");
             }
         }
     }
 }
 
 #[test]
+fn the_documented_exporter_metrics_are_those_of_its_queries() {
+    let queried = queried_by_exporter();
+
+    assert!(queried.len() > 5, "{queried:?}");
+    assert_eq!(documented(EXPORTER_METRIC_PREFIX), queried);
+}
+
+#[test]
 fn every_alert_reads_documented_metrics() {
-    let documented = documented();
-    let read = names_in(ALERTS);
+    let documented = documented("bt_");
+    let read = names_in(ALERTS, "bt_");
 
     assert!(read.len() > 5, "{read:?}");
     for name in &read {

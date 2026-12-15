@@ -63,36 +63,32 @@ INSERT INTO subnet (netuid, registered_block, seen_block, seen_ts)
 SELECT n, 4000000 + n * 1000, history_start, pg_temp.ts(history_start)
 FROM k, generate_series(1, 128) AS n;
 
-INSERT INTO validator (hotkey, owner_coldkey, name, take, global_weighted_stake,
-    global_nominators, active_subnets, snapshot_block)
-SELECT hk.hotkey,
-    sha256(convert_to('coldkey-' || hk.i, 'UTF8')),
-    CASE WHEN hk.class <> 'tail' OR pg_temp.h(hk.i) % 10 < 3
-        THEN 'Validator ' || left(md5(hk.i::text), (4 + pg_temp.h(hk.i + 5) % 12)::int)
-    END,
-    CASE pg_temp.h(hk.i + 7) % 10 WHEN 0 THEN 0 WHEN 1 THEN 5898 ELSE 11796 END,
-    CASE hk.class
-        WHEN 'big' THEN 1000000000000000 + pg_temp.h(hk.i + 11) % 9000000000000000
-        WHEN 'mid' THEN 10000000000000 + pg_temp.h(hk.i + 11) % 90000000000000
-        ELSE 1000000000 + pg_temp.h(hk.i + 11) % 999000000000
-    END,
-    CASE hk.class
-        WHEN 'big' THEN 2000 + pg_temp.h(hk.i + 13) % 18000
-        WHEN 'mid' THEN 50 + pg_temp.h(hk.i + 13) % 1950
-        ELSE 1 + pg_temp.h(hk.i + 13) % 50
-    END,
-    (SELECT count(*) FROM paid WHERE paid.i = hk.i),
-    k.tip
-FROM hk, k;
-
-UPDATE validator v SET rank = r.rank
+INSERT INTO validator (hotkey, owner_coldkey, name, take, weighted_stake, nominators,
+    active_subnets, updated_block, rank)
+SELECT v.*, row_number() OVER (ORDER BY v.weighted_stake DESC, v.hotkey)
 FROM (
-    SELECT hotkey, row_number() OVER (ORDER BY global_weighted_stake DESC, hotkey) AS rank
-    FROM validator WHERE global_weighted_stake > 0
-) r
-WHERE v.hotkey = r.hotkey;
+    SELECT hk.hotkey,
+        sha256(convert_to('coldkey-' || hk.i, 'UTF8')) AS owner_coldkey,
+        CASE WHEN hk.class <> 'tail' OR pg_temp.h(hk.i) % 10 < 3
+            THEN 'Validator ' || left(md5(hk.i::text), (4 + pg_temp.h(hk.i + 5) % 12)::int)
+        END AS name,
+        CASE pg_temp.h(hk.i + 7) % 10 WHEN 0 THEN 0 WHEN 1 THEN 5898 ELSE 11796 END AS take,
+        CASE hk.class
+            WHEN 'big' THEN 1000000000000000 + pg_temp.h(hk.i + 11) % 9000000000000000
+            WHEN 'mid' THEN 10000000000000 + pg_temp.h(hk.i + 11) % 90000000000000
+            ELSE 1000000000 + pg_temp.h(hk.i + 11) % 999000000000
+        END AS weighted_stake,
+        CASE hk.class
+            WHEN 'big' THEN 2000 + pg_temp.h(hk.i + 13) % 18000
+            WHEN 'mid' THEN 50 + pg_temp.h(hk.i + 13) % 1950
+            ELSE 1 + pg_temp.h(hk.i + 13) % 50
+        END AS nominators,
+        (SELECT count(*) FROM paid WHERE paid.i = hk.i) AS active_subnets,
+        k.tip AS updated_block
+    FROM hk, k
+) AS v;
 
-INSERT INTO validator_subnet (hotkey, netuid, alpha_stake, snapshot_block)
+INSERT INTO validator_subnet (hotkey, netuid, alpha_stake, updated_block)
 SELECT hotkey, netuid, alpha_stake, k.tip FROM member, k;
 
 INSERT INTO subnet_identity (netuid, name, description, url, github_repo, discord, contact,
@@ -171,9 +167,9 @@ ORDER BY b, hk.i;
 INSERT INTO chain_head (id, finalized_block, finalized_ts)
 SELECT 1, tip, tip_ts FROM k;
 
-INSERT INTO checkpoint (worker, mode, start_setting, start_block, start_block_ts, last_block,
+INSERT INTO checkpoint (worker, start_setting, start_block, start_block_ts, last_block,
     last_block_ts, target_block, blocks_per_sec)
-SELECT worker, 'live', start_setting, start_block, pg_temp.ts(start_block), k.tip, k.tip_ts,
+SELECT worker, start_setting, start_block, pg_temp.ts(start_block), k.tip, k.tip_ts,
     k.tip, 0.083
 FROM k
 CROSS JOIN LATERAL (VALUES

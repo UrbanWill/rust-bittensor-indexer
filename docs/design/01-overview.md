@@ -98,11 +98,12 @@ crates/
 tools/
     openapi/      The pinned Redocly CLI that lints openapi.json in CI.
 deploy/
-    compose.yaml  PostgreSQL with TimescaleDB, Prometheus, and Grafana. The indexer runs outside it.
+    compose.yaml  The full stack: the database, migrate, ingest, api, postgres-exporter, Prometheus, and Grafana.
     roles.sql     The one-time setup of the writer and reader roles.
     initdb/       Runs roles.sql on the first start of the compose database.
     grafana/      Provisioned data sources and dashboards.
-    prometheus/   Scrape configuration and alert rules.
+    prometheus/   Scrape configuration, alert rules, and their promtool tests.
+    postgres-exporter/  The custom queries of the hypertable size and compression panels.
 fixtures/
     state/        Recorded storage values and runtime API results, one <case>.json per test case.
     metadata/     <spec>.scale, one file per spec that a test uses.
