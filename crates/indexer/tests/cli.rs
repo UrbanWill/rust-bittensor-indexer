@@ -31,6 +31,10 @@ fn command(args: &[&str], vars: &[(&str, &str)]) -> Command {
         .env_clear()
         .envs(vars.iter().copied())
         .envs(NO_FIXED_PORT);
+    // Under `cargo llvm-cov`, the binary writes its coverage to the file that this names.
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
     command
 }
 
