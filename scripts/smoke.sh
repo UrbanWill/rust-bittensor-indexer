@@ -18,7 +18,8 @@ GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 24)
 # `ingest` does not start here. Compose refuses the file while its node URL is empty.
 export BT_CHAIN__URLS=ws://127.0.0.1:9
 BT_GIT_COMMIT=$(git -C "$root" rev-parse --short=12 HEAD)
-export BT_GIT_COMMIT
+# A tag of its own, so that the image of a stack on this machine stays as it is.
+export BT_GIT_COMMIT BT_IMAGE=bt-indexer-smoke
 
 compose() {
 	docker compose --project-name bt-smoke --env-file /dev/null -f "$root/deploy/compose.yaml" "$@"
@@ -27,6 +28,7 @@ finish() {
 	local status=$?
 	[[ $status -eq 0 ]] || compose logs --no-color migrate api >&2 || true
 	compose down --volumes --remove-orphans >/dev/null 2>&1 || true
+	docker image rm "$BT_IMAGE" >/dev/null 2>&1 || true
 	exit "$status"
 }
 trap finish EXIT

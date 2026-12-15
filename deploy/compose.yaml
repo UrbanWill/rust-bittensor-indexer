@@ -1,7 +1,7 @@
 name: bt-indexer
 
 x-indexer: &indexer
-  image: bt-indexer
+  image: ${BT_IMAGE:-bt-indexer}
   build:
     context: ..
     args:
