@@ -98,7 +98,7 @@ crates/
 tools/
     openapi/      The pinned Redocly CLI that lints openapi.json in CI.
 deploy/
-    compose.yaml  PostgreSQL with TimescaleDB, Prometheus, and Grafana. The indexer runs outside it.
+    compose.yaml  The full stack: the database, migrate, ingest, api, Prometheus, and Grafana.
     roles.sql     The one-time setup of the writer and reader roles.
     initdb/       Runs roles.sql on the first start of the compose database.
     grafana/      Provisioned data sources and dashboards.

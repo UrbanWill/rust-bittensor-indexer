@@ -1946,3 +1946,29 @@ The commit is part of every `ETag` ([D89](#d89-hash-the-build-commit-into-every-
 - *List what to exclude.* See the reason.
 - *Mount `.git` as a second build context.* A plain `docker build .` would then give a different binary from a build with the mount, and the mount changes on every git command.
 - *Strip the binary.* The image would be smaller, and a backtrace and a profile would lose their function names (D84).
+
+## D93. Run the indexer in compose and scrape it there
+
+**Decision.**
+- **`deploy/compose.yaml` runs `migrate`, `ingest` and `api` from one image,** which it builds from the repository. `migrate` runs once per `up`, and the other two wait for it with `service_completed_successfully`.
+- **Compose builds each service's database URL from the role passwords.** `migrate` has the writer's URL. `api` has only the reader's. `ingest` has both, because `status` reads as the reader.
+- **`ingest` gets the node URL and the five `BT_JOBS__<NAME>__START` variables, each only when it is set.** Any other setting needs a compose override file.
+- **Only the API port is published, on `PUBLISH_ADDR`.** The two metrics ports stay inside the compose network.
+- **Prometheus scrapes `ingest:9100`, `api:9101` and `postgres-exporter:9187`.** It no longer scrapes the host, so it does not see an indexer that runs outside compose.
+- **`postgres-exporter` connects as the reader, with its `wal` collector off.**
+- **`ingest` and `api` have no healthcheck.**
+
+**Reason.** One command should bring up a working indexer on a clean machine (roadmap M5). A one-shot `migrate` keeps the rule of [D86](#d86-run-migrate-only-as-the-owner-of-the-migrations-table): the migrations run once, as the writer, before any process reads the schema. `api` cannot write by mistake when it never holds the writer's URL.
+
+A scrape target for the host beside the one for the service would always have one of the two down, and `IndexerDown` and `ApiNotReady` fire on `up == 0`. This replaces the part of [D61](#d61-bind-to-loopback-by-default-allow-only-get-and-head-in-cors-and-leave-the-per-client-limit-to-the-proxy) that had the bundled Prometheus scrape the host.
+
+The reader can read every table, which is what the size and statistics collectors of the exporter need. Listing the WAL directory needs `pg_monitor`, and no panel reads that.
+
+The image has no shell and no HTTP client, so a healthcheck would need a new subcommand. Prometheus already scrapes both processes, and `IndexerDown` and `ApiNotReady` report one that stops answering.
+
+**Alternatives considered.**
+- *Give `ingest` the whole `.env` with `env_file`.* The container would then hold the superuser's password and the Grafana password.
+- *Keep the host targets, for an indexer run with `cargo run`.* See the reason. A developer who runs the binary on the host reads its `/metrics` directly.
+- *A third role with `pg_monitor` for the exporter.* It is one more password to set, for the one collector that no panel uses.
+- *A `health` subcommand for a compose healthcheck.* It is new code that only compose would call.
+

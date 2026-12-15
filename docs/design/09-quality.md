@@ -227,31 +227,35 @@ The image has one entry point, `bt-indexer`. The subcommand selects the role.
 
 ### Run everything with Docker Compose
 
-`deploy/compose.yaml` is to start the full stack for a demo or for local development ([plan step 57](../plan/08-ship.md#step-57-featdeploy-run-the-full-stack-with-docker-compose)). The table gives every service of that stack. Only `db`, `prometheus` and `grafana` exist today, and Prometheus scrapes an indexer that runs on the host.
+`deploy/compose.yaml` starts the full stack for a demo, for local development, or for a small deployment ([D93](../decisions.md#d93-run-the-indexer-in-compose-and-scrape-it-there)).
 
 | Service | Image | Port |
 |---|---|---|
 | `db` | `timescale/timescaledb:2.31.0-pg17`, pinned as `timescale/timescaledb@sha256:b56a3f51991df1f79d0c1a0841cad5c5fa8058fdd6a3ee6886394a6d4c174538` | 5432 inside, published at `127.0.0.1:55432` |
 | `migrate` | `bt-indexer migrate` | none. It runs once, then exits |
-| `ingest` | `bt-indexer ingest` | 9100 for metrics |
-| `api` | `bt-indexer serve` | 8080 for the API, 9101 for metrics |
-| `postgres-exporter` | `prometheuscommunity/postgres-exporter` | 9187 |
+| `ingest` | `bt-indexer ingest` | 9100 for metrics, not published |
+| `api` | `bt-indexer serve` | 8080 for the API, published at `127.0.0.1:8080`. 9101 for metrics, not published |
+| `postgres-exporter` | `prometheuscommunity/postgres-exporter` | 9187, not published |
 | `prometheus` | `prom/prometheus` | 9090 |
 | `grafana` | `grafana/grafana` | 3000 |
 
-In the planned stack, `ingest` and `api` start only after `migrate` has finished. Every listener of the binary defaults to loopback, so these two services set `BT_API__LISTEN_ADDR=0.0.0.0:8080` and `BT_TELEMETRY__METRICS_ADDR=0.0.0.0:9100` or `0.0.0.0:9101`, which the other containers reach and the host publishes only on `127.0.0.1` ([D61](../decisions.md#d61-bind-to-loopback-by-default-allow-only-get-and-head-in-cors-and-leave-the-per-client-limit-to-the-proxy)).
+`migrate`, `ingest` and `api` run the one image `bt-indexer`, which compose builds from the repository when it is missing. `ingest` and `api` start only after `migrate` has exited with code 0, through `service_completed_successfully`. `migrate` runs again on every `up`, and does nothing when the database is up to date.
+
+Every listener of the binary defaults to loopback, so the two services set `BT_API__LISTEN_ADDR=0.0.0.0:8080` and `BT_TELEMETRY__METRICS_ADDR=0.0.0.0:9100` or `0.0.0.0:9101`, which the other containers reach ([D61](../decisions.md#d61-bind-to-loopback-by-default-allow-only-get-and-head-in-cors-and-leave-the-per-client-limit-to-the-proxy)). The host publishes only the API, and only on `PUBLISH_ADDR`.
 
 The `db` service sets `POSTGRES_USER` and `POSTGRES_DB` to `bt`. `bt` is the superuser, and only the setup uses it. It publishes port 55432 by default, because port 5432 on a development machine is often taken.
 
-`deploy/compose.yaml` runs `db`, `prometheus` and `grafana` today. Each has `restart: unless-stopped` and a healthcheck, and `grafana` starts once `prometheus` is healthy. Each publishes its port on `PUBLISH_ADDR`, which is `127.0.0.1` by default, and `DB_PORT`, `PROMETHEUS_PORT` and `GRAFANA_PORT` change the host ports. `db` has 1 GB of shared memory, because a parallel statement takes dynamic shared memory from `/dev/shm`, and the 64 MB that Docker gives by default ran out ([D36](../decisions.md#d36-sum-the-apy-and-apr-terms-in-sql)). Prometheus may use 1 GB of memory and Grafana 512 MB. `db` has no memory limit, because the image sizes `shared_buffers` from the memory it sees on the first start of its volume, and a later limit below that can get the server killed.
+Every service but `migrate` has `restart: unless-stopped`. `db`, `prometheus` and `grafana` have a healthcheck, and `grafana` starts once `prometheus` is healthy. The image of the indexer has no shell and no HTTP client, so `ingest` and `api` have no healthcheck. Prometheus scrapes them, and `IndexerDown` and `ApiNotReady` fire when one stops answering. Both get 40 s to stop, which is longer than `shutdown_timeout`.
 
-No password is in the file. Compose reads `DB_SUPERUSER_PASSWORD`, `DB_WRITER_PASSWORD`, `DB_READER_PASSWORD` and `GRAFANA_ADMIN_PASSWORD` from the environment or from `.env`, which git ignores and `.env.example` lists, and refuses to start while one is empty. The URLs in `.env.example` take the two role passwords from the same file. Start the database with `docker compose --env-file .env -f deploy/compose.yaml up -d --wait db`, so that `migrate` runs only once the healthcheck passes. Without `--env-file`, compose looks for `.env` in `deploy/`, beside the compose file. `sqlx::query!` reads `DATABASE_URL`, not `BT_DATABASE__URL`, so a build that checks queries online also needs `export DATABASE_URL=$BT_DATABASE__URL`.
+Each published port is on `PUBLISH_ADDR`, which is `127.0.0.1` by default, and `DB_PORT`, `API_PORT`, `PROMETHEUS_PORT` and `GRAFANA_PORT` change the host ports. `db` has 1 GB of shared memory, because a parallel statement takes dynamic shared memory from `/dev/shm`, and the 64 MB that Docker gives by default ran out ([D36](../decisions.md#d36-sum-the-apy-and-apr-terms-in-sql)). Prometheus may use 1 GB of memory, Grafana 512 MB, and the exporter 128 MB. `db` has no memory limit, because the image sizes `shared_buffers` from the memory it sees on the first start of its volume, and a later limit below that can get the server killed.
 
-The database has the two roles of [storage](04-storage.md#connect-as-a-writer-and-a-reader). On its first start the `db` service runs `deploy/roles.sql` through `deploy/initdb/roles.sh`, which creates `bt_writer` and `bt_reader`. `migrate`, `ingest` and `checkpoint` connect as `bt_writer` with `database.url`, and `serve` and `status` as `bt_reader` with `database.read_url`.
+No password is in the file. Compose reads `BT_CHAIN__URLS`, `DB_SUPERUSER_PASSWORD`, `DB_WRITER_PASSWORD`, `DB_READER_PASSWORD` and `GRAFANA_ADMIN_PASSWORD` from the environment or from `.env`, which git ignores and `.env.example` lists, and refuses to start while one is empty. It builds the two database URLs of the services from the role passwords, so a password must need no escaping in a URL. Without `--env-file`, compose looks for `.env` in `deploy/`, beside the compose file. `sqlx::query!` reads `DATABASE_URL`, not `BT_DATABASE__URL`, so a build on the host that checks queries online also needs `export DATABASE_URL=$BT_DATABASE__URL`.
 
-The node is not part of the stack. `BT_CHAIN__URLS` points at an archive node. Prometheus scrapes `ingest` as job `bt-ingest` and `api` as job `bt-api`, the names the [alerts](07-observability.md#alert-on-symptoms) use.
+The database has the two roles of [storage](04-storage.md#connect-as-a-writer-and-a-reader). On its first start the `db` service runs `deploy/roles.sql` through `deploy/initdb/roles.sh`, which creates `bt_writer` and `bt_reader`. `migrate` and `ingest` connect as `bt_writer` with `database.url`. `api` has only `database.read_url` and connects as `bt_reader`. `ingest` has that URL too, for `docker compose exec ingest bt-indexer status`. `postgres-exporter` also connects as `bt_reader`.
 
-Once the stack is complete, `docker compose up` with a node URL is to bring up a working indexer, the API on `localhost:8080`, and dashboards on `localhost:3000`. `docker compose exec ingest bt-indexer status --watch` then shows each job's block, mode, and ETA, and the README is to open with those two commands.
+The node is not part of the stack. `BT_CHAIN__URLS` points at an archive node. Compose passes `BT_JOBS__<NAME>__START` on to `ingest` for each of the five jobs when it is set. Prometheus scrapes `ingest` as job `bt-ingest` and `api` as job `bt-api`, the names the [alerts](07-observability.md#alert-on-symptoms) use, and the exporter as job `postgres`.
+
+`docker compose up` with a node URL brings up a working indexer, the API on `localhost:8080`, and dashboards on `localhost:3000`. `docker compose exec ingest bt-indexer status --watch` then shows each job's block, mode, and ETA.
 
 ## Release
 

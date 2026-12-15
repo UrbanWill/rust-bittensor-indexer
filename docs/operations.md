@@ -281,11 +281,11 @@ Restore into a new database as a superuser:
 
 5. Point `BT_DATABASE__URL` and `BT_DATABASE__READ_URL` at the restored database, and start `ingest` and `serve`. Each job goes on from the checkpoint in the dump.
 
-## Run the bundled database and dashboards
+## Run the stack with Docker Compose
 
-`deploy/compose.yaml` runs TimescaleDB, Prometheus and Grafana for a development machine or a small deployment. It holds no password.
+`deploy/compose.yaml` runs the indexer and all it needs except the node: TimescaleDB, `migrate`, `ingest`, `api`, `postgres-exporter`, Prometheus and Grafana. It is for a development machine or a small deployment. It holds no password.
 
-1. Copy `.env.example` to `.env` and set the four passwords. `openssl rand -hex 24` makes one that needs no escaping in a URL.
+1. Copy `.env.example` to `.env`. Set the node URL and the four passwords. `openssl rand -hex 24` makes a password that needs no escaping in a URL, which the role passwords must not need.
 
    ```sh
    cp .env.example .env
@@ -294,31 +294,55 @@ Restore into a new database as a superuser:
 2. Start the stack from the repository root.
 
    ```sh
-   docker compose --env-file .env -f deploy/compose.yaml up -d --wait
+   BT_GIT_COMMIT=$(git rev-parse --short=12 HEAD) docker compose --env-file .env -f deploy/compose.yaml up -d --wait
    ```
 
-   An empty password stops the start before any container runs. The error names one of the empty ones:
+   The first start builds the image `bt-indexer` from the repository, which takes some minutes. `BT_GIT_COMMIT` gives the binary its commit. Without it the build still works, and `bt-indexer --version` prints `commit unknown`.
+
+   An empty password or node URL stops the start before any container runs. The error names one of the empty ones:
 
    ```console
    $ docker compose --env-file .env -f deploy/compose.yaml up -d
    error while interpolating services.db.environment.DB_WRITER_PASSWORD: required variable DB_WRITER_PASSWORD is missing a value: set DB_WRITER_PASSWORD in .env, as .env.example shows
    ```
 
+   `migrate` runs first and exits. `ingest` and `api` start once it has exited with code 0. When it fails, they do not start, and `docker compose --env-file .env -f deploy/compose.yaml logs migrate` shows why.
+
+3. Check the result.
+
+   ```sh
+   docker compose --env-file .env -f deploy/compose.yaml exec ingest bt-indexer status --watch
+   curl -s http://127.0.0.1:8080/readyz
+   ```
+
 The database reads its three passwords, and Grafana its admin password, only on the first start of their volumes. A later change to `.env` changes nothing in a running stack.
 
-Every port is published on `127.0.0.1`: the database on 55432, Prometheus on 9090 and Grafana on 3000. Set `DB_PORT`, `PROMETHEUS_PORT` or `GRAFANA_PORT` in `.env` when another program holds a port, and change the port in `BT_DATABASE__URL` and `BT_DATABASE__READ_URL` with `DB_PORT`. `PUBLISH_ADDR` publishes all three on another address. Only set it to an address that a firewall keeps private.
+Compose passes `BT_CHAIN__URLS` and `BT_JOBS__<NAME>__START` for each job from `.env` on to `ingest`. A job start counts only the first time a job runs. For any other setting, add the variable to the service in a compose override file.
 
-Each service restarts after a crash and after the Docker daemon restarts, unless you stopped it. `docker compose ps` shows each service as `healthy` once it answers.
+Four ports are published, all on `127.0.0.1`: the API on 8080, the database on 55432, Prometheus on 9090 and Grafana on 3000. Set `API_PORT`, `DB_PORT`, `PROMETHEUS_PORT` or `GRAFANA_PORT` in `.env` when another program holds a port. `PUBLISH_ADDR` publishes all four on another address. Only set it to an address that a firewall keeps private, or put a reverse proxy in front of the API.
+
+Each service except `migrate` restarts after a crash and after the Docker daemon restarts, unless you stopped it. `docker compose ps` shows `db`, `prometheus` and `grafana` as `healthy` once they answer. `ingest` and `api` have no healthcheck, so read `status` and `/readyz` as in step 3.
+
+To update, pull the new code and start the stack again with `--build`. Without `--build`, compose keeps the image it has.
+
+```sh
+git pull
+BT_GIT_COMMIT=$(git rev-parse --short=12 HEAD) docker compose --env-file .env -f deploy/compose.yaml up -d --build --wait
+```
+
+`migrate` then runs again before the new `ingest` and `api` start. For a contract migration, stop `ingest` and `api` first, as [Upgrade to a release with a migration](#upgrade-to-a-release-with-a-migration) says.
+
+To run the binary on the host against the bundled database, start only `db`, with `up -d --wait db`, and use the two URLs of `.env.example`. The bundled Prometheus scrapes only the services of the stack, so it does not see a process on the host.
 
 ### Update a stack from before the two roles
 
-Before this release, `deploy/compose.yaml` set the passwords itself: `bt` for the superuser `bt`, and `admin` for Grafana. Every command connected as the superuser, and no writer or reader role existed. The new file refuses to start without `.env`. The volumes keep the old passwords and the data.
+Before the two roles, `deploy/compose.yaml` set the passwords itself: `bt` for the superuser `bt`, and `admin` for Grafana. Every command connected as the superuser, no writer or reader role existed, and `ingest` and `serve` ran on the host. The new file refuses to start without `.env`. The volumes keep the old passwords and the data.
 
-The first `up` with the new file recreates all three containers, because their settings changed.
+The first `up` with the new file recreates the three old containers, because their settings changed.
 
-1. Stop `ingest` and `serve`.
+1. Stop the `ingest` and `serve` that run on the host.
 
-2. Create `.env`. Give the superuser and Grafana the passwords that the volumes hold, and choose the passwords of the two new roles:
+2. Create `.env` from `.env.example`. Set the node URL. Give the superuser and Grafana the passwords that the volumes hold, and choose the passwords of the two new roles:
 
    ```sh
    DB_SUPERUSER_PASSWORD=bt
@@ -327,10 +351,10 @@ The first `up` with the new file recreates all three containers, because their s
    GRAFANA_ADMIN_PASSWORD=admin
    ```
 
-3. Start the stack.
+3. Start the database and the dashboards only. `migrate` cannot run yet, because the writer does not exist.
 
    ```sh
-   docker compose --env-file .env -f deploy/compose.yaml up -d --wait
+   docker compose --env-file .env -f deploy/compose.yaml up -d --wait db prometheus grafana
    ```
 
 4. Create the two roles. The `db` container holds the two new passwords from `.env`, and `roles.sql` reads them there. The script also gives the writer every table that the superuser created.
@@ -348,11 +372,15 @@ The first `up` with the new file recreates all three containers, because their s
    docker compose --env-file .env -f deploy/compose.yaml exec grafana grafana cli admin reset-admin-password '...'
    ```
 
-6. Set `BT_DATABASE__URL` to the writer's URL and `BT_DATABASE__READ_URL` to the reader's URL, as `.env.example` shows. Then run `bt-indexer migrate`. With the superuser's URL, `migrate` stops and names the role that owns the migrations table.
+6. Start the rest of the stack. `migrate` applies the new migrations as the writer, and then `ingest` and `api` start.
 
-7. Start `ingest` and `serve`.
+   ```sh
+   BT_GIT_COMMIT=$(git rev-parse --short=12 HEAD) docker compose --env-file .env -f deploy/compose.yaml up -d --wait
+   ```
 
-To change a password later, run `ALTER ROLE ... PASSWORD` as in step 5, put the new password in `.env`, and restart `ingest` and `serve`. A running process keeps its open connections until it reconnects.
+   To keep `ingest` and `serve` on the host, start nothing more. Set `BT_DATABASE__URL` to the writer's URL and `BT_DATABASE__READ_URL` to the reader's URL, as `.env.example` shows, and run `bt-indexer migrate` and then the two commands. With the superuser's URL, `migrate` stops and names the role that owns the migrations table.
+
+To change a password later, run `ALTER ROLE ... PASSWORD` as in step 5, put the new password in `.env`, and start the stack again with `up -d`, which recreates the services whose settings changed. A process on the host keeps its open connections until it reconnects.
 
 ## Read an exit code
 
