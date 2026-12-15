@@ -59,6 +59,7 @@ services:
       BT_DATABASE__URL: *writer-url
       BT_DATABASE__READ_URL: &reader-url postgres://bt_reader:${DB_READER_PASSWORD}@db:5432/bt
       BT_TELEMETRY__METRICS_ADDR: 0.0.0.0:9100
+      BT_SHUTDOWN_TIMEOUT: 30s
       # Passed on only when set. Unset, each job starts where config/default.toml says.
       BT_JOBS__PRICES__START:
       BT_JOBS__VALIDATORS__START:
@@ -77,6 +78,7 @@ services:
       BT_DATABASE__READ_URL: *reader-url
       BT_API__LISTEN_ADDR: 0.0.0.0:8080
       BT_TELEMETRY__METRICS_ADDR: 0.0.0.0:9101
+      BT_SHUTDOWN_TIMEOUT: 30s
     ports:
       - "${PUBLISH_ADDR:-127.0.0.1}:${API_PORT:-8080}:8080"
   postgres-exporter:
