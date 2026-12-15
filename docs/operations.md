@@ -148,7 +148,7 @@ A tag such as `v0.1.0` publishes a release. The image goes to `ghcr.io/urbanwill
    "0.1.0"
    ```
 
-4. Tag that commit and push the tag:
+4. Check that CI passed on that commit. The `release` workflow does not run the tests. Then tag the commit and push the tag:
 
    ```sh
    git tag -a v0.1.0 -m v0.1.0
@@ -584,7 +584,22 @@ BT_GIT_COMMIT=$(git rev-parse --short=12 HEAD) docker compose --env-file .env -f
 
 `migrate` then runs again before the new `ingest` and `api` start. For a contract migration, stop `ingest` and `api` first, as [Upgrade to a release with a migration](#upgrade-to-a-release-with-a-migration) says.
 
-To run the binary on the host against the bundled database, start only `db`, with `up -d --wait db`, and use the two URLs of `.env.example`. The bundled Prometheus scrapes only the services of the stack, so it does not see a process on the host.
+To run the binary on the host against the bundled database, start only the services you want, such as `up -d --wait db prometheus grafana`, and use the two URLs of `.env.example`. The bundled Prometheus scrapes only the services of the stack, so it does not see a process on the host. Point a Prometheus of your own at the host's metrics addresses.
+
+### Move `ingest` and `serve` from the host into the stack
+
+Before this release, the compose file ran only the database, Prometheus and Grafana, and `ingest` and `serve` ran on the host. A plain `up` now also starts `migrate`, `ingest` and `api`. With the host processes still running, the second `ingest` exits with code 75 because the host `ingest` holds the lock, and `api` cannot publish port 8080 while the host `serve` holds it.
+
+1. Stop the `ingest` and `serve` that run on the host.
+2. Check that `.env` sets `BT_CHAIN__URLS`, and the `BT_JOBS__<NAME>__START` of each job whose start you changed. `ingest` refuses a start that differs from the stored one.
+3. Start the stack.
+
+   ```sh
+   BT_GIT_COMMIT=$(git rev-parse --short=12 HEAD) docker compose --env-file .env -f deploy/compose.yaml up -d --wait
+   ```
+
+To keep the processes on the host, start only `db prometheus grafana`, as above, and never a plain `up`.
+
 
 ### Update a stack from before the two roles
 
