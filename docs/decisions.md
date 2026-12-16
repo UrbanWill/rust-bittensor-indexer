@@ -1987,7 +1987,7 @@ The image has no shell and no HTTP client, so a healthcheck would need a new sub
 
 - **A swap item that the executing spec does not declare means not initialized.** This is the case at the upgrade block 5,947,548.
 - **A result that does not fit its type is an error,** as it is in `storage_price`. The chain saturates instead.
-- **The source still comes from what the metadata declares, never from a spec number or from a stored key.** `AlphaSqrtPrice` and `SwapV3Initialized` keep 128 stored keys after spec 423 stops declaring them, with values that no longer change.
+- **The source still comes from what the metadata declares, never from a spec number or from a stored key.** `AlphaSqrtPrice` and `SwapV3Initialized` keep 128 stored keys after spec 423 stops declaring them, with values that no longer change. The keys were still there at block 8,636,191, and gone at 9,490,862.
 - **The eras on either side stay as they are.** Before spec 290 the job uses `storage_price`, and from spec 391 it calls `current_alpha_price_all`. This replaces the part of [D10](#d10-read-prices-from-the-runtime-api-not-from-v3-storage-math) on specs 290 to 390.
 
 **Reason.** The two ways give the same number, and one of them costs 5 calls a block where the other costs 133.
@@ -2005,3 +2005,33 @@ D10 rejected this math because it repeats chain code that the runtime exposes, a
 - *The same calls, sent at once instead of one after another.* The node's quota set the rate in the measurement, so more calls in flight do not help there. On a node with no quota the floor of 23.5 days stays.
 - *`storage_price` for the subnets that are not initialized.* It divides once and in `u128`, where the chain divides into 32 fractional bits first, so the last rao can differ.
 - *Fewer points in this era, such as one block in ten.* The candles would have a hole in their resolution for 255 days, and the math makes it unnecessary.
+
+## D95. Decode every era with the executing spec, with no special case for a value translated in place
+
+**Decision.** The readers of R2.1 need no case for a value that a migration rewrote into another encoding. Storage and events decode with the executing spec, as [D6](#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec) sets. `metadata diff` gains the three items of [D94](#d94-compute-the-prices-of-specs-290-to-390-from-storage-in-the-chains-own-steps), so that `docs/shape-changes.md` covers every item that R2.1 reads.
+
+**Reason.** The check of 2026-12-16 covered every item that the `prices` job reads, `System.Events`, and the 22 events of `EVENTS`. It searched subtensor's migrations for a write to one of these items, at every mainnet spec from 219 to 490 that has a commit. It then read the stored bytes on both sides of each upgrade that could matter. Specs 240, 457 and 472 have no commit on subtensor's `main`, so their migrations were not searched.
+
+| What changes | Where | What the chain shows |
+|---|---|---|
+| `SubnetVolume` from `u64` to `u128`, the one `translate` of an item that `prices` reads | Spec 233, block 4,920,350 | The map holds 0 keys at 4,920,350 and 64 keys of 16 bytes at 4,920,351. There was no value to translate |
+| Netuids and amounts become `NetUid`, `TaoBalance` and `AlphaBalance` | Spec 432, block 8,636,190 | Every value keeps its length of 8 bytes across 8,636,189 to 8,636,191, and 16 for `SubnetVolume`. Values move by at most 0.1% between blocks, so none was read in another unit |
+| The swap items `SubnetMechanism`, `SwapV3Initialized`, `AlphaSqrtPrice` | Specs 290 to 422 | No type change while they are declared |
+| The fields of the events | The 13 upgrade blocks of [chain data](design/02-chain-data.md#find-every-shape-change-before-writing-a-decoder), and spec 432 | `System.Events` is written again in every block, so no migration can translate it. All 14 blocks decode with the executing spec's metadata and no error. So do all 1,126 blocks of a sample that takes every 5,000th block from 4,920,350 to 9,490,862, each upgrade block, and the block after it |
+
+Some migrations did rewrite values in the same encoding. Each is the chain's own state from that block on, so the indexer stores what it reads and corrects nothing.
+
+- `migrate_rao` (spec 233) creates the pools. `migrate_fix_root_subnet_tao` (290), `migrate_fix_root_tao_and_alpha_in` (306) and `migrate_fix_root_pot_shortfall` (459) correct root, which has no row in `subnet_price`.
+- `migrate_cleanup_swap_v3` (423) adds the provided reserves to `SubnetTAO` and `SubnetAlphaIn`. All 129 provided values of both maps were 0 at block 8,486,592, so no reserve moved.
+- `migrate_fix_rao_alpha_out_accounting` (446) raises `SubnetAlphaOut`. Between blocks 8,843,319 and 8,843,320 the sum over all subnets rose by 1,618,447 alpha, and one subnet's value by 0.7%. `alpha_out` in `subnet_price` has that step. The price does not depend on it.
+- `migrate_alpha_v2` (473) lowers `SubnetAlphaOut` as it deletes dust, over many blocks.
+
+**Two traps for a reader of the old eras.**
+- A key can outlive its declaration. `SubnetTaoProvided` and `SubnetAlphaInProvided` keep 129 keys until block 8,636,190 and hold none at 8,636,191. `AlphaSqrtPrice` and `SwapV3Initialized` still hold 128 at 8,636,191, and none at 9,490,862. A reader asks the metadata whether an item exists, not the storage.
+- Block 4,920,350 is the one block of the range that spec 219 executed, and 219's `StakeAdded` and `StakeRemoved` have two fields. That block holds 86 events, and none of them is one that we index, so no struct for that shape is needed. The decoder still fails on it, and does not guess.
+
+This entry is here and not in `docs/shape-changes.md`, because `metadata diff` writes that whole file and the next run would drop a section written by hand.
+
+**Alternatives considered.**
+- *A check in the code that compares value lengths at each upgrade block.* The decoder already fails on bytes that are left over or missing.
+- *Trust D6's samples.* They cover release 1's items and 7 older upgrade blocks. They did not cover the swap items, spec 432, or the source of the migrations.
