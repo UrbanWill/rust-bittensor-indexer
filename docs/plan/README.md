@@ -51,6 +51,7 @@ Three more questions belong to release 2, and each has its answer. [D94](../deci
 | [Learning map](learning-map.md) | Every Rust and tokio concept in the plan, the step that first uses it, and one primary source |
 | `gen-tables.py` | Regenerates the step table below and the learning map from the stage files |
 | [Release 2 outline](release-2-outline.md) | One page on what follows release 1 |
+| [Stage 9 prompt](prompts/09-plan-release-2.md) | The prompt for planning release 2, and the state that stage 8 left |
 
 ## The order, and why
 
