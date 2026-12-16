@@ -64,7 +64,7 @@ See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), wh
 An item that the metadata in use does not declare is absent, and no decoder substitutes a default for it. A row that requires an absent item is not written. A row for which the item is optional is written without it. Four items are optional:
 - `SubnetTaoProvided` and `SubnetAlphaInProvided`. Without them the reserve sum has no provided term.
 - `SubnetEmaTaoFlow`. Without it `ema_tao_flow_bits` is `NULL`.
-- `TotalHotkeyAlphaLastEpoch`, which is absent before spec 261. The decoder returns `None`. Release 1 never reads that era, so `stake_at_epoch` is `NOT NULL`, and release 2 chooses what to store for it.
+- `TotalHotkeyAlphaLastEpoch`, which is absent before spec 261. The decoder returns `None`. Release 1 never reads that era, so `stake_at_epoch` is `NOT NULL`. A job that reads it stores `NULL` ([D96](#d96-store-a-dividend-before-spec-261-with-no-stake)).
 
 A declared item with no stored key reads as its metadata default. The product decodes raw bytes, so our code applies that default.
 
@@ -131,7 +131,7 @@ Release 1 reads only specs 475 to 490, which are 11 specs and about 5 MB of meta
 
 **Decision.** The `prices` job reads `SwapRuntimeApi.current_alpha_price_all` from spec 391 and `SwapRuntimeApi.current_alpha_price(netuid)` per subnet for specs 290 to 390 (`pallets/swap/runtime-api/src/lib.rs:29-30`). Spec 290 is the first mainnet runtime with that API, which git dates to the spec 283 commit. Before spec 290 it computes `SubnetTAO × 10^9 / SubnetAlphaIn`, because the provided items do not exist yet. The job picks the era from what the block's metadata declares, not from the spec number. The runtime API returns 10^9, a price of 1, for a subnet whose mechanism is not 1 (`pallets/swap/src/pallet/impls.rs:22-36`, `runtime/src/lib.rs:2874-2878`). At an upgrade block the price items can be absent, and `prices` then writes no row (D6).
 
-In release 2, `prices` keeps full history (D14). The per-subnet era of specs 290 to 390 then costs one runtime API call per subnet per block. That is 234,919,552 price calls, about 23 days at 120 calls a second (D23), which is a floor. The figure counts the 128 price calls per block. With the 3 fixed calls a block costs 131. The whole release 2 backfill takes about 2.5 days without that era and at least about 25 days with it ([ingestion](design/03-ingestion.md#estimate-the-backfill-time)). Whether candles for those specs use the per-subnet API or the squid's `AlphaSqrtPrice` math is decided before that backfill. Release 1 is not affected.
+In release 2, `prices` keeps full history (D14). The per-subnet era of specs 290 to 390 then costs one runtime API call per subnet per block. That is 234,919,552 price calls, about 23 days at 120 calls a second (D23), which is a floor. The figure counts the 128 price calls per block. With the 5 other calls a block costs 133. Release 1 is not affected. [D94](#d94-compute-every-price-before-spec-391-from-storage-in-the-chains-own-steps) decides how release 2 prices that era. It computes the same numbers from storage, at 5 calls a block, and uses the same steps before spec 290.
 
 **Reason.** This follows D9. The runtime API is the chain's own price, so we do not reimplement the swap math of each era. The squid computed its V3-era prices from `AlphaSqrtPrice` storage, so our historic prices can differ from its stored values by 1 rao. `/pools` reads only the last 26 hours, which are all in the runtime API era, so no compat value changes.
 
@@ -1972,3 +1972,88 @@ The image has no shell and no HTTP client, so a healthcheck would need a new sub
 - *A third role with `pg_monitor` for the exporter.* It is one more password to set, for the one collector that no panel uses.
 - *A `health` subcommand for a compose healthcheck.* It is new code that only compose would call.
 
+## D94. Compute every price before spec 391 from storage, in the chain's own steps
+
+**Decision.** In release 2, the `prices` job has two price sources. Where the runtime API metadata declares `current_alpha_price_all`, from spec 391, the job calls it as before. For every older block it computes each subnet's price from storage, in the fixed-point steps of the runtime's own `current_price` (`pallets/swap/src/pallet/impls.rs`). It never calls `current_alpha_price`.
+
+- **Three more items join the job's one `state_queryStorageAt`.** They are `SubtensorModule.SubnetMechanism` (key `Identity`), `Swap.SwapV3Initialized`, and `Swap.AlphaSqrtPrice` (both `Twox64Concat`). The last two are asked for only when the executing spec declares them.
+- **The price is a `U96F32` first, then rao.** `bits` below is that number times 2^32, and the stored price is `bits × 10^9 / 2^32`. Each division drops the remainder.
+
+  | Subnet | `bits` |
+  |---|---|
+  | `SubnetMechanism` is not 1 | `2^32`, a price of 1 |
+  | `SwapV3Initialized` is true | `(AlphaSqrtPrice² / 2^64) / 2^32`, with `AlphaSqrtPrice` as its raw `u128` |
+  | Not initialized | `tao_reserve × 2^32 / alpha_reserve`, or 0 when `alpha_reserve` is 0 |
+
+- **A swap item that the executing spec does not declare means not initialized.** This is the case for every block up to the upgrade block 5,947,548, so the blocks before spec 290 need no formula of their own.
+- **A result that does not fit its type is an error.** The chain saturates instead.
+- **The source still comes from what the metadata declares, never from a spec number or from a stored key.** `AlphaSqrtPrice` and `SwapV3Initialized` keep 128 stored keys after spec 423 stops declaring them, with values that no longer change. The keys were still there at block 8,636,191, and gone at 9,490,862.
+- **It replaces two parts of [D10](#d10-read-prices-from-the-runtime-api-not-from-v3-storage-math),** the calls of specs 290 to 390 and the formula `SubnetTAO × 10^9 / SubnetAlphaIn` before them.
+
+**Reason.** The two ways give the same number, and one of them costs 5 calls a block where the other costs 133.
+
+- **The prices are equal.** On 2026-12-16 a prototype compared this math with `current_alpha_price` at 36 blocks: the edges of the era, blocks next to them, and a block that each of the era's 31 mainnet specs executed. All 4,608 prices were equal, to the rao. That covers subnets with and without an initialized swap, 128 of them not initialized at 5,947,548 and 17 at 5,947,549.
+- **The math is one function for the whole era.** `current_price` and its caller in `runtime/src/lib.rs` do the same steps in the source of all 31 specs.
+- **The calls decide the time.** The era has 1,835,309 blocks. At 120 calls a second, 133 calls a block take 23.5 days and 5 calls a block take 21.2 hours, and both are floors. On the node of [the measurement](design/03-ingestion.md#the-price-era-of-specs-290-to-390-measured) the runtime API read 0.059 blocks a second and the math 1.79, so the era would take about 357 days or about 12.
+
+Before spec 290 no runtime API gives a price to compare with. The chain used the same steps there. `get_alpha_price` (`pallets/subtensor/src/staking/stake_utils.rs`, read at specs 233, 252, 273 and 277) gives 1 for a subnet without a pool, 0 without alpha, and otherwise a division into 32 fractional bits. D10's formula divides once. On the 128 recorded prices of `prices_before_290` it is 1 rao off the chain's steps for 16, so a candle would change its rounding at block 5,947,548. No stored row changes, because release 1 reads nothing before spec 475.
+
+D10 rejected this math because it repeats chain code that the runtime exposes, and because its result can differ by 1 rao. The era is over, so its code cannot change again, and the steps above do not differ.
+
+**Not proven on the chain.** No sampled subnet had a mechanism other than 1, so that row of the table comes from the source alone. No sample was checked for an `alpha_reserve` of 0 either. Unit tests cover both.
+
+**Alternatives considered.**
+- *One `current_alpha_price` call per subnet.* It needs no math of ours. It costs 244,096,097 calls for the same numbers.
+- *The same calls, sent at once instead of one after another.* The node's quota set the rate in the measurement, so more calls in flight do not help there. On a node with no quota the floor of 23.5 days stays.
+- *Keep D10's formula before spec 290.* Two formulas and three sources would stay in the code, for prices that are 1 rao off the chain's.
+- *Fewer points in this era, such as one block in ten.* The candles would have a hole in their resolution for 255 days, and the math makes it unnecessary.
+
+## D95. Decode every era with the executing spec, with no special case for a value translated in place
+
+**Decision.** The readers of R2.1 need no case for a value that a migration rewrote into another encoding. Storage and events decode with the executing spec, as [D6](#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec) sets. `metadata diff` gains the three items of [D94](#d94-compute-every-price-before-spec-391-from-storage-in-the-chains-own-steps), so that `docs/shape-changes.md` covers every item that R2.1 reads.
+
+**Reason.** The check of 2026-12-16 covered every item that the `prices` job reads, `System.Events`, and the 22 events of `EVENTS`. It searched subtensor's migrations for a write to one of these items, at every mainnet spec from 219 to 498 that has a commit. It then read the stored bytes on both sides of each upgrade that could matter. Specs 240, 457 and 472 have no commit on subtensor's `main`, so their migrations were not searched.
+
+| What changes | Where | What the chain shows |
+|---|---|---|
+| `SubnetVolume` from `u64` to `u128`, the one `translate` of an item that `prices` reads | Spec 233, block 4,920,350 | The map holds 0 keys at 4,920,350 and 64 keys of 16 bytes at 4,920,351. There was no value to translate |
+| Netuids and amounts become `NetUid`, `TaoBalance` and `AlphaBalance` | Spec 432, block 8,636,190 | Every value keeps its length of 8 bytes across 8,636,189 to 8,636,191, and 16 for `SubnetVolume`. Values move by at most 0.1% between blocks, so none was read in another unit |
+| The swap items `SubnetMechanism`, `SwapV3Initialized`, `AlphaSqrtPrice` | Specs 290 to 422 | No type change while they are declared |
+| The fields of the events | The 13 upgrade blocks of [chain data](design/02-chain-data.md#find-every-shape-change-before-writing-a-decoder), and spec 432 | `System.Events` is written again in every block, so no migration can translate it. All 14 blocks decode with the executing spec's metadata and no error. So do all 1,126 blocks of a sample that takes every 5,000th block from 4,920,350 to 9,490,862, each upgrade block, and the block after it. A second sample continues to 9,676,554 in the same way, and its 52 blocks, across specs 490 to 498, decode with no error |
+
+Some migrations did rewrite values in the same encoding. Each is the chain's own state from that block on, so the indexer stores what it reads and corrects nothing.
+
+- `migrate_rao` (spec 233) creates the pools. `migrate_fix_root_subnet_tao` (290), `migrate_fix_root_tao_and_alpha_in` (306) and `migrate_fix_root_pot_shortfall` (459) correct root, which has no row in `subnet_price`.
+- `migrate_cleanup_swap_v3` (423) adds the provided reserves to `SubnetTAO` and `SubnetAlphaIn`. All 129 provided values of both maps were 0 at block 8,486,592, so no reserve moved.
+- `migrate_fix_rao_alpha_out_accounting` (446) raises `SubnetAlphaOut`. Between blocks 8,843,319 and 8,843,320 the sum over all subnets rose by 1,618,447 alpha, and one subnet's value by 0.7%. `alpha_out` in `subnet_price` has that step. The price does not depend on it.
+- `migrate_alpha_v2` (473) lowers `SubnetAlphaOut` as it deletes dust, over many blocks.
+
+**Two traps for a reader of the old eras.**
+- A key can outlive its declaration. `SubnetTaoProvided` and `SubnetAlphaInProvided` keep 129 keys until block 8,636,190 and hold none at 8,636,191. `AlphaSqrtPrice` and `SwapV3Initialized` still hold 128 at 8,636,191, and none at 9,490,862. A reader asks the metadata whether an item exists, not the storage.
+- Block 4,920,350 is the one block of the range that spec 219 executed, and 219's `StakeAdded` and `StakeRemoved` have two fields. That block holds 86 events, and none of them is one that we index, so no struct for that shape is needed. The decoder returns an error for an event of that shape.
+
+This entry is here and not in `docs/shape-changes.md`, because `metadata diff` writes that whole file and the next run would drop a section written by hand.
+
+**Alternatives considered.**
+- *A check in the code that compares value lengths at each upgrade block.* The decoder already fails on bytes that are left over or missing.
+- *Trust D6's samples.* They cover release 1's items and 7 older upgrade blocks. They did not cover the swap items, spec 432, or the source of the migrations.
+
+## D96. Store a dividend before spec 261 with no stake
+
+**Decision.** `epoch_dividend.stake_at_epoch` becomes nullable. A dividend that the chain recorded before it recorded the stake gets its row, with `NULL` in that column.
+
+- **`NULL` means that the chain did not store the value.** `TotalHotkeyAlphaLastEpoch` first exists at spec 261, whose upgrade block is 5,328,895, so the first block that can hold a value is 5,328,896. From there on the reader always gives a stake, and a missing one stays an error.
+- **A yield over a span that holds such a row is `null`.** The sums of `stake_yield` must carry that. Today the query takes `ELSE 0` when the stake is not above 0. It would count a missing stake as an epoch that earned nothing, and the APY would be too low, with no error.
+- **The change lands with the job that needs it.** R2.1 does not read `epochs` before spec 261, because `jobs.epochs.start` stays `window:31d`. These change together, when `epochs` first gets a `full` start:
+  - A migration drops `NOT NULL` from `epoch_dividend.stake_at_epoch` and from `stake_yield.log_growth`, and removes the 33-day retention of `epoch_dividend` and `subnet_epoch`.
+  - `insert_epoch_dividends` writes `NULL` before spec 261. Today it returns `StoreError::Missing`, and the test `a_dividend_with_no_stake_at_epoch_stops_the_job_and_names_the_block` pins that. From spec 261 on it still does.
+  - `EpochSums.log_growth` becomes an `Option`. `sum()` skips a `NULL`, so the query needs its own test for one, such as `bool_or(stake_at_epoch IS NULL)`.
+
+**Reason.** A dividend is a fact that the chain stored, and the stake is a second fact that it did not store yet. Dropping the row would lose the first because of the second. `subnet_epoch` records every epoch that ran, so an epoch without rows in `epoch_dividend` reads as one that paid nobody, and that would be wrong for every epoch from block 4,920,351 to 5,328,895. [D6](#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec) already lists the item as optional, and the reader already gives `None`.
+
+`ALTER TABLE ... ALTER COLUMN stake_at_epoch DROP NOT NULL` works on the compressed table. On TimescaleDB 2.31.0, in a transaction, it ran on a hypertable of 7 compressed chunks. An insert of `NULL` into a compressed chunk and into a new one then worked, and the existing 1,000 rows did not change. The query's `CASE` gave 0 for both `NULL` rows, which is the wrong yield described above.
+
+**Alternatives considered.**
+- *No row before spec 261.* The column keeps `NOT NULL`, and the table loses about 57 days of dividends.
+- *`TotalHotkeyAlpha` at the same block as a stand-in.* It is the stake after the epoch paid its dividends, not the stake that earned them, so one column would hold two meanings.
+- *0.* The column allows it, and a real stake can be 0. Nobody could tell the two apart.

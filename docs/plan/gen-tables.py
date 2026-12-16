@@ -16,6 +16,8 @@ COMMANDS = ("cargo ", "curl ", "docker ", "git push", "git cliff", "gh ", "jq ",
 
 MAP_INTRO = """# Learning map
 
+> **History.** This plan was written before the code, and it is not kept up to date. Its route paths, limits, settings and rules can differ from the code. [The design documents](../design) and [the decisions](../decisions.md) describe the indexer as it is.
+
 Every Rust and tokio concept in the [plan](README.md), in the order you meet it. Each row names the step that first uses the concept and one primary source. The step itself says why the project uses the concept there, and which mistake a JavaScript engineer tends to make with it.
 
 Read the source when you reach the step, not before. A concept that a step does not list is one the plan assumes you know.
@@ -68,7 +70,7 @@ def concepts(body: str):
 
 
 def stages():
-    for path in sorted(HERE.glob("0[1-8]-*.md")):
+    for path in sorted(HERE.glob("[0-9][0-9]-*.md")):
         text = path.read_text()
         title = re.match(r"# Stage (\d+)\. (.+)", text)
         steps = []

@@ -415,7 +415,7 @@ The checkpoint cannot skip a block, because one ordered writer commits each job.
 
 Neither check sees a block that has rows for some subnets and not for others.
 
-For `events` in release 2, the hourly check compares the `block` table with the range from 4,920,350 to the `events` checkpoint.
+For `events` in release 2, the hourly check compares the `block` table with the range from the job's `start_block` to its checkpoint. `block` has no retention, so the range does not start at the oldest row as it does for `prices`.
 
 **What an operator sees.** A block that reaches the writer too early stops the process. The `error` line of the supervisor names the job and says `block <n> reached the writer before block <m>, which the job never read`. A gap that the hourly check finds logs one `error` line per check with `worker`, `missing`, and `first_missing`, and with the command that repairs it: stop `ingest` and run `bt-indexer checkpoint set <job> <first_missing - 1> --yes`. Writes are idempotent, so the job rewrites the rows it already has without change. `bt_gap_blocks{worker}` counts every missing block found since the start of `ingest`, so `BlockGap` keeps firing until the restart after the repair.
 
@@ -426,7 +426,7 @@ The per-job costs below were measured on the keyed archive node over HTTP, on 20
 | Job | Calls per read | Bytes | Time | Basis |
 |---|---|---|---|---|
 | `prices`, spec 490 | 3 per block | 54 KB | 2.07 s at 1 in flight, 11.29 to 12.97 blocks a second at 8 | The block hash, one `state_queryStorageAt` for every netuid's items and `Timestamp.Now`, one `current_alpha_price_all` |
-| `prices`, specs 290 to 390 (release 2) | 131 per block | about 100 KB | 266 to 375 s per block at 2 in flight | One `current_alpha_price(netuid)` call per subnet, 128 at the measured block, plus the 3 fixed calls |
+| `prices`, specs 290 to 390, by the runtime API | 131 per block | about 100 KB | 266 to 375 s per block at 2 in flight | One `current_alpha_price(netuid)` call per subnet, 128 at the measured block, plus the 3 fixed calls. Release 2 reads this era from storage instead ([D94](../decisions.md#d94-compute-every-price-before-spec-391-from-storage-in-the-chains-own-steps)) |
 | `epochs` at 9,490,000 | 3.0 per block | 23 KB | 0.35 s at 1 in flight, 14.96 to 21.95 blocks a second at 8 | The block hash and one storage read every block, plus the dividend keys, the dividends, and the stakes at each subnet epoch. The head ran 0.345 subnet epochs per block. Older blocks cost fewer calls, 2.53 at 9,260,000 and about 2.3 at the dTAO start |
 | `baskets` | 3 per snapshot | about 444 KB | one `get_all_validator_baskets` call of 8.7 to 33.5 s, depending on node load | The block hash, the runtime API call, and one `BasketRate` read. Bytes are 1,775,948 over 4 snapshots |
 | `validators` at 9,490,000 | 286 per snapshot (140 key pages, 145 queries) | 57.4 MB | 451 s at 1 in flight, 131 s at 8 | Paged keys and values of `TotalHotkeyAlpha` and `StakingHotkeys` |
@@ -458,13 +458,37 @@ The release 1 backfill is about 950,765 calls and takes about 8 h 15 min on the 
 **Release 2.** About 4.57 million blocks lie between block 4,920,350 and the head of 9,490,862. The `events` and reconcile counts are estimates.
 
 - `events` needs about 9.1 million calls at about 2 per block.
-- `prices` with a `full` start needs about 14 million calls at 3 per block. That covers every block of the range, 4,570,513 × 3 ≈ 13.7 million, including the blocks of the per-subnet era below.
-- Specs 290 to 390 cost one call per subnet per block. The last spec of that era that mainnet ran is 385. The era ran from block 5,947,548 to 7,782,856, which is 255 days and 1,835,309 blocks. At 128 subnets that is (7,782,856 − 5,947,548 + 1) × 128 = 234,919,552 calls, about 23 days at 120 calls a second. That figure counts the 128 price calls only. With the 3 fixed calls, a block costs 131 calls. The 23 days are a floor. The era's first and last blocks took 375 s and 266 s for their 131 calls at 2 in flight, far below that rate, so release 2 measures this era before it backfills it.
+- `prices` with a `full` start needs about 24.6 million calls. A block costs 5 calls before spec 391, and the `current_alpha_price_all` call makes it 6 from there, which is 2,862,507 × 5 plus 1,708,006 × 6. The prices before spec 391 come from storage ([D94](../decisions.md#d94-compute-every-price-before-spec-391-from-storage-in-the-chains-own-steps)).
 - The daily reconcile runs at about 650 boundaries, and each reads every coldkey's stake. That is about 3 million calls, depending on the coldkey count.
 
-Without the per-subnet price era, release 2 needs about 26 million calls, about 2.5 days at 120 calls a second. With it, release 2 needs about 261 million calls, about 25 days at that rate, also a floor. The per-subnet price era dominates the cost. Decide how to price specs 290 to 390 for candles before starting the release 2 backfill.
+Release 2 therefore needs about 36.7 million calls, about 3.5 days at 120 calls a second. That is a floor, because the node can be slower than the cap.
 
-The public archive node is too slow for a backfill. On 2026-11-12 it ran at about 9 calls a second at 4 in flight with no rate-limit error, and a heavier mix of 47 `state_getKeysPaged` and `state_call` calls drew no limit either ([D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight)). Latency, not a limit, sets that rate. No call has returned `-32004`, a rate-limit code that no source documents. Release 1's 950,765 calls would take about 29 hours on it, which is why the overview requires our own node or a keyed endpoint.
+With one runtime API call per subnet, specs 290 to 390 alone would cost more than six times that total. The era ran from block 5,947,548 to 7,782,856, which is 255 days and 1,835,309 blocks, and the last of its specs that mainnet ran is 385. At 128 subnets that is 234,919,552 price calls, about 23 days at 120 calls a second. The public archive node [measured about 357 days](#the-price-era-of-specs-290-to-390-measured).
+
+The public archive node is too slow for a backfill. On 2026-11-12 it ran at about 9 calls a second at 4 in flight with no rate-limit error, and a heavier mix of 47 `state_getKeysPaged` and `state_call` calls drew no limit either ([D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight)). Latency, not a limit, set that rate. On 2026-12-16 the same node did limit. It answered `-32004` with the message `Historical work rate limit exceeded` after about 10 minutes of the price era's calls at 16 permits, and about 73 s later it let 4 state calls through. Release 1's 950,765 calls would take about 29 hours on it, which is why the overview requires our own node or a keyed endpoint.
+
+### The price era of specs 290 to 390, measured
+
+`Chain::prices` read blocks of this era on 2026-12-16, with the limits of `config/default.toml`: 16 permits, 120 calls a second, and 8 blocks at once. The machine was an Apple M1 Pro with 8 cores and 32 GB, and the node was a public archive node. No keyed node was available, so its rate for this era is not measured.
+
+The comparison reads the same prices from storage, with the swap pallet's items in the one `state_queryStorageAt` that the job already sends. The two readers ran in turn at five places in the era. Each storage run read 32 blocks from the block in the first column, and each runtime API run read 8 blocks that start 40 blocks later.
+
+| First block | One `current_alpha_price` call per subnet | Share of requests refused | From storage |
+|---|---|---|---|
+| 5,950,000 | 0.059 blocks a second | 48% | 1.79 blocks a second |
+| 6,411,700 | 0.035 | 50% | 1.22 |
+| 6,900,000 | 0.061 | 50% | 2.16 |
+| 7,300,000 | 0.059 | 49% | 1.52 |
+| 7,782,700 | 0.075 | 50% | 2.15 |
+| Median | 0.059 | 50% | 1.79 |
+| Calls per block | 133 | | 5 |
+| Answered calls a second, median | 7.9 | | 8.9 |
+| The era's 1,835,309 blocks at the median | about 357 days | | about 12 days |
+| The same at 120 calls a second, a floor | 23.5 days | | 21.2 hours |
+
+- **The node's quota set both rates.** It refused about half of the runtime API requests, and each came back for a retry. On average 1.0 to 3.4 of those requests were in flight, of 16 permits, and a permit took at most 0.1 s to get. So neither the permits, the rate cap, nor the CPU was the limit.
+- **The calls per block set the difference.** Both readers got about 8 to 9 answers a second. The runtime API needs 133 for a block, and storage needs 5.
+- **The job could not use a faster node in full.** `per_subnet_prices` awaits its calls one after another, so 8 blocks at once hold at most 8 of the 16 permits.
 
 ## Correct positions from chain state
 

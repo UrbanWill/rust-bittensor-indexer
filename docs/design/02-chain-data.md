@@ -104,9 +104,9 @@ At an upgrade block the new code runs over storage that the migration has not to
 
 Both runtime API calls return rao per whole alpha, which is the unit `subnet_price.price` stores. The runtime computes the price in `current_price` (`pallets/swap/src/pallet/impls.rs:22-35`). It returns 10^9, a price of 1, for any subnet whose mechanism is not 1. It returns 0 for a mechanism-1 subnet whose alpha reserve is 0. `current_alpha_price_all` also returns root (netuid 0) at 10^9, one of its 129 entries at the measured head. The `prices` job drops that entry, so root never gets a price row.
 
-Specs 290 to 422 also hold `AlphaSqrtPrice`, from which integer math gives a price that can differ from the runtime API's fixed-point price by 1 rao. The runtime API is the chain's own price, so the indexer reads it and does not reimplement the swap math of each era. Decision [D10](../decisions.md#d10-read-prices-from-the-runtime-api-not-from-v3-storage-math) records the trade.
+Specs 290 to 422 also hold `AlphaSqrtPrice`, from which integer math gives a price that can differ from the runtime API's fixed-point price by 1 rao. The runtime API is the chain's own price, so release 1 reads it and does not reimplement the swap math ([D10](../decisions.md#d10-read-prices-from-the-runtime-api-not-from-v3-storage-math)). The difference comes from where each division drops its remainder. Math that takes the chain's own fixed-point steps gives the same price to the rao.
 
-In release 2, `prices` keeps full history for candles. Specs 290 to 390 then cost one runtime API call per subnet per block, 128 calls at the measured block, and 131 calls per block with the 3 fixed calls. Over blocks 5,947,548 to 7,782,856 the 128 price calls alone come to (7,782,856 − 5,947,548 + 1) × 128 = 234,919,552 calls, at least about 23 days at the 120 calls a second cap ([D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight)). [Ingestion](03-ingestion.md#estimate-the-backfill-time) uses that cost.
+In release 2, `prices` keeps full history for candles. One runtime API call per subnet would then cost 133 calls a block over the 1,835,309 blocks of specs 290 to 390. Release 2 replaces rules 2 and 3 for that reason. Below spec 391 it adds `SubnetMechanism`, `SwapV3Initialized`, and `AlphaSqrtPrice` to the storage read and computes the price in the chain's own steps, for 5 calls a block ([D94](../decisions.md#d94-compute-every-price-before-spec-391-from-storage-in-the-chains-own-steps)). [Ingestion](03-ingestion.md#the-price-era-of-specs-290-to-390-measured) has the measured rates.
 
 ### Detect an epoch from chain state
 
@@ -487,7 +487,7 @@ The folder reconciles the subnet's holders at both events. Whatever the chain re
 |---|---|---|
 | `SubnetMovingPrice`, `BasketRate` | `I96F32` | `I96F32::from_bits(raw)` |
 | `SubnetEmaTaoFlow` (`pallets/subtensor/src/lib.rs:2387`) | `Option<(u64, I64F64)>`, the block of the last update and the EMA | `I64F64::from_bits(raw)` on the second field, truncated to rao |
-| `AlphaSqrtPrice` (removed at spec 423) | `U64F64` | `U64F64::from_bits(raw)` |
+| `AlphaSqrtPrice` (removed at spec 423, and its keys stay in storage) | `U64F64` | `U64F64::from_bits(raw)` |
 | `TaoWeight` | `u64` | divide by `u64::MAX` |
 | `Delegates` (take) | `u16` | divide by 65,535 |
 
