@@ -18,7 +18,7 @@ The three questions of [the outline](release-2-outline.md#answer-three-questions
 - The decode took about 0.2 to 1.1 ms a block, so the node sets the rate and not the decoder.
 - `prices` makes 5 calls a block before spec 391 and 6 from it, so both backfills together make about 33.7 million calls. That is 3.25 days at 120 calls a second, a floor. At the 8.9 to 10.8 answered calls a second of the public node it is 36 to 44 days. Run step 70 against a keyed node.
 - A sweep read every 5,000th block from 4,920,350 to 9,490,862, each upgrade block, and the block after it. All 172,122 events of its 1,126 blocks decoded with the executing spec's metadata. So did the 11,624 events of 52 blocks from there to 9,676,554, which covers the specs up to 498. The sweep is a sample of 1 block in 4,059, so it lowers the risk and does not remove it.
-- The sample held 25.6 transfers and 6.3 staking events a block. In proportion, the whole range gives about 117 million rows of `transfer` and 29 million of `staking_action`. Transfers come in bursts: 100 blocks from 8,500,000 held 20,015 of them.
+- The sample held 25.6 transfers, 6.3 staking events, and 2.1 position events a block. In proportion, the whole range gives about 117 million rows of `transfer`, 29 million of `staking_action`, and 9.8 million of `position_event`, almost all of them `RootClaimed`. Transfers come in bursts: 100 blocks from 8,500,000 held 20,015 of them.
 - The sample met 12 of the 22 indexed events. `NetworkRegisteredAt` led to a block with `NetworkAdded` and `NetworkRemoved`. Step 62 lists a block for each of these 14, and step 63 finds the other 8.
 
 Plan R2.2 when this stage is done. The folder, the reconciler, and the `subnet` history are not part of it.
@@ -225,7 +225,8 @@ Plan R2.2 when this stage is done. The folder, the reconciler, and the `subnet` 
 - **Goal.** Close R2.1 with its measured backfill.
 - **Files.** `README.md`, `docs/design/03-ingestion.md`, `docs/design/04-storage.md`, `docs/design/10-roadmap.md`.
 - **Who writes what.** You run the backfill and write the numbers. The agent checks each number against the log. Review checks:
-  - Run a slice first. 10,000 blocks from each of 4,920,350, 5,947,548, 7,300,000, and 8,486,000 give the rate, the bytes per block of each table, and the projected time and disk. Decide on the whole run from those.
+  - Run four slices on a scratch database first, from 4,920,350, 5,947,548, 7,300,000, and 8,486,000. A slice starts with `jobs.<name>.start` at `block:<n>`. No setting ends it, so stop `ingest` after about 10,000 blocks, and run `checkpoint reset` for both jobs before the next one.
+  - The slices give the rate, the bytes per block of each table, and the projected time and disk. Decide on the whole run from those.
   - The record names the machine, the node, the time, the blocks per second of each job, the calls, the retries, and what limited the rate.
   - The sizes of the tables replace the estimates in [Size the database](../design/04-storage.md#size-the-database).
   - A decode error is a bug to fix and not a block to skip. Add its fixture, and go on from the checkpoint.
