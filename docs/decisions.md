@@ -2044,7 +2044,10 @@ This entry is here and not in `docs/shape-changes.md`, because `metadata diff` w
 
 - **`NULL` means that the chain did not store the value.** `TotalHotkeyAlphaLastEpoch` first exists at spec 261, whose upgrade block is 5,328,895, so the first block that can hold a value is 5,328,896. From there on the reader always gives a stake, and a missing one stays an error.
 - **A yield over a span that holds such a row is `null`.** The sums of `stake_yield` must carry that. Today the query takes `ELSE 0` when the stake is not above 0. It would count a missing stake as an epoch that earned nothing, and the APY would be too low, with no error.
-- **The change lands with the job that needs it.** R2.1 does not read `epochs` before spec 261, because `jobs.epochs.start` stays `window:31d`. The migration, `insert_epochs`, and the yield query change together, when `epochs` first gets a `full` start.
+- **The change lands with the job that needs it.** R2.1 does not read `epochs` before spec 261, because `jobs.epochs.start` stays `window:31d`. These change together, when `epochs` first gets a `full` start:
+  - A migration drops `NOT NULL` from `epoch_dividend.stake_at_epoch` and from `stake_yield.log_growth`, and removes the 33-day retention of `epoch_dividend` and `subnet_epoch`.
+  - `insert_epoch_dividends` writes `NULL` before spec 261. Today it returns `StoreError::Missing`, and the test `a_dividend_with_no_stake_at_epoch_stops_the_job_and_names_the_block` pins that. From spec 261 on it still does.
+  - `EpochSums.log_growth` becomes an `Option`. `sum()` skips a `NULL`, so the query needs its own test for one, such as `bool_or(stake_at_epoch IS NULL)`.
 
 **Reason.** A dividend is a fact that the chain stored, and the stake is a second fact that it did not store yet. Dropping the row would lose the first because of the second. `subnet_epoch` records every epoch that ran, so an epoch without rows in `epoch_dividend` reads as one that paid nobody, and that would be wrong for every epoch from block 4,920,351 to 5,328,895. [D6](#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec) already lists the item as optional, and the reader already gives `None`.
 
