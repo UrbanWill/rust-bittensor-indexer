@@ -144,15 +144,16 @@ Plan R2.2 when this stage is done. The folder, the reconciler, and the `subnet` 
 
 ## Step 67. `feat(ingest): check the events job for gaps`
 
-- **Goal.** The hourly check compares the `block` table with the range from the `events` job's `start_block` to its checkpoint, as [Find gaps](../design/03-ingestion.md#find-gaps) describes.
-- **Files.** `crates/store/src/events.rs`, `crates/ingest/src/gap.rs`, `crates/ingest/tests/gap.rs`, `crates/indexer/src/ingest/mod.rs`, `docs/operations.md`.
-- **Brief for the agent.** Add `Store::event_gaps(after)`, which returns what `price_gaps` returns, and rename `PriceGaps` to `Gaps`. Make `check_gaps` take the worker and its query, and run it once for each of the two jobs that is on. `block` has one row per block, so the query counts rows and needs no `DISTINCT`.
+- **Goal.** The hourly check covers both jobs that write a row at every block. For `events` it compares the `block` table with the range from the job's `start_block` to its checkpoint, as [Find gaps](../design/03-ingestion.md#find-gaps) describes.
+- **Files.** `crates/store/src/prices.rs`, `crates/store/src/gaps.rs`, `crates/store/src/lib.rs`, `crates/ingest/src/gap.rs`, `crates/ingest/src/supervisor.rs`, `crates/ingest/tests/gap.rs`, `crates/indexer/src/ingest/mod.rs`, `docs/operations.md`.
+- **Brief for the agent.** Move `price_gaps` to `gaps.rs` as `Store::gaps(job, after)`, and rename `PriceGaps` to `Gaps`. One function loads the checkpoint and works out the range, and each job has its own query. `block` has one row per block, so its query needs no `DISTINCT`. Keep one task, `Task::GapCheck`, which goes over the enabled jobs at each tick and keeps one `Scanned` per job.
 - **Who writes what.** The agent writes it. Review checks:
-  - Each job has its own `bt_gap_blocks{worker}` series, and `BlockGap` names the worker.
-  - The check of one job runs while the other is off.
+  - Do not spawn one task per job under `Task::GapCheck`. The supervisor keeps its tasks in a `JoinMap`, where a second task under the same key cancels the first without an error.
+  - Each job has its own `bt_gap_blocks{worker}` series, and `BlockGap` names the worker. The check of one job runs while the other is off.
+  - The first check of `events` starts at `start_block`. The first check of `prices` starts at the oldest stored row, because the retention of a window start drops older ones. So it cannot see a hole at the start of a `full` history, and step 71 checks that block by hand.
   - The first check after a start looks at the whole history. On the M1 Pro above, the query of `prices` took 0.16 s over 72,000 blocks of compressed synthetic rows. In proportion, 4.57 million blocks take about 10 s, below the `statement_timeout` of 60 s. Measure it on the real table in step 71.
 - **Concepts.** None new.
-- **Check.** `cargo test -p bt-ingest --test gap` passes, with `a_deleted_block_row_is_a_gap_of_events`.
+- **Check.** `cargo test -p bt-ingest --test gap` passes, with `a_deleted_block_row_is_a_gap_of_events` and `one_tick_checks_both_jobs`.
 
 ## Step 68. `feat(chain): compute every price before spec 391 from storage`
 
@@ -183,14 +184,14 @@ Plan R2.2 when this stage is done. The folder, the reconciler, and the `subnet` 
 ## Step 69. `feat(ingest): start prices at full history`
 
 - **Goal.** `jobs.prices.start` can be `full`, and it is the default. The job keeps every row.
-- **Files.** `crates/store/migrations/0024_keep_prices.sql`, `crates/store/tests/retention.rs`, `crates/ingest/src/jobs/prices.rs`, `crates/indexer/src/ingest/mod.rs`, `config/default.toml`, `crates/ingest/tests/start.rs`, `docs/design/04-storage.md`.
-- **Brief for the agent.** Remove the retention policy of `subnet_price` in a migration. Add `price_floor(&VersionTable)` after `basket_floor`: the first block that spec 233 executes, 4,920,351. Pass it to `jobs.start`, and set the default start to `full`.
+- **Files.** `crates/store/migrations/0024_keep_prices.sql`, `crates/store/tests/retention.rs`, `crates/ingest/src/jobs/prices.rs`, `crates/ingest/tests/retention.rs`, `crates/ingest/tests/start.rs`, `crates/indexer/src/config/tests/jobs.rs`, `crates/indexer/src/ingest/tests.rs`, `config/default.toml`, `docs/design/04-storage.md`.
+- **Brief for the agent.** Remove the retention policy of `subnet_price` in a migration, and set the default start of `prices` to `full`. `crates/ingest/tests/retention.rs` tests the writer's chunk drop through `subnet_price`, so move that test to a table that keeps its policy.
 - **Who writes what.** The agent writes it. You check the migration on a copy of your own database. Review checks:
-  - Without the floor, the job starts at 4,920,350, where [D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec) writes no row. `price_gaps` then reports one missing block after every start, and `BlockGap` fires for good.
+  - The job needs no floor. At 4,920,350 spec 219 executes and declares no reserves, so the read gives no price and no error ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)). The first rows are those of 4,920,351.
   - An existing database refuses the new default, because its stored start is `window:2d`. The message names the two ways on, and step 70 covers both.
   - The compression policy stays. It compresses a chunk of the backfill while the job still writes to it, and that works. On TimescaleDB 2.31.0 a batch of 500 blocks into a compressed chunk took 0.89 s against 0.54 s into a plain one, and a replay of the batch changed nothing.
 - **Concepts.** None new.
-- **Check.** `cargo test -p bt-ingest --test start a_full_start_of_prices_begins_at_4920351` passes, and `cargo test -p bt-store --test retention` passes with `subnet_price_keeps_every_chunk`.
+- **Check.** `cargo test -p bt-ingest --test start a_full_start_of_prices_begins_at_the_first_dtao_block` passes, and `cargo test -p bt-store --test retention` passes with `subnet_price_keeps_every_chunk`.
 
 ## Step 70. `docs(operations): move a running indexer to full history`
 
@@ -218,7 +219,9 @@ Plan R2.2 when this stage is done. The folder, the reconciler, and the `subnet` 
   1. `cargo run --release -p bt-indexer -- status` shows both jobs as `live`, and the log of the backfill has no decode error.
   2. `curl -s localhost:9100/metrics | grep bt_gap_blocks` prints 0 for both workers.
   3. `SELECT count(*), min(number) FROM block` gives the checkpoint minus 4,920,349 rows, from 4,920,350.
-  4. `max_over_time(bt_lag_blocks{worker="events"}[1h])` in Prometheus is below 5 after one hour at the head.
+  4. `SELECT min(block_number) FROM subnet_price` gives 4,920,351.
+  5. `SELECT count(*) FROM block b JOIN block p ON p.number = b.number - 1 WHERE b.parent_hash <> p.hash` gives 0, so every block was read from one chain.
+  6. `max_over_time(bt_lag_blocks{worker="events"}[1h])` in Prometheus is below 5 after one hour at the head.
 
 ## Stop here
 

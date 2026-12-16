@@ -258,7 +258,7 @@ This table and the [learning map](learning-map.md) are generated from the stage 
 | 66 | [9](09-events.md) | `feat(ingest): index events at every block` | both | An array length as a checklist | `cargo test -p bt-ingest --test events the_same_blocks_twice_give_identical_tables` |
 | 67 | [9](09-events.md) | `feat(ingest): check the events job for gaps` | agent | none | `cargo test -p bt-ingest --test gap` |
 | 68 | [9](09-events.md) | `feat(chain): compute every price before spec 391 from storage` | human | none | `cargo test -p bt-domain price::` |
-| 69 | [9](09-events.md) | `feat(ingest): start prices at full history` | agent | none | `cargo test -p bt-ingest --test start a_full_start_of_prices_begins_at_4920351` |
+| 69 | [9](09-events.md) | `feat(ingest): start prices at full history` | agent | none | `cargo test -p bt-ingest --test start a_full_start_of_prices_begins_at_the_first_dtao_block` |
 | 70 | [9](09-events.md) | `docs(operations): move a running indexer to full history` | both | none | `scripts/check-runbook.sh` |
 | 71 | [9](09-events.md) | `docs(readme): record the release 2 backfill` | human | none | `cargo run --release -p bt-indexer -- status` |
 <!-- steps:end -->

@@ -415,7 +415,7 @@ The checkpoint cannot skip a block, because one ordered writer commits each job.
 
 Neither check sees a block that has rows for some subnets and not for others.
 
-For `events` in release 2, the hourly check compares the `block` table with the range from 4,920,350 to the `events` checkpoint.
+For `events` in release 2, the hourly check compares the `block` table with the range from the job's `start_block` to its checkpoint. `block` has no retention, so the range does not start at the oldest row as it does for `prices`.
 
 **What an operator sees.** A block that reaches the writer too early stops the process. The `error` line of the supervisor names the job and says `block <n> reached the writer before block <m>, which the job never read`. A gap that the hourly check finds logs one `error` line per check with `worker`, `missing`, and `first_missing`, and with the command that repairs it: stop `ingest` and run `bt-indexer checkpoint set <job> <first_missing - 1> --yes`. Writes are idempotent, so the job rewrites the rows it already has without change. `bt_gap_blocks{worker}` counts every missing block found since the start of `ingest`, so `BlockGap` keeps firing until the restart after the repair.
 
