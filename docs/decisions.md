@@ -64,7 +64,7 @@ See [D38](#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal), wh
 An item that the metadata in use does not declare is absent, and no decoder substitutes a default for it. A row that requires an absent item is not written. A row for which the item is optional is written without it. Four items are optional:
 - `SubnetTaoProvided` and `SubnetAlphaInProvided`. Without them the reserve sum has no provided term.
 - `SubnetEmaTaoFlow`. Without it `ema_tao_flow_bits` is `NULL`.
-- `TotalHotkeyAlphaLastEpoch`, which is absent before spec 261. The decoder returns `None`. Release 1 never reads that era, so `stake_at_epoch` is `NOT NULL`, and release 2 chooses what to store for it.
+- `TotalHotkeyAlphaLastEpoch`, which is absent before spec 261. The decoder returns `None`. Release 1 never reads that era, so `stake_at_epoch` is `NOT NULL`. A job that reads it stores `NULL` ([D96](#d96-store-a-dividend-before-spec-261-with-no-stake)).
 
 A declared item with no stored key reads as its metadata default. The product decodes raw bytes, so our code applies that default.
 
@@ -2035,3 +2035,20 @@ This entry is here and not in `docs/shape-changes.md`, because `metadata diff` w
 **Alternatives considered.**
 - *A check in the code that compares value lengths at each upgrade block.* The decoder already fails on bytes that are left over or missing.
 - *Trust D6's samples.* They cover release 1's items and 7 older upgrade blocks. They did not cover the swap items, spec 432, or the source of the migrations.
+
+## D96. Store a dividend before spec 261 with no stake
+
+**Decision.** `epoch_dividend.stake_at_epoch` becomes nullable. A dividend that the chain recorded before it recorded the stake gets its row, with `NULL` in that column.
+
+- **`NULL` means that the chain did not store the value.** `TotalHotkeyAlphaLastEpoch` first exists at spec 261, whose upgrade block is 5,328,895, so the first block that can hold a value is 5,328,896. From there on the reader always gives a stake, and a missing one stays an error.
+- **A yield over a span that holds such a row is `null`.** The sums of `stake_yield` must carry that. Today the query takes `ELSE 0` when the stake is not above 0. It would count a missing stake as an epoch that earned nothing, and the APY would be too low, with no error.
+- **The change lands with the job that needs it.** R2.1 does not read `epochs` before spec 261, because `jobs.epochs.start` stays `window:31d`. The migration, `insert_epochs`, and the yield query change together, when `epochs` first gets a `full` start.
+
+**Reason.** A dividend is a fact that the chain stored, and the stake is a second fact that it did not store yet. Dropping the row would lose the first because of the second. `subnet_epoch` records every epoch that ran, so an epoch without rows in `epoch_dividend` reads as one that paid nobody, and that would be wrong for every epoch from block 4,920,351 to 5,328,895. [D6](#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec) already lists the item as optional, and the reader already gives `None`.
+
+`ALTER TABLE ... ALTER COLUMN stake_at_epoch DROP NOT NULL` works on the compressed table. On TimescaleDB 2.31.0, in a transaction, it ran on a hypertable of 7 compressed chunks. An insert of `NULL` into a compressed chunk and into a new one then worked, and the existing 1,000 rows did not change. The query's `CASE` gave 0 for both `NULL` rows, which is the wrong yield described above.
+
+**Alternatives considered.**
+- *No row before spec 261.* The column keeps `NOT NULL`, and the table loses about 57 days of dividends. See the reason.
+- *`TotalHotkeyAlpha` at the same block as a stand-in.* It is the stake after the epoch paid its dividends, not the stake that earned them, so one column would hold two meanings.
+- *0.* The column allows it, and a real stake can be 0. Nobody could tell the two apart.
