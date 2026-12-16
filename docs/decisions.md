@@ -2012,14 +2012,14 @@ D10 rejected this math because it repeats chain code that the runtime exposes, a
 
 **Decision.** The readers of R2.1 need no case for a value that a migration rewrote into another encoding. Storage and events decode with the executing spec, as [D6](#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec) sets. `metadata diff` gains the three items of [D94](#d94-compute-every-price-before-spec-391-from-storage-in-the-chains-own-steps), so that `docs/shape-changes.md` covers every item that R2.1 reads.
 
-**Reason.** The check of 2026-12-16 covered every item that the `prices` job reads, `System.Events`, and the 22 events of `EVENTS`. It searched subtensor's migrations for a write to one of these items, at every mainnet spec from 219 to 490 that has a commit. It then read the stored bytes on both sides of each upgrade that could matter. Specs 240, 457 and 472 have no commit on subtensor's `main`, so their migrations were not searched.
+**Reason.** The check of 2026-12-16 covered every item that the `prices` job reads, `System.Events`, and the 22 events of `EVENTS`. It searched subtensor's migrations for a write to one of these items, at every mainnet spec from 219 to 498 that has a commit. It then read the stored bytes on both sides of each upgrade that could matter. Specs 240, 457 and 472 have no commit on subtensor's `main`, so their migrations were not searched.
 
 | What changes | Where | What the chain shows |
 |---|---|---|
 | `SubnetVolume` from `u64` to `u128`, the one `translate` of an item that `prices` reads | Spec 233, block 4,920,350 | The map holds 0 keys at 4,920,350 and 64 keys of 16 bytes at 4,920,351. There was no value to translate |
 | Netuids and amounts become `NetUid`, `TaoBalance` and `AlphaBalance` | Spec 432, block 8,636,190 | Every value keeps its length of 8 bytes across 8,636,189 to 8,636,191, and 16 for `SubnetVolume`. Values move by at most 0.1% between blocks, so none was read in another unit |
 | The swap items `SubnetMechanism`, `SwapV3Initialized`, `AlphaSqrtPrice` | Specs 290 to 422 | No type change while they are declared |
-| The fields of the events | The 13 upgrade blocks of [chain data](design/02-chain-data.md#find-every-shape-change-before-writing-a-decoder), and spec 432 | `System.Events` is written again in every block, so no migration can translate it. All 14 blocks decode with the executing spec's metadata and no error. So do all 1,126 blocks of a sample that takes every 5,000th block from 4,920,350 to 9,490,862, each upgrade block, and the block after it |
+| The fields of the events | The 13 upgrade blocks of [chain data](design/02-chain-data.md#find-every-shape-change-before-writing-a-decoder), and spec 432 | `System.Events` is written again in every block, so no migration can translate it. All 14 blocks decode with the executing spec's metadata and no error. So do all 1,126 blocks of a sample that takes every 5,000th block from 4,920,350 to 9,490,862, each upgrade block, and the block after it. A second sample continues to 9,676,554 in the same way, and its 52 blocks, across specs 490 to 498, decode with no error |
 
 Some migrations did rewrite values in the same encoding. Each is the chain's own state from that block on, so the indexer stores what it reads and corrects nothing.
 
