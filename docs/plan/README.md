@@ -50,7 +50,7 @@ Three more questions belong to release 2, and each has its answer. [D94](../deci
 | [Stage 1](01-read-path.md) to [stage 9](09-events.md) | The steps, in order |
 | [Learning map](learning-map.md) | Every Rust and tokio concept in the plan, the step that first uses it, and one primary source |
 | `gen-tables.py` | Regenerates the step table below and the learning map from the stage files |
-| [Release 2 outline](release-2-outline.md) | One page on the three milestones of release 2 |
+| [Release 2 outline](release-2-outline.md) | One page on what follows release 1 |
 
 ## The order, and why
 
