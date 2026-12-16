@@ -70,7 +70,7 @@ def concepts(body: str):
 
 
 def stages():
-    for path in sorted(HERE.glob("0[1-8]-*.md")):
+    for path in sorted(HERE.glob("0[1-9]-*.md")):
         text = path.read_text()
         title = re.match(r"# Stage (\d+)\. (.+)", text)
         steps = []

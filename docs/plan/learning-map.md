@@ -108,3 +108,13 @@ This file is generated from the stage files by `gen-tables.py`. Edit the step, n
 |---|---|---|
 | `tokio::join!` | [Step 53](07-shadow-run.md) | [tokio, `join!`](https://docs.rs/tokio/1.54.1/tokio/macro.join.html) |
 | `serde_json::Value` as the compared type | [Step 53](07-shadow-run.md) | [serde_json, `Value`](https://docs.rs/serde_json/1.0.154/serde_json/enum.Value.html) |
+
+## Stage 9. Index events and full price history
+
+| Concept | First used in | Primary source |
+|---|---|---|
+| The entry API | [Step 62](09-events.md) | [std docs, `BTreeMap`](https://doc.rust-lang.org/std/collections/struct.BTreeMap.html) |
+| Derived decoding by field name | [Step 63](09-events.md) | [docs.rs, `DecodeAsType`](https://docs.rs/scale-decode/0.16.2/scale_decode/trait.DecodeAsType.html) |
+| Matching a tuple of strings | [Step 63](09-events.md) | [the Rust reference, match expressions](https://doc.rust-lang.org/reference/expressions/match-expr.html) |
+| A PostgreSQL enum as a Rust enum | [Step 65](09-events.md) | [PostgreSQL docs, enumerated types](https://www.postgresql.org/docs/17/datatype-enum.html) |
+| An array length as a checklist | [Step 66](09-events.md) | [std docs, array](https://doc.rust-lang.org/std/primitive.array.html) |

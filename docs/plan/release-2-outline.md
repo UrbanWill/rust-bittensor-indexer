@@ -1,8 +1,8 @@
 # Release 2 outline
 
-> **History.** This plan was written before the code, and it is not kept up to date. Its route paths, limits, settings and rules can differ from the code. [The design documents](../design) and [the decisions](../decisions.md) describe the indexer as it is. Release 2 is not started.
+> **History.** This plan was written before the code, and it is not kept up to date. Its route paths, limits, settings and rules can differ from the code. [The design documents](../design) and [the decisions](../decisions.md) describe the indexer as it is. The steps of R2.1 are in [stage 9](09-events.md), and none of them is done.
 
-Release 2 adds the event pipeline, positions, and the native analytics on top of the release 1 runner. This page orders the work of [the roadmap's release 2](../design/10-roadmap.md#release-2) and says what release 1 already gives each milestone. It has no step breakdown. Plan the steps when release 1 has shipped.
+Release 2 adds the event pipeline, positions, and the native analytics on top of the release 1 runner. This page orders the work of [the roadmap's release 2](../design/10-roadmap.md#release-2) and says what release 1 already gives each milestone. The steps of R2.1 are in [stage 9](09-events.md). R2.2 and R2.3 have no step breakdown yet.
 
 ## Answer three questions before the first full-history job
 
@@ -14,10 +14,12 @@ Release 2 adds the event pipeline, positions, and the native analytics on top of
 
 ## R2.1. Index events
 
+[Stage 9](09-events.md) plans this milestone in steps 62 to 71.
+
 1. The `events` job on the runner, decoding each block's events with the metadata of the spec that executed it, which is the state spec of its parent ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)). Decode through `OfflineClient` with that metadata registered first, as step 17 does. A cold `OnlineClient` files the upgrade block's metadata under the executing spec and then fails at that spec's own blocks.
 2. A decoder struct and a fixture test for every event shape in `docs/shape-changes.md`.
 3. The fact tables `staking_action`, `transfer`, and `basket_flow`.
-4. `prices` switched to `Full` history, once the decisions entry on prices for specs 290 to 390 exists.
+4. `prices` switched to `Full` history, with the prices of specs 290 to 390 from storage ([D94](../decisions.md#d94-compute-the-prices-of-specs-290-to-390-from-storage-in-the-chains-own-steps)).
 5. The check. Index the same blocks twice, then backfill `events` from block 4,920,350 with zero decode errors and zero gaps, then follow the head with lag below 5 for one hour.
 
 Release 1 provides the runner and its tests (steps 24 to 31), history windows (step 33), the parent-metadata proof (step 17), `docs/shape-changes.md` (step 22), `fixture record` and `FixtureSource` (steps 14 and 15), the spec table seeded from `fixtures/specs.csv`, whose base row is spec 219 (step 13, [D8](../decisions.md#d8-find-the-spec-table-by-bisection-over-code-and-persist-only-the-specs-a-job-window-touches)), and the decisions entry on historic decoding (step 23).
