@@ -49,7 +49,7 @@ opentelemetry = { version = "0.33.1", default-features = false, features = ["tra
 opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["trace", "grpc-tonic"] }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace"] }
 proptest = "1.12.0"
-rand = "0.9.5"
+rand = "0.10.4"
 scale-decode = { version = "0.16.2", features = ["derive"] }
 scale-info = "=2.11.6"
 secrecy = { version = "0.10.3", features = ["serde"] }
