@@ -246,7 +246,7 @@ This table and the [learning map](learning-map.md) are generated from the stage 
 | 56 | [8](08-ship.md) | `build(docker): build a small image with cargo-chef` | agent | none | `docker build -t bt-indexer . && docker run --rm bt-indexer --help` |
 | 57 | [8](08-ship.md) | `feat(deploy): run the full stack with docker compose` | agent | none | `docker compose -f deploy/compose.yaml up -d && docker compose -f deploy/compose.yaml exec ingest bt-indexer status` |
 | 58 | [8](08-ship.md) | `ci: add sqlx, deny, machete, docs, coverage, OpenAPI, and image jobs` | agent | none | `git push origin master && gh run watch` |
-| 59 | [8](08-ship.md) | `feat(deploy): add alert rules and a runbook section per alert` | both | none | `docker run --rm -v "$PWD/deploy/prometheus:/p" --entrypoint promtool prom/prometheus check rules /p/alerts.yaml` |
+| 59 | [8](08-ship.md) | `feat(deploy): add a runbook section per alert` | both | none | `scripts/check-runbook.sh` |
 | 60 | [8](08-ship.md) | `docs(readme): open with docker compose up and the measured numbers` | human | none | `docker compose up` |
 | 61 | [8](08-ship.md) | `chore(release): tag v0.1.0 with a generated changelog` | agent | none | `git cliff --latest` |
 <!-- steps:end -->
