@@ -14,7 +14,7 @@ Release 2 adds the event pipeline, positions, and the native analytics on top of
 
 ## R2.1. Index events
 
-[Stage 9](09-events.md) plans this milestone in steps 62 to 71.
+[Stage 9](09-events.md) plans this milestone in steps 62 to 70.
 
 1. The `events` job on the runner, decoding each block's events with the metadata of the spec that executed it, which is the state spec of its parent ([D6](../decisions.md#d6-decode-storage-and-events-with-the-executing-spec-and-runtime-apis-with-the-blocks-own-spec)). Decode through `OfflineClient` with that metadata registered first, as step 17 does. A cold `OnlineClient` files the upgrade block's metadata under the executing spec and then fails at that spec's own blocks.
 2. A decoder struct and a fixture test for every event shape in `docs/shape-changes.md`.

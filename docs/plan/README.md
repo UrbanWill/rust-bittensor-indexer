@@ -2,7 +2,7 @@
 
 > **History.** This plan was written before the code, and it is not kept up to date. Its route paths, limits, settings and rules can differ from the code. [The design documents](../design) and [the decisions](../decisions.md) describe the indexer as it is. Stages 6 and 7 were dropped with [D38](../decisions.md#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal).
 
-This plan turns the [design docs](../README.md) into 61 steps that build release 1 of the indexer. Each step is one commit. Each step ends with a command you run and the output you should see. You write the code that carries the learning, and a coding agent writes the mechanical parts and reviews your work. [Stage 9](09-events.md) adds 10 steps, 62 to 71, for the first milestone of release 2.
+This plan turns the [design docs](../README.md) into 61 steps that build release 1 of the indexer. Each step is one commit. Each step ends with a command you run and the output you should see. You write the code that carries the learning, and a coding agent writes the mechanical parts and reviews your work. [Stage 9](09-events.md) adds 9 steps, 62 to 70, for the first milestone of release 2.
 
 Start with [step 1](01-read-path.md#step-1-build-create-the-workspace-and-print-a-blocks-runtime-specs). It fits one sitting, and it prints a real value from the chain.
 
@@ -41,7 +41,7 @@ Release 1 depends on these facts, and no measurement has answered them yet.
 | Whether a test binary removes a leftover database container by its fixed name | A static container outlives its test binary | Step 9 |
 | Whether `block_ref` costs one request once it reads both specs from the shared `VersionTable` | The job costs were measured with one request for the block and the spec taken from a constant. | Step 24 builds it. Step 42 checks the call count, about 3 a block for `prices` |
 
-Three more questions belong to release 2, and each has its answer. [D94](../decisions.md#d94-compute-every-price-before-spec-391-from-storage-in-the-chains-own-steps) says how to read the prices of specs 290 to 390. [D95](../decisions.md#d95-decode-every-era-with-the-executing-spec-with-no-special-case-for-a-value-translated-in-place) says that no value that R2.1 reads changed its encoding in place. [D96](../decisions.md#d96-store-a-dividend-before-spec-261-with-no-stake) says what `stake_at_epoch` stores before spec 261. What is left open is the rate of a keyed node for the `events` backfill. Step 62 measures it.
+Three more questions belong to release 2, and each has its answer. [D94](../decisions.md#d94-compute-every-price-before-spec-391-from-storage-in-the-chains-own-steps) says how to read the prices of specs 290 to 390. [D95](../decisions.md#d95-decode-every-era-with-the-executing-spec-with-no-special-case-for-a-value-translated-in-place) says that no value that R2.1 reads changed its encoding in place. [D96](../decisions.md#d96-store-a-dividend-before-spec-261-with-no-stake) says what `stake_at_epoch` stores before spec 261. What is left open is the rate of a keyed node for the `events` backfill. Step 63 measures it.
 
 ## The files
 
@@ -66,7 +66,7 @@ The [roadmap](../design/10-roadmap.md) orders the milestones by risk, with the d
 | [6. The compat API](06-compat-api.md) | 43 to 52 | The five original routes, with router tests and a load test | M3 |
 | [7. Shadow the squid](07-shadow-run.md) | 53 to 55 | History. `compat diff` was built and later deleted, and the 24-hour run was not recorded ([D38](../decisions.md#d38-drop-compatibility-with-the-squid-and-tao-data-api-as-a-goal)) | None. M4 is now the `/v1` API, which no stage of this plan builds |
 | [8. Ship release 1](08-ship.md) | 56 to 61 | The image, compose, CI, alerts, the runbook, and a tagged release | M5 |
-| [9. Index events](09-events.md) | 62 to 71 | The `events` job and its tables, and `prices` and `events` with full history | R2.1 |
+| [9. Index events](09-events.md) | 62 to 70 | The `events` job and its tables, and `prices` and `events` with full history | R2.1 |
 
 Two facts measured against the node make the read path the first risk.
 
@@ -85,7 +85,7 @@ flowchart LR
 	s5 --> s6[6. Compat API<br/>43 to 52]
 	s6 --> s7[7. Shadow run<br/>53 to 55, history]
 	s6 --> s8[8. Ship<br/>56 to 61]
-	s8 --> s9[9. Events<br/>62 to 71]
+	s8 --> s9[9. Events<br/>62 to 70]
 ```
 
 Inside a stage, each step builds on the ones before it. Across stages, each step uses only what earlier stages built, and the stage introductions name it. For example, step 11 uses the head price read of step 8, step 24 stores the spec boundaries that step 13 finds, and the runner tests of stage 4 serve recorded blocks from the `FixtureSource` of step 15. Step 2 (CI) can land any time after step 1. No step depends on a later one.
@@ -251,14 +251,13 @@ This table and the [learning map](learning-map.md) are generated from the stage 
 | 59 | [8](08-ship.md) | `feat(deploy): add a runbook section per alert` | both | none | `scripts/check-runbook.sh` |
 | 60 | [8](08-ship.md) | `docs(readme): open with docker compose up and the measured numbers` | human | none | `docker compose up` |
 | 61 | [8](08-ship.md) | `chore(release): tag v0.1.0 with a generated changelog` | agent | none | `git cliff --latest` |
-| 62 | [9](09-events.md) | `feat(chain): sweep a block range for events that do not decode` | both | The entry API | `cargo run --release -p bt-indexer -- chain events --from 4920350 --to 9490862 --every 5000` |
-| 63 | [9](09-events.md) | `feat(chain): decode the indexed events into one domain type` | both | Derived decoding by field name, Matching a tuple of strings | `cargo test -p bt-chain --test events` |
-| 64 | [9](09-events.md) | `feat(chain): read a block's events, time and parent hash in one query` | both | none | `cargo test -p bt-chain --test events a_block_costs_two_calls` |
-| 65 | [9](09-events.md) | `feat(store): add the event tables and their batch inserts` | agent | A PostgreSQL enum as a Rust enum | `cargo test -p bt-store --test events` |
-| 66 | [9](09-events.md) | `feat(ingest): index events at every block` | both | An array length as a checklist | `cargo test -p bt-ingest --test events the_same_blocks_twice_give_identical_tables` |
-| 67 | [9](09-events.md) | `feat(ingest): check the events job for gaps` | agent | none | `cargo test -p bt-ingest --test gap` |
-| 68 | [9](09-events.md) | `feat(chain): compute every price before spec 391 from storage` | human | none | `cargo test -p bt-domain price::` |
-| 69 | [9](09-events.md) | `feat(ingest): start prices at full history` | agent | none | `cargo test -p bt-ingest --test start a_full_start_of_prices_begins_at_the_first_dtao_block` |
-| 70 | [9](09-events.md) | `docs(operations): move a running indexer to full history` | both | none | `scripts/check-runbook.sh` |
-| 71 | [9](09-events.md) | `docs(readme): record the release 2 backfill` | human | none | `cargo run --release -p bt-indexer -- status` |
+| 62 | [9](09-events.md) | `feat(chain): read and decode a block's events` | both | Derived decoding by field name, Matching a tuple of strings | `cargo test -p bt-chain --test events` |
+| 63 | [9](09-events.md) | `feat(chain): sweep a block range for events that do not decode` | agent | The entry API | `cargo run --release -p bt-indexer -- chain events --from 4920350 --to 9490862 --every 5000` |
+| 64 | [9](09-events.md) | `feat(store): add the event tables and their batch inserts` | agent | A PostgreSQL enum as a Rust enum | `cargo test -p bt-store --test events` |
+| 65 | [9](09-events.md) | `feat(ingest): index events at every block` | both | An array length as a checklist | `cargo test -p bt-ingest --test events the_same_blocks_twice_give_identical_tables` |
+| 66 | [9](09-events.md) | `feat(ingest): check the events job for gaps` | agent | none | `cargo test -p bt-ingest --test gap` |
+| 67 | [9](09-events.md) | `feat(chain): compute every price before spec 391 from storage` | human | none | `cargo test -p bt-domain price::` |
+| 68 | [9](09-events.md) | `feat(ingest): start prices at full history` | agent | none | `cargo test -p bt-ingest --test start a_full_start_of_prices_begins_at_the_first_dtao_block` |
+| 69 | [9](09-events.md) | `docs(operations): move a running indexer to full history` | both | none | `scripts/check-runbook.sh` |
+| 70 | [9](09-events.md) | `docs(readme): record the release 2 backfill` | human | none | `cargo run --release -p bt-indexer -- status` |
 <!-- steps:end -->
