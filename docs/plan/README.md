@@ -41,7 +41,7 @@ Release 1 depends on these facts, and no measurement has answered them yet.
 | Whether a test binary removes a leftover database container by its fixed name | A static container outlives its test binary | Step 9 |
 | Whether `block_ref` costs one request once it reads both specs from the shared `VersionTable` | The job costs were measured with one request for the block and the spec taken from a constant. | Step 24 builds it. Step 42 checks the call count, about 3 a block for `prices` |
 
-Three more questions belong to release 2, and each has its answer. [D94](../decisions.md#d94-compute-the-prices-of-specs-290-to-390-from-storage-in-the-chains-own-steps) says how to read the prices of specs 290 to 390. [D95](../decisions.md#d95-decode-every-era-with-the-executing-spec-with-no-special-case-for-a-value-translated-in-place) says that no value that R2.1 reads changed its encoding in place. [D96](../decisions.md#d96-store-a-dividend-before-spec-261-with-no-stake) says what `stake_at_epoch` stores before spec 261. What is left open is the rate of a keyed node for the `events` backfill. Step 62 measures it.
+Three more questions belong to release 2, and each has its answer. [D94](../decisions.md#d94-compute-every-price-before-spec-391-from-storage-in-the-chains-own-steps) says how to read the prices of specs 290 to 390. [D95](../decisions.md#d95-decode-every-era-with-the-executing-spec-with-no-special-case-for-a-value-translated-in-place) says that no value that R2.1 reads changed its encoding in place. [D96](../decisions.md#d96-store-a-dividend-before-spec-261-with-no-stake) says what `stake_at_epoch` stores before spec 261. What is left open is the rate of a keyed node for the `events` backfill. Step 62 measures it.
 
 ## The files
 
@@ -257,7 +257,7 @@ This table and the [learning map](learning-map.md) are generated from the stage 
 | 65 | [9](09-events.md) | `feat(store): add the event tables and their batch inserts` | agent | A PostgreSQL enum as a Rust enum | `cargo test -p bt-store --test events` |
 | 66 | [9](09-events.md) | `feat(ingest): index events at every block` | both | An array length as a checklist | `cargo test -p bt-ingest --test events the_same_blocks_twice_give_identical_tables` |
 | 67 | [9](09-events.md) | `feat(ingest): check the events job for gaps` | agent | none | `cargo test -p bt-ingest --test gap` |
-| 68 | [9](09-events.md) | `feat(chain): price specs 290 to 390 from storage` | both | none | `cargo test -p bt-domain swap_v3` |
+| 68 | [9](09-events.md) | `feat(chain): compute every price before spec 391 from storage` | human | none | `cargo test -p bt-domain price::` |
 | 69 | [9](09-events.md) | `feat(ingest): start prices at full history` | agent | none | `cargo test -p bt-ingest --test start a_full_start_of_prices_begins_at_4920351` |
 | 70 | [9](09-events.md) | `docs(operations): move a running indexer to full history` | both | none | `scripts/check-runbook.sh` |
 | 71 | [9](09-events.md) | `docs(readme): record the release 2 backfill` | human | none | `cargo run --release -p bt-indexer -- status` |

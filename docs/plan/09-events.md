@@ -6,7 +6,7 @@ This stage closes roadmap [R2.1](../design/10-roadmap.md#r21-index-events), the 
 
 The three questions of [the outline](release-2-outline.md#answer-three-questions-before-the-first-full-history-job) have their answers, and the steps build on them:
 
-- Prices of specs 290 to 390 come from storage ([D94](../decisions.md#d94-compute-the-prices-of-specs-290-to-390-from-storage-in-the-chains-own-steps)).
+- Every price before spec 391 comes from storage ([D94](../decisions.md#d94-compute-every-price-before-spec-391-from-storage-in-the-chains-own-steps)).
 - No value needs a special case at an upgrade block ([D95](../decisions.md#d95-decode-every-era-with-the-executing-spec-with-no-special-case-for-a-value-translated-in-place)).
 - `stake_at_epoch` becomes nullable when `epochs` first reads before spec 261, which is after this stage ([D96](../decisions.md#d96-store-a-dividend-before-spec-261-with-no-stake)).
 
@@ -154,27 +154,31 @@ Plan R2.2 when this stage is done. The folder, the reconciler, and the `subnet` 
 - **Concepts.** None new.
 - **Check.** `cargo test -p bt-ingest --test gap` passes, with `a_deleted_block_row_is_a_gap_of_events`.
 
-## Step 68. `feat(chain): price specs 290 to 390 from storage`
+## Step 68. `feat(chain): compute every price before spec 391 from storage`
 
-- **Goal.** `Chain::prices` computes the V3 era's prices with the chain's own steps, for 5 calls a block where it made 133 ([D94](../decisions.md#d94-compute-the-prices-of-specs-290-to-390-from-storage-in-the-chains-own-steps)).
-- **Files.** `crates/domain/src/price.rs`, `crates/chain/src/jobs/prices.rs`, `crates/chain/src/items.rs`, `crates/chain/tests/decode.rs`, `fixtures/state/prices_from_290.json`, `fixtures/state/prices_before_391.json`, `docs/shape-changes.md`.
+- **Goal.** `Chain::prices` has two sources, storage and `current_alpha_price_all`. Every block before spec 391 takes the chain's own fixed-point steps, for 5 calls a block where specs 290 to 390 made 133 ([D94](../decisions.md#d94-compute-every-price-before-spec-391-from-storage-in-the-chains-own-steps)).
+- **Files.** `crates/domain/src/price.rs`, `crates/chain/src/jobs/prices.rs`, `crates/chain/src/decode.rs`, `crates/chain/src/items.rs`, `crates/chain/tests/decode.rs`, the `prices_*` fixtures of blocks before spec 391 and their snapshots, `docs/shape-changes.md`, `docs/design/02-chain-data.md`.
 - **Shape.**
 
   ```rust
-  pub struct SwapPool { pub mechanism: u16, pub sqrt_price_bits: Option<u128>, pub tao: Rao, pub alpha_in: Alpha }  // Some when initialized
-  /// The chain's `current_price × 10^9` at specs 290 to 390. `None` when it does not fit `u64`.
-  pub fn swap_v3_price(pool: &SwapPool) -> Option<Rao> { todo!() }
+  pub enum PriceSource { Storage, AllSubnetsApi }
+  /// What the chain computes a price from before spec 391.
+  pub struct Pool { pub mechanism: u16, pub sqrt_price: Option<u128>, pub tao: Rao, pub alpha_in: Alpha }  // Some when the V3 swap is initialized
+  /// The chain's price of one alpha in rao. `None` when it does not fit `u64`.
+  pub fn storage_price(pool: &Pool) -> Option<Rao> { todo!() }
   ```
 
-- **Who writes what.** You write `swap_v3_price` and its tests. The agent adds the three items to the storage read and to `READS`, records the two fixtures again, and removes `per_subnet_prices`. Review checks:
+- **Who writes what.** You write `storage_price` and its tests. The agent changes the storage read, adds the three items to `READS`, records the fixtures again, and deletes `per_subnet_prices` and `PriceSource::PerSubnetApi`. Review checks:
   - Square the `U64F64` bits without overflow. Two `u128` factors need a 256-bit product, so split the bits into a high and a low half of 64 bits.
-  - Shift first and multiply by 10^9 last, in the order of D94. One division at the end gives a result that can be 1 rao higher.
-  - The expected values come from `current_alpha_price`. Record them once with the old reader, before you remove it, and keep them in the test.
-  - A subnet with `SwapV3Initialized` false takes the reserve division. Block 5,947,549 has 17 of them.
-  - `PriceSource` still comes from the runtime API metadata. The stored `AlphaSqrtPrice` keys outlive spec 422 for a while, and reading them there gives a frozen price.
-  - Run `metadata diff` again. The new rows of `docs/shape-changes.md` are the three items.
+  - Shift first and multiply by 10^9 last, in the order of D94. One division at the end gives a result that can be 1 rao off.
+  - The expected values for specs 290 to 390 come from `current_alpha_price`. Record them once with the old reader, before you delete it, and keep them in the test.
+  - Block 5,947,549 has 17 subnets that are not initialized, and they take the reserve division. Every block before it takes that division for every subnet.
+  - 16 of the 128 prices in the snapshot `prices_before_290` move by 1 rao, and none in `prices_233`. Any other change is a bug.
+  - One list of `(pallet, entry)` pairs, filtered by `declares`, replaces the three fixed lists of `reserve_items`. `storage_key` takes the pallet, because two of the new items are in `Swap`. The job asks for the three new items only when the source is `Storage`.
+  - The source still comes from the runtime API metadata. The stored `AlphaSqrtPrice` keys outlive spec 422 for a while, and reading them there gives a frozen price.
+  - Run `metadata diff` again. The new rows of `docs/shape-changes.md` are those of the three items.
 - **Concepts.** None new.
-- **Check.** `cargo test -p bt-domain swap_v3` passes `an_initialized_pool_matches_the_recorded_prices`, `an_uninitialized_pool_divides_its_reserves`, `another_mechanism_is_priced_at_one`, and `no_alpha_is_priced_at_zero`. Then `cargo run -p bt-indexer -- chain prices --block 5947549` prints 128 prices.
+- **Check.** `cargo test -p bt-domain price::` passes `an_initialized_pool_matches_the_recorded_prices`, `an_uninitialized_pool_divides_its_reserves`, `another_mechanism_is_priced_at_one`, and `no_alpha_is_priced_at_zero`. Then `cargo run -p bt-indexer -- chain prices --block 5947549` prints 128 prices.
 
 ## Step 69. `feat(ingest): start prices at full history`
 
