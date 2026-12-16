@@ -463,7 +463,7 @@ The release 1 backfill is about 950,765 calls and takes about 8 h 15 min on the 
 
 Release 2 therefore needs about 36.7 million calls, about 3.5 days at 120 calls a second. That is a floor, because the node can be slower than the cap.
 
-One runtime API call per subnet would make specs 290 to 390 far dearer. The era ran from block 5,947,548 to 7,782,856, which is 255 days and 1,835,309 blocks, and the last of its specs that mainnet ran is 385. At 128 subnets that is 234,919,552 price calls, about 23 days at 120 calls a second. [The era's measured rate](#the-price-era-of-specs-290-to-390-measured) is far below that.
+With one runtime API call per subnet, specs 290 to 390 alone would cost more than six times that total. The era ran from block 5,947,548 to 7,782,856, which is 255 days and 1,835,309 blocks, and the last of its specs that mainnet ran is 385. At 128 subnets that is 234,919,552 price calls, about 23 days at 120 calls a second. The public archive node [measured about 357 days](#the-price-era-of-specs-290-to-390-measured).
 
 The public archive node is too slow for a backfill. On 2026-11-12 it ran at about 9 calls a second at 4 in flight with no rate-limit error, and a heavier mix of 47 `state_getKeysPaged` and `state_call` calls drew no limit either ([D23](../decisions.md#d23-cap-the-call-rate-with-a-one-token-bucket-not-only-the-calls-in-flight)). Latency, not a limit, set that rate. On 2026-12-16 the same node did limit. It answered `-32004` with the message `Historical work rate limit exceeded` after about 10 minutes of the price era's calls at 16 permits, and about 73 s later it let 4 state calls through. Release 1's 950,765 calls would take about 29 hours on it, which is why the overview requires our own node or a keyed endpoint.
 

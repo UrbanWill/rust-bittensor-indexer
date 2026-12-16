@@ -131,7 +131,7 @@ Release 1 reads only specs 475 to 490, which are 11 specs and about 5 MB of meta
 
 **Decision.** The `prices` job reads `SwapRuntimeApi.current_alpha_price_all` from spec 391 and `SwapRuntimeApi.current_alpha_price(netuid)` per subnet for specs 290 to 390 (`pallets/swap/runtime-api/src/lib.rs:29-30`). Spec 290 is the first mainnet runtime with that API, which git dates to the spec 283 commit. Before spec 290 it computes `SubnetTAO × 10^9 / SubnetAlphaIn`, because the provided items do not exist yet. The job picks the era from what the block's metadata declares, not from the spec number. The runtime API returns 10^9, a price of 1, for a subnet whose mechanism is not 1 (`pallets/swap/src/pallet/impls.rs:22-36`, `runtime/src/lib.rs:2874-2878`). At an upgrade block the price items can be absent, and `prices` then writes no row (D6).
 
-In release 2, `prices` keeps full history (D14). The per-subnet era of specs 290 to 390 then costs one runtime API call per subnet per block. That is 234,919,552 price calls, about 23 days at 120 calls a second (D23), which is a floor. The figure counts the 128 price calls per block. With the 3 fixed calls a block costs 131. Release 1 is not affected. [D94](#d94-compute-every-price-before-spec-391-from-storage-in-the-chains-own-steps) decides how release 2 prices that era. It computes the same numbers from storage, at 5 calls a block, and uses the same steps before spec 290.
+In release 2, `prices` keeps full history (D14). The per-subnet era of specs 290 to 390 then costs one runtime API call per subnet per block. That is 234,919,552 price calls, about 23 days at 120 calls a second (D23), which is a floor. The figure counts the 128 price calls per block. With the 5 other calls a block costs 133. Release 1 is not affected. [D94](#d94-compute-every-price-before-spec-391-from-storage-in-the-chains-own-steps) decides how release 2 prices that era. It computes the same numbers from storage, at 5 calls a block, and uses the same steps before spec 290.
 
 **Reason.** This follows D9. The runtime API is the chain's own price, so we do not reimplement the swap math of each era. The squid computed its V3-era prices from `AlphaSqrtPrice` storage, so our historic prices can differ from its stored values by 1 rao. `/pools` reads only the last 26 hours, which are all in the runtime API era, so no compat value changes.
 
@@ -1996,7 +1996,7 @@ The image has no shell and no HTTP client, so a healthcheck would need a new sub
 - **The math is one function for the whole era.** `current_price` and its caller in `runtime/src/lib.rs` do the same steps in the source of all 31 specs.
 - **The calls decide the time.** The era has 1,835,309 blocks. At 120 calls a second, 133 calls a block take 23.5 days and 5 calls a block take 21.2 hours, and both are floors. On the node of [the measurement](design/03-ingestion.md#the-price-era-of-specs-290-to-390-measured) the runtime API read 0.059 blocks a second and the math 1.79, so the era would take about 357 days or about 12.
 
-Before spec 290 no runtime API gives a price to compare with. The chain used the same steps there: `get_alpha_price` (`pallets/subtensor/src/staking/stake_utils.rs`, read at specs 233, 252, 273 and 277) gives 1 for a subnet without a pool, 0 without alpha, and otherwise a division into 32 fractional bits. D10's formula divides once. On the 128 recorded prices of `prices_before_290` it is 1 rao off the chain's steps for 16, so a candle would change its rounding at block 5,947,548. No stored row changes, because release 1 reads nothing before spec 475.
+Before spec 290 no runtime API gives a price to compare with. The chain used the same steps there. `get_alpha_price` (`pallets/subtensor/src/staking/stake_utils.rs`, read at specs 233, 252, 273 and 277) gives 1 for a subnet without a pool, 0 without alpha, and otherwise a division into 32 fractional bits. D10's formula divides once. On the 128 recorded prices of `prices_before_290` it is 1 rao off the chain's steps for 16, so a candle would change its rounding at block 5,947,548. No stored row changes, because release 1 reads nothing before spec 475.
 
 D10 rejected this math because it repeats chain code that the runtime exposes, and because its result can differ by 1 rao. The era is over, so its code cannot change again, and the steps above do not differ.
 
@@ -2030,7 +2030,7 @@ Some migrations did rewrite values in the same encoding. Each is the chain's own
 
 **Two traps for a reader of the old eras.**
 - A key can outlive its declaration. `SubnetTaoProvided` and `SubnetAlphaInProvided` keep 129 keys until block 8,636,190 and hold none at 8,636,191. `AlphaSqrtPrice` and `SwapV3Initialized` still hold 128 at 8,636,191, and none at 9,490,862. A reader asks the metadata whether an item exists, not the storage.
-- Block 4,920,350 is the one block of the range that spec 219 executed, and 219's `StakeAdded` and `StakeRemoved` have two fields. That block holds 86 events, and none of them is one that we index, so no struct for that shape is needed. The decoder still fails on it, and does not guess.
+- Block 4,920,350 is the one block of the range that spec 219 executed, and 219's `StakeAdded` and `StakeRemoved` have two fields. That block holds 86 events, and none of them is one that we index, so no struct for that shape is needed. The decoder returns an error for an event of that shape.
 
 This entry is here and not in `docs/shape-changes.md`, because `metadata diff` writes that whole file and the next run would drop a section written by hand.
 
@@ -2054,6 +2054,6 @@ This entry is here and not in `docs/shape-changes.md`, because `metadata diff` w
 `ALTER TABLE ... ALTER COLUMN stake_at_epoch DROP NOT NULL` works on the compressed table. On TimescaleDB 2.31.0, in a transaction, it ran on a hypertable of 7 compressed chunks. An insert of `NULL` into a compressed chunk and into a new one then worked, and the existing 1,000 rows did not change. The query's `CASE` gave 0 for both `NULL` rows, which is the wrong yield described above.
 
 **Alternatives considered.**
-- *No row before spec 261.* The column keeps `NOT NULL`, and the table loses about 57 days of dividends. See the reason.
+- *No row before spec 261.* The column keeps `NOT NULL`, and the table loses about 57 days of dividends.
 - *`TotalHotkeyAlpha` at the same block as a stand-in.* It is the stake after the epoch paid its dividends, not the stake that earned them, so one column would hold two meanings.
 - *0.* The column allows it, and a real stake can be 0. Nobody could tell the two apart.

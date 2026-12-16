@@ -69,6 +69,7 @@ Plan R2.2 when this stage is done. The folder, the reconciler, and the `subnet` 
   - `ColdkeySwapped` and `RootClaimed` have named fields, so one struct with the fields that both shapes hold decodes both. Each still gets a fixture of each shape, before and from spec 385 and before and from spec 441.
   - Every other row of `docs/shape-changes.md` is an index change or a newtype, and the same struct decodes it. Events are matched by pallet and variant name, never by index.
   - `event_index` is `Event::index()`, the position in the block. `Event::event_index()` is the number of the variant in its pallet, and using it makes the primary key collide.
+  - The kinds of `PositionEvent` name the chain's events one to one. The table has one `liquidity_changed` for the three liquidity events, so the store maps them in step 64. The sweep of step 63 can then tell them apart.
   - `extrinsic_index` is `Some` only in `Phase::ApplyExtrinsic`.
   - Tuple events put the coldkey first and basket events put the hotkey first. Each shape uses `Coldkey` and `Hotkey`, so a swap does not compile.
   - Spec 219's two-field `StakeAdded` gets no struct. Only block 4,920,350 could hold one, and it holds none ([D95](../decisions.md#d95-decode-every-era-with-the-executing-spec-with-no-special-case-for-a-value-translated-in-place)).
@@ -91,11 +92,11 @@ Plan R2.2 when this stage is done. The folder, the reconciler, and the `subnet` 
   | 8,445,350 | `HotkeySwappedOnSubnet` |
   | 8,618,670 | `NetworkAdded`, `NetworkRemoved`, `Transfer` |
   | 8,770,350 | `BasketDeposited` |
-  | 9,495,863 | `BasketClaimed`, `RootClaimed` with `tao`, `StakeAdded` with a fee |
+  | 9,495,863 | `BasketClaimed`, `RootClaimed` with `tao`, `StakeAdded` and `StakeRemoved` with a fee |
 
 ## Step 63. `feat(chain): sweep a block range for events that do not decode`
 
-- **Goal.** A development command runs `Chain::events` on every `k`-th block of a range, on each upgrade block, and on the block after it. It reports what does not decode, which events it met and where, and the rate. No database is involved, and a fixture of every indexed event comes out of it.
+- **Goal.** A development command runs `Chain::events` on every `k`-th block of a range, on each upgrade block, and on the block after it. It reports what does not decode, which events it met and where, and the rate. It needs no database. It also finds a block for each fixture that step 62 lacks.
 - **Files.** `crates/indexer/src/dev/events.rs`, `crates/indexer/src/dev/mod.rs`, `crates/indexer/src/cli.rs`, `crates/chain/tests/events.rs`, `fixtures/state/events_*.json`, `fixtures/metadata/`.
 - **Shape.**
 
@@ -106,7 +107,7 @@ Plan R2.2 when this stage is done. The folder, the reconciler, and the `subnet` 
 
 - **Brief for the agent.** Add `bt-indexer chain events --from <n> --to <n> --every <k>`. Build the chain with `node::chain_over` and `with_specs(VersionTable::seed())`, because `node::chain` has no spec table and asks the node for the specs of every block. Take the upgrade blocks from the same table. Read 8 blocks at once. Print one line per block that does not decode, one line per kind of row with its count and the first block that held it, and one summary line. Exit with code 1 when a block did not decode.
 - **Who writes what.** The agent writes the command. You find the blocks for the missing fixtures. Review checks:
-  - The command calls `Chain::events` and has no decoder of its own, so a clean sweep says something about the job.
+  - The command calls `Chain::events` and has no decoder of its own, so a clean sweep tests the decoder that the job uses.
   - A block that fails does not end the sweep. The command counts it and goes on.
   - The rate counts blocks, not requests.
   - 8 events still need a block: `AlphaRecycled`, `HotkeySwapped`, `ColdkeySwapped`, `NetworkDissolveCleanupCompleted`, `BasketStakedIn`, `BasketHoldingConverted`, `LiquidityRemoved`, and `LiquidityModified`. Sweep the specs of each again with a smaller `--every`. `NetworkDissolveCleanupCompleted` follows a `NetworkRemoved`, and `NetworkRegisteredAt` names the blocks where one subnet replaced another.
@@ -122,6 +123,7 @@ Plan R2.2 when this stage is done. The folder, the reconciler, and the `subnet` 
 - **Brief for the agent.** Take the DDL of "Facts" in the release 2 schema. Give the three hypertables a compression policy. The design does not set one yet, so propose the segment and order columns from the three indexes and write them into the design in the same commit. Add no retention policy. `insert_events(tx, batch)` writes the five tables with one `INSERT ... SELECT * FROM UNNEST(...) ON CONFLICT DO NOTHING` each, and skips a table that has no row in the batch.
 - **Who writes what.** The agent writes the migration and the inserts. You review the mapping from the rows of `BlockEvents` to the columns. Review checks:
   - `tao` and `alpha` are `NULL` where the event does not carry them, never 0. The linking events carry TAO only.
+  - The three liquidity events become `liquidity_changed`.
   - `stake_transferred` fills `dest_coldkey`, `stake_moved` fills `dest_hotkey`, and all three linking events fill `dest_netuid`.
   - `block.spec_version` is the spec that the block's state reports, and it references `runtime_version`, which holds every row of the table since [D44](../decisions.md#d44-learn-a-runtime-upgrade-from-the-head-and-keep-the-one-spec-table-in-the-database).
   - The column arrays of a batch have equal lengths, and a round-trip test writes a distinct value to every column.

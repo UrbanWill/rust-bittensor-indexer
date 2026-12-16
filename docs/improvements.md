@@ -1167,6 +1167,7 @@ Each item below is work that a Status line above says was not done. An item that
 - **G5.** `arithmetic_side_effects` is denied in `bt-domain` only.
 - **Dashboard.** The five Progress panels are copies that differ only in the worker. A Grafana variable and a repeated panel would make one panel of them.
 - **Alert rules.** `scripts/check-runbook.sh` and `observability_test.rs` each read `alerts.yaml` line by line, and the test reads the exporter's queries the same way. A YAML parser would make both one check.
+- **Plan tables.** No CI job runs `docs/plan/gen-tables.py --check`, so the step table and the learning map can fall behind the stage files.
 - **H5.** The release profile was not measured. The OTLP exporter is not behind a cargo feature. The advisory `RUSTSEC-2026-0543` against chrono is ignored until sqlx supports another time crate.
 
 The final review left these items. None is a known wrong answer of the API.

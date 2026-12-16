@@ -6,7 +6,7 @@ Release 2 adds the event pipeline, positions, and the native analytics on top of
 
 ## Answer three questions before the first full-history job
 
-All three have an answer, measured on 2026-12-16.
+All three have had an answer since 2026-12-16.
 
 - **How are the prices of specs 290 to 390 read?** From storage, in the chain's own fixed-point steps ([D94](../decisions.md#d94-compute-every-price-before-spec-391-from-storage-in-the-chains-own-steps)).
 - **Which values did a migration translate in place?** None that R2.1 reads. Check the items that R2.2 adds before a job reads them at old blocks ([D95](../decisions.md#d95-decode-every-era-with-the-executing-spec-with-no-special-case-for-a-value-translated-in-place)).
