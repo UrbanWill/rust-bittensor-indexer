@@ -118,14 +118,15 @@ Plan R2.2 when this stage is done. The folder, the reconciler, and the `subnet` 
 ## Step 64. `feat(store): add the event tables and their batch inserts`
 
 - **Goal.** The tables `block`, `staking_action`, `transfer`, `basket_flow`, and `position_event` of [the release 2 schema](../design/04-storage.md#release-2-schema), and one batch insert per table.
-- **Files.** `crates/store/migrations/0023_events.sql`, `crates/store/src/events.rs`, `crates/store/src/column.rs`, `crates/store/src/lib.rs`, `crates/store/tests/events.rs`, `crates/store/tests/migrations.rs`, `.sqlx/`.
+- **Files.** `crates/store/migrations/0023_additive_events.sql`, `crates/store/src/events.rs`, `crates/store/src/column.rs`, `crates/store/src/lib.rs`, `crates/store/tests/events.rs`, `crates/store/tests/migrations.rs`, `crates/store/tests/roles.rs`, `docs/design/04-storage.md`, `.sqlx/`.
 - **Brief for the agent.** Take the DDL of "Facts" in the release 2 schema. Give the three hypertables a compression policy. The design does not set one yet, so propose the segment and order columns from the three indexes and write them into the design in the same commit. Add no retention policy. `insert_events(tx, batch)` writes the five tables with one `INSERT ... SELECT * FROM UNNEST(...) ON CONFLICT DO NOTHING` each, and skips a table that has no row in the batch.
 - **Who writes what.** The agent writes the migration and the inserts. You review the mapping from the rows of `BlockEvents` to the columns. Review checks:
   - `tao` and `alpha` are `NULL` where the event does not carry them, never 0. The linking events carry TAO only.
   - `stake_transferred` fills `dest_coldkey`, `stake_moved` fills `dest_hotkey`, and all three linking events fill `dest_netuid`.
   - `block.spec_version` is the spec that the block's state reports, and it references `runtime_version`, which holds every row of the table since [D44](../decisions.md#d44-learn-a-runtime-upgrade-from-the-head-and-keep-the-one-spec-table-in-the-database).
   - The column arrays of a batch have equal lengths, and a round-trip test writes a distinct value to every column.
-  - The reader role can select from the five tables and cannot write to them.
+  - The name starts with `additive`, because the migration only adds tables and types. A `serve` of release 1 then keeps running ([Which schema a binary runs on](../design/04-storage.md#which-schema-a-binary-runs-on)).
+  - The migration revokes `SELECT` on the five tables from `PUBLIC`. Migration `0021` grants it on every new table, and it asks for the revoke when neither `serve` nor `status` reads the table. The first route that reads one grants it again. `crates/store/tests/roles.rs` lists the five with the tables that the reader is denied.
 - **Concepts.**
   - *A PostgreSQL enum as a Rust enum.* `#[derive(sqlx::Type)]` with `type_name` maps the variants, and `query!` needs the type named in the cast, such as `$5::staking_kind[]`. Trap: `ALTER TYPE ... ADD VALUE` is not a normal column change. The new value cannot be used in the transaction that adds it. Source: [PostgreSQL docs, enumerated types](https://www.postgresql.org/docs/17/datatype-enum.html).
 - **Check.** `cargo test -p bt-store --test events` passes `a_batch_reads_back_column_for_column` and `writing_a_batch_twice_leaves_the_same_rows`.
